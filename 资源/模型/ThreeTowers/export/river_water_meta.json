@@ -1,0 +1,41 @@
+{
+ "asset": "river_water",
+ "texture": "terrain/tex_water_flow_512.png",
+ "mesh": {
+  "verts": 5648,
+  "tris": 9870,
+  "sections": 706,
+  "cols": 8,
+  "length_m": 354.02
+ },
+ "flow": {
+  "direction": "+V = downstream (north y=+150 -> south y=-150)",
+  "tile_m": 4.0,
+  "layer1_speed_mps": 1.0,
+  "layer2_speed_mps": 1.5,
+  "loop_s": 8.0,
+  "note": "UV0=(offset_m/4, arc_m/4); over 8s layer1 shifts 2 tiles, layer2 3 tiles (seamless loop)"
+ },
+ "attributes": {
+  "COLOR_0": "linear RGB water albedo (deep teal center -> light cyan shore + baked foam lightening)",
+  "TEXCOORD_1": "UV1: x=flow speed factor (center 1.0 .. bank ~0.55), y=foam mask 0..1",
+  "s_arc": "point attr (Blender GN): arc length along centerline (m)",
+  "s_off": "point attr (Blender GN): signed offset across river (m)"
+ },
+ "wave": {
+  "amp1_m": 0.035,
+  "wavelength1_m": 7.0,
+  "period1_s": 4.0,
+  "amp2_m": 0.022,
+  "period2_s": 2.0,
+  "formula": "dz = 0.035*sin(2pi*(s_arc/7.0 - t/4.0)) + 0.022*sin(2pi*(s_off/3.2 + s_arc/2.8 - t/2.0)) + 0.012*sin(2pi*(s_arc/1.6 + s_off/1.4 - t/2.0))"
+ },
+ "foam": {
+  "slope_range": [
+   0.05,
+   0.115
+  ],
+  "note": "grade = -dz_centerline/ds; foam mask drives foam color / shader breakup"
+ },
+ "shader_hint": "sample tex at uv0 + vec2(0, -speed1*t/4) and uv0*1.7 + vec2(0.13, -speed2*t/4*1.7); albedo = COLOR_0 * (0.55 + 0.55*tex.rgb_luma); extra white foam = smoothstep(0.62,0.95,tex2.r)*(0.4+0.6*UV1.y)"
+}

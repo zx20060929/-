@@ -1,0 +1,18 @@
+导出报告 (Emberhold / emberhold.glb)
+  文件名        : //export/emberhold.glb  (499228 bytes = 0.48 MB)
+  导出坐标系    : glTF 2.0 二进制, Y 向上 (export_yup=True); 建筑原点=地面中心 (导出时已归零); 场景地标位置 (55,95,36), 入口朝 -Y(Blender), 山腰岩壁台地
+  对象数量      : 共 31 个 (本体网格 16 + 覆盖层网格 2 + 碰撞网格 5 + 锚点空物体 8)
+  三角面数      : 本体 4230 (预算 8000) + 覆盖层 584 (预算 2000) + 碰撞代理 156 = 4970
+  材质数量      : 本体 3 (M_Stone, M_Wood, M_Accent) + 覆盖层 1 (M_Corrupt); 全部顶点色 Col -> BaseColor, 粗糙度 0.9, 金属度 0
+  验收结果      : 8 项全部通过
+  GLB 解析校验  : 与导出前一致 (节点 23 网格 + 8 空物体, 三角面 4970, 材质 4)
+  注意事项:
+   - 导出时已把整座岗哨移到原点: glb 内建筑原点=地面中心, 入口朝 -Y; 引擎放到 (55,95,36) 即为场景中位置。
+   - 锚点/碰撞代理/覆盖层均为独立节点并保留原名; COL_* 无材质, 仅几何 (引擎做碰撞, 不渲染); 点选导出时物体均可见。
+   - 锚点(相对建筑地面中心): ANCHOR_Emberhold_gate_enter (0,-11.6,0 入口), ANCHOR_Emberhold_stone_gate (0,1.55,2.40 石门前), ANCHOR_Emberhold_orb (0,5.2,2.0 石门深处/宝珠), ANCHOR_Emberhold_mural (0,3.34,6.75 壁画中心), ANCHOR_Emberhold_brazier_1 (-2.85,-1.0,1.28), _2 (2.85,-1.0,1.28) 近; _3 (-2.85,-6.6,1.28), _4 (2.85,-6.6,1.28) 远。
+   - 试炼机制(传信火盆, 引擎驱动): 石门前一圈 4 只火盆 (1/2 近、3/4 远), 门楣上方壁画刻有 4 枚火焰浮雕与 1/2/3/4 圆点 = '先近后远' 点亮顺序; 按序点燃后石门开启。本资产无可动 PART (石门/火盆/壁画为静态), 开门动画与火盆点亮由引擎驱动。
+   - Emberhold_BrazierBowls/BrazierFuel 的铁盆与煤堆/焦木按世界高度区分下层 4 只主火盆 (z 0.82..1.48) 与 2 只入口石柱小火盆 (z 2.45..3.1); 煤堆内含暗红余烬顶点色。
+   - 覆盖层 OVERLAY_* 用 M_Corrupt: OVERLAY_Emberhold_Vines_Gate (石门/门楣/岩壁 5 根根须) / OVERLAY_Emberhold_Crystals (4 簇晶簇); 净化后隐藏整个覆盖层集合。
+   - 碰撞代理: COL_Emberhold_Cliff (岩壁盒), COL_Emberhold_Gate (石门盒), COL_Emberhold_Braziers (4 石台盒), COL_Emberhold_Pillars (2 入口石柱盒), COL_Emberhold_Walls (5 残墙盒)。
+   - 顶点色为 COLOR_0; 材质无贴图依赖; 无封印材质 M_Seal; 岩壁 11 块岩柱为封闭流形不规则多棱柱 (基岩板前脸 y=3.4 嵌石门与壁画)。
+  真实重导入    : 一致

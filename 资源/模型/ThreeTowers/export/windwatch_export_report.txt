@@ -1,0 +1,18 @@
+导出报告 (Windwatch / windwatch.glb)
+  文件名        : //export/windwatch.glb  (833584 bytes = 0.79 MB)
+  导出坐标系    : glTF 2.0 二进制, Y 向上 (export_yup=True); 建筑原点=地面中心 (导出时已归零); 场景地标位置 (-110,80,32), 正门朝 -Y(Blender), 西北高地顶
+  对象数量      : 共 33 个 (本体网格 18 + 覆盖层网格 3 + 碰撞网格 6 + 锚点空物体 6)
+  三角面数      : 本体 7452 (预算 8000) + 覆盖层 904 (预算 2000) + 碰撞代理 252 = 8608
+  材质数量      : 5 (M_Stone, M_Wood, M_Roof, M_Accent, M_Corrupt); 全部顶点色 Col -> BaseColor, 粗糙度 0.9, 金属度 0
+  验收结果      : 8 项全部通过
+  GLB 解析校验  : 与导出前一致 (节点 27 网格 + 6 空物体, 三角面 8608, 材质 5)
+  注意事项:
+   - 导出时已把整座哨垒移到原点: glb 内建筑原点=地面中心, 正门朝 -Y; 引擎放到 (-110,80,32) 即为场景中位置。
+   - 锚点/碰撞代理/覆盖层均为独立节点并保留原名; COL_* 无材质, 仅几何 (引擎做碰撞, 不渲染); 点选导出时物体均可见。
+   - 锚点(相对建筑地面中心): ANCHOR_Windwatch_gate_enter (0,-16.9,0 外门前1.5m), ANCHOR_Windwatch_inner_gate (0,2.6,1.8 风铃之门前), ANCHOR_Windwatch_orb (0,7.0,1.6 主堡深处/宝珠), ANCHOR_Windwatch_bell_1 (-5.4,0,2.21), ANCHOR_Windwatch_bell_2 (5.4,0,2.21), ANCHOR_Windwatch_bell_3 (-3.2,2.9,2.21)。
+   - 可动件: PART_Vane (青铜风向标) 原点=瞭望塔桅杆风标轴心 (相对 4.0,9.2,12.15), 旋转轴 Z。
+   - 试炼: 3 只青铜风铃悬在 3 座石台木架上 (bell_1 西 / bell_2 东 / bell_3 主堡左前方, 被 (-3.2,1.8) 石柱从南侧遮挡); 主堡内门门楣石板刻有 1/2/3 组羽毛浮雕 (共 6 片)。
+   - 覆盖层 OVERLAY_* 用 M_Corrupt (紫黑根须/晶簇): OVERLAY_Windwatch_Vines_Keep / OVERLAY_Windwatch_Vines_Wall / OVERLAY_Windwatch_Crystals; 净化后隐藏整个覆盖层集合即可。
+   - 碰撞代理: COL_Windwatch_WallRing (10 段墙盒, 留南门缺口), COL_Windwatch_Gatehouse, COL_Windwatch_Keep, COL_Windwatch_Tower, COL_Windwatch_Bells (3 石台盒), COL_Windwatch_Pillars (5 柱盒)。
+   - 顶点色为 COLOR_0; 材质无贴图依赖; 无封印材质 M_Seal (堡垒用青铜风铃/羽毛标记替代封印)。
+  真实重导入    : 一致

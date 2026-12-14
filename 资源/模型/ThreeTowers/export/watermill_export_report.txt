@@ -1,0 +1,18 @@
+导出报告 (Watermill / watermill.glb)
+  文件名        : //export/watermill.glb  (744280 bytes = 0.71 MB)
+  导出坐标系    : glTF 2.0 二进制, Y 向上 (export_yup=True); 建筑原点=地面中心 (导出时已归零); 场景地标位置 (32,-14,10.5), 正门朝 -Y(Blender), 河/水轮在水磨 +X 侧
+  对象数量      : 共 41 个 (本体网格 27 + 覆盖层网格 5 + 碰撞网格 3 + 锚点空物体 6)
+  三角面数      : 本体+道具 6344 (预算 8000) + 覆盖层 1060 (预算 2500) + 碰撞代理 72 = 7476
+  材质数量      : 6 (M_Stone, M_Wood, M_Roof, M_Accent, M_Seal, M_Corrupt); 全部顶点色 Col -> BaseColor, 粗糙度 0.9, 金属度 0
+  验收结果      : 8 项全部通过
+  GLB 解析校验  : 与导出前一致 (节点 35 网格 + 6 空物体, 三角面 7476, 材质 6)
+  注意事项:
+   - 导出时已把整栋建筑移到原点: glb 内建筑原点=地面中心, 正门朝 -Y; 引擎放到 (32,-14,10.5) 即为场景中位置。
+   - 锚点/碰撞代理/覆盖层均为独立节点并保留原名; COL_* 无材质, 仅几何 (引擎做碰撞, 不渲染); 点选导出时物体均可见。
+   - 锚点名: ANCHOR_Watermill_seal (相对 3,-3.5,1.55 朝 -Y), ANCHOR_wheel_axis (6.6,0,3.4), ANCHOR_water_in (12.35,0,6.9), ANCHOR_water_flume_end (7.9,0,6.49), ANCHOR_water_pool (6.7,0,0.1), ANCHOR_Watermill_door_enter (0,-5.06,0); 带 Watermill 的锚点/碰撞名用于避开本工程中烽火塔已占用的 ANCHOR_seal/ANCHOR_door_enter/COL_Tower 全局名。
+   - 可动件: PART_Wheel 原点=轮轴中心 (相对 6.6,0,3.4), 旋转轴 X (轮面 YZ, 直径 6 宽 2, 16 桨板/8 辐条/两侧木框环); PART_Sluice 原点=闸板底部中心 (相对 11.1,0,6.45), 沿 +Z 提起 (闸板 1.2×1.5 + 2 立柱 + 提拉把手 + 铁条)。
+   - 覆盖层 OVERLAY_* 用 M_Corrupt (顶点色表现污泥/黑水/根须): Sludge_Flume / Sludge_Pool / Sludge_Wheel / Roots_Door / DarkWater_Plane (水面+气泡)。净化后隐藏整个覆盖层集合即可。
+   - 碰撞代理: COL_Watermill_House (整栋盒 10.4×7.4×8.0), COL_Pool (4 薄壁盒), COL_Wheel (扁盒 2.16×6.08×6.08)。
+   - 水槽支架 4 组 A 字架落点按地形预览实测高度 (河岸坡地), 最外一组在河床内; 场景地形由 terrain 资产提供。
+   - 顶点色为 COLOR_0; 材质无贴图依赖。SEAL_Water 的 M_Seal: Emission Color=#3B7FC4, Emission Strength=0 (引擎驱动)。
+  真实重导入    : 一致

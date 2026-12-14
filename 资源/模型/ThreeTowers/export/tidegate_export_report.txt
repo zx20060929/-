@@ -1,0 +1,18 @@
+导出报告 (Tidegate / tidegate.glb)
+  文件名        : //export/tidegate.glb  (588536 bytes = 0.56 MB)
+  导出坐标系    : glTF 2.0 二进制, Y 向上 (export_yup=True); 建筑原点=地面中心 (导出时已归零); 场景地标位置 (78,-98,6), 正门朝 -Y(Blender), 河湾台地
+  对象数量      : 共 37 个 (本体网格 22 + 覆盖层网格 3 + 碰撞网格 6 + 锚点空物体 6)
+  三角面数      : 本体 5068 (预算 8000) + 覆盖层 720 (预算 2000) + 碰撞代理 168 = 5956
+  材质数量      : 5 (M_Stone, M_Wood, M_Roof, M_Accent, M_Corrupt); 全部顶点色 Col -> BaseColor, 粗糙度 0.9, 金属度 0
+  验收结果      : 8 项全部通过
+  GLB 解析校验  : 与导出前一致 (节点 31 网格 + 6 空物体, 三角面 5956, 材质 5)
+  注意事项:
+   - 导出时已把整座堡垒移到原点: glb 内建筑原点=地面中心, 正门朝 -Y; 引擎放到 (78,-98,6) 即为场景中位置。
+   - 锚点/碰撞代理/覆盖层均为独立节点并保留原名; COL_* 无材质, 仅几何 (引擎做碰撞, 不渲染); 点选导出时物体均可见。
+   - 锚点(相对建筑地面中心): ANCHOR_Tidegate_gate_enter (0,-13.5,0 南门外1.5m), ANCHOR_Tidegate_inner_gate (0,3.1,1.68 官邸门前), ANCHOR_Tidegate_orb (0,7.0,1.8 官邸内/宝珠), ANCHOR_Tidegate_valve_in (-8.45,0.4,3.0 西侧注水阀), ANCHOR_Tidegate_valve_out (8.45,0.4,3.0 东侧排水阀), ANCHOR_Tidegate_bridge (0,0.4,0.20 浮桥面中心)。
+   - 试炼机制(闸门与浮桥, 引擎驱动): 水位 0..4 格; 水球命中注水阀 +1 格 / 排水阀 -1 格; 水位=2 时浮桥浮起可通行, >=3 时桥头被淹。PART_Bridge 原点=浮桥底部中心 (相对 0,0.4,0), 沿 +Z 平移 (默认下沉: 桥面 +0.20, 水面 +0.30, 沟壁顶 +0.50; 浮起建议 +0.30~0.50)。
+   - Tidegate_Water 为静态黑死水面 (水池左右两片留浮桥缺口 + 两条庭院渠道内水条), 水位变化时由引擎缩放/移动或替换。
+   - 覆盖层 OVERLAY_* 用 M_Corrupt: OVERLAY_Tidegate_Vines_Hall / OVERLAY_Tidegate_Vines_Gate / OVERLAY_Tidegate_Crystals; 净化后隐藏整个覆盖层集合。
+   - 碰撞代理: COL_Tidegate_OuterWalls (前墙两段+两侧墙+后墙), COL_Tidegate_Gatehouse, COL_Tidegate_Hall, COL_Tidegate_Trench (4 壁盒), COL_Tidegate_Bridge (桥面盒), COL_Tidegate_Valves (东西闸门框 2 盒)。
+   - 顶点色为 COLOR_0; 材质无贴图依赖; 无封印材质 M_Seal; 东侧高架石水槽为断裂状态 (2 墩槽身 + 1 段斜倒断槽)。
+  真实重导入    : 一致
