@@ -1,0 +1,310 @@
+// Scene: glTF (.glb) loading for the ThreeTowers assets + OpenGL 4.5 renderer.
+// Coordinate convention: everything is rendered in Blender world space
+// (X east, Y north, Z up, meters). glTF (Y-up) data is converted with matrix C:
+//   C(x, y, z) = (x, -z, y)
+//   world = place + C * p_gltf
+#pragma once
+
+#include <glad/gl.h>
+#include <glm/glm.hpp>
+
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+enum class Kind : int { Lit = 0, Grass = 1, Water = 2, Seal = 3 };
+
+// Visibility driver of an item, resolved once at load time from the node / asset name.
+enum class ItemTag : unsigned char { Static, Terrain, Grass, River, Character, Enemy };
+enum class OverlayOf : unsigned char { None, Building, Fortress, Enemy };
+enum class PartKind : unsigned char { None, Blades, Wheel, Vane, Bridge, Fuel };
+
+static const int kBuildings = 3;         // windmill, watermill, beacon
+static const int kFortresses = 3;        // windwatch, tidegate, emberhold
+static const int kMaxEnemySkins = 8;
+
+// Interleaved vertex layout shared by every mesh (terrain / buildings / grass / river / skinned).
+struct Vertex {
+    glm::vec3 pos{0.0f};
+    glm::vec3 normal{0.0f, 0.0f, 1.0f};
+    glm::vec4 color{1.0f};
+    glm::vec2 uv0{0.0f};
+    glm::vec2 uv1{0.0f};
+};
+
+// Per-vertex skin influence (location 5 joints, location 6 weights).
+struct SkinVertex {
+    glm::vec4 joints{0.0f};
+    glm::vec4 weights{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+struct DrawItem {
+    GLuint vao = 0;
+    GLuint vbo = 0;
+    GLuint ebo = 0;
+    GLsizei indexCount = 0;
+    Kind kind = Kind::Lit;
+    GLuint texture = 0;
+
+    std::string nodeName;       // original glTF node name
+    std::string assetId;       // "terrain" | "grass" | "river" | "windmill" | ... | "enemy_knight"
+    glm::mat4 baseModel{1.0f};  // world (Blender) matrix of the node (skinned: glTF->Blender axis conversion)
+    glm::vec3 pivot{0.0f};      // world pivot of PART_* nodes (for rotate / translate)
+
+    ItemTag tag = ItemTag::Static;
+    OverlayOf overlayOf = OverlayOf::None;
+    int overlayOwner = 0;       // building index | fortress index | enemy index (see OverlayOf)
+    int sealOwner = -1;         // building index for SEAL_* items (lit when that building is clean), -1 otherwise
+    PartKind part = PartKind::None;
+    float rough = 0.88f;
+
+    bool isOverlay = false;
+    bool isPart = false;
+    bool isSeal = false;
+    bool isProp = false;
+
+    int skinIndex = -1;         // >= 0: skinned by Scene::skins[skinIndex]
+    bool hasVColor = false;     // COLOR_0 present -> vertex color drives albedo
+    int enemyIndex = -1;        // 0..N-1 for enemy skins, -1 otherwise
+    glm::vec3 sealColor{1.0f};  // linear RGB, only for SEAL_* items
+};
+
+// ---- skinned mesh (glTF skin + animations) ----
+struct AnimChannel {
+    int node = 0;
+    int path = 0;        // 0 translation, 1 rotation, 2 scale
+    int interp = 0;      // 0 linear, 1 step, 2 cubic spline
+    int comps = 0;       // 3 (T/S) or 4 (R)
+    std::vector<float> times;
+    std::vector<float> values;   // per key: comps floats (cubic: 3 * comps)
+};
+
+struct AnimClip {
+    std::string name;
+    float duration = 0.0f;
+    bool loop = false;            // *_loop clips wrap; one-shot clips hold their last frame
+    std::vector<AnimChannel> channels;
+};
+
+// Anchor node parented to a joint: world position is recomputed every pose.
+struct BoundAnchor {
+    std::string name;
+    int node = -1;
+    glm::vec3 world{0.0f};
+};
+
+// One skinned model instance (skeleton + clips + joint palette + placement + playback).
+struct SkinnedInstance {
+    std::string id;                 // "character" | "enemy_knight" | ...
+    std::string sourceFile;
+    glm::vec3 place{0.0f};          // Blender world position of the model origin
+    float yaw = 0.0f;               // radians around world Z; 0 = facing -Y (south)
+    bool isCharacter = false;       // Nexo: textured, clips ordered Idle/Walk/Run
+    int enemyIndex = -1;            // 0..N-1 for enemies (indexes FrameState::enemyOverlay), -1 otherwise
+
+    int nodeCount = 0;
+    std::vector<int> parent;          // -1 for roots
+    std::vector<int> topoOrder;       // parents before children
+    std::vector<glm::vec3> defT;
+    std::vector<glm::quat> defR;
+    std::vector<glm::vec3> defS;
+    std::vector<int> joints;          // joint node index per skin slot
+    std::vector<glm::mat4> ibm;       // inverse bind matrices (glTF space)
+
+    std::vector<AnimClip> clips;
+
+    // playback
+    int curClip = 0;
+    float curTime = 0.0f;
+    float speed = 1.0f;
+    bool playing = true;
+    bool finished = false;            // one-shot clip reached its last frame
+
+    // GPU joint matrices (texture buffer, RGBA32F, 4 texels per matrix)
+    GLuint jointTbo = 0;
+    GLuint jointTex = 0;
+    int jointCount = 0;
+
+    // DrawItems sharing this palette (indices into Scene::items)
+    std::vector<int> itemIndices;
+    std::vector<BoundAnchor> anchors;
+
+    // stats
+    int vertCount = 0;
+    int triCount = 0;
+    int colTris = 0;
+    int morphTargets = 0;
+    glm::vec3 boundsMin{0.0f};
+    glm::vec3 boundsMax{0.0f};
+
+    // scratch
+    std::vector<glm::vec3> curT;
+    std::vector<glm::quat> curR;
+    std::vector<glm::vec3> curS;
+    std::vector<glm::mat4> global;
+    std::vector<float> jointBuf;
+
+    int findClip(const std::string& clipName) const;
+    const BoundAnchor* findAnchor(const std::string& anchorName) const;
+};
+
+struct Anchor {
+    std::string name;
+    std::string assetId;
+    glm::vec3 world{0.0f};
+};
+
+struct AssetSummary {
+    std::string id;
+    std::string displayName;
+    std::string file;
+    glm::vec3 place{0.0f};
+    int nodesTotal = 0;
+    int nodesStatic = 0;   // plain body nodes
+    int nodesOverlay = 0;
+    int nodesCol = 0;
+    int nodesAnchor = 0;
+    int nodesPart = 0;
+    int nodesSeal = 0;
+    int nodesProp = 0;
+    int drawItems = 0;
+    int tris = 0;         // triangles uploaded for rendering (COL_* excluded)
+    int colTris = 0;      // triangles inside COL_* collision proxies (not rendered)
+    glm::vec3 sealColor{1.0f};
+};
+
+struct Scene {
+    std::vector<DrawItem> items;
+    std::vector<Anchor> anchors;            // static glb anchors (fixed world positions)
+    std::vector<AssetSummary> assets;
+    std::unordered_map<std::string, int> assetById;
+    std::vector<GLuint> ownedTextures;
+
+    std::vector<SkinnedInstance> skins;     // skinned model instances (character + enemies)
+    std::unordered_map<std::string, int> skinById;
+    bool hasCharacter = false;
+    int charSkin = -1;                      // index into skins for the player (Nexo)
+};
+
+static const int kMaxPointLights = 8;
+
+// Per-frame state driving visibility, lighting, shadows and part animation.
+struct FrameState {
+    glm::mat4 viewProj{1.0f};
+    glm::vec3 camPos{0.0f, -50.0f, 40.0f};
+    float time = 0.0f;
+
+    // ---- lighting ----
+    glm::vec3 sunDir{0.42f, 0.50f, 0.76f};       // direction TOWARD the sun (Blender world)
+    glm::vec3 sunColor{2.6f, 2.3f, 1.9f};        // sun radiance (linear HDR)
+    glm::vec3 skyColor{0.34f, 0.42f, 0.55f};     // hemisphere ambient (up)
+    glm::vec3 groundColor{0.16f, 0.15f, 0.14f};  // hemisphere ambient (down)
+    glm::vec3 fogColor{0.58f, 0.62f, 0.68f};     // distance fog (linear HDR)
+    glm::vec3 skyTop{0.20f, 0.36f, 0.62f};
+    glm::vec3 skyHorizon{0.72f, 0.80f, 0.88f};
+
+    bool shadowsEnabled = true;
+    glm::mat4 shadowVP{1.0f};                    // light view-projection (ortho)
+
+    GLuint targetFbo = 0;                        // HDR target to restore after the shadow pass
+    int viewportW = 1280, viewportH = 720;
+    float glowPxPerMeter = 800.0f;               // for point-sprite fire glows
+
+    // ---- point lights (braziers / beacon flame) ----
+    int lightCount = 0;
+    glm::vec3 lightPos[kMaxPointLights];
+    glm::vec3 lightColor[kMaxPointLights];       // rgb premultiplied by intensity
+    float lightRadius[kMaxPointLights];
+    float lightGlowSize[kMaxPointLights];        // world-space billboard size (0 = no sprite)
+
+    bool showTerrain = true;
+    bool showGrass = true;
+    bool showRiver = true;
+    bool showBuildings = true;
+
+    // three buildings: false = corrupted (default), true = liberated/clean (windmill, watermill, beacon)
+    bool clean[kBuildings] = {false, false, false};
+    // three fortresses: show OVERLAY_* pollution layers (windwatch, tidegate, emberhold)
+    bool corrupt[kFortresses] = {true, true, true};
+
+    // enemies (skinned): master switch + per-enemy OVERLAY_* (shield / corruption) visibility
+    bool showEnemies = true;
+    bool enemyOverlay[kMaxEnemySkins] = {true, true, true, true, true, true, true, true};
+
+    int tideLevel = 1;          // 0..4, bridge rises at level == 2
+
+    float angleWindmill = 0.0f; // radians, PART_Blades around world Y (Blender)
+    float angleWatermill = 0.0f;// radians, PART_Wheel around world X
+    float angleVane = 0.0f;     // radians, PART_Vane around world Z
+
+    // ---- character (Nexo) ----
+    bool showCharacter = true;
+};
+
+class SceneRenderer {
+public:
+    bool init(std::string& err);
+    void shutdown();
+
+    // Loads a static .glb, creates GPU buffers for its renderable nodes, appends to scene.
+    // place is the landmark position in Blender world coords.
+    bool loadGlb(Scene& scene, const std::string& assetId, const std::string& displayName,
+                 const std::string& path, glm::vec3 place, glm::vec3 sealColor, std::string& err);
+
+    // Loads a skinned, animated glb (one or more skinned mesh nodes sharing one skin, clips,
+    // optional embedded texture) as a new SkinnedInstance placed at `place`.
+    // Returns the skin index or -1 on failure.
+    int loadSkinned(Scene& scene, const std::string& id, const std::string& path,
+                    glm::vec3 place, bool isCharacter, std::string& err);
+
+    // Nexo convenience wrapper: loadSkinned(..., id "character", place (0,0,10), isCharacter).
+    bool loadCharacter(Scene& scene, const std::string& path, std::string& err);
+
+    // Clips / posing
+    static void play(SkinnedInstance& in, const std::string& clipName, bool restart = false);
+    void poseSkinned(SkinnedInstance& in);              // sample curClip @ curTime -> joint palette + anchors
+    void updateSkinned(SkinnedInstance& in, float dt);  // advance curTime, then poseSkinned
+
+    // Samples clip `clipIndex` at `time` (wrapped) for the character, computes joint matrices, uploads to GPU.
+    void updateCharacter(Scene& scene, int clipIndex, float time);
+
+    void draw(Scene& scene, const FrameState& st);
+
+    int lastDrawnTris = 0; // stats from last draw()
+    int lastDrawnItems = 0;
+
+private:
+    struct MainUniforms {
+        GLint viewProj = -1, model = -1, mode = -1, time = -1, skinned = -1, useVColor = -1, jointMat = -1;
+        GLint tex = -1, useTex = -1, sealColor = -1, sealIntensity = -1, camPos = -1, fogColor = -1, rough = -1;
+        GLint sunDir = -1, sunColor = -1, skyColor = -1, groundColor = -1;
+        GLint shadowMap = -1, shadowVP = -1, shadowOn = -1;
+        GLint lightCount = -1, lightPos = -1, lightColor = -1, lightRadius = -1;
+    };
+    struct SkyUniforms { GLint invViewProj = -1, sunDir = -1, sunColor = -1, skyTop = -1, skyHorizon = -1; };
+    struct ShadowUniforms { GLint lightVP = -1, model = -1, skinned = -1, jointMat = -1; };
+    struct GlowUniforms { GLint viewProj = -1, pxPerMeter = -1; };
+
+    bool buildPrograms(std::string& err);
+    void drawShadowPass(Scene& scene, const FrameState& st);
+    void drawSkyPass(const FrameState& st);
+    void drawScenePass(Scene& scene, const FrameState& st, bool shadowOn);
+    void drawGlowPass(const FrameState& st);
+
+    std::vector<GLuint> programs_;   // 0 main, 1 sky, 2 shadow, 3 glow
+    MainUniforms mainU_;
+    SkyUniforms skyU_;
+    ShadowUniforms shadowU_;
+    GlowUniforms glowU_;
+    std::vector<GLuint> buffers_;
+    GLuint skyVao_ = 0;
+
+    // shadow map
+    GLuint shadowFbo_ = 0, shadowTex_ = 0;
+    int shadowSize_ = 4096;
+
+    // fire glow point sprites (dynamic, rebuilt each frame)
+    GLuint glowVao_ = 0, glowVbo_ = 0;
+};
+
+glm::mat4 gltfToWorldMatrix();

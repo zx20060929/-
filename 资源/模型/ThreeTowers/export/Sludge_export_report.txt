@@ -1,0 +1,27 @@
+导出报告 (Sludge / Sludge.glb) —— 敌人 · 阶段 A 静态网格 (泥沼怪, 水 · 水车磨坊核心层守护者)
+  文件名        : //export/Sludge.glb  (400016 bytes = 0.38 MB)
+  导出坐标系    : glTF 2.0 二进制, Y 向上 (export_yup=True), 单位米, 三角化; 原点=地面中心 (导出时已归零)
+  朝向/缩放     : 正面 (3 个水蓝发光点/泥臂/垂滴) 朝 Blender -Y = glTF +Z; 背面泥丘朝 +Y; 缩放 1
+  尺寸          : 高约 2.20 m (含壳顶盖 2.200 m), 整体宽约 2.160 m (规格 ~2.15), 底部较宽泥团; 3 个发光点珠群宽 1.10 m
+  节点数量      : 共 8 个 (静态主体 2 + 覆盖层 1 + 碰撞 1 + 锚点空物体 4)
+  三角面数      : 静态主体 3172 (Sludge_Body 2896 + Sludge_Core_Glow 276; 需求预算 3000-5000, 余量 1828) + 覆盖层 668 (预算 900) + 碰撞代理 32 (不计入) = 3872
+  材质数量      : 2 (M_Corrupt 深棕黑湿泥体/干裂淤泥壳 + M_Seal 3 个水蓝发光点, 发光由引擎按 M_Seal 驱动); 全部顶点色 Col -> BaseColor, 粗糙度 0.9, 金属度 0; 无贴图
+  验收结果      : 10/10 全部通过 (10 项: 命名/结构, 原点/朝向, 变换, 拓扑, 面数, 材质/UV/Col, 尺寸, 集合, 锚点/发光点, 碰撞/落地/覆盖层)
+  GLB 解析校验  : 与导出前一致 (节点 4 网格 + 4 空物体, 三角面 3872, 材质 2)
+  节点清单 (glb 规范名):
+    静态主体 (2): Sludge_Body (M_Corrupt 翻涌泥沼体: 宽底泥团 + 泥柱 + 头团顶泥须 + 16 凸包 + 8 泥脊 + 泥臂 + 垂滴 + 泥浪裙边 + 3 发光点泥火山口沿), Sludge_Core_Glow (M_Seal 3 个水蓝发光点: 上左胸/上右肋/下腹前, 珠 + 朝前亮芯)
+    覆盖层   (1): OVERLAY_SludgeShell (M_Corrupt 厚淤泥壳: 6 壳板 + 中前桥泥块 + 3 干泥团 + 4 壳缘垂滴 + 背脊, 留 3 个发光点窗口; 破盾后隐藏)
+    碰撞代理 (1): COL_Sludge (八边棱柱 r=0.90 内切圆, x/y ±0.90, z 0..2.20, 32 三角面; 无材质, 不渲染)
+    锚点     (4): ANCHOR_glow_01, ANCHOR_glow_02, ANCHOR_glow_03, ANCHOR_fx_pool (空节点, PLAIN_AXES 0.5)
+  锚点 (相对地面中心, Blender 坐标; glb 中 translation=(x, z, -y)):
+    ANCHOR_glow_01   (-0.380, -0.470, 1.640) —— 发光点 1 (glow spot, 上左胸)
+    ANCHOR_glow_02   (0.400, -0.450, 1.520) —— 发光点 2 (glow spot, 上右肋)
+    ANCHOR_glow_03   (0.030, -0.710, 0.920) —— 发光点 3 (glow spot, 下腹前)
+    ANCHOR_fx_pool   (0.000, -0.100, 0.020) —— 脚下淤泥池中心 (mud pool center)
+  说明:
+   - 阶段 A 仅静态网格: 无骨骼/skin/morph/内嵌动画; 无 PART 可动件 (整体由阶段 B 骨骼/位移驱动)。阶段 B 动画 (敌人动画设计.md §2.7) 待引擎扩展多蒙皮后补。
+   - 水 · 泥沼怪造型: 2.2m 翻涌泥团 (底部较宽), 深棕黑湿泥 (M_Corrupt 顶点色), 3 个水蓝发光点 #3B7FC4 (M_Seal, 珠面渐亮至 #C8E6FF), 厚淤泥壳 (干裂浅棕 + 底部湿泥) 包住主体并留出 3 个发光点窗口。
+   - 覆盖层 OVERLAY_SludgeShell 为独立对象: 破盾阶段显示 (护盾=厚淤泥壳); 强化水柱冲刷 3 个发光点各约 3s (对应场景发光点锚点 ANCHOR_boss_glow_Watermill_01..03, r=4.8,z15.2) → 破盾后隐藏壳体, 露出完整泥体; 解放后缩成一团温和水光 (#3B7FC4)。
+   - 摆放: 原点=地面中心; 水车磨坊核心层中心 ANCHOR_enemy_guardian_Watermill_01 (0,0,14) (见 OPENGL_AI接入规范.md §13); 跳跃砸击留淤泥池以 ANCHOR_fx_pool (0,-0.10,0.02) 脚下中心生成。
+   - 命名遵循 <EnemyID>_* / OVERLAY_* / COL_* / ANCHOR_*; glb 节点名唯一无 .001; 主工程集合 Enemy_Sludge / _Overlay_Corrupt / _Collision / _Anchors (仅存在于 Scene)。
+  真实重导入    : 一致

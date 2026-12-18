@@ -1,0 +1,21 @@
+阶段 B 骨骼动画导出报告 (Millstone / Millstone_anim.glb) —— 敌人 · 骨骼动画 (蒙皮 glb)
+  文件名        : //export/Millstone_anim.glb  (895508 bytes = 0.85 MB)
+  性质          : 阶段 B 蒙皮 glb (skin + animation); 阶段 A 静态 glb export/Millstone.glb 保持不变
+  骨架          : Millstone_Rig (6 骨: root, body, head, arm_L, arm_R, mill)
+  蒙皮          : 刚性子骨: Millstone_Mill→body, PART_Arm_L→arm_L, PART_Arm_R→arm_R, PART_Mill→mill
+                 邻近骨混合 (≤2 影响/顶点, 权重和=1): Millstone_Body[body+head], OVERLAY_Roots_01[body+head], OVERLAY_Roots_02[body+head], OVERLAY_Roots_03[body+mill]
+  覆盖层        : 随骨骼蒙皮 (阶段 A 的隐藏/显示开关仍按对象名/节点名控制)
+  锚点父级      : ANCHOR_root_01→body, ANCHOR_root_02→body, ANCHOR_root_03→body, ANCHOR_fx_impact→root (静置世界坐标与阶段 A 一致; 随骨骼运动)
+  CLIP 列表 (6 个; 名称/时长对齐 敌人动画设计.md; 原地无水平位移; 采样 30fps):
+    Idle_loop          目标 3.00s  实测 3.000s  通道≈-  循环 | 僵立; 上磨盘 PART_Mill(mill 骨) 绕 Z 缓慢自转 360°/圈; 微幅呼吸
+    Move_loop          目标 1.40s  实测 1.400s  通道≈-  循环 | 原地沉重挪动 (位移由代码); 左右摇摆 ±3°; 磨盘 360°/1.4s
+    Attack_Roll        目标 2.50s  实测 2.500s  通道≈-  一次 | 前摇 1.2s 蹲低收臂团成球 → 滚动 0.8s 前滚一周 360° (位移由代码) → 后摇 0.5s 展开站稳
+    Attack_Slam        目标 1.80s  实测 1.800s  通道≈-  一次 | 前摇 1.0s 右臂高举过顶/身体后仰 → 砸地 0.3s 拍地 (冲击波在 ANCHOR_fx_impact) → 后摇 0.5s 收臂起身
+    Hurt               目标 0.60s  实测 0.600s  通道≈-  一次 | 身躯晃动 (体型大, 硬直弱)
+    Liberate           目标 4.50s  实测 4.500s  通道≈-  一次 | 解放演出: 三团根须逐团散落(OVERLAY_Roots_01..03 依次隐藏, 由代码/演出) → 傀儡塌坐下垂头 → 磨盘恢复转动(转速加快) → 风车转起(场景侧)
+  GLB 解析校验  : PASS (三角面 5008, 蒙皮网格 8, 材质 ['M_Accent', 'M_Corrupt', 'M_Stone', 'M_Wood'], 权重和最大误差 0.00000, joints 6)
+  真实重导入    : 一致
+  说明          : 建筑 Boss · 风 · 老磨盘; PART_Mill→mill 骨(绕 Z 自转), PART_Arm_L/R→arm_L/R 骨; 覆盖层三团根须随躯干/mill 骨; 根须散落隐藏与风车转动由代码/演出
+  PART 说明     : 可动件已改由骨骼驱动 (见 蒙皮 段), 阶段 B 不再用 PART_* 枢轴程序驱动; 节点名仍保留
+  预览          : //previews/anim_Millstone_windup.png, //previews/anim_Millstone_strike.png
+  主工程        : 未保存修改 (ThreeTowers.blend 保持阶段 A 状态); 本 glb 导出时已归零到原点 (正面 -Y / glTF +Z)

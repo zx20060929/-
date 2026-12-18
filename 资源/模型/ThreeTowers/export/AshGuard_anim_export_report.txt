@@ -1,0 +1,21 @@
+阶段 B 骨骼动画导出报告 (AshGuard / AshGuard_anim.glb) —— 敌人 · 骨骼动画 (蒙皮 glb)
+  文件名        : //export/AshGuard_anim.glb  (690140 bytes = 0.66 MB)
+  性质          : 阶段 B 蒙皮 glb (skin + animation); 阶段 A 静态 glb export/AshGuard.glb 保持不变
+  骨架          : AshGuard_Rig (6 骨: root, body, chest, head, arm_R, arm_L)
+  蒙皮          : 刚性子骨: PART_Ember_01→arm_R, PART_Ember_02→chest, PART_Ember_03→head, PART_Ember_04→body
+                 邻近骨混合 (≤2 影响/顶点, 权重和=1): AshGuard_Body[body+chest+head+arm_R+arm_L], OVERLAY_AshShield[body+chest+head]
+  覆盖层        : 随骨骼蒙皮 (阶段 A 的隐藏/显示开关仍按对象名/节点名控制)
+  锚点父级      : ANCHOR_weak_AshGuard→chest, ANCHOR_fx_smoke→arm_R (静置世界坐标与阶段 A 一致; 随骨骼运动)
+  CLIP 列表 (6 个; 名称/时长对齐 敌人动画设计.md; 原地无水平位移; 采样 30fps):
+    Idle_loop          目标 3.00s  实测 3.000s  通道≈-  循环 | 焦黑身躯半悬浮 (root 上下浮动 ±0.07m); 余烬火星点 PART_Ember_* 随骨骼漂移; 裂隙明灭由引擎按 M_Accent 驱动
+    Move_loop          目标 1.20s  实测 1.200s  通道≈-  循环 | 原地漂浮逼近 (前倾 8°, 位移由代码)
+    Attack_Swipe       目标 1.50s  实测 1.500s  通道≈-  一次 | 前摇 0.7s 聚黑雾于右爪/身体右转 → 挥出 0.3s 爪扫过身前 (黑雾特效自 ANCHOR_fx_smoke 起飞) → 后摇 0.5s
+    Attack_Extinguish  目标 1.30s  实测 1.300s  通道≈-  一次 | 前摇 0.6s 转向目标灯座/右爪高举后收 → 挥黑雾 0.4s 扑向灯座 (ANCHOR_lamp_flame_*; 熄灯由代码) → 后摇 0.3s
+    Hurt               目标 0.50s  实测 0.500s  通道≈-  一次 | 身形一缩 (后仰)
+    Liberate           目标 4.00s  实测 4.000s  通道≈-  一次 | 解放演出: 黑雾散尽(OVERLAY_AshShield 隐藏, 代码) → 身躯收拢下沉缩小 → 缩成一盏暖黄灯 (引擎替换/叠加暖黄灯与烽火点亮)
+  GLB 解析校验  : PASS (三角面 3876, 蒙皮网格 6, 材质 ['M_Accent', 'M_Corrupt'], 权重和最大误差 0.00000, joints 6)
+  真实重导入    : 一致
+  说明          : 建筑 Boss · 火 · 灰烬守卫; PART_Ember_01→arm_R / 02→chest / 03→head / 04→body 骨; 黑烟暗幕覆盖层随躯干; 熄灯/解放暖黄灯/烽火点燃由代码/特效
+  PART 说明     : 可动件已改由骨骼驱动 (见 蒙皮 段), 阶段 B 不再用 PART_* 枢轴程序驱动; 节点名仍保留
+  预览          : //previews/anim_AshGuard_windup.png, //previews/anim_AshGuard_strike.png
+  主工程        : 未保存修改 (ThreeTowers.blend 保持阶段 A 状态); 本 glb 导出时已归零到原点 (正面 -Y / glTF +Z)

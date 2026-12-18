@@ -1,0 +1,80 @@
+导出报告 (S1 风车磨坊内部 / scene_windmill.glb)
+  文件名        : //export/scene_windmill.glb  (1916720 bytes = 1.83 MB)
+  导出格式      : glTF 2.0 二进制 (.glb), Y 向上 (export_yup=True); 三角化; 含顶点色; 材质导出; 不导出灯光与相机; 空物体导出为节点并保留 extras
+  坐标系        : 内部场景独立文件, 直接放在世界原点 (0,0,0) 加载 (不要加外部风车磨坊的 place -45,25,12); 场景原点=一层大厅地面中心 z=0; 入口 ANCHOR_entry 在 Blender (0,-8,0) / glTF (0,0,8), 玩家面朝 +Y (Blender) = -Z (glTF)
+  对象数量      : 共 99 个 (静态主体网格 36 + 互动部件网格 10 + 道具网格 9 + 覆盖层网格 10 + 碰撞网格 10 + 锚点空物体 24)
+  三角面数      : 本体 12438 + 互动 3404 + 道具 700 = 16542 (预算 20000, 余量 3458) + 覆盖层 3576 (预算 4000, 余量 424) + 碰撞代理 396 (预算 400, 余量 4) = 总计 20514
+  材质数量      : 4 (M_Accent, M_Corrupt, M_Stone, M_Wood); 全部 BaseColor<-顶点色 Col, 粗糙度 0.9, 金属度 0; COL_* 无材质; 无贴图依赖
+   - M_Corrupt(alphaMode=BLEND,doubleSided=True)
+   - M_Wood(alphaMode=OPAQUE,doubleSided=True)
+   - M_Stone(alphaMode=OPAQUE,doubleSided=True)
+   - M_Accent(alphaMode=OPAQUE,doubleSided=True)
+  锚点数量      : 24  (boss_roots=3 cam=2 checkpoint=3 diary=2 enemy=1 entry=1 exit_trigger=1 light=7 trigger=4)
+  验收结果      : 10 项全部通过
+  GLB 解析校验  : 与导出前一致 (节点 75 网格 + 24 空物体, 三角面 20514, 材质 4, 顶点属性 COLOR_0 75/75, TEXCOORD_0 75/75, extras 26 项)
+
+  可动件 PART_ (原点=轴心/运动基准, 场景局部坐标; 轴说明含 Blender 与 glTF 坐标):
+   - PART_VaneWheel  (0, 7, 3)      轴 X, 绕 X 旋转; 直径 5 水平风轮, 8 叶板; 原点=轮轴中心
+   - PART_Shaft      (1.5, 7, 3)    轴 X, 绕 X 旋转; 长 7 传动轴
+   - PART_Gear_A     (3.84, 7, 3)   绕 Blender Y 轴 = glTF -Z 轴旋转; 直径 3
+   - PART_Gear_B     (5.98, 3.25, 3) 绕 Blender Y 轴 = glTF -Z 轴旋转; 直径 4.5
+   - PART_Gear_C     (7.33, -0.5, 3) 绕 Blender Y 轴 = glTF -Z 轴旋转; 直径 3
+   - PART_Lift       (-8, 0, 0)     原点=平台顶面中心; 沿 Blender +Z = glTF +Y 平移, 行程 +7.0m (z0 -> z7)
+   - PART_Rail       (0, 0, 7)      原点在 L2 地面中心; 沿 r7.5 弧线的 U 形木轨, 170°->121.46° 与 98.54°->45°, 中间 3m 缺口
+   - PART_Crate      (-7.386, 1.302, 7.12) 原点=底面中心; 1.2m 木箱, 沿轨道弧线移动至压板
+   - PART_Plate      (5.303, 5.303, 7.0) 原点=顶面中心; 2x2m 压板, 下压 Blender -Z 0.10m (glTF -Y 0.10m)
+   - PART_Door_Core  (0, 11.25, 7.0) 原点=底面中心; 3.18 x 0.44 x 4.5 石质闸门, 沿 Blender +Z = glTF +Y 上提 4.5m
+   - COL_PART_Lift / COL_PART_Crate / COL_PART_Plate / COL_PART_Door_Core 原点与对应 PART 一致, 需随 PART 同步碰撞位置
+
+  覆盖层 OVERLAY_* (独立对象, M_Corrupt; 按谜题分组, 污染时显示/净化对应谜题后隐藏):
+   - 解谜 1 风轮: OVERLAY_Roots_Gear_01, _02, _03, OVERLAY_Roots_Shaft (缠绕齿轮/风轮传动轴; 吹转风轮后隐藏)
+   - 升降平台: OVERLAY_Roots_Lift (缠在升降井导轨); 轨道: OVERLAY_Roots_Rail (缠在二层轨道缺口)
+   - Boss 房: OVERLAY_Roots_Boss_01..03 (对应 ANCHOR_boss_roots_01..03 的粗大黑紫根须)
+   - 全场: OVERLAY_Haze_Floor (薄雾层, M_Corrupt alpha; 不透明度由引擎控制)
+
+  锚点清单 (场景局部; Blender 世界坐标 / glTF 局部坐标):
+   ANCHOR_boss_roots_01       Blender=(4.000, 0.000, 15.500)  glTF=(4.000, 15.500, -0.000)  
+   ANCHOR_boss_roots_02       Blender=(-2.000, 3.464, 15.500)  glTF=(-2.000, 15.500, -3.464)  
+   ANCHOR_boss_roots_03       Blender=(-2.000, -3.464, 15.500)  glTF=(-2.000, 15.500, 3.464)  
+   ANCHOR_cam_boss_end        Blender=(8.000, -8.000, 21.000)  glTF=(8.000, 21.000, 8.000)  
+   ANCHOR_cam_boss_intro      Blender=(0.000, 10.500, 16.500)  glTF=(0.000, 16.500, -10.500)  
+   ANCHOR_checkpoint_01       Blender=(0.000, -5.500, 0.000)  glTF=(0.000, 0.000, 5.500)  
+   ANCHOR_checkpoint_02       Blender=(0.000, 8.200, 7.000)  glTF=(0.000, 7.000, -8.200)  
+   ANCHOR_checkpoint_03       Blender=(0.000, 9.000, 14.000)  glTF=(0.000, 14.000, -9.000)  
+   ANCHOR_diary_01            Blender=(-4.000, -5.000, 0.700)  glTF=(-4.000, 0.700, 5.000)  
+   ANCHOR_diary_02            Blender=(1.600, 9.500, 14.700)  glTF=(1.600, 14.700, -9.500)  
+   ANCHOR_enemy_guardian_01   Blender=(0.000, 0.000, 14.000)  glTF=(0.000, 14.000, -0.000)  
+   ANCHOR_entry               Blender=(0.000, -8.000, 0.000)  glTF=(0.000, 0.000, 8.000)  
+   ANCHOR_exit_trigger        Blender=(0.000, -8.900, 0.000)  glTF=(0.000, 0.000, 8.900)  extras=size=[2.60,2.00,3.20]
+   ANCHOR_light_01            Blender=(-7.000, 4.500, 4.600)  glTF=(-7.000, 4.600, -4.500)  extras=color=#CFE3F0,intensity=2.0,radius=9.0
+   ANCHOR_light_02            Blender=(0.000, 4.000, 3.800)  glTF=(0.000, 3.800, -4.000)  extras=color=#F0A83C,intensity=2.5,radius=8.0
+   ANCHOR_light_03            Blender=(-7.500, 5.000, 11.000)  glTF=(-7.500, 11.000, -5.000)  extras=color=#CFE3F0,intensity=1.6,radius=8.0
+   ANCHOR_light_04            Blender=(7.000, -5.000, 11.000)  glTF=(7.000, 11.000, 5.000)  extras=color=#CFE3F0,intensity=1.4,radius=8.0
+   ANCHOR_light_05            Blender=(0.000, 0.000, 22.000)  glTF=(0.000, 22.000, -0.000)  extras=color=#F4E8C8,intensity=3.0,radius=14.0
+   ANCHOR_light_06            Blender=(8.000, 5.000, 19.000)  glTF=(8.000, 19.000, -5.000)  extras=color=#8FB6D8,intensity=2.0,radius=11.0
+   ANCHOR_light_07            Blender=(0.000, 0.000, 17.000)  glTF=(0.000, 17.000, -0.000)  extras=color=#6A4C93,intensity=0.8,radius=9.0
+   ANCHOR_trigger_door_core   Blender=(0.000, 9.000, 7.000)  glTF=(0.000, 7.000, -9.000)  extras=size=[3.20,2.00,3.00]
+   ANCHOR_trigger_lift_top    Blender=(-8.000, 0.000, 7.000)  glTF=(-8.000, 7.000, -0.000)  extras=size=[4.00,4.00,2.40]
+   ANCHOR_trigger_plate       Blender=(5.303, 5.303, 7.000)  glTF=(5.303, 7.000, -5.303)  extras=size=[2.00,2.00,1.20]
+   ANCHOR_trigger_vane        Blender=(0.000, 5.000, 0.000)  glTF=(0.000, 0.000, -5.000)  extras=size=[2.40,2.40,2.40]
+
+  试炼/玩法挂钩:
+   - 入口: ANCHOR_entry (0,-8,0) 玩家出生面朝 +Y; ANCHOR_exit_trigger (0,-8.9,0, size 2.6x2.0x3.2) 出口触发盒。
+   - 检查点: ANCHOR_checkpoint_01 (0,-5.5,0) 一层入口 / _02 (0,8.2,7) 二层楼梯口 / _03 (0,9,14) 核心层门内。
+   - 谜题 1 风轮: ANCHOR_trigger_vane (0,5,0); 风轮/传动轴/齿轮 A,B,C 联动旋转 (进度表现), 解开后隐藏 Gear/Shaft 根须。
+   - 升降台: ANCHOR_trigger_lift_top (-8,0,7); PART_Lift 上升 7m 到二层。
+   - 木箱/压板: ANCHOR_trigger_plate (5.303,5.303,7); PART_Crate 沿 PART_Rail 推到压板, PART_Plate 下压 0.10m 后开启 PART_Door_Core。
+   - 核心门: ANCHOR_trigger_door_core (0,9,7); PART_Door_Core 上提 4.5m 露出通往核心层的折返楼梯 (WM_Stairs, 两跑共升 7m, 宽 3.0m, 坡度 23.63°)。
+   - Boss 房: ANCHOR_enemy_guardian_01 (0,0,14); 根须点 ANCHOR_boss_roots_01..03 (r=4, z=15.5); 演出相机 ANCHOR_cam_boss_intro (0,10.5,16.5) / ANCHOR_cam_boss_end (8,-8,21)。
+   - 日记: ANCHOR_diary_01 (-4,-5,0.7) 一层面粉袋旁 / ANCHOR_diary_02 (1.6,9.5,14.7) 核心层入口。
+   - 动态光: ANCHOR_light_01..07 (共 7 个 ≤8; extras: color=#RRGGBB, intensity 0..5, radius 米); 一层 2 (窗光冷白+风轮暖黄引导), 二层 2 (窗光), 核心层 3 (顶部暖白主光/侧面冷蓝/中央紫)。
+
+  注意事项:
+   - 这是独立内部场景: 放在世界原点 (0,0,0) 加载, 不要把外部风车磨坊的 place(-45,25,12) 加进来; 场景原点=一层大厅地面中心 z=0。
+   - 前缀识别: WM_* = 静态可见主体 (36), PART_* = 互动部件 (10), PROP_* = 道具 (9, 单个 ≤150 三角面), OVERLAY_* = 污染覆盖层 (10, M_Corrupt), COL_* = 碰撞代理 (10, 无线框渲染), ANCHOR_* = 锚点 (24)。
+   - COL_* 无材质、不渲染, 仅用于碰撞; 碰撞可走面最大坡度 23.63° (<=30°), 碰撞/可视地面最大高差 0.090m (<=0.10m); 碰撞总面数 396/400。
+   - 关键点路径 6 条全部通过: 入口→风轮/升降台/木箱轨道/压板/核心门/核心层, 最大坡度 23.6°, 最小通行宽度 2.4m (Boss 房 20.0m)。
+   - 顶点色 COLOR_0 为线性 RGB, 不要做 sRGB 解码; 所有网格带 UV 与 Col; 草/河/封印不在此文件。
+   - M_Corrupt 的 alpha 用于 OVERLAY_Haze_Floor 薄雾; 其余网格不透明; 全部 doubleSided=true。
+   - 导出不含相机/灯光/预览灯架 (ScenePreview_Rig_Windmill 的 PV_Cam/PV_Sun_Key/PV_Sun_Fill 未导出); 场景内 7 个动态光由 ANCHOR_light_* 描述, 由引擎创建。
+  真实重导入    : 一致 (网格 75 / 空物体 24 / 锚点 24 / 三角面 20514 / extras 键 26)

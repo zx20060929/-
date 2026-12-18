@@ -1,0 +1,32 @@
+导出报告 (CaptainNightwatch / CaptainNightwatch.glb) —— 敌人 · 阶段 A 静态网格 (空甲守夜长, 火 · 堡垒 Boss)
+  文件名        : //export/CaptainNightwatch.glb  (519392 bytes = 0.50 MB)
+  导出坐标系    : glTF 2.0 二进制, Y 向上 (export_yup=True), 单位米, 三角化; 原点=地面中心 (导出时已归零)
+  朝向/缩放     : 正面 (脸/胸徽/长枪) 朝 Blender -Y = glTF +Z; 角色右手 (-X) 持守夜长枪, 左手 (+X) 自然下垂; 缩放 1
+  尺寸          : 高约 2.10 m (火冠顶 2.160 m, +2.9%), 肩宽约 0.94 m (Pauldrons X=0.938), 与两位队长共用 2.1m 铠甲底座; 守夜长枪高 2.10m, 焦黑残破披风高 1.11m
+  对象数量      : 共 13 个 (静态主体 5 + 可动 PART 2 + 覆盖层 2 + 碰撞 1 + 锚点空物体 3)
+  三角面数      : 静态主体 3844 + 可动 PART 776 = 4620 (需求预算 4000-6000, 余量 1380) + 覆盖层 400 (预算 900) + 碰撞代理 32 (不计入)
+  材质数量      : 2 (M_Accent 焦黑甲面/余烬红裂隙/青铜/布料 + M_Corrupt 余烬发光(眼口/火冠/火盆徽记/裂隙管/肩顶火舌/枪刃侧钩)/暗腔与黯蚀痕迹覆盖层); 全部顶点色 Col -> BaseColor, 粗糙度 0.9, 金属度 0; 无贴图
+  验收结果      : 10/10 全部通过 (10 项: 命名/结构, 原点/朝向, 变换, 拓扑, 面数, 材质/UV/Col, 尺寸, 集合, 锚点/枢轴, 碰撞/落地/覆盖层)
+  GLB 解析校验  : 与导出前一致 (节点 10 网格 + 3 空物体, 三角面 5052, 材质 2)
+  节点清单 (glb 规范名):
+    静态主体 (5): CaptainNightwatch_Helmet, _Cuirass, _Pauldrons, _Gauntlets, _Greaves
+    可动件   (2): PART_Weapon (守夜长枪), PART_Cape (焦黑残破短披风)
+    覆盖层   (2): OVERLAY_Corruption_Armor, OVERLAY_Corruption_Cape  (仅 M_Corrupt; Boss 战前显示, 击败后隐藏)
+    碰撞代理 (1): COL_CaptainNightwatch  (八边棱柱 r=0.55 内切圆, x/y ±0.55, z 0..2.10, 32 三角面; 无材质, 不渲染)
+    锚点     (3): ANCHOR_weak, ANCHOR_fx_skill, ANCHOR_drop_orb (空节点, PLAIN_AXES 0.5)
+                 注: 主工程 ThreeTowers.blend 中可动件/覆盖层/锚点为避免与信使长/治水官/Knight 重名, 对象名带 _CaptainNightwatch 后缀
+                     (PART_Weapon_CaptainNightwatch / PART_Cape_CaptainNightwatch / OVERLAY_Corruption_Armor_CaptainNightwatch / ... / ANCHOR_weak_CaptainNightwatch 等); 导出 glb 时已临时改回上列规范名。
+  可动件枢轴 (相对地面中心, Blender 坐标; 在节点局部/父空间操作, 节点无旋转):
+    PART_Weapon : 原点=右握点 (-0.478, -0.240, 1.050); 守夜长枪竖直握持 (局部 +Z 向上, 枪尾触地 z≈0.07, 菱形长叶枪刃+热刃边+侧钩在枪首, 枪尖 z≈2.17); 可绕握点旋转/前刺/横扫
+    PART_Cape   : 原点=肩背挂点 (0.000, 0.185, 1.660) (焦黑残破短披风上沿中心); 下摆深度参差撕裂 z≈0.56..0.88 (末梢灰烬/余烬火星边), 绕肩线微摆
+  锚点 (相对地面中心, Blender 坐标; glb 中 translation=(x, z, -y)):
+    ANCHOR_weak      (0.000, 0.280, 1.420) —— 背部弱点 (weak point)
+    ANCHOR_fx_skill  (0.000, 0.000, 0.100) —— 周身火圈中心 (skill fx)
+    ANCHOR_drop_orb  (0.000, -0.500, 0.350) —— 击败后宝珠落点 (drop orb)
+  说明:
+   - 阶段 A 仅静态网格: 无骨骼/skin/morph/内嵌动画; 可动件由程序按 PART_* 轴心驱动, 锚点为固定参考点。阶段 B 骨骼动画 (敌人动画设计.md §2.5) 待引擎扩展多蒙皮后补。
+   - 火 · 空甲守夜长造型: 2.1m 空甲 (与两位队长共用铠甲底座), 主题余烬红 #D9742B: 焦黑甲面 + 暗红余烬裂隙 (顶点色裂纹 + 胸/肩/面甲/胫甲 5 条实体裂隙管余烬发光) + 盔顶 3 焰尖余烬火冠 + 双侧焦黑弯角(余烬尖) + 菱形余烬额饰 + 眼/口缝余烬发光 + 胸口火盆徽记 (铜盆 + 3 火焰尖) + 菱形余烬腰扣 + 肩顶各 3 簇火舌 + 热刃边守夜长枪 (菱形长叶枪刃/热刃与枪尖余烬/2 侧钩余烬/束环余烬宝石) + 焦黑残破短披风 (深锯齿下摆/余烬红滚边与灰烬火星边)。
+   - 覆盖层 OVERLAY_Corruption_Armor (胸/肩/腰/右腿/盔侧黯蚀根须与晶刺) 与 OVERLAY_Corruption_Cape (披风背面根须) 为独立对象: Boss 战前显示, 击败后隐藏。
+   - 摆放: 原点=地面中心; 余烬岗内部队长厅队长站位 ANCHOR_enemy_captain_CinderRidge_01 (0,88,3.2) (见 OPENGL_AI接入规范.md §16); 火圈技能 (Skill_FireRing 横扫周身火焰环) 以脚下地面 ANCHOR_fx_skill (0,0,0.10) 为中心由代码/特效生成火焰环。
+   - 命名遵循 <EnemyID>_* / PART_* / OVERLAY_* / COL_* / ANCHOR_*; glb 节点名唯一无 .001; 主工程集合 Enemy_CaptainNightwatch / _Overlay_Corrupt / _Collision / _Anchors (仅存在于 Scene)。
+  真实重导入    : 一致

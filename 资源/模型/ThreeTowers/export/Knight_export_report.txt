@@ -1,0 +1,29 @@
+导出报告 (Knight / Knight.glb) —— 敌人 · 阶段 A 静态网格 (空甲骑士, 杂兵)
+  文件名        : //export/Knight.glb  (423548 bytes = 0.40 MB)
+  导出坐标系    : glTF 2.0 二进制, Y 向上 (export_yup=True), 单位米, 三角化; 原点=地面中心 (导出时已归零)
+  朝向/缩放     : 正面 (脸/盾/剑) 朝 Blender -Y = glTF +Z; 角色右手 (-X) 持剑, 左手 (+X) 持盾; 缩放 1
+  尺寸          : 高约 1.85 m (盔顶 1.847 m), 肩宽约 0.80 m (Pauldrons X=0.822), 比 Nexo (1.701m) 略高; 盾 0.78x0.52x0.10, 剑全长 0.99
+  对象数量      : 共 11 个 (静态主体 5 + 可动 PART 2 + 碰撞 1 + 锚点空物体 3)
+  三角面数      : 静态主体 3266 + 可动 PART 884 = 4150 (需求预算 3000-5000) + 碰撞代理 32 (不计入)
+  材质数量      : 2 (M_Accent 铁/钢/青铜 + M_Corrupt 甲缝内空/黯蚀锈迹); 全部顶点色 Col -> BaseColor, 粗糙度 0.9, 金属度 0; 无贴图
+  验收结果      : 10/10 全部通过 (10 项: 命名/结构, 原点/朝向, 变换, 拓扑, 面数, 材质/UV/Col, 尺寸, 集合, 锚点/枢轴, 碰撞/落地)
+  GLB 解析校验  : 与导出前一致 (节点 8 网格 + 3 空物体, 三角面 4182, 材质 2)
+  节点清单      :
+    静态主体 (5): Knight_Helmet, Knight_Cuirass, Knight_Pauldrons, Knight_Gauntlets, Knight_Greaves
+    可动件   (2): PART_Sword, PART_Shield
+    碰撞代理 (1): COL_Knight  (八边棱柱 r=0.5 内切圆, x/y ±0.5, z 0..1.9, 32 三角面; 无材质, 不渲染)
+    锚点     (3): ANCHOR_sword_tip, ANCHOR_shield, ANCHOR_weak (空节点, PLAIN_AXES 0.5)
+  可动件枢轴 (相对地面中心, Blender 坐标; 在节点局部/父空间操作, 节点无旋转):
+    PART_Sword  : 原点=右握点 (-0.425, -0.235, 0.885); 局部 -Z 为剑身方向 (斜向下/前/外), 握柄绕原点; 待机剑尖约 (-0.486, -0.345, 0.054), 接近地面
+    PART_Shield : 原点=左前臂臂轴中点 (0.375, -0.200, 1.115); 盾牌中心在 (0.315, -0.375, 1.100); 被风吹偏时绕前臂轴 (≈肘→腕方向) 旋转, 盾面法线朝 -Y 略偏 +X/上
+  锚点 (相对地面中心, Blender 坐标; glb 中 translation=(x, z, -y)):
+    ANCHOR_sword_tip (-0.080, -0.920, 1.050) —— 劈砍命中点 (slash hit)
+    ANCHOR_shield    (0.328, -0.471, 1.152) —— 盾心/正面挡水火判定 (shield block)
+    ANCHOR_weak      (0.000, 0.245, 1.220) —— 背部弱点 (weak point)
+  说明:
+   - 阶段 A 仅静态网格: 无骨骼/skin/morph/内嵌动画; 可动件由程序按 PART_* 轴心驱动, 锚点为固定参考点。
+   - 阶段 B 骨骼动画 (敌人动画设计.md §2.2) 待引擎扩展多蒙皮后再补; 当前顶点色/材质/命名/尺寸已按后续绑定预留 (各部件为封闭流形、原点在地面中心)。
+   - 空甲造型: 无肉身, 头盔眼缝/口缝与颈部为 M_Corrupt 暗腔; 胸甲胸口为铜质菱形徽记, 盾牌为冷蓝钢面+青铜包边/中脊/盾心凸圆, 甲面顶点色带铁锈与铆钉细节。
+   - 摆放: 原点在地面中心, 直接把节点放到对应场景的 ANCHOR_enemy_knight_* / ANCHOR_patrol_knight* 等锚点 (风语哨垒 -8,24 / 8,26 z0; 潮闸堡 -14,18 / 14,22 z0; 余烬岗 -8,26 / 8,28 z2; 参见 OPENGL_AI接入规范.md §12/§15/§16)。
+   - 命名遵循 <EnemyID>_* / PART_* / COL_* / ANCHOR_*; 对象名唯一无 .001; 集合 Enemy_Knight / Enemy_Knight_Collision / Enemy_Knight_Anchors (仅存在于主工程 Scene)。
+  真实重导入    : 一致

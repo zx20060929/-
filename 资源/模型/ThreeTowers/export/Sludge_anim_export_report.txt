@@ -1,0 +1,21 @@
+阶段 B 骨骼动画导出报告 (Sludge / Sludge_anim.glb) —— 敌人 · 骨骼动画 (蒙皮 glb)
+  文件名        : //export/Sludge_anim.glb  (702668 bytes = 0.67 MB)
+  性质          : 阶段 B 蒙皮 glb (skin + animation); 阶段 A 静态 glb export/Sludge.glb 保持不变
+  骨架          : Sludge_Rig (6 骨: root, body_low, body_up, head, arm_L, arm_R)
+  蒙皮          : 刚性子骨: 
+                 邻近骨混合 (≤2 影响/顶点, 权重和=1): Sludge_Body[body_low+body_up+head+arm_L+arm_R], Sludge_Core_Glow[body_up+body_low+head], OVERLAY_SludgeShell[body_low+body_up+head]
+  覆盖层        : 随骨骼蒙皮 (阶段 A 的隐藏/显示开关仍按对象名/节点名控制)
+  锚点父级      : ANCHOR_glow_01→body_up, ANCHOR_glow_02→body_up, ANCHOR_glow_03→body_low, ANCHOR_fx_pool→root (静置世界坐标与阶段 A 一致; 随骨骼运动)
+  CLIP 列表 (6 个; 名称/时长对齐 敌人动画设计.md; 原地无水平位移; 采样 30fps):
+    Idle_loop          目标 3.00s  实测 3.000s  通道≈-  循环 | 泥团起伏蠕动 (3 发光点明暗由引擎驱动)
+    Move_loop          目标 1.40s  实测 1.400s  通道≈-  循环 | 原地泥团拖行 (位移由代码; 地面泥迹由引擎)
+    Attack_Fling       目标 1.50s  实测 1.500s  通道≈-  一次 | 前摇 0.8s 聚泥隆起/右臂后举 → 甩出 0.3s 泥团甩向身前 (ANCHOR_fx) → 后摇 0.4s
+    Attack_Leap        目标 2.00s  实测 2.000s  通道≈-  一次 | 前摇 0.9s 下蹲蓄力 → 腾空 0.5s 伸展举臂 (位移由代码) → 砸地 0.3s (ANCHOR_fx_pool 留淤泥池) → 后摇 0.3s
+    Hurt               目标 0.50s  实测 0.500s  通道≈-  一次 | 泥壳震裂一下 (后缩)
+    Liberate           目标 4.00s  实测 4.000s  通道≈-  一次 | 解放演出: 淤泥壳退去(OVERLAY_SludgeShell 隐藏, 代码) → 泥体收拢下沉/缩成一团温和水光(水蓝 #3B7FC4, 引擎水光球) → 漂回水车方向
+  GLB 解析校验  : PASS (三角面 3872, 蒙皮网格 3, 材质 ['M_Corrupt', 'M_Seal'], 权重和最大误差 0.00000, joints 6)
+  真实重导入    : 一致
+  说明          : 建筑 Boss · 水 · 泥沼怪; 无 PART 可动件, 全部网格(含发光点与淤泥壳覆盖层)用 6 骨骨架软权重蒙皮; 3 发光珠随 body_up/body_low
+  PART 说明     : 无 PART 可动件 (全部网格蒙皮)
+  预览          : //previews/anim_Sludge_windup.png, //previews/anim_Sludge_strike.png
+  主工程        : 未保存修改 (ThreeTowers.blend 保持阶段 A 状态); 本 glb 导出时已归零到原点 (正面 -Y / glTF +Z)

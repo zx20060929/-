@@ -1,0 +1,19 @@
+# ---- Blender 自动备份 ----
+*.blend1
+
+# ---- Python ----
+__pycache__/
+*.pyc
+
+# ---- AI 工具元数据 ----
+.workbuddy/
+*.miora
+
+# ---- 构建产物（代码/ThreeTower/.gitignore 已有更细规则，这里兜底）----
+.vs/
+x64/
+*.user
+
+# ---- 运行时生成物 ----
+saves/
+selftest_shots/
