@@ -1,0 +1,42 @@
+# 开发日志（CHANGELOG）
+
+> 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
+> 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
+
+## 2026-12-18 · 文档整理与交接准备
+
+- 建立 `docs/` 目录：新增 `docs/README.md`（文档索引）、`docs/项目现状.md`、`docs/下一步开发计划.md`、`docs/交接说明_队友B.md`、`docs/CHANGELOG.md`。
+- 移动 `玩法开发说明（给人看的）.md` → `docs/玩法开发说明.md`（正文未改）；归档 `scripts/TASK_S3_stair_planA.md`、`scripts/TASK_enemy_stageB_multiskin.md` → `docs/archive/`。
+- 删除根目录 `阅读文件夹.miora`、`第二回话（人物）.miora`（AI 画布元数据）与 `资源/模型/未命名.blend`（孤立草稿）；`.gitignore` 增加 `*.miora`。
+- 新增根 `AGENTS.md`（项目约定 + git 使用规则 + subagent 使用规则）。
+- 重写根 `README.md` 为项目总入口；修正 `PROGRESS.md`、`OPENGL_AI接入规范.md`（仅 2 处路径引用）、`敌人与Boss建模需求.md`（路径引用）、`代码/ThreeTower/README.md`（状态同步）中的失效引用。
+- 验证：仅文档 / 忽略规则变更，未改源码与资产；构建与 `--selftest` 行为不变。
+
+## 2026-12-18 · 引擎多蒙皮接入完成
+
+- `代码/ThreeTower` 支持每实例独立骨架 / TBO 的多蒙皮：加载 7 个敌人 `_anim.glb`（44 clip），`play()` / `updateSkinned()` / `poseSkinned()`，`ANCHOR_*` 随骨骼更新；`--selftest` 23 张截图全部 PASS（新增敌人攻击姿势截图）。
+- 记录：`代码/ThreeTower/README.md`、`OPENGL_AI接入规范.md` §26 顶部接入状态。
+
+## 2026-12-18 · 敌人阶段 A + B 资产交付
+
+- 阶段 A：8 个静态 glb 全部完成（`Knight`、`Shade`、三队长 `CaptainMessenger/Warden/Nightwatch`、三 Boss `Millstone/Sludge/AshGuard`），见规范 §17–§24。
+- 阶段 B：7 个蒙皮 glb `export/<EnemyID>_anim.glb` 交付（44 clip，30fps LINEAR、原地无位移），见规范 §25–§26；`Shade` 无蒙皮。
+- 记录：`scripts/PROGRESS.md`、`export/<ID>_export_report.txt`、`deliver/*/README.md`。
+
+## 2026-12-17 · 室内场景 S1–S6 全部完成
+
+- S3 烽火塔、S5 潮闸堡、S6 余烬岗室内完成并验收（10/10），至此 S1–S6 六个 `scene_*.glb` 全部交付；S3 按方案 A 修正塔顶楼梯口，S2/S4/S6 完成人形尺度修正。
+- 记录：`OPENGL_AI接入规范.md` §11–§16、`scripts/PROGRESS.md`。
+
+## 2026-12-15 · 外部资产与引擎查看器完成
+
+- 外部 9 个 glb（地形 / 草地 / 河面 / 三座建筑 / 三座堡垒）+ 主角 Nexo 完成；`代码/ThreeTower` 查看器实现光照 / 阴影 / HDR Bloom / 风摆 / 河流 / 状态切换 / `--selftest`。
+- 提交 `8f8d835 修改`。
+
+## 2026-12-13 · 项目启动
+
+- 初始提交 `c29598e`、`393bdb9 初步修改`；故事稿 v0.2、玩法设计 v0.2 定稿。
+
+## 2026-12-18 · 交接提交
+
+- `d4e3ebc 交接`：打包全部模型、脚本、规范、引擎代码与文档，交给队友 B 做玩法实现。

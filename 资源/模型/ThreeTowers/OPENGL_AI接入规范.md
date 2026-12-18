@@ -8,7 +8,7 @@
 > 3. `terrain/terrain_meta.json`、`export/terrain_grass_meta.json`、`export/river_water_meta.json`；
 > 4. `scripts/PROGRESS.md`（制作过程/验收细节）；
 > 5. 设计文档 `../../../玩法设计/三塔之村_玩法设计.md`、`../../../故事/三塔之村_故事稿.md`；
-> 6. 玩法对接说明 `../../../玩法开发说明.md`（给玩法实现队友，位于游戏根目录）。
+> 6. 玩法对接说明 `../../../docs/玩法开发说明.md`（给玩法实现队友）。
 >
 > **更新（2026-12-17，新增 S3 烽火塔内部 `scene_beacon.glb`、S5 潮闸堡内部 `scene_tide_fort.glb`、S6 余烬岗内部 `scene_cinder_ridge.glb`，不改动外部 9 个 glb 与 §1–§13 接口）**：
 > - 新增第 13 个 glb：`export/scene_beacon.glb`（2,090,144 B，59 网格 + 30 空物体，22,274 三角面，材质 4）；完整接入接口见 **§14**。
@@ -26,7 +26,7 @@
 > **更新（2026-12-18，新增 §25「阶段 B 前置：多蒙皮（多角色蒙皮）扩展要求」；不改动外部 9 个 glb 与 §1–§24 接口）**：
 > - 结论：**OpenGL 4.5 完全支持多角色蒙皮**（蒙皮是着色器/引擎实现，不是 OpenGL 限制）；扩展前引擎只做了「单蒙皮角色（主角 Nexo）」一套骨骼矩阵调色板，需要在代码侧扩展为**每实例独立骨架 + 每 draw 绑定各自 joint palette**（已于 2026-12-18 完成，见 §26）。
 > - 新增 **§25**：给出阶段 B（7 个敌人/Boss 骨骼动画，Shade 除外）的引擎侧改造清单、glTF skin/animation 解析要点、着色器与缓冲区方案（UBO / TBO / SSBO）、验收清单，以及阶段 B 资产交付约定（`export/<EnemyID>_anim.glb`，保留阶段 A 静态 glb 不变）。
-> - 同步更新：`敌人与Boss建模需求.md` §6、`敌人建模交接说明.md`、`玩法开发说明.md`、`scripts/PROGRESS.md`。
+> - 同步更新：`敌人与Boss建模需求.md` §6、`docs/玩法开发说明.md`、`scripts/PROGRESS.md`。
 >
 > **更新（2026-12-18，新增敌人阶段 A 第 8 个 / 最后一个静态资产 `AshGuard.glb`；不改动外部 9 个 glb 与 §1–§24 接口）**：
 > - 新增 `export/AshGuard.glb`（395,548 B，7 网格 + 2 空物体 = 9 节点，3,876 三角面 = 主体+PART 3,124 + 覆盖层 720 + COL 32，材质 2: `M_Corrupt`/`M_Accent`）；灰烬守卫（建筑 Boss · 火 · 烽火塔塔顶守护者）阶段 A 静态网格（高 2.33m 半悬浮；`AshGuard_Body` 焦黑灯灵 + 余烬裂隙、可动 `PART_Ember_01..04` 余烬火星点、黑暗庇护覆盖层 `OVERLAY_AshShield`、碰撞 `COL_AshGuard` 1.60×1.60×2.40m、锚点 `ANCHOR_weak`（核心；主工程名 `ANCHOR_weak_AshGuard`，导出规范名 `ANCHOR_weak`）+ `ANCHOR_fx_smoke`），完整接口见 **§24**。**敌人阶段 A 全部 8 个资产至此完成**（杂兵 2 + 队长 3 + 建筑 Boss 3）。
@@ -1146,7 +1146,7 @@ vec3  albedo = mix(base, vec3(0.82, 0.93, 0.96), foam * 0.85);
 
 ## 17. 敌人 · 阶段 A 静态网格（`export/Knight.glb`，空甲骑士 Knight · 杂兵）
 
-> 新增（2026-12-18）：`敌人与Boss建模需求.md` §2.2 的样板资产，按 `敌人建模交接说明.md` 阶段 A 只做静态网格 + 顶点色 + 锚点 + 碰撞；阶段 B 蒙皮动画已交付（对应 `export/<EnemyID>_anim.glb`，见 §26）。权威报告：`export/Knight_export_report.txt`；预览：`previews/Knight_r1_*.png`；独立查看副本：`deliver/Enemy_Knight/Enemy_Knight.blend`（单场景，模型在原点，含查看灯架 `ViewRig_Knight`；主工程 `ThreeTowers.blend` 仍在 `Scene` 的 (0,-16,10)）。
+> 新增（2026-12-18）：`敌人与Boss建模需求.md` §2.2 的样板资产，阶段 A 只做静态网格 + 顶点色 + 锚点 + 碰撞；阶段 B 蒙皮动画已交付（对应 `export/<EnemyID>_anim.glb`，见 §26）。权威报告：`export/Knight_export_report.txt`；预览：`previews/Knight_r1_*.png`；独立查看副本：`deliver/Enemy_Knight/Enemy_Knight.blend`（单场景，模型在原点，含查看灯架 `ViewRig_Knight`；主工程 `ThreeTowers.blend` 仍在 `Scene` 的 (0,-16,10)）。
 
 ### 17.1 文件与加载自检
 
@@ -1548,7 +1548,7 @@ vec3  albedo = mix(base, vec3(0.82, 0.93, 0.96), foam * 0.85);
 - 每个 glb 校验：1 个 skin（名 `<EnemyID>_Rig`，joints=骨数）；每动画 `t0=0`、时长与 `敌人动画设计.md` §3 ±0.05s 内（实测全精确）；全部非 `COL_*` 网格带 `JOINTS_0/WEIGHTS_0`，权重和=1（误差 0），≤2 影响/顶点；`COL_*` 不带蒙皮/材质保持 32 三角面；节点规范名（`PART_Weapon`/`PART_Cape`/`OVERLAY_Corruption_*`/`ANCHOR_weak` 等；主工程带后缀的 `ANCHOR_weak_AshGuard`、`*_CaptainXxx` 物体导出时按规范名写回）；**真实重导入一致**（骨架 1 个、骨数/动作数正确）。
 - 采样：全部动画按 **30 fps 采样（`export_force_sampling`）、LINEAR 插值**，每个动画含 全部关节 × (translation, rotation, scale) 通道（rotation 为四元数，已做符号连续性处理，无翻转跳变）；`t0=0`，时长 = 目标时长（三段时间点见各 clip 说明）。
 - 姿势预览（每资产 2 张，主工程摆放位置）：`previews/anim_<ID>_windup.png`（前摇末/蓄力）、`previews/anim_<ID>_strike.png`（出手/命中）。
-- **代码侧接入任务清单与伪代码**：见 `scripts/TASK_enemy_stageB_multiskin.md`（基于现有 `ThreeTower` 的单角色 `SkinnedCharacter` 管线给出数据结构 / 修改位置 / 分步任务 T1–T8 / 自检清单）。
+- **代码侧接入任务清单与伪代码**：见 `docs/archive/TASK_enemy_stageB_multiskin.md`（基于现有 `ThreeTower` 的单角色 `SkinnedCharacter` 管线给出数据结构 / 修改位置 / 分步任务 T1–T8 / 自检清单）。
 - 生成脚本（只读主工程、不保存）：`scripts/anim_rig_lib.py`（骨架/自动蒙皮/动作/NLA 导出/解析校验）、`scripts/anim_enemy_defs.py`（各资产骨架/蒙皮映射/锚点父级/clip 关键帧）、`scripts/build_enemy_anim.py`（`blender -b ThreeTowers.blend -P scripts/build_enemy_anim.py -- <EnemyID>`）。
 
 ### 26.2 通用结构（引擎侧必读）

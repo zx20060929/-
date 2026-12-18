@@ -2,7 +2,7 @@
 
 > 更新：2026-12-18 · Blender 5.3 · 主工程 `ThreeTowers/ThreeTowers.blend`（唯一源）
 > 结论：**模型侧全部完成并冻结**——全部资产 10/10 验收通过，GLB 解析与真实重导入一致。
-> 接口细节见 `OPENGL_AI接入规范.md`；玩法对接见根目录 `玩法开发说明.md`；查看副本见 `deliver/`。
+> 接口细节见 `OPENGL_AI接入规范.md`；玩法对接见 `docs/玩法开发说明.md`；查看副本见 `deliver/`。
 
 ## 交付总览
 

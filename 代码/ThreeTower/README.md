@@ -4,10 +4,12 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 已加载并渲染：`资源/模型/ThreeTowers/export/` 的 9 个外部 glb、主角 Nexo、7 个敌人蒙皮 glb（`*_anim.glb`，44 clip）。
 **尚未加载**：6 个室内 `scene_*.glb` 与玩法逻辑（见文末「尚未包含」）。
 
+> 状态同步：2026-12-18。项目整体状态见 `docs/项目现状.md`；玩法待办与开发计划见 `docs/玩法开发说明.md` §9 与 `docs/下一步开发计划.md`。
+
 ## 快速开始
 
-1. VS 打开 `ThreeTower.slnx`，平台选 **x64**，F5 运行（1280×720 + ImGui 面板）。
-2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，输出 23 张截图到 `selftest_shots/`。
+1. VS 打开 `ThreeTower.slnx`，平台选 **x64**（工具集 v145），F5 运行（1280×720 + ImGui 面板）。注意 `x64/` 被 `.gitignore` 忽略，clone 后需先构建，仓库里没有现成 exe。
+2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
 
 ## 已实现
 
