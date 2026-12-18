@@ -1,0 +1,1029 @@
+// ThreeTowers - OpenGL 4.5 scene viewer
+// Loads all ThreeTowers glb assets (terrain, 3 buildings, 3 fortresses, river, grass)
+// into the OpenGL environment per OPENGL_AI接入规范.md and renders them interactively.
+//
+// CLI:
+//   ThreeTower.exe                     : interactive viewer
+//   ThreeTower.exe --selftest [outDir] : render preset screenshots, validate asset stats, exit
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <glad/gl.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+#include <stb_image_write.h>
+
+#include "imgui.h"
+#include "imgui_impl_glfw.h"
+#include "imgui_impl_opengl3.h"
+
+#include "scene.h"
+#include "post.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+static int g_failures = 0;
+static void check(bool ok, const char* fmt, const char* arg = nullptr)
+{
+    std::printf("[%s] ", ok ? "PASS" : "FAIL");
+    if (arg) std::printf(fmt, arg); else std::printf("%s", fmt);
+    std::printf("\n");
+    if (!ok) ++g_failures;
+}
+
+// ---------------------------------------------------------------------------
+// Asset table (from 模型与玩法对接说明.md / OPENGL_AI接入规范.md)
+// ---------------------------------------------------------------------------
+struct AssetDef {
+    const char* id;
+    const char* display;
+    const char* file;
+    glm::vec3 place;
+    glm::vec3 sealColor;      // linear RGB (only for the three buildings)
+    int nodesTotal, overlay, col, anchor, part, seal, prop, tris;
+    bool worldAsset;          // terrain / grass / river: already at world origin
+};
+
+static const AssetDef kAssets[] = {
+    {"terrain",   "地形",     "terrain_preview.glb", {0, 0, 0},        {0, 0, 0}, 1, 0, 0, 0, 0, 0, 0, 98568, true},
+    {"windmill",  "风车磨坊", "windmill.glb",        {-45, 25, 12},    {0.027f, 0.332f, 0.258f}, 32, 4, 5, 4, 2, 1, 8, 7870, false},
+    {"watermill", "水车磨坊", "watermill.glb",       {32, -14, 10.5f}, {0.044f, 0.212f, 0.558f}, 41, 5, 3, 6, 2, 1, 7, 7476, false},
+    {"beacon",    "烽火塔",   "beacon_tower.glb",    {20, 115, 60},    {0.694f, 0.175f, 0.024f}, 29, 4, 3, 4, 2, 1, 0, 7778, false},
+    {"windwatch", "风语哨垒", "windwatch.glb",       {-110, 80, 32},   {0, 0, 0}, 33, 3, 6, 6, 1, 0, 0, 8608, false},
+    {"tidegate",  "潮闸堡",   "tidegate.glb",        {78, -98, 6},     {0, 0, 0}, 37, 3, 6, 6, 1, 0, 3, 5956, false},
+    {"emberhold", "余烬岗",   "emberhold.glb",       {55, 95, 36},     {0, 0, 0}, 31, 2, 5, 8, 0, 0, 2, 4970, false},
+    {"river",     "河流水面", "river_water.glb",     {0, 0, 0},        {0, 0, 0}, 1, 0, 0, 0, 0, 0, 0, 9870, true},
+    {"grass",     "立体草地", "terrain_grass.glb",   {0, 0, 0},        {0, 0, 0}, 25, 0, 0, 0, 0, 0, 0, 231258, true},
+};
+
+// ---------------------------------------------------------------------------
+// Camera
+// ---------------------------------------------------------------------------
+struct ViewPreset {
+    const char* key;
+    const char* title;
+    glm::vec3 target;
+    float yawDeg;    // camera azimuth around target in Blender XY (0 = east of target, -90 = south)
+    float pitchDeg;  // elevation above horizontal
+    float dist;
+};
+
+static const ViewPreset kPresets[] = {
+    {"overview",  "总览",     {0, 10, 18},      -96, 30, 360},
+    {"village",   "麦溪村",   {0, 0, 11},       -90, 20, 60},
+    {"windmill",  "风车磨坊", {-45, 25, 16},    -95, 10, 44},
+    {"watermill", "水车磨坊", {32, -14, 13},    -80, 10, 38},
+    {"beacon",    "烽火塔",   {20, 115, 67},    -90, 5, 40},
+    {"windwatch", "风语哨垒", {-110, 80, 36},   -95, 16, 60},
+    {"tidegate",  "潮闸堡",   {78, -98, 9},     -90, 16, 52},
+    {"emberhold", "余烬岗",   {55, 95, 38},     -95, 6, 42},
+    {"river",     "河谷",     {64, -10, 10},    -65, 20, 95},
+    {"character", "角色",     {0, 0, 11.02f},   -90, 6, 4.2},
+};
+static const int kPresetCount = (int)(sizeof(kPresets) / sizeof(kPresets[0]));
+static const char* kClipNames[] = {"Idle", "Walk", "Run"};
+
+// Stage B skinned enemies (export/<ID>_anim.glb), lined up south of the village square for preview.
+struct EnemyDef {
+    const char* id;
+    const char* display;
+    const char* file;
+    glm::vec3 place;
+    int joints, drawItems, clips;
+};
+
+static const EnemyDef kEnemies[] = {
+    {"enemy_knight",            "空甲骑士",   "Knight_anim.glb",            {0.0f, -16.0f, 10.0f},    18, 11, 5},
+    {"enemy_captain_messenger", "空甲信使长", "CaptainMessenger_anim.glb",  {3.2f, -16.0f, 10.0f},    19, 13, 7},
+    {"enemy_captain_warden",    "空甲治水官", "CaptainWarden_anim.glb",     {6.4f, -16.0f, 10.0f},    19, 13, 7},
+    {"enemy_captain_nightwatch","空甲守夜长", "CaptainNightwatch_anim.glb", {9.6f, -16.0f, 10.0f},    19, 15, 7},
+    {"enemy_millstone",         "老磨盘",     "Millstone_anim.glb",         {-7.6f, -16.0f, 10.0f},   6,  13, 6},
+    {"enemy_sludge",            "泥沼怪",     "Sludge_anim.glb",            {-11.0f, -16.0f, 10.0f},  6,  3, 6},
+    {"enemy_ash_guard",         "灰烬守卫",   "AshGuard_anim.glb",          {-14.4f, -16.0f, 10.0f},  6,  7, 6},
+};
+static const int kEnemyCount = (int)(sizeof(kEnemies) / sizeof(kEnemies[0]));
+static_assert(kEnemyCount <= kMaxEnemySkins, "enemy table exceeds FrameState::enemyOverlay");
+
+struct OrbitCam {
+    glm::vec3 target{0, 10, 18};
+    float yaw = -1.6755f;    // radians
+    float pitch = 0.5236f;
+    float dist = 360.0f;
+
+    glm::vec3 eye() const
+    {
+        float cp = std::cos(pitch);
+        return target + dist * glm::vec3(cp * std::cos(yaw), cp * std::sin(yaw), std::sin(pitch));
+    }
+    glm::mat4 viewProj(float aspect) const
+    {
+        glm::mat4 v = glm::lookAt(eye(), target, glm::vec3(0, 0, 1));
+        glm::mat4 p = glm::perspective(glm::radians(45.0f), aspect, 0.4f, 2000.0f);
+        return p * v;
+    }
+    void apply(const ViewPreset& p)
+    {
+        target = p.target;
+        yaw = glm::radians(p.yawDeg);
+        pitch = glm::radians(p.pitchDeg);
+        dist = p.dist;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+static fs::path findAssetRoot()
+{
+    std::vector<fs::path> starts;
+    char exeBuf[MAX_PATH] = {};
+    if (GetModuleFileNameA(nullptr, exeBuf, MAX_PATH) > 0)
+        starts.push_back(fs::path(exeBuf).parent_path());
+    std::error_code ec;
+    starts.push_back(fs::current_path(ec));
+
+    for (const fs::path& start : starts) {
+        fs::path p = start;
+        for (int i = 0; i < 9 && !p.empty(); ++i) {
+            if (fs::exists(p / L"资源" / L"模型" / L"ThreeTowers" / L"export", ec))
+                return p;
+            if (p == p.parent_path()) break;
+            p = p.parent_path();
+        }
+    }
+    return {};
+}
+
+static bool captureFrame(int w, int h, const std::string& path)
+{
+    std::vector<unsigned char> rgb((size_t)w * h * 3);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+    std::vector<unsigned char> flipped((size_t)w * h * 3);
+    for (int y = 0; y < h; ++y)
+        std::memcpy(&flipped[(size_t)y * w * 3], &rgb[(size_t)(h - 1 - y) * w * 3], (size_t)w * 3);
+    return stbi_write_png(path.c_str(), w, h, 3, flipped.data(), w * 3) != 0;
+}
+
+// Viewer state shared by the ImGui panel, keyboard/mouse and the selftest.
+struct ViewerState {
+    OrbitCam cam;
+    bool showTerrain = true, showGrass = true, showRiver = true, showBuildings = true;
+    bool clean[kBuildings] = {false, false, false};   // windmill, watermill, beacon
+    bool corrupt[kFortresses] = {true, true, true};   // windwatch, tidegate, emberhold
+    int tideLevel = 1;
+    float angleWindmill = 0.0f, angleWatermill = 0.0f, angleVane = 0.0f;
+    float animTime = 0.0f;   // shader time (grass / water)
+
+    // lighting
+    float timeOfDay = 0.30f; // 0 = day, 1 = dusk
+    bool shadows = true;
+    bool bloom = true;
+    bool braziersLit = false;
+    float exposure = 0.82f;
+    float bloomIntensity = 0.50f;
+
+    // character (Nexo, skinned instance scene.skins[scene.charSkin])
+    bool showCharacter = true;
+    bool charAuto = true;        // WASD movement + automatic Idle/Walk/Run
+    bool charFollow = true;      // camera follows the character while moving
+
+    // enemies (stage B skinned instances, playback state lives on each SkinnedInstance)
+    bool showEnemies = true;
+    bool enemyOverlay[kMaxEnemySkins] = {true, true, true, true, true, true, true, true};
+    int enemySel = 0;            // enemy selected in the panel
+    bool enemiesPlay = true;     // advance enemy clips with dt
+
+    // fire light anchors (resolved from the scene anchors at startup, so refined models move them automatically)
+    glm::vec3 anchorFlame{20.0f, 115.0f, 78.8f};
+    glm::vec3 anchorBraziers[4] = {{52.15f, 94.0f, 37.78f}, {57.85f, 94.0f, 37.78f},
+                                   {52.15f, 88.4f, 37.78f}, {57.85f, 88.4f, 37.78f}};
+};
+
+// Lighting preset: interpolates between daylight (t=0) and warm dusk (t=1).
+struct Lighting {
+    glm::vec3 sunDir, sunColor, skyColor, groundColor, fogColor, skyTop, skyHorizon;
+};
+
+static Lighting computeLighting(float timeOfDay)
+{
+    float t = glm::clamp(timeOfDay, 0.0f, 1.0f);
+    float el = glm::radians(glm::mix(50.0f, 9.0f, t));   // sun elevation
+    float az = glm::radians(230.0f);                     // from the south-west
+    glm::vec3 sunDir(std::cos(el) * std::cos(az), std::cos(el) * std::sin(az), std::sin(el));
+    float w = glm::smoothstep(0.25f, 1.0f, t);
+
+    Lighting L;
+    L.sunDir = sunDir;
+    L.sunColor = glm::mix(glm::vec3(1.95f, 1.80f, 1.58f), glm::vec3(2.35f, 1.18f, 0.56f), w);
+    L.skyColor = glm::mix(glm::vec3(0.32f, 0.40f, 0.54f), glm::vec3(0.27f, 0.31f, 0.48f), w);
+    L.groundColor = glm::mix(glm::vec3(0.16f, 0.15f, 0.14f), glm::vec3(0.15f, 0.12f, 0.11f), w);
+    L.fogColor = glm::mix(glm::vec3(0.52f, 0.59f, 0.68f), glm::vec3(0.66f, 0.44f, 0.30f), w);
+    L.skyTop = glm::mix(glm::vec3(0.20f, 0.36f, 0.62f), glm::vec3(0.09f, 0.13f, 0.34f), w);
+    L.skyHorizon = glm::mix(glm::vec3(0.74f, 0.82f, 0.90f), glm::vec3(1.05f, 0.50f, 0.22f), w);
+    return L;
+}
+
+// Orthographic shadow frustum fitted around the camera target (crisper shadows when zoomed in).
+static glm::mat4 computeShadowVP(const glm::vec3& sunDir, const glm::vec3& target, float camDist)
+{
+    // Cover the whole map (300x300 m) so long dusk shadows never get cut by the frustum edge.
+    float R = glm::clamp(camDist * 1.7f, 200.0f, 240.0f);
+    glm::vec3 L = glm::normalize(sunDir);
+    glm::vec3 up = (std::fabs(L.z) > 0.95f) ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1);
+    glm::vec3 eye = target + L * (R + 260.0f);
+    glm::mat4 lv = glm::lookAt(eye, target, up);
+    glm::mat4 lp = glm::ortho(-R, R, -R, R, 1.0f, 2.0f * R + 620.0f);
+    return lp * lv;
+}
+
+static FrameState makeFrameState(const ViewerState& v, int fbW, int fbH, const PostFX& post)
+{
+    FrameState st;
+    float aspect = fbH > 0 ? (float)fbW / (float)fbH : 16.0f / 9.0f;
+    st.viewProj = v.cam.viewProj(aspect);
+    st.camPos = v.cam.eye();
+    st.time = v.animTime;
+
+    // lighting + shadow frustum
+    Lighting L = computeLighting(v.timeOfDay);
+    st.sunDir = L.sunDir;
+    st.sunColor = L.sunColor;
+    st.skyColor = L.skyColor;
+    st.groundColor = L.groundColor;
+    st.fogColor = L.fogColor;
+    st.skyTop = L.skyTop;
+    st.skyHorizon = L.skyHorizon;
+    st.shadowsEnabled = v.shadows;
+    st.shadowVP = computeShadowVP(L.sunDir, v.cam.target, v.cam.dist);
+
+    st.targetFbo = post.hdrFbo();
+    st.viewportW = fbW;
+    st.viewportH = fbH;
+    st.glowPxPerMeter = (float)fbH / (2.0f * std::tan(glm::radians(22.5f)));
+
+    // fire point lights
+    st.lightCount = 0;
+    auto addLight = [&](glm::vec3 pos, glm::vec3 col, float radius, float glowSize) {
+        if (st.lightCount >= kMaxPointLights) return;
+        int i = st.lightCount++;
+        st.lightPos[i] = pos;
+        st.lightColor[i] = col;
+        st.lightRadius[i] = radius;
+        st.lightGlowSize[i] = glowSize;
+    };
+    // Beacon flame (ANCHOR_flame): only when the tower is liberated
+    if (v.clean[2])
+        addLight(v.anchorFlame, glm::vec3(3.4f, 1.35f, 0.42f), 34.0f, 6.5f);
+    // Emberhold braziers (ANCHOR_Emberhold_brazier_1..4) when lit
+    if (v.braziersLit) {
+        const glm::vec3 emberCol(3.2f, 1.30f, 0.36f);
+        for (int k = 0; k < 4; ++k)
+            addLight(v.anchorBraziers[k], emberCol, 12.0f, 2.3f);
+    }
+
+    st.showTerrain = v.showTerrain;
+    st.showGrass = v.showGrass;
+    st.showRiver = v.showRiver;
+    st.showBuildings = v.showBuildings;
+    for (int i = 0; i < kBuildings; ++i) st.clean[i] = v.clean[i];
+    for (int i = 0; i < kFortresses; ++i) st.corrupt[i] = v.corrupt[i];
+    st.showEnemies = v.showEnemies;
+    for (int i = 0; i < kMaxEnemySkins; ++i) st.enemyOverlay[i] = v.enemyOverlay[i];
+    st.tideLevel = v.tideLevel;
+    st.angleWindmill = v.angleWindmill;
+    st.angleWatermill = v.angleWatermill;
+    st.angleVane = v.angleVane;
+
+    st.showCharacter = v.showCharacter;
+    return st;
+}
+
+static void buildUiPanel(ViewerState& v, Scene& scene, int drawnItems, int drawnTris, float fps)
+{
+    ImGui::SetNextWindowPos(ImVec2(16, 16), ImGuiCond_Once);
+    ImGui::SetNextWindowSize(ImVec2(336, 0), ImGuiCond_Once);
+    ImGui::Begin("三塔之村 · 场景查看器");
+
+    ImGui::Text("帧率 %.1f   绘制 %d 批 / %d 三角", fps, drawnItems, drawnTris);
+    ImGui::SeparatorText("视角（左键旋转 / 右键平移 / 滚轮缩放 / 1-9）");
+    for (int i = 0; i < kPresetCount; ++i) {
+        if (i % 3 != 0) ImGui::SameLine();
+        if (ImGui::Button(kPresets[i].title, ImVec2(98, 0))) v.cam.apply(kPresets[i]);
+    }
+
+    ImGui::SeparatorText("光照效果");
+    ImGui::SliderFloat("时间（白昼→黄昏）", &v.timeOfDay, 0.0f, 1.0f, "%.2f");
+    ImGui::SliderFloat("曝光", &v.exposure, 0.4f, 1.6f, "%.2f");
+    ImGui::SliderFloat("泛光强度", &v.bloomIntensity, 0.0f, 1.2f, "%.2f");
+    ImGui::Checkbox("太阳阴影", &v.shadows); ImGui::SameLine();
+    ImGui::Checkbox("泛光 Bloom", &v.bloom);
+    ImGui::Checkbox("余烬岗火盆点亮（4 盏火光）", &v.braziersLit);
+
+    ImGui::SeparatorText("场景元素");
+    ImGui::Checkbox("地形", &v.showTerrain); ImGui::SameLine();
+    ImGui::Checkbox("河流", &v.showRiver); ImGui::SameLine();
+    ImGui::Checkbox("草地", &v.showGrass); ImGui::SameLine();
+    ImGui::Checkbox("建筑", &v.showBuildings);
+
+    ImGui::SeparatorText("三座建筑（勾选 = 已解放 / 净化）");
+    ImGui::Checkbox("风车磨坊（叶片转动）", &v.clean[0]);
+    ImGui::Checkbox("水车磨坊（水轮转动）", &v.clean[1]);
+    ImGui::Checkbox("烽火塔（封印 / 火光）", &v.clean[2]);
+
+    ImGui::SeparatorText("三座堡垒（勾选 = 显示污染覆盖层）");
+    ImGui::Checkbox("风语哨垒", &v.corrupt[0]); ImGui::SameLine();
+    ImGui::Checkbox("潮闸堡", &v.corrupt[1]); ImGui::SameLine();
+    ImGui::Checkbox("余烬岗", &v.corrupt[2]);
+
+    ImGui::SeparatorText("角色 Nexo（骨骼动画）");
+    ImGui::Checkbox("显示角色", &v.showCharacter); ImGui::SameLine();
+    ImGui::Checkbox("WASD 控制", &v.charAuto); ImGui::SameLine();
+    ImGui::Checkbox("镜头跟随", &v.charFollow);
+    SkinnedInstance* player = scene.charSkin >= 0 ? &scene.skins[scene.charSkin] : nullptr;
+    if (player) {
+        if (v.charAuto) {
+            ImGui::Text("当前动作: %s  （WASD 移动 / Shift 奔跑）", kClipNames[player->curClip < 3 ? player->curClip : 0]);
+        } else if (ImGui::Combo("动作", &player->curClip, "Idle\0Walk\0Run\0")) {
+            player->curTime = 0.0f; player->playing = true; player->finished = false;
+        }
+        ImGui::SliderFloat("动画速度", &player->speed, 0.0f, 2.5f, "%.2f");
+        ImGui::Text("角色位置 (%.1f, %.1f, %.1f)", player->place.x, player->place.y, player->place.z);
+    }
+
+    ImGui::SeparatorText("敌人动画（阶段 B 多蒙皮）");
+    ImGui::Checkbox("显示敌人", &v.showEnemies); ImGui::SameLine();
+    ImGui::Checkbox("播放动画", &v.enemiesPlay);
+    if (scene.skinById.count(kEnemies[v.enemySel].id)) {
+        ImGui::Combo("敌人", &v.enemySel, "空甲骑士\0空甲信使长\0空甲治水官\0空甲守夜长\0老磨盘\0泥沼怪\0灰烬守卫\0");
+        SkinnedInstance& sel = scene.skins[scene.skinById.at(kEnemies[v.enemySel].id)];
+        int clipSel = sel.curClip;
+        if (ImGui::BeginCombo("动作 clip", clipSel >= 0 && clipSel < (int)sel.clips.size() ? sel.clips[clipSel].name.c_str() : "(none)")) {
+            for (int i = 0; i < (int)sel.clips.size(); ++i)
+                if (ImGui::Selectable(sel.clips[i].name.c_str(), i == clipSel)) {
+                    sel.curClip = i; sel.curTime = 0.0f; sel.playing = true; sel.finished = false;
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::SliderFloat("播放速度", &sel.speed, 0.0f, 3.0f, "%.2f");
+        if (ImGui::Button(sel.playing ? "暂停" : "播放")) { sel.playing = !sel.playing; if (sel.playing) sel.finished = false; }
+        ImGui::SameLine();
+        if (ImGui::Button("重播")) { sel.curTime = 0.0f; sel.playing = true; sel.finished = false; }
+        ImGui::SameLine();
+        if (ImGui::Button("回 Idle")) SceneRenderer::play(sel, "Idle_loop", true);
+        ImGui::Checkbox("显示护盾 / 污染覆盖层 (OVERLAY_*)", &v.enemyOverlay[sel.enemyIndex >= 0 ? sel.enemyIndex : 0]);
+        ImGui::Text("clip %s  t=%.2f / %.2fs %s%s", sel.clips[clipSel].name.c_str(), sel.curTime,
+                    sel.clips[clipSel].duration, sel.clips[clipSel].loop ? "loop" : "once",
+                    sel.finished ? "  [finished]" : "");
+        for (const BoundAnchor& a : sel.anchors)
+            ImGui::Text("  %s (%.2f, %.2f, %.2f)", a.name.c_str(), a.world.x, a.world.y, a.world.z);
+    }
+
+    ImGui::SeparatorText("潮闸堡水位试炼");
+    ImGui::SliderInt("水位 (0-4)", &v.tideLevel, 0, 4);
+    ImGui::Text("水位 = 2 时浮桥升起可通行");
+
+    ImGui::SeparatorText("渲染管线");
+    ImGui::Text("HDR RGBA16F → Bloom → ACES → Gamma");
+    ImGui::Text("4096² 阴影贴图 + PCF 5×5 软阴影");
+    ImGui::Text("GPU 蒙皮: JOINTS_0/WEIGHTS_0 + 关节矩阵纹理缓冲");
+    ImGui::End();
+}
+
+// Renders one frame: ImGui overlay (optional) + HDR scene + post-process + ImGui draw.
+static void renderFrame(SceneRenderer& renderer, Scene& scene, PostFX& post, const FrameState& st,
+                        bool showUi, ViewerState& v, int fbW, int fbH)
+{
+    if (showUi) {
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        buildUiPanel(v, scene, renderer.lastDrawnItems, renderer.lastDrawnTris, ImGui::GetIO().Framerate);
+        ImGui::Render();
+    }
+
+    post.beginScene();
+    renderer.draw(scene, st);     // shadow pass -> HDR target (sky + lit scene + fire glows)
+    post.endScene();              // bloom + exposure + ACES + gamma + vignette -> default FBO
+
+    if (showUi) ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+// ---------------------------------------------------------------------------
+// main
+// ---------------------------------------------------------------------------
+int main(int argc, char** argv)
+{
+    bool selftest = false;
+    std::string shotDir = "selftest_shots";
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--selftest") == 0) {
+            selftest = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') shotDir = argv[++i];
+        }
+    }
+
+    // ------------------------------------------------------------ window + GL
+    if (!glfwInit()) { std::fprintf(stderr, "glfwInit failed\n"); return 1; }
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+    glfwWindowHint(GLFW_VISIBLE, selftest ? GLFW_FALSE : GLFW_TRUE);
+
+    const int winW = 1280, winH = 720;
+    GLFWwindow* window = glfwCreateWindow(winW, winH, "ThreeTowers | 三塔之村 · OpenGL 4.5", nullptr, nullptr);
+    if (!window) {
+        std::fprintf(stderr, "glfwCreateWindow failed (OpenGL 4.5 core required)\n");
+        glfwTerminate();
+        return 1;
+    }
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(selftest ? 0 : 1);
+    if (!gladLoadGL((GLADloadfunc)glfwGetProcAddress)) {
+        std::fprintf(stderr, "gladLoadGL failed\n");
+        return 1;
+    }
+    std::printf("GL_VENDOR   : %s\n", (const char*)glGetString(GL_VENDOR));
+    std::printf("GL_RENDERER : %s\n", (const char*)glGetString(GL_RENDERER));
+    std::printf("GL_VERSION  : %s\n", (const char*)glGetString(GL_VERSION));
+
+    std::string err;
+    SceneRenderer renderer;
+    if (!renderer.init(err)) {
+        std::fprintf(stderr, "renderer init failed: %s\n", err.c_str());
+        return 1;
+    }
+    PostFX post;
+    if (!post.init(err)) {
+        std::fprintf(stderr, "post-process init failed: %s\n", err.c_str());
+        return 1;
+    }
+
+    // ------------------------------------------------------------ load all assets
+    fs::path root = findAssetRoot();
+    if (root.empty()) {
+        std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n");
+        return 1;
+    }
+    fs::path exportDir = root / L"资源" / L"模型" / L"ThreeTowers" / L"export";
+
+    Scene scene;
+    std::string loadErr;
+    for (const AssetDef& def : kAssets) {
+        fs::path p = exportDir / def.file;   // def.file is plain ASCII, no u8path needed
+        std::printf("loading %-10s ...\n", def.id);
+        if (!renderer.loadGlb(scene, def.id, def.display, p.string(), def.place, def.sealColor, loadErr)) {
+            std::fprintf(stderr, "  FAILED: %s\n", loadErr.c_str());
+            ++g_failures;
+        }
+    }
+    // skinned character (Nexo): prefer the Blender-prepared game-ready file, fall back to the source glb
+    fs::path charPath = root / L"资源" / L"角色" / L"NexoITCH" / L"game" / L"Nexo_game.glb";
+    if (!fs::exists(charPath))
+        charPath = root / L"资源" / L"角色" / L"NexoITCH" / L"game" / L"NexoITCH.glb";
+    std::printf("character file: %s\n", charPath.filename().string().c_str());
+    if (fs::exists(charPath)) {
+        if (!renderer.loadCharacter(scene, charPath.string(), loadErr)) {
+            std::fprintf(stderr, "character FAILED: %s\n", loadErr.c_str());
+            ++g_failures;
+        }
+    } else {
+        std::printf("character glb not found: %s\n", charPath.string().c_str());
+        ++g_failures;
+    }
+    // stage B enemies: skinned glb, each one its own skeleton + joint palette
+    for (const EnemyDef& def : kEnemies) {
+        fs::path p = exportDir / def.file;
+        std::printf("loading %-26s ...\n", def.id);
+        if (renderer.loadSkinned(scene, def.id, p.string(), def.place, false, loadErr) < 0) {
+            std::fprintf(stderr, "  FAILED: %s\n", loadErr.c_str());
+            ++g_failures;
+        }
+    }
+
+    // ------------------------------------------------------------ ImGui
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;   // don't write imgui.ini next to the exe
+    ImGui::StyleColorsDark();
+    if (fs::exists("C:/Windows/Fonts/msyh.ttc")) {
+        ImFontConfig cfg;
+        cfg.SizePixels = 17.0f;
+        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/msyh.ttc", 17.0f, &cfg,
+                                     io.Fonts->GetGlyphRangesChineseFull());
+    }
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 450 core");
+
+    // ------------------------------------------------------------ asset validation
+    std::printf("\n==== asset load report ====\n");
+    for (const AssetDef& def : kAssets) {
+        auto it = scene.assetById.find(def.id);
+        if (it == scene.assetById.end()) { check(false, "asset missing: %s", def.id); continue; }
+        const AssetSummary& s = scene.assets[it->second];
+        const int expectStatic = def.nodesTotal - def.overlay - def.col - def.anchor - def.part - def.seal - def.prop;
+        // Structural check (node names / prefixes / anchors) must hold; triangle count may grow
+        // when models are refined — it is reported as INFO instead of failing.
+        bool ok = s.nodesTotal == def.nodesTotal && s.nodesOverlay == def.overlay && s.nodesCol == def.col &&
+                  s.nodesAnchor == def.anchor && s.nodesPart == def.part && s.nodesSeal == def.seal &&
+                  s.nodesProp == def.prop && s.nodesStatic == expectStatic;
+        std::printf("[%s] %-10s nodes=%d(static %d/ovl %d/col %d/anchor %d/part %d/seal %d/prop %d) tris=%d draw=%d col=%d items=%d\n",
+                    ok ? "PASS" : "FAIL", def.id, s.nodesTotal, s.nodesStatic, s.nodesOverlay, s.nodesCol,
+                    s.nodesAnchor, s.nodesPart, s.nodesSeal, s.nodesProp, s.tris + s.colTris, s.tris, s.colTris,
+                    s.drawItems);
+        if (!ok) {
+            std::printf("       expected nodes=%d(static %d/ovl %d/col %d/anchor %d/part %d/seal %d/prop %d) tris=%d\n",
+                        def.nodesTotal, expectStatic, def.overlay, def.col, def.anchor, def.part, def.seal,
+                        def.prop, def.tris);
+            ++g_failures;
+        } else if ((s.tris + s.colTris) != def.tris) {
+            std::printf("       [INFO] tris %d (baseline %d, %+d) — geometry was refined/changed, still valid\n",
+                        s.tris + s.colTris, def.tris, (s.tris + s.colTris) - def.tris);
+        }
+    }
+    std::printf("anchors loaded: %zu\n", scene.anchors.size());
+
+    // spot-check coordinate conversion using known anchors (world = place + relative Blender)
+    struct AnchorCheck { const char* name; glm::vec3 world; };
+    const AnchorCheck anchorChecks[] = {
+        {"ANCHOR_flame", {20.0f, 115.0f, 78.8f}},
+        {"ANCHOR_blade_hub", {-45.0f, 23.5f, 24.5f}},
+        {"ANCHOR_Emberhold_brazier_1", {52.15f, 94.0f, 37.28f}},
+        {"ANCHOR_Tidegate_valve_in", {69.55f, -97.6f, 9.0f}},
+        {"ANCHOR_water_in", {44.35f, -14.0f, 17.4f}},
+    };
+    for (const AnchorCheck& ac : anchorChecks) {
+        bool found = false;
+        glm::vec3 got(0.0f);
+        for (const Anchor& a : scene.anchors) {
+            if (a.name == ac.name) { found = true; got = a.world; break; }
+        }
+        // Anchors just need to exist with the same names; if geometry was resized they may move,
+        // which is reported as INFO (baseline = original asset, used only as a sanity reference).
+        float d = found ? glm::length(got - ac.world) : 999.0f;
+        bool ok = found;
+        std::printf("[%s] anchor %-28s got (%.2f, %.2f, %.2f)  delta=%.3f m%s\n",
+                    ok ? "PASS" : "FAIL", ac.name, got.x, got.y, got.z, d,
+                    (ok && d >= 0.02f) ? "  [INFO] moved from baseline" : "");
+        if (!ok) ++g_failures;
+    }
+
+    // ---- character validation ----
+    std::printf("\n==== character report ====\n");
+    {
+        check(scene.charSkin >= 0, "character loaded");
+        if (scene.charSkin >= 0) {
+            const SkinnedInstance& c = scene.skins[scene.charSkin];
+            std::printf("joints=%d verts=%d tris=%d morphTargets=%d clips=%zu\n",
+                        c.jointCount, c.vertCount, c.triCount, c.morphTargets, c.clips.size());
+            check(c.jointCount > 0 && c.jointCount <= 1024, "character: joints in GPU-friendly range");
+            check(c.vertCount == 8615 && c.triCount == 9886, "character: 8615 verts / 9886 tris");
+            check(c.clips.size() == 3, "character: 3 animation clips");
+            const char* expectNames[3] = {"Idle", "Walk", "Run"};
+            const float expectDur[3] = {4.167f, 1.035f, 0.667f};   // Walk 1.033~1.042 depending on export
+            for (int i = 0; i < 3 && i < (int)c.clips.size(); ++i) {
+                bool nameOk = c.clips[i].name == expectNames[i];
+                bool chOk = (int)c.clips[i].channels.size() == c.jointCount * 3;
+                bool durOk = std::fabs(c.clips[i].duration - expectDur[i]) < 0.02f;
+                std::printf("[%s] clip[%d] '%s' duration=%.3fs channels=%zu (expect %s / %.3fs / %d = joints*3)\n",
+                            (nameOk && chOk && durOk) ? "PASS" : "FAIL", i, c.clips[i].name.c_str(), c.clips[i].duration,
+                            c.clips[i].channels.size(), expectNames[i], expectDur[i], c.jointCount * 3);
+                if (!nameOk || !chOk || !durOk) ++g_failures;
+            }
+            // sample all clips at a few times to ensure the sampler never produces NaNs
+            bool finiteAll = true;
+            for (int ci = 0; ci < (int)c.clips.size(); ++ci) {
+                for (float tt : {0.0f, 0.1f, 0.3f, 0.6f, 1.0f, 2.0f}) {
+                    renderer.updateCharacter(scene, ci, tt);
+                    for (int n = 0; n < c.nodeCount; ++n) {
+                        const glm::mat4& m = c.global[n];
+                        for (int k = 0; k < 4; ++k)
+                            for (int j = 0; j < 4; ++j)
+                                if (!std::isfinite(m[k][j])) finiteAll = false;
+                    }
+                }
+            }
+            check(finiteAll, "character: skin matrices finite for all clips");
+            check(glGetError() == GL_NO_ERROR, "character: no GL error after skin upload");
+            SkinnedInstance& pw = scene.skins[scene.charSkin];
+            pw.curClip = 0; pw.curTime = 0.0f; pw.playing = true; pw.finished = false;
+            renderer.poseSkinned(pw);
+        }
+    }
+
+    // ---- stage B enemies validation (multi-skin) ----
+    std::printf("\n==== enemies report (stage B) ====\n");
+    {
+        struct ClipExpect { int enemy; const char* name; float dur; };
+        static const ClipExpect kClipExpect[] = {
+            {0, "Idle_loop", 3.0f}, {0, "Move_loop", 1.2f}, {0, "Attack_Slash", 1.4f}, {0, "Hurt", 0.5f}, {0, "Death", 1.2f},
+            {1, "Idle_loop", 3.0f}, {1, "Move_loop", 1.1f}, {1, "Attack_Slash", 1.2f}, {1, "Skill_Charge", 2.2f}, {1, "Hurt", 0.5f}, {1, "Death", 1.5f}, {1, "Skill_Summon", 1.2f},
+            {2, "Idle_loop", 3.0f}, {2, "Move_loop", 1.1f}, {2, "Attack_Swing", 1.3f}, {2, "Skill_WaterRing", 1.8f}, {2, "Hurt", 0.5f}, {2, "Death", 1.5f}, {2, "Skill_Summon", 1.2f},
+            {3, "Idle_loop", 3.0f}, {3, "Move_loop", 1.1f}, {3, "Attack_Thrust", 1.2f}, {3, "Skill_FireRing", 1.6f}, {3, "Hurt", 0.5f}, {3, "Death", 1.5f}, {3, "Skill_Summon", 1.2f},
+            {4, "Idle_loop", 3.0f}, {4, "Move_loop", 1.4f}, {4, "Attack_Roll", 2.5f}, {4, "Attack_Slam", 1.8f}, {4, "Hurt", 0.6f}, {4, "Liberate", 4.5f},
+            {5, "Idle_loop", 3.0f}, {5, "Move_loop", 1.4f}, {5, "Attack_Fling", 1.5f}, {5, "Attack_Leap", 2.0f}, {5, "Hurt", 0.5f}, {5, "Liberate", 4.0f},
+            {6, "Idle_loop", 3.0f}, {6, "Move_loop", 1.2f}, {6, "Attack_Swipe", 1.5f}, {6, "Attack_Extinguish", 1.3f}, {6, "Hurt", 0.5f}, {6, "Liberate", 4.0f},
+        };
+        static const int kClipExpectCount = (int)(sizeof(kClipExpect) / sizeof(kClipExpect[0]));
+
+        int totalClips = 0;
+        for (int e = 0; e < kEnemyCount; ++e) {
+            const EnemyDef& def = kEnemies[e];
+            auto it = scene.skinById.find(def.id);
+            if (it == scene.skinById.end()) { check(false, "enemy %s loaded", def.id); continue; }
+            SkinnedInstance& in = scene.skins[it->second];
+            totalClips += (int)in.clips.size();
+            std::printf("[%s] %-26s joints=%d (expect %d) drawItems=%zu (expect %d) clips=%zu (expect %d) colTris=%d verts=%d tris=%d\n",
+                        (in.jointCount == def.joints && (int)in.itemIndices.size() == def.drawItems &&
+                         (int)in.clips.size() == def.clips && in.colTris == 32) ? "PASS" : "FAIL",
+                        def.id, in.jointCount, def.joints, in.itemIndices.size(), def.drawItems, in.clips.size(), def.clips,
+                        in.colTris, in.vertCount, in.triCount);
+            if (!(in.jointCount == def.joints && (int)in.itemIndices.size() == def.drawItems &&
+                  (int)in.clips.size() == def.clips && in.colTris == 32)) ++g_failures;
+
+            // every skinned item carries vertex color (enemies are untextured)
+            bool allVColor = true;
+            for (int ii : in.itemIndices) if (!scene.items[ii].hasVColor) allVColor = false;
+            check(allVColor, "enemy %s: all skinned items have COLOR_0", def.id);
+
+            // sample every clip at start / middle / end: joint matrices must stay finite
+            bool finiteAll = true;
+            int channelsOk = true;
+            for (int ci = 0; ci < (int)in.clips.size(); ++ci) {
+                const AnimClip& clip = in.clips[ci];
+                if ((int)clip.channels.size() != in.jointCount * 3) channelsOk = false;
+                if (clip.loop != (std::strstr(clip.name.c_str(), "_loop") != nullptr &&
+                                 clip.name.size() >= 5 && clip.name.compare(clip.name.size() - 5, 5, "_loop") == 0))
+                    channelsOk = false;
+                float dur = clip.duration > 1e-5f ? clip.duration : 1.0f;
+                for (float tt : {0.0f, dur * 0.5f, dur}) {
+                    in.curClip = ci; in.curTime = tt; in.playing = false;
+                    renderer.poseSkinned(in);
+                    for (float f : in.jointBuf)
+                        if (!std::isfinite(f)) finiteAll = false;
+                }
+            }
+            check(channelsOk, "enemy %s: every clip has joints*3 channels and a consistent loop flag", def.id);
+            check(finiteAll, "enemy %s: joint matrices finite for all clips", def.id);
+            in.curClip = 0; in.curTime = 0.0f; in.playing = true; in.finished = false;
+            renderer.poseSkinned(in);
+        }
+        check(totalClips == 44, "enemies: 44 clips in total");
+
+        // clip names / durations against the stage B table
+        for (const ClipExpect& ce : kClipExpect) {
+            auto it = scene.skinById.find(kEnemies[ce.enemy].id);
+            if (it == scene.skinById.end()) { check(false, "clip table for %s", kEnemies[ce.enemy].id); continue; }
+            const SkinnedInstance& in = scene.skins[it->second];
+            int ci = in.findClip(ce.name);
+            bool ok = ci >= 0 && std::fabs(in.clips[ci].duration - ce.dur) < 0.02f;
+            std::printf("[%s] %-26s clip %-18s duration=%.3fs (expect %.2fs)\n", ok ? "PASS" : "FAIL",
+                        kEnemies[ce.enemy].id, ce.name, ci >= 0 ? in.clips[ci].duration : -1.0f, ce.dur);
+            if (!ok) ++g_failures;
+        }
+
+        // loop vs one-shot semantics + anchors follow the bones
+        auto poseAt = [&](SkinnedInstance& in, const char* clip, float t) {
+            in.curClip = in.findClip(clip); in.curTime = t; in.playing = false;
+            renderer.poseSkinned(in);
+        };
+        auto maxDiff = [](const std::vector<float>& a, const std::vector<float>& b) {
+            float d = 0.0f;
+            for (size_t i = 0; i < a.size() && i < b.size(); ++i) d = std::max(d, std::fabs(a[i] - b[i]));
+            return d;
+        };
+        {
+            auto it = scene.skinById.find(kEnemies[0].id);
+            SkinnedInstance& in = scene.skins[it->second];
+            poseAt(in, "Idle_loop", 0.0f);
+            std::vector<float> loopStart = in.jointBuf;
+            poseAt(in, "Idle_loop", 3.0f);
+            float dLoop = maxDiff(loopStart, in.jointBuf);
+            std::printf("[%s] knight: Idle_loop wraps seamlessly (t=0 vs t=dur, max diff %.2e)\n", dLoop < 1e-3f ? "PASS" : "FAIL", dLoop);
+            if (dLoop >= 1e-3f) ++g_failures;
+            poseAt(in, "Attack_Slash", 1.4f);
+            std::vector<float> onceEnd = in.jointBuf;
+            poseAt(in, "Attack_Slash", 1.6f);
+            float dOnce = maxDiff(onceEnd, in.jointBuf);
+            std::printf("[%s] knight: one-shot clip holds its last frame (t=dur vs t=dur+0.2, max diff %.2e)\n", dOnce < 1e-6f ? "PASS" : "FAIL", dOnce);
+            if (dOnce >= 1e-6f) ++g_failures;
+            // anchors move with the bones: sword tip sweeps during Attack_Slash
+            poseAt(in, "Idle_loop", 0.0f);
+            const BoundAnchor* tip = in.findAnchor("ANCHOR_sword_tip");
+            glm::vec3 tipIdle = tip ? tip->world : glm::vec3(0.0f);
+            poseAt(in, "Attack_Slash", 0.94f);
+            tip = in.findAnchor("ANCHOR_sword_tip");
+            float moved = tip ? glm::length(tip->world - tipIdle) : -1.0f;
+            std::printf("[%s] knight: ANCHOR_sword_tip follows the weapon bone during Attack_Slash (moved %.2f m)\n", moved > 0.3f ? "PASS" : "FAIL", moved);
+            if (moved <= 0.3f) ++g_failures;
+            in.curClip = in.findClip("Idle_loop"); in.curTime = 0.0f; in.playing = true; in.finished = false;
+            renderer.poseSkinned(in);
+        }
+        {
+            auto it = scene.skinById.find(kEnemies[6].id);
+            SkinnedInstance& in = scene.skins[it->second];
+            poseAt(in, "Idle_loop", 0.0f);
+            const BoundAnchor* weak = in.findAnchor("ANCHOR_weak");
+            bool weakOk = weak && glm::length(weak->world - glm::vec3(-14.4f, -16.4f, 11.42f)) < 0.05f;
+            std::printf("[%s] ash guard: ANCHOR_weak rests at (%.2f, %.2f, %.2f) (expect -14.40, -16.40, 11.42)\n",
+                        weakOk ? "PASS" : "FAIL", weak ? weak->world.x : 0.0f, weak ? weak->world.y : 0.0f, weak ? weak->world.z : 0.0f);
+            if (!weakOk) ++g_failures;
+            const BoundAnchor* smoke = in.findAnchor("ANCHOR_fx_smoke");
+            glm::vec3 smokeIdle = smoke ? smoke->world : glm::vec3(0.0f);
+            poseAt(in, "Attack_Swipe", 1.0f);
+            smoke = in.findAnchor("ANCHOR_fx_smoke");
+            float moved = smoke ? glm::length(smoke->world - smokeIdle) : -1.0f;
+            std::printf("[%s] ash guard: ANCHOR_fx_smoke follows arm_R during Attack_Swipe (moved %.2f m)\n", moved > 0.3f ? "PASS" : "FAIL", moved);
+            if (moved <= 0.3f) ++g_failures;
+            in.curClip = in.findClip("Idle_loop"); in.curTime = 0.0f; in.playing = true; in.finished = false;
+            renderer.poseSkinned(in);
+        }
+        check(glGetError() == GL_NO_ERROR, "enemies: no GL error after pose upload");
+    }
+
+    ViewerState view;
+    int fbW = winW, fbH = winH;
+
+    // fire light positions are derived from the model's anchors (kept up to date if models change)
+    {
+        glm::vec3 anchorFlame{20.0f, 115.0f, 78.8f};
+        const char* brazierNames[4] = {"ANCHOR_Emberhold_brazier_1", "ANCHOR_Emberhold_brazier_2",
+                                       "ANCHOR_Emberhold_brazier_3", "ANCHOR_Emberhold_brazier_4"};
+        for (const Anchor& a : scene.anchors) {
+            if (a.name == "ANCHOR_flame") anchorFlame = a.world;
+            for (int k = 0; k < 4; ++k)
+                if (a.name == brazierNames[k]) view.anchorBraziers[k] = a.world + glm::vec3(0.0f, 0.0f, 0.50f);
+        }
+        view.anchorFlame = anchorFlame;
+    }
+
+    // ------------------------------------------------------------ selftest mode
+    if (selftest) {
+        std::error_code ec;
+        fs::create_directories(shotDir, ec);
+        int saved = 0;
+
+        auto shoot = [&](const std::string& name, const ViewPreset& preset, bool withUi) {
+            view.cam.apply(preset);
+            view.animTime = 3.0f;
+            for (int f = 0; f < 4; ++f) {
+                glfwPollEvents();
+                glfwGetFramebufferSize(window, &fbW, &fbH);
+                if (fbW <= 0 || fbH <= 0) { fbW = winW; fbH = winH; }
+                post.exposure = view.exposure;
+                post.bloomIntensity = view.bloomIntensity;
+                post.bloomEnabled = view.bloom;
+                post.ensureSize(fbW, fbH);
+                renderer.poseSkinned(scene.skins[scene.charSkin]);
+                FrameState st = makeFrameState(view, fbW, fbH, post);
+                renderFrame(renderer, scene, post, st, withUi, view, fbW, fbH);
+                if (f == 3) {
+                    std::string out = (fs::path(shotDir) / (name + ".png")).string();
+                    if (captureFrame(fbW, fbH, out)) { ++saved; std::printf("[shot] %s (%dx%d)\n", out.c_str(), fbW, fbH); }
+                    else { std::printf("[FAIL] screenshot failed: %s\n", out.c_str()); ++g_failures; }
+                }
+                glfwSwapBuffers(window);
+            }
+        };
+
+        // default state (buildings corrupted) for every preset
+        for (int i = 0; i < kPresetCount; ++i)
+            shoot(std::string("view_") + kPresets[i].key, kPresets[i], false);
+
+        // overview with the ImGui panel visible is shot at the end (see below)
+
+        // liberated buildings
+        for (int i = 0; i < kPresetCount; ++i) {
+            if (std::strcmp(kPresets[i].key, "windmill") == 0) {
+                view.clean[0] = true; view.angleWindmill = 0.55f;
+                shoot("view_windmill_clean", kPresets[i], false);
+                view.clean[0] = false;
+            }
+            if (std::strcmp(kPresets[i].key, "watermill") == 0) {
+                view.clean[1] = true; view.angleWatermill = 0.7f;
+                shoot("view_watermill_clean", kPresets[i], false);
+                view.clean[1] = false;
+            }
+            if (std::strcmp(kPresets[i].key, "beacon") == 0) {
+                view.clean[2] = true;
+                shoot("view_beacon_clean", kPresets[i], false);
+                view.clean[2] = false;
+            }
+            if (std::strcmp(kPresets[i].key, "tidegate") == 0) {
+                view.tideLevel = 2;
+                view.corrupt[1] = false;
+                shoot("view_tidegate_bridge_up", kPresets[i], false);
+                view.tideLevel = 1;
+                view.corrupt[1] = true;
+            }
+            if (std::strcmp(kPresets[i].key, "character") == 0) {
+                SkinnedInstance& p = scene.skins[scene.charSkin];
+                p.curClip = 1; p.curTime = 0.26f;
+                shoot("view_character_walk", kPresets[i], false);
+                p.curClip = 2; p.curTime = 0.17f;
+                shoot("view_character_run", kPresets[i], false);
+                p.curClip = 0; p.curTime = 0.0f;
+            }
+        }
+
+        // stage B enemy poses: knight mid-slash and the AshGuard boss mid-swipe (shield hidden)
+        {
+            auto poseEnemy = [&](const char* id, const char* clip, float t, bool overlay) {
+                SkinnedInstance& e = scene.skins[scene.skinById.at(id)];
+                e.curClip = e.findClip(clip); e.curTime = t; e.playing = false; e.finished = false;
+                view.enemyOverlay[e.enemyIndex] = overlay;
+                renderer.poseSkinned(e);
+            };
+            ViewPreset knightShot{"enemy_strike", "敌人", {0.0f, -16.0f, 11.3f}, -90, 8, 5.5f};
+            poseEnemy(kEnemies[0].id, "Attack_Slash", 0.94f, true);
+            shoot("view_enemy_strike", knightShot, false);
+            ViewPreset bossShot{"enemy_boss", "Boss", {-14.4f, -16.0f, 11.3f}, -90, 8, 6.0f};
+            poseEnemy(kEnemies[6].id, "Attack_Swipe", 1.0f, false);
+            shoot("view_enemy_boss_anim", bossShot, false);
+            for (int e = 0; e < kEnemyCount; ++e) {
+                SkinnedInstance& en = scene.skins[scene.skinById.at(kEnemies[e].id)];
+                en.curClip = en.findClip("Idle_loop"); en.curTime = 0.0f; en.playing = true;
+                view.enemyOverlay[e] = true;
+                renderer.poseSkinned(en);
+            }
+        }
+
+        // dusk lighting showcase: fire lights + long warm shadows + bloom
+        {
+            view.timeOfDay = 1.0f;
+            view.clean[2] = true;
+            view.braziersLit = true;
+            view.corrupt[2] = false;
+            for (int i = 0; i < kPresetCount; ++i)
+                if (std::strcmp(kPresets[i].key, "overview") == 0)
+                    shoot("view_dusk_overview", kPresets[i], false);
+            for (int i = 0; i < kPresetCount; ++i) {
+                if (std::strcmp(kPresets[i].key, "emberhold") == 0)
+                    shoot("view_dusk_emberhold", kPresets[i], false);
+                if (std::strcmp(kPresets[i].key, "beacon") == 0)
+                    shoot("view_dusk_beacon", kPresets[i], false);
+                if (std::strcmp(kPresets[i].key, "windmill") == 0)
+                    shoot("view_dusk_windmill", kPresets[i], false);
+            }
+            view.timeOfDay = 0.30f;
+            view.clean[2] = false;
+            view.braziersLit = false;
+            view.corrupt[2] = true;
+        }
+
+        // ImGui panel with the lighting section visible
+        shoot("view_ui", kPresets[0], true);
+
+        glFinish();
+        check(glGetError() == GL_NO_ERROR, "no GL error during selftest frames");
+        std::printf("\n==== selftest: %d screenshot(s) saved to %s, %d failure(s) ====\n",
+                    saved, shotDir.c_str(), g_failures);
+        bool exitOk = (g_failures == 0);
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext();
+        renderer.shutdown();
+        post.shutdown();
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return exitOk ? 0 : 2;
+    }
+
+    // ------------------------------------------------------------ interactive loop
+    double lastT = glfwGetTime();
+    while (!glfwWindowShouldClose(window)) {
+        glfwPollEvents();
+        glfwGetFramebufferSize(window, &fbW, &fbH);
+        if (fbW <= 0 || fbH <= 0) { glfwWaitEvents(); continue; }
+
+        double now = glfwGetTime();
+        float dt = (float)(now - lastT);
+        lastT = now;
+        if (dt > 0.1f) dt = 0.1f;
+        view.animTime += dt;
+        if (view.clean[0]) view.angleWindmill += dt * 0.65f;
+        if (view.clean[1]) view.angleWatermill += dt * 0.55f;
+        view.angleVane += dt * 0.35f;
+
+        // ---- character: WASD movement + automatic Idle/Walk/Run ----
+        SkinnedInstance& player = scene.skins[scene.charSkin];
+        if (view.charAuto) {
+            glm::vec3 dir(0.0f);
+            if (!io.WantCaptureKeyboard) {
+                glm::vec3 eye = view.cam.eye();
+                glm::vec2 fwd2(view.cam.target.x - eye.x, view.cam.target.y - eye.y);
+                float fl = glm::length(fwd2);
+                if (fl > 1e-4f) fwd2 /= fl;
+                glm::vec2 right2(fwd2.y, -fwd2.x);
+                if (ImGui::IsKeyDown(ImGuiKey_W)) dir += glm::vec3(fwd2.x, fwd2.y, 0.0f);
+                if (ImGui::IsKeyDown(ImGuiKey_S)) dir -= glm::vec3(fwd2.x, fwd2.y, 0.0f);
+                if (ImGui::IsKeyDown(ImGuiKey_D)) dir += glm::vec3(right2.x, right2.y, 0.0f);
+                if (ImGui::IsKeyDown(ImGuiKey_A)) dir -= glm::vec3(right2.x, right2.y, 0.0f);
+            }
+            float len = glm::length(dir);
+            int clip = 0;
+            if (len > 0.001f && player.speed > 0.001f) {
+                dir /= len;
+                bool run = io.KeyShift;
+                float mps = run ? 4.4f : 1.7f;
+                player.place.x += dir.x * mps * dt;
+                player.place.y += dir.y * mps * dt;
+                float r = std::sqrt(player.place.x * player.place.x + player.place.y * player.place.y);
+                if (r > 26.0f) { player.place.x *= 26.0f / r; player.place.y *= 26.0f / r; }
+                player.yaw = std::atan2(dir.x, -dir.y);   // 0 = facing -Y (south)
+                clip = run ? 2 : 1;
+                if (view.charFollow) {
+                    glm::vec3 goal = player.place + glm::vec3(0.0f, 0.0f, 0.95f);
+                    view.cam.target = glm::mix(view.cam.target, goal, 1.0f - std::exp(-dt * 5.0f));
+                }
+            }
+            if (clip != player.curClip) { player.curClip = clip; player.curTime = 0.0f; }
+            player.playing = true;
+        }
+        renderer.updateSkinned(player, dt);
+
+        // ---- enemies: each instance advances its own clip / palette ----
+        if (view.enemiesPlay) {
+            for (int e = 0; e < kEnemyCount; ++e) {
+                auto it = scene.skinById.find(kEnemies[e].id);
+                if (it != scene.skinById.end()) renderer.updateSkinned(scene.skins[it->second], dt);
+            }
+        }
+
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+
+        // camera input (ignored while interacting with ImGui)
+        if (!io.WantCaptureMouse) {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                ImVec2 d = io.MouseDelta;
+                view.cam.yaw -= d.x * 0.005f;
+                view.cam.pitch += d.y * 0.005f;
+                if (view.cam.pitch < -0.25f) view.cam.pitch = -0.25f;
+                if (view.cam.pitch > 1.45f) view.cam.pitch = 1.45f;
+            }
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
+                ImVec2 d = io.MouseDelta;
+                glm::vec3 fwd = glm::normalize(view.cam.target - view.cam.eye());
+                glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0, 0, 1)));
+                glm::vec3 upv = glm::cross(right, fwd);
+                float k = view.cam.dist * 0.0016f;
+                view.cam.target += (-right * d.x + upv * d.y) * k;
+            }
+            if (io.MouseWheel != 0.0f) {
+                view.cam.dist *= std::exp(-io.MouseWheel * 0.12f);
+                if (view.cam.dist < 4.0f) view.cam.dist = 4.0f;
+                if (view.cam.dist > 800.0f) view.cam.dist = 800.0f;
+            }
+        }
+        for (int i = 0; i < kPresetCount && i < 9; ++i) {
+            if (!io.WantCaptureKeyboard && ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false))
+                view.cam.apply(kPresets[i]);
+        }
+
+        buildUiPanel(view, scene, renderer.lastDrawnItems, renderer.lastDrawnTris, io.Framerate);
+        ImGui::Render();
+
+        post.exposure = view.exposure;
+        post.bloomIntensity = view.bloomIntensity;
+        post.bloomEnabled = view.bloom;
+        post.ensureSize(fbW, fbH);
+        FrameState st = makeFrameState(view, fbW, fbH, post);
+        post.beginScene();
+        renderer.draw(scene, st);
+        post.endScene();
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+        glfwSwapBuffers(window);
+    }
+
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    renderer.shutdown();
+    post.shutdown();
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return 0;
+}

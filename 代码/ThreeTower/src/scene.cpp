@@ -1,0 +1,1603 @@
+#include "scene.h"
+
+#include <cgltf.h>
+#include <stb_image.h>
+
+#define GLM_ENABLE_EXPERIMENTAL
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <glm/gtx/matrix_decompose.hpp>
+#include <glm/gtx/quaternion.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+// ---------------------------------------------------------------------------
+// Coordinate conversion: glTF (Y-up) -> Blender world (Z-up)
+//   C(x, y, z) = (x, -z, y)
+// ---------------------------------------------------------------------------
+glm::mat4 gltfToWorldMatrix()
+{
+    glm::mat4 c(1.0f);
+    c[0] = glm::vec4(1, 0, 0, 0);
+    c[1] = glm::vec4(0, 0, 1, 0);
+    c[2] = glm::vec4(0, -1, 0, 0);
+    c[3] = glm::vec4(0, 0, 0, 1);
+    return c;
+}
+
+// ---------------------------------------------------------------------------
+// Shaders
+// ---------------------------------------------------------------------------
+static const char* kMainVS = R"(#version 450 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec2 aUV0;
+layout(location = 4) in vec2 aUV1;
+layout(location = 5) in vec4 aJoints;
+layout(location = 6) in vec4 aWeights;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform int uMode;      // 0 lit, 1 grass, 2 water, 3 seal
+uniform float uTime;
+uniform int uSkinned;
+uniform int uUseVColor;
+uniform samplerBuffer uJointMat;   // glTF-space skin matrices
+
+out vec3 vWorld;
+out vec3 vNormal;
+out vec4 vColor;
+out vec2 vUV0;
+out vec2 vUV1;
+
+const float TAU = 6.2831853;
+
+mat4 jointMat(int idx)
+{
+    return mat4(texelFetch(uJointMat, idx * 4 + 0), texelFetch(uJointMat, idx * 4 + 1),
+                texelFetch(uJointMat, idx * 4 + 2), texelFetch(uJointMat, idx * 4 + 3));
+}
+
+void main()
+{
+    vec4 pLocal = vec4(aPos, 1.0);
+    vec3 nLocal = aNormal;
+    if (uSkinned == 1) {
+        int j0 = int(aJoints.x);
+        int j1 = int(aJoints.y);
+        int j2 = int(aJoints.z);
+        int j3 = int(aJoints.w);
+        mat4 skin = jointMat(j0) * aWeights.x + jointMat(j1) * aWeights.y
+                  + jointMat(j2) * aWeights.z + jointMat(j3) * aWeights.w;
+        pLocal = skin * pLocal;
+        nLocal = mat3(skin) * nLocal;
+    }
+
+    vec4 wp4 = uModel * pLocal;
+    vec3 wp = wp4.xyz;                     // Blender world (Z up)
+    vec3 wn = mat3(uModel) * nLocal;
+
+    if (uMode == 1) {
+        // grass wind sway (spec 7.1)
+        float sway = aUV1.x;
+        float phase = aUV1.y;
+        float w1 = sin(TAU * (uTime / 4.0) + phase * TAU + 0.45 * wp.x + 0.18 * wp.y);
+        float w2 = sin(TAU * (uTime / 8.0) + phase * TAU + 0.27 * wp.x - 0.40 * wp.y);
+        float disp = pow(sway, 1.6) * 0.17 * (0.62 * w1 + 0.38 * w2 + 0.16);
+        vec2 wdir = vec2(0.94, 0.34);
+        wp += vec3(wdir.x * disp, wdir.y * disp, -0.20 * disp);
+    } else if (uMode == 2) {
+        // river waves (spec 7.2)
+        float s_arc = aUV0.y * 4.0;
+        float s_off = aUV0.x * 4.0;
+        float dz = 0.035 * sin(TAU * (s_arc / 7.0 - uTime / 4.0))
+                 + 0.022 * sin(TAU * (s_off / 3.2 + s_arc / 2.8 - uTime / 2.0))
+                 + 0.012 * sin(TAU * (s_arc / 1.6 + s_off / 1.4 - uTime / 2.0));
+        wp.z += dz;
+    }
+
+    vWorld = wp;
+    vNormal = wn;
+    // albedo comes from vertex color only when the mesh has COLOR_0 (textured meshes multiply uTex later)
+    vColor = (uUseVColor == 1) ? aColor : vec4(1.0);
+    vUV0 = aUV0;
+    vUV1 = aUV1;
+    gl_Position = uViewProj * vec4(wp, 1.0);
+}
+)";
+
+static const char* kMainFS = R"(#version 450 core
+in vec3 vWorld;
+in vec3 vNormal;
+in vec4 vColor;
+in vec2 vUV0;
+in vec2 vUV1;
+
+uniform int uMode;
+uniform float uTime;
+uniform sampler2D uTex;
+uniform int uUseTex;
+uniform vec3 uSealColor;
+uniform float uSealIntensity;
+uniform vec3 uCamPos;
+uniform vec3 uFogColor;
+uniform float uRough;
+
+// lighting
+uniform vec3 uSunDir;        // toward the sun
+uniform vec3 uSunColor;      // sun radiance (HDR)
+uniform vec3 uSkyColor;      // hemisphere ambient (up)
+uniform vec3 uGroundColor;   // hemisphere ambient (down)
+
+// shadows
+uniform sampler2D uShadowMap;
+uniform mat4 uShadowVP;
+uniform int uShadowOn;
+
+// fire point lights
+uniform int uLightCount;
+uniform vec3 uLightPos[8];
+uniform vec3 uLightColor[8];
+uniform float uLightRadius[8];
+
+out vec4 fragColor;   // linear HDR (tone-mapped later in PostFX)
+
+float shadowFactor(vec3 worldPos, vec3 N)
+{
+    vec3 p = worldPos + N * 0.30;                      // normal offset to avoid acne
+    vec4 ls = uShadowVP * vec4(p, 1.0);
+    vec3 proj = ls.xyz / ls.w * 0.5 + 0.5;
+    if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0)
+        return 1.0;
+    // fade shadows to lit near the border of the shadow frustum (no visible seam)
+    float edge = min(min(proj.x, 1.0 - proj.x), min(proj.y, 1.0 - proj.y));
+    float edgeFade = smoothstep(0.0, 0.06, edge);
+    vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
+    float bias = 0.0024;
+    float sum = 0.0;
+    for (int x = -2; x <= 2; ++x) {
+        for (int y = -2; y <= 2; ++y) {
+            float d = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texel).r;
+            sum += (proj.z - bias > d) ? 0.0 : 1.0;
+        }
+    }
+    return mix(1.0, sum / 25.0, edgeFade);
+}
+
+vec3 shade(vec3 albedo, vec3 N, vec3 worldPos, float rough)
+{
+    N = normalize(N);
+    vec3 V = normalize(uCamPos - worldPos);
+    vec3 L = normalize(uSunDir);
+    float ndl = max(dot(N, L), 0.0);
+    float shadow = (uShadowOn == 1) ? shadowFactor(worldPos, N) : 1.0;
+
+    float hemiT = 0.5 + 0.5 * N.z;
+    vec3 ambient = mix(uGroundColor, uSkyColor, hemiT);
+    vec3 direct = uSunColor * ndl * shadow;
+
+    // Blinn-Phong specular: strong on water (rough 0.12), subtle on stone / wood
+    vec3 H = normalize(V + L);
+    float r = clamp(rough, 0.0, 1.0);
+    float gloss = mix(140.0, 6.0, r);
+    float specAmount = mix(0.75, 0.03, r);
+    float spec = pow(max(dot(N, H), 0.0), gloss) * specAmount * ndl * shadow;
+
+    // warm point lights (braziers / beacon flame)
+    vec3 pointLight = vec3(0.0);
+    vec3 pointSpec = vec3(0.0);
+    for (int i = 0; i < uLightCount; ++i) {
+        vec3 d = uLightPos[i] - worldPos;
+        float dist = length(d);
+        float att = clamp(1.0 - dist / max(uLightRadius[i], 0.01), 0.0, 1.0);
+        att *= att;
+        if (att <= 0.0) continue;
+        vec3 Lp = d / max(dist, 0.001);
+        float nlp = max(dot(N, Lp), 0.0);
+        pointLight += uLightColor[i] * (nlp * att);
+        vec3 Hp = normalize(V + Lp);
+        pointSpec += uLightColor[i] * pow(max(dot(N, Hp), 0.0), 48.0) * att * 0.22;
+    }
+
+    return albedo * (ambient + direct + pointLight) + uSunColor * spec + pointSpec;
+}
+
+void main()
+{
+    vec3 albedo = vColor.rgb;               // linear vertex color
+    vec3 N = normalize(vNormal);
+    if (!gl_FrontFacing) N = -N;
+    vec3 color;
+
+    if (uMode == 2) {
+        // ---- river water: two scrolling detail layers + foam ----
+        vec2 uv1 = vUV0 + vec2(0.0, -1.0 * uTime / 4.0);
+        mat2 rot = mat2(cos(0.2094), -sin(0.2094), sin(0.2094), cos(0.2094));
+        vec2 uv2 = rot * (vUV0 * 1.73) + vec2(0.13, -1.5 * uTime / 4.0 * 1.73);
+        float d1 = dot(texture(uTex, uv1).rgb, vec3(0.3333));
+        float d2 = dot(texture(uTex, uv2).rgb, vec3(0.3333));
+        float detail = mix(d1, d2, 0.45);
+        vec3 base = vColor.rgb * (0.62 + 0.52 * detail);
+        float foam = smoothstep(0.72, 0.94, d2) * vUV1.y;
+        albedo = mix(base, vec3(0.82, 0.93, 0.96), foam * 0.60);
+
+        vec3 flatN = vec3(0.0, 0.0, 1.0);
+        vec3 waterCol = shade(albedo, flatN, vWorld, 0.12);
+        // soft sky fresnel so the river picks up the sky colour
+        vec3 V = normalize(uCamPos - vWorld);
+        float fres = pow(1.0 - max(V.z, 0.0), 4.0) * 0.30;
+        waterCol = mix(waterCol, uSkyColor * 1.3, fres);
+        color = waterCol;
+    } else if (uMode == 1) {
+        // ---- grass: linear detail texture * linear vertex color ----
+        vec3 tex = texture(uTex, vUV0).rgb;
+        albedo = tex * vColor.rgb;
+        N = normalize(N * 0.45 + vec3(0.0, 0.0, 0.75));
+        color = shade(albedo, N, vWorld, 0.88);
+    } else if (uMode == 3) {
+        // ---- seal: engine-driven emission (glb has Emission Strength = 0) ----
+        color = shade(albedo, N, vWorld, 0.9) * 0.55 + uSealColor * uSealIntensity;
+    } else {
+        if (uUseTex == 1)
+            albedo *= texture(uTex, vUV0).rgb;   // sRGB texture decoded to linear by GL
+        color = shade(albedo, N, vWorld, uRough);
+    }
+
+    // gentle distance fog (HDR, tonemapped later)
+    float dist = length(uCamPos - vWorld);
+    float fog = 1.0 - exp(-dist * 0.00048);
+    color = mix(color, uFogColor, clamp(fog, 0.0, 0.55));
+
+    fragColor = vec4(color, 1.0);
+}
+)";
+
+// ---- sky: gradient + sun disc & glow, reconstructed from the view-projection ----
+static const char* kSkyVS = R"(#version 450 core
+out vec2 vNdc;
+void main()
+{
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    vNdc = p * 2.0 - 1.0;
+    gl_Position = vec4(vNdc, 0.0, 1.0);
+}
+)";
+
+static const char* kSkyFS = R"(#version 450 core
+in vec2 vNdc;
+out vec4 fragColor;
+
+uniform mat4 uInvViewProj;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHorizon;
+
+void main()
+{
+    vec4 fn = uInvViewProj * vec4(vNdc, 1.0, 1.0);
+    vec4 nn = uInvViewProj * vec4(vNdc, -1.0, 1.0);
+    vec3 dir = normalize(fn.xyz / fn.w - nn.xyz / nn.w);
+
+    float h = max(dir.z, 0.0);
+    vec3 sky = mix(uSkyHorizon, uSkyTop, pow(smoothstep(0.0, 0.85, h), 0.60));
+
+    float sd = max(dot(dir, normalize(uSunDir)), 0.0);
+    vec3 glow = uSunColor * (pow(sd, 1400.0) * 7.0 + pow(sd, 64.0) * 0.55 + pow(sd, 6.0) * 0.14);
+
+    vec3 below = uSkyHorizon * 0.55;
+    vec3 col = mix(below, sky, smoothstep(-0.06, 0.015, dir.z));
+    col += glow * smoothstep(-0.10, 0.0, dir.z);
+    fragColor = vec4(col, 1.0);
+}
+)";
+
+// ---- shadow depth pass ----
+static const char* kShadowVS = R"(#version 450 core
+layout(location = 0) in vec3 aPos;
+layout(location = 5) in vec4 aJoints;
+layout(location = 6) in vec4 aWeights;
+uniform mat4 uModel;
+uniform mat4 uLightVP;
+uniform int uSkinned;
+uniform samplerBuffer uJointMat;
+mat4 jointMat(int idx)
+{
+    return mat4(texelFetch(uJointMat, idx * 4 + 0), texelFetch(uJointMat, idx * 4 + 1),
+                texelFetch(uJointMat, idx * 4 + 2), texelFetch(uJointMat, idx * 4 + 3));
+}
+void main()
+{
+    vec4 pLocal = vec4(aPos, 1.0);
+    if (uSkinned == 1) {
+        mat4 skin = jointMat(int(aJoints.x)) * aWeights.x + jointMat(int(aJoints.y)) * aWeights.y
+                  + jointMat(int(aJoints.z)) * aWeights.z + jointMat(int(aJoints.w)) * aWeights.w;
+        pLocal = skin * pLocal;
+    }
+    gl_Position = uLightVP * uModel * pLocal;
+}
+)";
+
+static const char* kShadowFS = R"(#version 450 core
+void main() {}
+)";
+
+// ---- additive fire glow sprites (point sprites) ----
+static const char* kGlowVS = R"(#version 450 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aColor;
+layout(location = 2) in float aSize;
+uniform mat4 uViewProj;
+uniform float uPxPerMeter;
+out vec3 vColor;
+void main()
+{
+    vec4 c = uViewProj * vec4(aPos, 1.0);
+    gl_Position = c;
+    gl_PointSize = clamp(aSize * uPxPerMeter / max(c.w, 0.5), 2.0, 512.0);
+    vColor = aColor;
+}
+)";
+
+static const char* kGlowFS = R"(#version 450 core
+in vec3 vColor;
+out vec4 fragColor;
+void main()
+{
+    vec2 p = gl_PointCoord * 2.0 - 1.0;
+    float r2 = dot(p, p);
+    if (r2 > 1.0) discard;
+    float a = exp(-r2 * 5.0) * (1.0 - r2);
+    fragColor = vec4(vColor * a, 1.0);
+}
+)";
+
+// ---------------------------------------------------------------------------
+// Small GL helpers
+// ---------------------------------------------------------------------------
+static GLuint compileShader(GLenum type, const char* src)
+{
+    GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[2048];
+        glGetShaderInfoLog(s, sizeof(log), nullptr, log);
+        std::fprintf(stderr, "[shader] compile error: %s\n", log);
+        glDeleteShader(s);
+        return 0;
+    }
+    return s;
+}
+
+static GLuint linkProgram(const char* vs, const char* fs, std::string& err)
+{
+    GLuint v = compileShader(GL_VERTEX_SHADER, vs);
+    GLuint f = compileShader(GL_FRAGMENT_SHADER, fs);
+    if (!v || !f) { err = "shader compilation failed"; return 0; }
+    GLuint p = glCreateProgram();
+    glAttachShader(p, v);
+    glAttachShader(p, f);
+    glLinkProgram(p);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[2048];
+        glGetProgramInfoLog(p, sizeof(log), nullptr, log);
+        err = std::string("program link failed: ") + log;
+        p = 0;
+    }
+    glDeleteShader(v);
+    glDeleteShader(f);
+    return p;
+}
+
+static const cgltf_accessor* findAttr(const cgltf_primitive* prim, cgltf_attribute_type type, int index)
+{
+    for (cgltf_size i = 0; i < prim->attributes_count; ++i) {
+        const cgltf_attribute& a = prim->attributes[i];
+        if (a.type == type && a.index == index) return a.data;
+    }
+    return nullptr;
+}
+
+static GLuint createTextureFromEmbedded(const cgltf_data* data)
+{
+    if (data->images_count == 0) return 0;
+    const cgltf_image* img = &data->images[0];
+    if (!img->buffer_view) return 0;
+    const unsigned char* bytes = (const unsigned char*)cgltf_buffer_view_data(img->buffer_view);
+    if (!bytes) return 0;
+
+    int w = 0, h = 0, comp = 0;
+    stbi_uc* pixels = stbi_load_from_memory(bytes, (int)img->buffer_view->size, &w, &h, &comp, 4);
+    if (!pixels) return 0;
+
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    stbi_image_free(pixels);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    std::printf("             embedded texture: %dx%d (%d ch)\n", w, h, comp);
+    return tex;
+}
+
+static Kind kindFromMaterial(const char* matName)
+{
+    if (!matName) return Kind::Lit;
+    if (std::strcmp(matName, "M_Grass") == 0) return Kind::Grass;
+    if (std::strcmp(matName, "M_Water") == 0) return Kind::Water;
+    if (std::strcmp(matName, "M_Seal") == 0) return Kind::Seal;
+    return Kind::Lit;
+}
+
+static bool startsWith(const std::string& s, const char* prefix)
+{
+    return s.rfind(prefix, 0) == 0;
+}
+
+static bool endsWith(const std::string& s, const char* suffix)
+{
+    const size_t n = std::strlen(suffix);
+    return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+}
+
+static glm::mat4 pivotRotation(glm::vec3 pivot, const glm::mat4& rot)
+{
+    return glm::translate(glm::mat4(1.0f), pivot) * rot *
+           glm::translate(glm::mat4(1.0f), -pivot);
+}
+
+struct GlowVert {
+    glm::vec3 pos;
+    glm::vec3 color;
+    float size;
+};
+
+// ---------------------------------------------------------------------------
+// Shared glTF mesh extraction / GPU upload (static glb nodes and skinned meshes)
+// ---------------------------------------------------------------------------
+
+// Reads POSITION / NORMAL / COLOR_0 / TEXCOORD_0 / TEXCOORD_1 + indices of one primitive into
+// the interleaved Vertex layout. Returns false when there is nothing to draw.
+static bool extractPrimitive(const cgltf_primitive* prim, std::vector<Vertex>& verts,
+                             std::vector<uint32_t>& indices, bool& hasColor)
+{
+    const cgltf_accessor* aPos = findAttr(prim, cgltf_attribute_type_position, 0);
+    if (!aPos) return false;
+    const cgltf_accessor* aNormal = findAttr(prim, cgltf_attribute_type_normal, 0);
+    const cgltf_accessor* aColor = findAttr(prim, cgltf_attribute_type_color, 0);
+    const cgltf_accessor* aUV0 = findAttr(prim, cgltf_attribute_type_texcoord, 0);
+    const cgltf_accessor* aUV1 = findAttr(prim, cgltf_attribute_type_texcoord, 1);
+    hasColor = aColor != nullptr;
+
+    const cgltf_size vcount = aPos->count;
+    verts.assign(vcount, Vertex{});
+    for (cgltf_size vi = 0; vi < vcount; ++vi) {
+        Vertex& v = verts[vi];
+        cgltf_accessor_read_float(aPos, vi, &v.pos.x, 3);
+        if (aNormal) cgltf_accessor_read_float(aNormal, vi, &v.normal.x, 3);
+        else v.normal = glm::vec3(0, 0, 1);
+        v.color = glm::vec4(1.0f);
+        if (aColor) {
+            float c4[4] = {1, 1, 1, 1};
+            cgltf_accessor_read_float(aColor, vi, c4, 4);
+            v.color = glm::vec4(c4[0], c4[1], c4[2], c4[3]);
+        }
+        v.uv0 = glm::vec2(0.0f);
+        if (aUV0) cgltf_accessor_read_float(aUV0, vi, &v.uv0.x, 2);
+        v.uv1 = glm::vec2(0.0f);
+        if (aUV1) cgltf_accessor_read_float(aUV1, vi, &v.uv1.x, 2);
+    }
+
+    if (prim->indices) {
+        indices.resize(prim->indices->count);
+        for (cgltf_size ii = 0; ii < prim->indices->count; ++ii)
+            indices[ii] = (uint32_t)cgltf_accessor_read_index(prim->indices, ii);
+    } else {
+        indices.resize(vcount);
+        for (cgltf_size ii = 0; ii < vcount; ++ii) indices[ii] = (uint32_t)ii;
+    }
+    return !indices.empty();
+}
+
+static GLuint makeBuffer(GLenum target, const void* data, size_t bytes, std::vector<GLuint>& owned)
+{
+    GLuint b = 0;
+    glGenBuffers(1, &b);
+    glBindBuffer(target, b);
+    glBufferData(target, (GLsizeiptr)bytes, data, GL_STATIC_DRAW);
+    owned.push_back(b);
+    return b;
+}
+
+// Creates a VAO with the interleaved Vertex buffer (locations 0-4) + index buffer.
+static void buildInterleavedMesh(const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices,
+                                 DrawItem& item, std::vector<GLuint>& owned)
+{
+    glGenVertexArrays(1, &item.vao);
+    glBindVertexArray(item.vao);
+    item.vbo = makeBuffer(GL_ARRAY_BUFFER, verts.data(), verts.size() * sizeof(Vertex), owned);
+    const GLsizei stride = (GLsizei)sizeof(Vertex);
+    constexpr size_t offsets[5] = {offsetof(Vertex, pos), offsetof(Vertex, normal), offsetof(Vertex, color),
+                                  offsetof(Vertex, uv0), offsetof(Vertex, uv1)};
+    const int comps[5] = {3, 3, 4, 2, 2};
+    for (int i = 0; i < 5; ++i) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i, comps[i], GL_FLOAT, GL_FALSE, stride, (void*)offsets[i]);
+    }
+    item.ebo = makeBuffer(GL_ELEMENT_ARRAY_BUFFER, indices.data(), indices.size() * sizeof(uint32_t), owned);
+    glBindVertexArray(0);
+    item.indexCount = (GLsizei)indices.size();
+}
+
+// Adds the JOINTS_0 / WEIGHTS_0 buffer (locations 5-6) to an existing interleaved VAO.
+static void addSkinBuffer(GLuint vao, const std::vector<SkinVertex>& skin, std::vector<GLuint>& owned)
+{
+    glBindVertexArray(vao);
+    GLuint b = makeBuffer(GL_ARRAY_BUFFER, skin.data(), skin.size() * sizeof(SkinVertex), owned);
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, sizeof(SkinVertex), (void*)offsetof(SkinVertex, joints));
+    glEnableVertexAttribArray(6);
+    glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(SkinVertex), (void*)offsetof(SkinVertex, weights));
+    glBindVertexArray(0);
+}
+
+// Node / asset classification resolved once at load time (no per-frame string compares).
+static ItemTag tagForAsset(const std::string& assetId)
+{
+    if (assetId == "terrain") return ItemTag::Terrain;
+    if (assetId == "grass") return ItemTag::Grass;
+    if (assetId == "river") return ItemTag::River;
+    return ItemTag::Static;
+}
+
+static void overlayOwnerFor(const std::string& assetId, OverlayOf& owner, int& index)
+{
+    owner = OverlayOf::None;
+    index = 0;
+    if (assetId == "windmill") { owner = OverlayOf::Building; index = 0; }
+    else if (assetId == "watermill") { owner = OverlayOf::Building; index = 1; }
+    else if (assetId == "beacon") { owner = OverlayOf::Building; index = 2; }
+    else if (assetId == "windwatch") { owner = OverlayOf::Fortress; index = 0; }
+    else if (assetId == "tidegate") { owner = OverlayOf::Fortress; index = 1; }
+    else if (assetId == "emberhold") { owner = OverlayOf::Fortress; index = 2; }
+}
+
+static PartKind partKindFor(const std::string& nodeName)
+{
+    if (nodeName == "PART_Blades") return PartKind::Blades;
+    if (nodeName == "PART_Wheel") return PartKind::Wheel;
+    if (nodeName == "PART_Vane") return PartKind::Vane;
+    if (nodeName == "PART_Bridge") return PartKind::Bridge;
+    if (nodeName == "PART_Fuel") return PartKind::Fuel;
+    return PartKind::None;
+}
+
+static float roughFor(const DrawItem& it)
+{
+    if (it.tag == ItemTag::Terrain) return 0.95f;
+    if (it.tag == ItemTag::Character) return 0.62f;
+    if (it.kind == Kind::Seal || it.isSeal) return 0.90f;
+    return 0.88f;
+}
+
+// Visibility + model matrix for one item (shared by the shadow and the lit pass).
+static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState& st, glm::mat4& model)
+{
+    bool visible;
+    switch (it.tag) {
+        case ItemTag::Terrain:    visible = st.showTerrain;    break;
+        case ItemTag::Grass:      visible = st.showGrass;      break;
+        case ItemTag::River:      visible = st.showRiver;      break;
+        case ItemTag::Character:  visible = st.showCharacter;  break;
+        case ItemTag::Enemy:      visible = st.showEnemies;    break;
+        default:                  visible = st.showBuildings;  break;
+    }
+    if (visible && it.overlayOf != OverlayOf::None) {
+        switch (it.overlayOf) {
+            case OverlayOf::Building: visible = !st.clean[it.overlayOwner];   break;
+            case OverlayOf::Fortress: visible = st.corrupt[it.overlayOwner]; break;
+            case OverlayOf::Enemy:    visible = st.enemyOverlay[it.overlayOwner]; break;
+            case OverlayOf::None:     break;
+        }
+    }
+    // beacon: PART_Fuel is replaced by OVERLAY_Crystals_Brazier while corrupted
+    if (visible && it.part == PartKind::Fuel) visible = st.clean[2];
+    if (!visible) return false;
+
+    model = it.baseModel;
+    if (it.skinIndex >= 0) {
+        const SkinnedInstance& in = scene.skins[it.skinIndex];
+        // joint matrices already place vertices in glTF scene space; baseModel is the glTF->Blender conversion
+        model = glm::translate(glm::mat4(1.0f), in.place) *
+                glm::rotate(glm::mat4(1.0f), in.yaw, glm::vec3(0, 0, 1)) * model;
+        return true;
+    }
+    switch (it.part) {
+        case PartKind::Blades:
+            if (st.clean[0]) {
+                glm::mat4 rot = glm::rotate(glm::mat4(1.0f), st.angleWindmill, glm::vec3(0, 1, 0));
+                model = pivotRotation(it.pivot, rot) * model;
+            }
+            break;
+        case PartKind::Wheel:
+            if (st.clean[1]) {
+                glm::mat4 rot = glm::rotate(glm::mat4(1.0f), st.angleWatermill, glm::vec3(1, 0, 0));
+                model = pivotRotation(it.pivot, rot) * model;
+            }
+            break;
+        case PartKind::Vane: {
+            glm::mat4 rot = glm::rotate(glm::mat4(1.0f), st.angleVane, glm::vec3(0, 0, 1));
+            model = pivotRotation(it.pivot, rot) * model;
+            break;
+        }
+        case PartKind::Bridge: {
+            float lift = (st.tideLevel == 2) ? 0.40f : 0.0f;
+            model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, lift)) * model;
+            break;
+        }
+        case PartKind::None:
+        case PartKind::Fuel:
+            break;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Skinned character: animation sampling
+// ---------------------------------------------------------------------------
+static void applyChannel(const AnimChannel& c, float t, std::vector<glm::vec3>& T,
+                         std::vector<glm::quat>& R, std::vector<glm::vec3>& S)
+{
+    const size_t n = c.times.size();
+    if (n == 0 || c.comps <= 0) return;
+    if (t < c.times.front()) t = c.times.front();
+    if (t > c.times.back()) t = c.times.back();
+    const int nc = c.comps;
+
+    auto rawValue = [&](size_t key, int which /*0=in tangent, 1=value, 2=out tangent*/, int comp) -> float {
+        if (c.interp == 2) return c.values[(key * 3 + (size_t)which) * (size_t)nc + (size_t)comp];
+        return c.values[key * (size_t)nc + (size_t)comp];
+    };
+
+    float out[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    if (n == 1) {
+        for (int k = 0; k < nc; ++k) out[k] = rawValue(0, 1, k);
+    } else if (c.interp == 1) {   // STEP
+        size_t k = (size_t)(std::upper_bound(c.times.begin(), c.times.end(), t) - c.times.begin());
+        k = (k == 0) ? 0 : k - 1;
+        for (int kk = 0; kk < nc; ++kk) out[kk] = rawValue(k, 1, kk);
+    } else if (c.interp == 2) {   // CUBICSPLINE (hermite)
+        size_t k1 = (size_t)(std::upper_bound(c.times.begin(), c.times.end(), t) - c.times.begin());
+        if (k1 >= n) k1 = n - 1;
+        size_t k0 = (k1 == 0) ? 0 : k1 - 1;
+        float dt = c.times[k1] - c.times[k0];
+        float u = (dt > 1e-8f) ? (t - c.times[k0]) / dt : 0.0f;
+        float u2 = u * u, u3 = u2 * u;
+        float h00 = 2.0f * u3 - 3.0f * u2 + 1.0f, h10 = u3 - 2.0f * u2 + u;
+        float h01 = -2.0f * u3 + 3.0f * u2, h11 = u3 - u2;
+        for (int kk = 0; kk < nc; ++kk) {
+            float v0 = rawValue(k0, 1, kk), b0 = rawValue(k0, 2, kk) * dt;
+            float v1 = rawValue(k1, 1, kk), a1 = rawValue(k1, 0, kk) * dt;
+            out[kk] = h00 * v0 + h10 * b0 + h01 * v1 + h11 * a1;
+        }
+    } else {                      // LINEAR
+        size_t k1 = (size_t)(std::upper_bound(c.times.begin(), c.times.end(), t) - c.times.begin());
+        if (k1 >= n) k1 = n - 1;
+        size_t k0 = (k1 == 0) ? 0 : k1 - 1;
+        float dt = c.times[k1] - c.times[k0];
+        float u = (dt > 1e-8f) ? (t - c.times[k0]) / dt : 0.0f;
+        if (c.path == 1) {        // quaternion slerp (shortest path)
+            glm::quat qa(rawValue(k0, 1, 3), rawValue(k0, 1, 0), rawValue(k0, 1, 1), rawValue(k0, 1, 2));
+            glm::quat qb(rawValue(k1, 1, 3), rawValue(k1, 1, 0), rawValue(k1, 1, 1), rawValue(k1, 1, 2));
+            qa = glm::normalize(qa); qb = glm::normalize(qb);
+            if (glm::dot(qa, qb) < 0.0f) qb = -qb;
+            R[c.node] = glm::normalize(glm::slerp(qa, qb, u));
+            return;
+        }
+        for (int kk = 0; kk < nc; ++kk) {
+            float a = rawValue(k0, 1, kk), b = rawValue(k1, 1, kk);
+            out[kk] = a + (b - a) * u;
+        }
+    }
+
+    if (c.path == 0) {
+        T[c.node] = glm::vec3(out[0], out[1], out[2]);
+    } else if (c.path == 1) {
+        glm::quat q(out[3], out[0], out[1], out[2]);
+        float len = glm::length(q);
+        R[c.node] = (len > 1e-8f) ? (q / len) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    } else if (c.path == 2) {
+        S[c.node] = glm::vec3(out[0], out[1], out[2]);
+    }
+}
+
+static int accessorFloatCount(const cgltf_accessor* acc)
+{
+    switch (acc->type) {
+        case cgltf_type_scalar: return 1;
+        case cgltf_type_vec2: return 2;
+        case cgltf_type_vec3: return 3;
+        case cgltf_type_vec4: return 4;
+        case cgltf_type_mat4: return 16;
+        default: return 0;
+    }
+}
+
+static void readAccessorFloats(const cgltf_accessor* acc, float* dst)
+{
+    const int nc = accessorFloatCount(acc);
+    for (cgltf_size i = 0; i < acc->count; ++i)
+        cgltf_accessor_read_float(acc, i, dst + i * (cgltf_size)nc, (cgltf_size)nc);
+}
+
+// ---------------------------------------------------------------------------
+// SceneRenderer
+// ---------------------------------------------------------------------------
+bool SceneRenderer::init(std::string& err)
+{
+    GLuint main = linkProgram(kMainVS, kMainFS, err);
+    if (!main) return false;
+    GLuint sky = linkProgram(kSkyVS, kSkyFS, err);
+    if (!sky) { glDeleteProgram(main); return false; }
+    GLuint shadow = linkProgram(kShadowVS, kShadowFS, err);
+    if (!shadow) { glDeleteProgram(main); glDeleteProgram(sky); return false; }
+    GLuint glow = linkProgram(kGlowVS, kGlowFS, err);
+    if (!glow) { glDeleteProgram(main); glDeleteProgram(sky); glDeleteProgram(shadow); return false; }
+    programs_ = {main, sky, shadow, glow};
+
+    // uniform locations are resolved once; samplers are bound once via program uniforms
+    auto loc = [](GLuint p, const char* n) { return glGetUniformLocation(p, n); };
+    mainU_.viewProj = loc(main, "uViewProj");       mainU_.model = loc(main, "uModel");
+    mainU_.mode = loc(main, "uMode");               mainU_.time = loc(main, "uTime");
+    mainU_.skinned = loc(main, "uSkinned");         mainU_.useVColor = loc(main, "uUseVColor");
+    mainU_.jointMat = loc(main, "uJointMat");       mainU_.tex = loc(main, "uTex");
+    mainU_.useTex = loc(main, "uUseTex");           mainU_.sealColor = loc(main, "uSealColor");
+    mainU_.sealIntensity = loc(main, "uSealIntensity"); mainU_.camPos = loc(main, "uCamPos");
+    mainU_.fogColor = loc(main, "uFogColor");       mainU_.rough = loc(main, "uRough");
+    mainU_.sunDir = loc(main, "uSunDir");           mainU_.sunColor = loc(main, "uSunColor");
+    mainU_.skyColor = loc(main, "uSkyColor");       mainU_.groundColor = loc(main, "uGroundColor");
+    mainU_.shadowMap = loc(main, "uShadowMap");     mainU_.shadowVP = loc(main, "uShadowVP");
+    mainU_.shadowOn = loc(main, "uShadowOn");       mainU_.lightCount = loc(main, "uLightCount");
+    mainU_.lightPos = loc(main, "uLightPos");       mainU_.lightColor = loc(main, "uLightColor");
+    mainU_.lightRadius = loc(main, "uLightRadius");
+    glProgramUniform1i(main, mainU_.tex, 0);
+    glProgramUniform1i(main, mainU_.shadowMap, 1);
+    glProgramUniform1i(main, mainU_.jointMat, 2);
+
+    skyU_.invViewProj = loc(sky, "uInvViewProj");   skyU_.sunDir = loc(sky, "uSunDir");
+    skyU_.sunColor = loc(sky, "uSunColor");         skyU_.skyTop = loc(sky, "uSkyTop");
+    skyU_.skyHorizon = loc(sky, "uSkyHorizon");
+
+    shadowU_.lightVP = loc(shadow, "uLightVP");     shadowU_.model = loc(shadow, "uModel");
+    shadowU_.skinned = loc(shadow, "uSkinned");     shadowU_.jointMat = loc(shadow, "uJointMat");
+    glProgramUniform1i(shadow, shadowU_.jointMat, 2);
+
+    glowU_.viewProj = loc(glow, "uViewProj");       glowU_.pxPerMeter = loc(glow, "uPxPerMeter");
+
+    glGenVertexArrays(1, &skyVao_);
+
+    // ---- shadow map (depth-only, 4096^2) ----
+    shadowSize_ = 4096;
+    glGenFramebuffers(1, &shadowFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+    glGenTextures(1, &shadowTex_);
+    glBindTexture(GL_TEXTURE_2D, shadowTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, shadowSize_, shadowSize_, 0,
+                 GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    float border[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex_, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    GLenum fbStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (fbStatus != GL_FRAMEBUFFER_COMPLETE) {
+        err = "shadow framebuffer incomplete";
+        return false;
+    }
+
+    // ---- glow sprite buffers ----
+    glGenVertexArrays(1, &glowVao_);
+    glGenBuffers(1, &glowVbo_);
+    glBindVertexArray(glowVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, glowVbo_);
+    glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(GlowVert), (void*)offsetof(GlowVert, pos));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GlowVert), (void*)offsetof(GlowVert, color));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(GlowVert), (void*)offsetof(GlowVert, size));
+    glBindVertexArray(0);
+
+    glDisable(GL_CULL_FACE);   // all materials are double-sided (grass needs it)
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    return true;
+}
+
+void SceneRenderer::shutdown()
+{
+    for (GLuint p : programs_) glDeleteProgram(p);
+    programs_.clear();
+    for (GLuint b : buffers_) glDeleteBuffers(1, &b);
+    buffers_.clear();
+    if (skyVao_) glDeleteVertexArrays(1, &skyVao_);
+    skyVao_ = 0;
+    if (glowVbo_) glDeleteBuffers(1, &glowVbo_);
+    glowVbo_ = 0;
+    if (glowVao_) glDeleteVertexArrays(1, &glowVao_);
+    glowVao_ = 0;
+    if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
+    shadowFbo_ = 0;
+    if (shadowTex_) glDeleteTextures(1, &shadowTex_);
+    shadowTex_ = 0;
+}
+
+bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std::string& displayName,
+                            const std::string& path, glm::vec3 place, glm::vec3 sealColor, std::string& err)
+{
+    cgltf_options options = {};
+    cgltf_data* data = nullptr;
+    cgltf_result r = cgltf_parse_file(&options, path.c_str(), &data);
+    if (r != cgltf_result_success || !data) {
+        err = "cgltf_parse_file failed: " + path;
+        return false;
+    }
+    r = cgltf_load_buffers(&options, data, path.c_str());
+    if (r != cgltf_result_success) {
+        cgltf_free(data);
+        err = "cgltf_load_buffers failed: " + path;
+        return false;
+    }
+
+    AssetSummary sum;
+    sum.id = assetId;
+    sum.displayName = displayName;
+    sum.file = path;
+    sum.place = place;
+    sum.sealColor = sealColor;
+    sum.nodesTotal = (int)data->nodes_count;
+
+    const glm::mat4 C = gltfToWorldMatrix();
+    const glm::mat4 Tplace = glm::translate(glm::mat4(1.0f), place);
+
+    GLuint embeddedTex = createTextureFromEmbedded(data);
+    if (embeddedTex) scene.ownedTextures.push_back(embeddedTex);
+
+    OverlayOf overlayOf = OverlayOf::None;
+    int overlayOwner = 0;
+    overlayOwnerFor(assetId, overlayOf, overlayOwner);
+
+    for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+        const cgltf_node* node = &data->nodes[ni];
+        std::string name = node->name ? node->name : "";
+
+        // glTF-space world matrix of the node (column-major float[16])
+        float gm[16];
+        cgltf_node_transform_world(node, gm);
+        glm::mat4 Mg = glm::make_mat4(gm);
+
+        if (startsWith(name, "COL_")) {
+            sum.nodesCol++;
+            if (node->mesh) {
+                for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
+                    const cgltf_primitive* prim = &node->mesh->primitives[pi];
+                    const cgltf_accessor* aPos = findAttr(prim, cgltf_attribute_type_position, 0);
+                    cgltf_size n = prim->indices ? prim->indices->count : (aPos ? aPos->count : 0);
+                    sum.colTris += (int)(n / 3);
+                }
+            }
+            continue;   // collision proxies: never rendered
+        }
+        if (startsWith(name, "ANCHOR_")) {
+            sum.nodesAnchor++;
+            glm::vec3 gltfPos(Mg[3][0], Mg[3][1], Mg[3][2]);
+            glm::vec3 w = place + glm::vec3(C * glm::vec4(gltfPos, 1.0f));
+            scene.anchors.push_back({name, assetId, w});
+            continue;
+        }
+
+        const bool isOverlay = startsWith(name, "OVERLAY_");
+        const bool isPart = startsWith(name, "PART_");
+        const bool isSeal = startsWith(name, "SEAL_");
+        const bool isProp = startsWith(name, "PROP_");
+        if (isOverlay) sum.nodesOverlay++;
+        else if (isPart) sum.nodesPart++;
+        else if (isSeal) sum.nodesSeal++;
+        else if (isProp) sum.nodesProp++;
+        else sum.nodesStatic++;
+
+        if (!node->mesh) continue;
+
+        const glm::mat4 model = Tplace * C * Mg;
+        const glm::vec3 pivot = glm::vec3(model * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+
+        for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
+            const cgltf_primitive* prim = &node->mesh->primitives[pi];
+
+            std::vector<Vertex> verts;
+            std::vector<uint32_t> indices;
+            bool hasColor = false;
+            if (!extractPrimitive(prim, verts, indices, hasColor)) continue;
+
+            const char* matName = (prim->material && prim->material->name) ? prim->material->name : "";
+            Kind kind = kindFromMaterial(matName);
+            if (isSeal) kind = Kind::Seal;
+
+            DrawItem item;
+            item.kind = kind;
+            item.nodeName = name;
+            item.assetId = assetId;
+            item.baseModel = model;
+            item.pivot = pivot;
+            item.tag = tagForAsset(assetId);
+            item.overlayOf = isOverlay ? overlayOf : OverlayOf::None;
+            item.overlayOwner = overlayOwner;
+            item.sealOwner = (isSeal && overlayOf == OverlayOf::Building) ? overlayOwner : -1;
+            item.part = isPart ? partKindFor(name) : PartKind::None;
+            item.isOverlay = isOverlay;
+            item.isPart = isPart;
+            item.isSeal = isSeal || kind == Kind::Seal;
+            item.isProp = isProp;
+            item.hasVColor = hasColor;
+            item.sealColor = sealColor;
+            item.rough = roughFor(item);
+            if ((kind == Kind::Grass || kind == Kind::Water) && embeddedTex)
+                item.texture = embeddedTex;
+
+            buildInterleavedMesh(verts, indices, item, buffers_);
+
+            sum.drawItems++;
+            sum.tris += (int)(indices.size() / 3);
+            scene.items.push_back(std::move(item));
+        }
+    }
+
+    scene.assetById[assetId] = (int)scene.assets.size();
+    scene.assets.push_back(std::move(sum));
+    cgltf_free(data);
+    return true;
+}
+// ---------------------------------------------------------------------------
+// Skinned model loading (static skeleton data + clips + per-instance palette)
+// ---------------------------------------------------------------------------
+int SkinnedInstance::findClip(const std::string& clipName) const
+{
+    for (size_t i = 0; i < clips.size(); ++i)
+        if (clips[i].name == clipName) return (int)i;
+    return -1;
+}
+
+const BoundAnchor* SkinnedInstance::findAnchor(const std::string& anchorName) const
+{
+    for (const BoundAnchor& a : anchors)
+        if (a.name == anchorName) return &a;
+    return nullptr;
+}
+
+void SceneRenderer::play(SkinnedInstance& in, const std::string& clipName, bool restart)
+{
+    int idx = in.findClip(clipName);
+    if (idx < 0) return;
+    if (restart || idx != in.curClip) { in.curTime = 0.0f; in.finished = false; }
+    in.curClip = idx;
+    in.playing = true;
+}
+
+bool SceneRenderer::loadCharacter(Scene& scene, const std::string& path, std::string& err)
+{
+    return loadSkinned(scene, "character", path, glm::vec3(0.0f, 0.0f, 10.0f), true, err) >= 0;
+}
+
+int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::string& path,
+                               glm::vec3 place, bool isCharacter, std::string& err)
+{
+    cgltf_options options = {};
+    cgltf_data* data = nullptr;
+    if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success || !data) {
+        err = "skinned glb parse failed: " + path;
+        return -1;
+    }
+    if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success) {
+        cgltf_free(data);
+        err = "skinned glb buffer load failed: " + path;
+        return -1;
+    }
+
+    SkinnedInstance in;
+    in.id = id;
+    in.sourceFile = path;
+    in.place = place;
+    in.isCharacter = isCharacter;
+    in.nodeCount = (int)data->nodes_count;
+    int enemyIndex = 0;
+    for (const SkinnedInstance& s : scene.skins) if (!s.isCharacter) ++enemyIndex;
+    in.enemyIndex = isCharacter ? -1 : enemyIndex;
+
+    // ---- node hierarchy + default local TRS ----
+    in.parent.assign(in.nodeCount, -1);
+    in.defT.assign(in.nodeCount, glm::vec3(0.0f));
+    in.defR.assign(in.nodeCount, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    in.defS.assign(in.nodeCount, glm::vec3(1.0f));
+    for (int i = 0; i < in.nodeCount; ++i) {
+        const cgltf_node* n = &data->nodes[i];
+        for (cgltf_size c = 0; c < n->children_count; ++c) {
+            int ci = (int)(n->children[c] - data->nodes);
+            if (ci >= 0 && ci < in.nodeCount) in.parent[ci] = i;
+        }
+        if (n->has_matrix) {
+            glm::mat4 m = glm::make_mat4(n->matrix);
+            glm::vec3 skew; glm::vec4 persp;
+            glm::decompose(m, in.defS[i], in.defR[i], in.defT[i], skew, persp);
+        } else {
+            if (n->has_translation) in.defT[i] = glm::vec3(n->translation[0], n->translation[1], n->translation[2]);
+            if (n->has_rotation) in.defR[i] = glm::quat(n->rotation[3], n->rotation[0], n->rotation[1], n->rotation[2]);
+            if (n->has_scale) in.defS[i] = glm::vec3(n->scale[0], n->scale[1], n->scale[2]);
+        }
+    }
+    // parent-first traversal order
+    in.topoOrder.clear();
+    in.topoOrder.reserve(in.nodeCount);
+    {
+        std::vector<std::vector<int>> children(in.nodeCount);
+        for (int i = 0; i < in.nodeCount; ++i)
+            if (in.parent[i] >= 0) children[in.parent[i]].push_back(i);
+        std::vector<int> stack;
+        for (int i = in.nodeCount - 1; i >= 0; --i)
+            if (in.parent[i] < 0) stack.push_back(i);
+        while (!stack.empty()) {
+            int n = stack.back(); stack.pop_back();
+            in.topoOrder.push_back(n);
+            for (int c : children[n]) stack.push_back(c);
+        }
+    }
+
+    // ---- the skin shared by every skinned mesh node in the file ----
+    const cgltf_skin* skin = nullptr;
+    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
+        const cgltf_node* n = &data->nodes[i];
+        if (!n->mesh || !n->skin) continue;
+        if (skin && skin != n->skin) {
+            cgltf_free(data);
+            err = "skinned glb has more than one skin: " + path;
+            return -1;
+        }
+        skin = n->skin;
+    }
+    if (!skin) {
+        cgltf_free(data);
+        err = "skinned glb has no skinned mesh: " + path;
+        return -1;
+    }
+    in.joints.resize(skin->joints_count);
+    for (cgltf_size j = 0; j < skin->joints_count; ++j)
+        in.joints[j] = (int)(skin->joints[j] - data->nodes);
+    in.jointCount = (int)skin->joints_count;
+    in.ibm.assign(in.jointCount, glm::mat4(1.0f));
+    if (skin->inverse_bind_matrices) {
+        for (cgltf_size j = 0; j < skin->joints_count && j < skin->inverse_bind_matrices->count; ++j) {
+            float m[16];
+            cgltf_accessor_read_float(skin->inverse_bind_matrices, j, m, 16);
+            in.ibm[j] = glm::make_mat4(m);
+        }
+    }
+
+    GLuint tex = createTextureFromEmbedded(data);
+    if (tex) scene.ownedTextures.push_back(tex);
+
+    // ---- mesh nodes ----
+    AssetSummary sum;
+    sum.id = id;
+    sum.displayName = id;
+    sum.file = path;
+    sum.place = place;
+    sum.nodesTotal = in.nodeCount;
+
+    const glm::mat4 C = gltfToWorldMatrix();
+    const int skinIndex = (int)scene.skins.size();
+    int skinnedItems = 0;
+    for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+        const cgltf_node* node = &data->nodes[ni];
+        std::string name = node->name ? node->name : "";
+
+        if (startsWith(name, "ANCHOR_")) {
+            sum.nodesAnchor++;
+            in.anchors.push_back({name, (int)ni, place});
+            continue;
+        }
+        const bool isOverlay = startsWith(name, "OVERLAY_");
+        const bool isPart = startsWith(name, "PART_");
+        const bool isSeal = startsWith(name, "SEAL_");
+        const bool isProp = startsWith(name, "PROP_");
+        if (isOverlay) sum.nodesOverlay++;
+        else if (isPart) sum.nodesPart++;
+        else if (isSeal) sum.nodesSeal++;
+        else if (isProp) sum.nodesProp++;
+        else sum.nodesStatic++;
+
+        if (!node->mesh) continue;
+        if (!node->skin) {
+            if (startsWith(name, "COL_")) {
+                sum.nodesCol++; sum.nodesStatic--;
+                for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
+                    const cgltf_primitive* prim = &node->mesh->primitives[pi];
+                    const cgltf_accessor* aPos = findAttr(prim, cgltf_attribute_type_position, 0);
+                    cgltf_size n = prim->indices ? prim->indices->count : (aPos ? aPos->count : 0);
+                    in.colTris += (int)(n / 3);
+                }
+                continue;   // collision proxies: never rendered
+            }
+            float gm[16];
+            cgltf_node_transform_world(node, gm);
+            glm::mat4 Mg = glm::make_mat4(gm);
+            for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
+                std::vector<Vertex> verts;
+                std::vector<uint32_t> indices;
+                bool hasColor = false;
+                if (!extractPrimitive(&node->mesh->primitives[pi], verts, indices, hasColor)) continue;
+                DrawItem item;
+                item.nodeName = name;
+                item.assetId = id;
+                item.baseModel = glm::translate(glm::mat4(1.0f), place) * C * Mg;
+                item.pivot = glm::vec3(item.baseModel * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+                item.tag = isCharacter ? ItemTag::Character : ItemTag::Enemy;
+                item.overlayOf = isOverlay ? (isCharacter ? OverlayOf::None : OverlayOf::Enemy) : OverlayOf::None;
+                item.overlayOwner = enemyIndex;
+                item.isOverlay = isOverlay;
+                item.isPart = isPart;
+                item.isSeal = isSeal;
+                item.isProp = isProp;
+                item.hasVColor = hasColor;
+                item.texture = tex;
+                item.rough = roughFor(item);
+                buildInterleavedMesh(verts, indices, item, buffers_);
+                in.vertCount += (int)verts.size();
+                in.triCount += (int)(indices.size() / 3);
+                sum.drawItems++;
+                sum.tris += (int)(indices.size() / 3);
+                scene.items.push_back(std::move(item));
+            }
+            continue;
+        }
+
+        // skinned mesh: joint matrices place vertices in glTF scene space, so baseModel is just C
+        for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
+            const cgltf_primitive* prim = &node->mesh->primitives[pi];
+            const cgltf_accessor* aPos = findAttr(prim, cgltf_attribute_type_position, 0);
+            if (!aPos) continue;
+
+            std::vector<Vertex> verts;
+            std::vector<uint32_t> indices;
+            bool hasColor = false;
+            if (!extractPrimitive(prim, verts, indices, hasColor)) continue;
+
+            const cgltf_accessor* aJoints = findAttr(prim, cgltf_attribute_type_joints, 0);
+            const cgltf_accessor* aWeights = findAttr(prim, cgltf_attribute_type_weights, 0);
+            std::vector<SkinVertex> skin(verts.size());
+            for (cgltf_size vi = 0; vi < verts.size(); ++vi) {
+                if (aJoints) cgltf_accessor_read_float(aJoints, vi, &skin[vi].joints.x, 4);
+                if (aWeights) {
+                    float w[4] = {1, 0, 0, 0};
+                    cgltf_accessor_read_float(aWeights, vi, w, 4);
+                    skin[vi].weights = glm::vec4(w[0], w[1], w[2], w[3]);
+                }
+            }
+
+            if (aPos->has_min && aPos->has_max) {
+                for (int k = 0; k < 3; ++k) {
+                    in.boundsMin[k] = std::min(in.boundsMin[k], aPos->min[k]);
+                    in.boundsMax[k] = std::max(in.boundsMax[k], aPos->max[k]);
+                }
+            }
+            in.vertCount += (int)verts.size();
+            in.triCount += (int)(indices.size() / 3);
+            in.morphTargets += (int)prim->targets_count;
+
+            const char* matName = (prim->material && prim->material->name) ? prim->material->name : "";
+            Kind kind = kindFromMaterial(matName);
+            if (isSeal) kind = Kind::Seal;
+
+            DrawItem item;
+            item.kind = kind;
+            item.nodeName = name;
+            item.assetId = id;
+            item.baseModel = C;
+            item.pivot = place;
+            item.tag = isCharacter ? ItemTag::Character : ItemTag::Enemy;
+            item.overlayOf = isOverlay ? (isCharacter ? OverlayOf::None : OverlayOf::Enemy) : OverlayOf::None;
+            item.overlayOwner = enemyIndex;
+            item.isOverlay = isOverlay;
+            item.isPart = isPart;
+            item.isSeal = isSeal || kind == Kind::Seal;
+            item.isProp = isProp;
+            item.skinIndex = skinIndex;
+            item.hasVColor = hasColor;
+            item.enemyIndex = isCharacter ? -1 : enemyIndex;
+            item.sealColor = glm::vec3(1.0f);
+            item.texture = tex;
+            item.rough = roughFor(item);
+
+            buildInterleavedMesh(verts, indices, item, buffers_);
+            addSkinBuffer(item.vao, skin, buffers_);
+            skinnedItems++;
+
+            in.itemIndices.push_back((int)scene.items.size());
+            sum.drawItems++;
+            sum.tris += (int)(indices.size() / 3);
+            scene.items.push_back(std::move(item));
+        }
+    }
+    sum.colTris = in.colTris;
+
+    // ---- animation clips (kept in file order; loop flag from the *_loop name) ----
+    for (cgltf_size ai = 0; ai < data->animations_count; ++ai) {
+        const cgltf_animation* a = &data->animations[ai];
+        AnimClip clip;
+        clip.name = a->name ? a->name : ("anim_" + std::to_string(ai));
+        clip.loop = endsWith(clip.name, "_loop");
+        for (cgltf_size ci = 0; ci < a->channels_count; ++ci) {
+            const cgltf_animation_channel& ac = a->channels[ci];
+            if (!ac.target_node || ac.target_path == cgltf_animation_path_type_weights) continue;
+            const cgltf_animation_sampler* sm = ac.sampler;
+            if (!sm || !sm->input || !sm->output) continue;
+            int path = ac.target_path == cgltf_animation_path_type_translation ? 0
+                     : ac.target_path == cgltf_animation_path_type_rotation ? 1
+                     : ac.target_path == cgltf_animation_path_type_scale ? 2 : -1;
+            if (path < 0) continue;
+
+            AnimChannel chn;
+            chn.node = (int)(ac.target_node - data->nodes);
+            chn.path = path;
+            chn.interp = sm->interpolation == cgltf_interpolation_type_step ? 1
+                       : sm->interpolation == cgltf_interpolation_type_cubic_spline ? 2 : 0;
+            chn.comps = (path == 1) ? 4 : 3;
+            chn.times.resize(sm->input->count);
+            readAccessorFloats(sm->input, chn.times.data());
+            const int outComps = accessorFloatCount(sm->output);
+            const int nc = std::min(outComps, chn.comps);
+            chn.values.resize(sm->output->count * (cgltf_size)chn.comps, 0.0f);
+            {
+                std::vector<float> tmp(sm->output->count * (cgltf_size)outComps);
+                readAccessorFloats(sm->output, tmp.data());
+                for (cgltf_size k = 0; k < sm->output->count; ++k)
+                    for (int kk = 0; kk < nc; ++kk)
+                        chn.values[k * (cgltf_size)chn.comps + kk] = tmp[k * (cgltf_size)outComps + kk];
+            }
+            if (!chn.times.empty())
+                clip.duration = std::max(clip.duration, chn.times.back());
+            clip.channels.push_back(std::move(chn));
+        }
+        in.clips.push_back(std::move(clip));
+    }
+
+    // Nexo: normalize clip order to Idle, Walk, Run (clip index 0/1/2 stays stable across file versions)
+    if (isCharacter) {
+        const char* want[3] = {"Idle", "Walk", "Run"};
+        std::vector<AnimClip> ordered;
+        std::vector<bool> used(in.clips.size(), false);
+        for (int w = 0; w < 3; ++w) {
+            for (size_t i = 0; i < in.clips.size(); ++i) {
+                if (!used[i] && in.clips[i].name == want[w]) {
+                    ordered.push_back(std::move(in.clips[i]));
+                    used[i] = true;
+                    break;
+                }
+            }
+        }
+        for (size_t i = 0; i < in.clips.size(); ++i)
+            if (!used[i]) ordered.push_back(std::move(in.clips[i]));
+        in.clips = std::move(ordered);
+    }
+
+    // ---- joint matrix texture buffer (RGBA32F, 4 texels per mat4) ----
+    in.jointBuf.assign((size_t)in.jointCount * 16, 0.0f);
+    glGenBuffers(1, &in.jointTbo);
+    glBindBuffer(GL_TEXTURE_BUFFER, in.jointTbo);
+    glBufferData(GL_TEXTURE_BUFFER, (GLsizeiptr)(in.jointBuf.size() * sizeof(float)), nullptr, GL_DYNAMIC_DRAW);
+    glGenTextures(1, &in.jointTex);
+    glBindTexture(GL_TEXTURE_BUFFER, in.jointTex);
+    glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, in.jointTbo);
+    glBindTexture(GL_TEXTURE_BUFFER, 0);
+    glBindBuffer(GL_TEXTURE_BUFFER, 0);
+    buffers_.push_back(in.jointTbo);
+
+    in.curT = in.defT;
+    in.curR = in.defR;
+    in.curS = in.defS;
+    in.global.assign(in.nodeCount, glm::mat4(1.0f));
+
+    scene.skins.push_back(std::move(in));
+    scene.skinById[id] = skinIndex;
+    scene.assets.push_back(std::move(sum));
+    scene.assetById[id] = (int)scene.assets.size() - 1;
+    if (isCharacter) {
+        scene.charSkin = skinIndex;
+        scene.hasCharacter = true;
+    }
+    SkinnedInstance& inst = scene.skins[skinIndex];
+    poseSkinned(inst);
+
+    cgltf_free(data);
+
+    std::printf("skinned model loaded: %s\n", path.c_str());
+    std::printf("  id=%s nodes=%d joints=%d skinnedItems=%d verts=%d tris=%d colTris=%d morphTargets=%d clips=%zu texture=%s\n",
+                inst.id.c_str(), inst.nodeCount, inst.jointCount, skinnedItems, inst.vertCount, inst.triCount,
+                inst.colTris, inst.morphTargets, inst.clips.size(), tex ? "yes" : "no");
+    std::printf("  bounds (mesh bind space, Y-up): min(%.3f, %.3f, %.3f) max(%.3f, %.3f, %.3f)\n",
+                inst.boundsMin.x, inst.boundsMin.y, inst.boundsMin.z, inst.boundsMax.x, inst.boundsMax.y, inst.boundsMax.z);
+    for (const AnimClip& c : inst.clips)
+        std::printf("  clip '%s': duration=%.3fs %s channels=%zu\n", c.name.c_str(), c.duration,
+                    c.loop ? "loop" : "once", c.channels.size());
+    return skinIndex;
+}
+
+// ---------------------------------------------------------------------------
+// Posing: sample the current clip, build joint matrices, upload the palette, update anchors
+// ---------------------------------------------------------------------------
+void SceneRenderer::poseSkinned(SkinnedInstance& in)
+{
+    if (in.nodeCount == 0) return;
+
+    in.curT = in.defT;
+    in.curR = in.defR;
+    in.curS = in.defS;
+
+    if (in.curClip >= 0 && in.curClip < (int)in.clips.size()) {
+        const AnimClip& clip = in.clips[in.curClip];
+        float dur = clip.duration > 1e-5f ? clip.duration : 1.0f;
+        float tt = clip.loop ? std::fmod(in.curTime, dur) : glm::clamp(in.curTime, 0.0f, dur);
+        if (tt < 0.0f) tt += dur;
+        for (const AnimChannel& c : clip.channels)
+            applyChannel(c, tt, in.curT, in.curR, in.curS);
+    }
+
+    for (int idx : in.topoOrder) {
+        glm::quat r = in.curR[idx];
+        float rl = glm::length(r);
+        r = (rl > 1e-8f) ? r / rl : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        glm::mat4 local = glm::translate(glm::mat4(1.0f), in.curT[idx]) *
+                          glm::mat4_cast(r) *
+                          glm::scale(glm::mat4(1.0f), in.curS[idx]);
+        int p = in.parent[idx];
+        in.global[idx] = (p >= 0 ? in.global[p] : glm::mat4(1.0f)) * local;
+    }
+
+    for (int j = 0; j < in.jointCount; ++j) {
+        glm::mat4 m = in.global[in.joints[j]] * in.ibm[j];
+        std::memcpy(&in.jointBuf[(size_t)j * 16], &m[0][0], 16 * sizeof(float));
+    }
+    glBindBuffer(GL_TEXTURE_BUFFER, in.jointTbo);
+    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(in.jointBuf.size() * sizeof(float)), in.jointBuf.data());
+    glBindBuffer(GL_TEXTURE_BUFFER, 0);
+
+    if (!in.anchors.empty()) {
+        glm::mat4 root = glm::translate(glm::mat4(1.0f), in.place) *
+                         glm::rotate(glm::mat4(1.0f), in.yaw, glm::vec3(0, 0, 1)) * gltfToWorldMatrix();
+        for (BoundAnchor& a : in.anchors)
+            a.world = glm::vec3(root * in.global[a.node] * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+    }
+}
+
+void SceneRenderer::updateSkinned(SkinnedInstance& in, float dt)
+{
+    if (in.curClip >= 0 && in.curClip < (int)in.clips.size()) {
+        const AnimClip& clip = in.clips[in.curClip];
+        if (in.playing) {
+            in.curTime += dt * in.speed;
+            if (!clip.loop && in.curTime >= clip.duration) {
+                in.curTime = clip.duration;
+                in.playing = false;
+                in.finished = true;
+            }
+        }
+    }
+    poseSkinned(in);
+}
+
+void SceneRenderer::updateCharacter(Scene& scene, int clipIndex, float time)
+{
+    if (scene.charSkin < 0) return;
+    SkinnedInstance& in = scene.skins[scene.charSkin];
+    in.curClip = clipIndex;
+    in.curTime = time;
+    in.playing = false;
+    poseSkinned(in);
+}
+
+// ---------------------------------------------------------------------------
+// Draw passes
+// ---------------------------------------------------------------------------
+void SceneRenderer::draw(Scene& scene, const FrameState& st)
+{
+    if (programs_.size() < 4) return;
+    lastDrawnTris = 0;
+    lastDrawnItems = 0;
+
+    drawShadowPass(scene, st);
+    drawSkyPass(st);
+    drawScenePass(scene, st, st.shadowsEnabled);
+    drawGlowPass(st);
+
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_BUFFER, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindVertexArray(0);
+    glUseProgram(0);
+}
+
+void SceneRenderer::drawShadowPass(Scene& scene, const FrameState& st)
+{
+    if (!st.shadowsEnabled) return;
+    const GLuint prog = programs_[2];
+
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+    glViewport(0, 0, shadowSize_, shadowSize_);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    glUseProgram(prog);
+    glUniformMatrix4fv(shadowU_.lightVP, 1, GL_FALSE, &st.shadowVP[0][0]);
+    glActiveTexture(GL_TEXTURE2);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(2.5f, 4.0f);
+
+    int boundSkin = -2;
+    for (const DrawItem& it : scene.items) {
+        if (it.kind == Kind::Grass || it.kind == Kind::Water) continue; // no grass/water shadows
+        glm::mat4 model;
+        if (!resolveItem(scene, it, st, model)) continue;
+        glUniformMatrix4fv(shadowU_.model, 1, GL_FALSE, &model[0][0]);
+        glUniform1i(shadowU_.skinned, it.skinIndex >= 0 ? 1 : 0);
+        if (it.skinIndex != boundSkin) {
+            glBindTexture(GL_TEXTURE_BUFFER, it.skinIndex >= 0 ? scene.skins[it.skinIndex].jointTex : 0);
+            boundSkin = it.skinIndex;
+        }
+        glBindVertexArray(it.vao);
+        glDrawElements(GL_TRIANGLES, it.indexCount, GL_UNSIGNED_INT, nullptr);
+    }
+    glDisable(GL_POLYGON_OFFSET_FILL);
+}
+
+void SceneRenderer::drawSkyPass(const FrameState& st)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, st.targetFbo);
+    glViewport(0, 0, st.viewportW, st.viewportH);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    glDepthMask(GL_FALSE);
+    glDisable(GL_DEPTH_TEST);
+    const GLuint prog = programs_[1];
+    glUseProgram(prog);
+    glm::mat4 invVP = glm::inverse(st.viewProj);
+    glUniformMatrix4fv(skyU_.invViewProj, 1, GL_FALSE, &invVP[0][0]);
+    glUniform3fv(skyU_.sunDir, 1, &st.sunDir.x);
+    glUniform3fv(skyU_.sunColor, 1, &st.sunColor.x);
+    glUniform3fv(skyU_.skyTop, 1, &st.skyTop.x);
+    glUniform3fv(skyU_.skyHorizon, 1, &st.skyHorizon.x);
+    glBindVertexArray(skyVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+}
+
+void SceneRenderer::drawScenePass(Scene& scene, const FrameState& st, bool shadowOn)
+{
+    const GLuint prog = programs_[0];
+    glUseProgram(prog);
+    glUniformMatrix4fv(mainU_.viewProj, 1, GL_FALSE, &st.viewProj[0][0]);
+    glUniform3fv(mainU_.camPos, 1, &st.camPos.x);
+    glUniform3fv(mainU_.sunDir, 1, &st.sunDir.x);
+    glUniform3fv(mainU_.sunColor, 1, &st.sunColor.x);
+    glUniform3fv(mainU_.skyColor, 1, &st.skyColor.x);
+    glUniform3fv(mainU_.groundColor, 1, &st.groundColor.x);
+    glUniform3fv(mainU_.fogColor, 1, &st.fogColor.x);
+    glUniform1f(mainU_.time, st.time);
+    glUniformMatrix4fv(mainU_.shadowVP, 1, GL_FALSE, &st.shadowVP[0][0]);
+    glUniform1i(mainU_.shadowOn, shadowOn ? 1 : 0);
+
+    int lc = glm::clamp(st.lightCount, 0, kMaxPointLights);
+    glUniform1i(mainU_.lightCount, lc);
+    if (lc > 0) {
+        glUniform3fv(mainU_.lightPos, lc, &st.lightPos[0].x);
+        glUniform3fv(mainU_.lightColor, lc, &st.lightColor[0].x);
+        glUniform1fv(mainU_.lightRadius, lc, &st.lightRadius[0]);
+    }
+
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, shadowTex_);
+
+    int boundSkin = -2;
+    int boundTex = -1;
+    for (const DrawItem& it : scene.items) {
+        glm::mat4 model;
+        if (!resolveItem(scene, it, st, model)) continue;
+
+        glUniformMatrix4fv(mainU_.model, 1, GL_FALSE, &model[0][0]);
+        glUniform1i(mainU_.mode, (int)it.kind);
+        glUniform1i(mainU_.skinned, it.skinIndex >= 0 ? 1 : 0);
+        glUniform1i(mainU_.useVColor, it.hasVColor ? 1 : 0);
+        glUniform1i(mainU_.useTex, it.texture != 0 ? 1 : 0);
+        glUniform1f(mainU_.rough, it.rough);
+
+        if (it.skinIndex != boundSkin) {
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_BUFFER, it.skinIndex >= 0 ? scene.skins[it.skinIndex].jointTex : 0);
+            boundSkin = it.skinIndex;
+        }
+        if ((int)it.texture != boundTex) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, it.texture);
+            boundTex = (int)it.texture;
+        }
+
+        if (it.kind == Kind::Seal || it.isSeal) {
+            glUniform3fv(mainU_.sealColor, 1, &it.sealColor.x);
+            glUniform1f(mainU_.sealIntensity, (it.sealOwner >= 0 && st.clean[it.sealOwner]) ? 2.8f : 0.10f);
+        }
+
+        glBindVertexArray(it.vao);
+        glDrawElements(GL_TRIANGLES, it.indexCount, GL_UNSIGNED_INT, nullptr);
+
+        lastDrawnItems++;
+        lastDrawnTris += it.indexCount / 3;
+    }
+}
+
+void SceneRenderer::drawGlowPass(const FrameState& st)
+{
+    const int lc = glm::clamp(st.lightCount, 0, kMaxPointLights);
+    if (lc <= 0) return;
+
+    std::vector<GlowVert> glows;
+    glows.reserve(lc);
+    for (int i = 0; i < lc; ++i) {
+        if (st.lightGlowSize[i] <= 0.0f) continue;
+        glows.push_back({st.lightPos[i], st.lightColor[i] * 0.85f, st.lightGlowSize[i]});
+    }
+    if (glows.empty()) return;
+
+    glBindBuffer(GL_ARRAY_BUFFER, glowVbo_);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(glows.size() * sizeof(GlowVert)), glows.data(), GL_DYNAMIC_DRAW);
+    const GLuint prog = programs_[3];
+    glUseProgram(prog);
+    glUniformMatrix4fv(glowU_.viewProj, 1, GL_FALSE, &st.viewProj[0][0]);
+    glUniform1f(glowU_.pxPerMeter, st.glowPxPerMeter);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_PROGRAM_POINT_SIZE);
+    glBindVertexArray(glowVao_);
+    glDrawArrays(GL_POINTS, 0, (GLsizei)glows.size());
+    glDisable(GL_PROGRAM_POINT_SIZE);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+}

@@ -1,0 +1,82 @@
+导出报告 (S3 烽火塔内部 / scene_beacon.glb)
+  文件名        : //export/scene_beacon.glb  (2090144 bytes = 1.99 MB)
+  导出格式      : glTF 2.0 二进制 (.glb), Y 向上 (export_yup=True); 三角化; 含顶点色; 材质导出; 不导出灯光与相机; 空物体导出为节点并保留 extras
+  坐标系        : 内部场景独立文件, 直接放在世界原点 (0,0,0) 加载 (不要加外部烽火塔的 place (20,115,60)); 场景原点=塔底入口地面中心 z=0; 入口 ANCHOR_entry_Beacon 在 Blender (0,-7,0) / glTF (0,0,7), 玩家面朝 +Y (Blender) = -Z (glTF)
+  空间布局      : 圆形竖井 内半径 8 总高 40 (z0..40, 中央空腔 r4.8); 塔壁 r8..9 z0..35.52 全周封闭 (仅 -Y 正门洞: -98.63°..-81.37° 宽2.4m × 高3.0m, 门楣以上 z3.02..35.52 封墙, 墙顶嵌入顶板底 35.5 封缝); 螺旋阶梯宽 3.2 (r4.8..8.0, 可视=6°细分光滑螺旋坡面+防滑横条+外缘护缘), 每圈升 9m 共四圈 (z0->36, 环内壁); 每圈 3/4 位置(--> 角度 150°..195°) 有层平台 (扇形 r3.2..8, 顶面 z=6/15/24), 平台中央放大铁火盆; 第四圈 z27->32.8 到近端平台 (42°..72°), 缺口 72°..168° (96°弧长约10.7m), 远端平台 168°..198°, 再升至 z36 塔顶; 塔顶 Boss 平台保持完整圆形 r10 (z=36, 露天, 板厚0.49): 仅南侧 209°..270° r4.7..8.0 开最小弧形楼梯井口 (净高 2.21m @209°, 板底 z35.5 - 坡面 z33.289), 井口内弧 (r4.76, 209°..267°) 与 209° 径向边设石质收边 (高0.23m) + 0.9m 矮护栏/立柱, 270° 为螺旋梯到达口 (薄石门槛条 z35.96..36.03 + 内外端柱, 敞开可上人), 其余平台面 (中央 r<4.67 圆盘 + 中环 4.70..7.99 + 外圈 r8.01..10 环形平台边) 全部保留, 非大扇形挖空; 中央火焰徽记, 12 垛口 (高1.1 宽0.8), 4 座灯座 r8.4 @45/135/225/315°
+  对象数量      : 共 89 个 (静态主体网格 15 + 互动部件网格 18 + 道具网格 6 + 覆盖层网格 11 + 碰撞网格 9 + 锚点空物体 30)
+  三角面数      : 本体 14768 + 互动 4172 + 道具 444 = 19384 (预算 20000, 余量 616) + 覆盖层 2492 (预算 4000, 余量 1508) + 碰撞代理 398 (预算 400, 余量 2) = 总计 22274
+  材质数量      : 4 (M_Accent, M_Corrupt, M_Stone, M_Wood); 全部 BaseColor<-顶点色 Col, 粗糙度 0.9, 金属度 0; COL_* 无材质; 无贴图依赖
+   - M_Corrupt(alphaMode=BLEND,doubleSided=True)
+   - M_Accent(alphaMode=OPAQUE,doubleSided=True)
+   - M_Stone(alphaMode=OPAQUE,doubleSided=True)
+   - M_Wood(alphaMode=OPAQUE,doubleSided=True)
+  锚点数量      : 30  (cam=2 checkpoint=4 diary=1 enemy=1 entry=1 exit_trigger=1 light=7 other=8 trigger=5)
+  验收结果      : 10 项全部通过
+  GLB 解析校验  : 与导出前一致 (节点 59 网格 + 30 空物体, 三角面 22274, 材质 4, 顶点属性 COLOR_0 59/59, TEXCOORD_0 59/59, extras 27 项)
+
+  可动件 PART_ (原点=轴心/运动基准, 场景局部坐标; 已加 BeaconInt 段避免重名):
+   - PART_BeaconInt_Vine_01..03       (r6.4 @30°, z 3.0/12.0/21.0)  宽3.2(径向) x 厚1.2(沿路) x 高2.5 黑紫藤蔓横在楼梯上; 原点=底面中心; 烧毁后隐藏 (COL_PART_BeaconInt_Vine_01..03 同步移除)
+   - PART_BeaconInt_Brazier_01..03    (r5.6 @172.5°, z 6.0/15.0/24.0) 大铁火盆 直径1.4 高1.2 三足, 原点=盆底中心; 层平台中央; 点燃/未点燃由引擎换材质或火焰特效
+   - PART_BeaconInt_Fuel_01..03       (与火盆同 xy, z+1.2) 盆中柴与炭块; 点燃时引擎替换为火焰 (对应 ANCHOR_flame_01..03)
+   - PART_BeaconInt_Brazier_Far       (r5.6 @183°, z=32.8) 远端平台火盆; 原点=盆底中心; ANCHOR_flame_far (z=34.5) 在其上方 0.5m
+   - PART_BeaconInt_WindFlag          (r7.0 @190°, z=32.8) 风向旗 (旗杆+青绿风向旗, 对着缺口), 原点=旗杆底中心
+   - PART_BeaconInt_HayStrip          (r6.1 @57°, z=32.8) 近端平台干草带 宽2(切向) x 长4(径向), 原点=中心
+   - PART_BeaconInt_HayRope           (近端 P0=(2.185,6.723,33.8)) 横跨缺口的干草绳 长约10.5m 离地1.0m (10 束干草+细绳, 无碰撞, 火焰沿其蔓延)
+   - PART_BeaconInt_Bridge_Beam       (原点=近端起点 (2.189,6.209,29.78)) 3.2 宽 x 10.0 长 石桥 (5 段石梁), 沿 +Z 升 3.0m 到 z=32.78 (顶面与近/远端平台齐平, 补上缺口); COL_PART_BeaconInt_Bridge_Beam 同步
+   - PART_BeaconInt_Lamp_01..04       (r8.4 @45/135/225/315°, z=36.0) 塔顶灯座 石柱+铁罩 高1.8, 原点=底面中心; ANCHOR_lamp_flame_01..04 在罩口上方 0.3m (z=38.1)
+
+  覆盖层 OVERLAY_* (独立对象, M_Corrupt; 按谜题分组, 污染时显示/点亮后隐藏):
+   - 沿墙藤蔓: OVERLAY_BeaconInt_Vines_Wall_01..04 (每圈一条)
+   - 火盆晶簇: OVERLAY_BeaconInt_Crystals_Brazier_01..03, OVERLAY_BeaconInt_Crystals_Far (封住火盆, 点燃后消失)
+   - 远端平台藤蔓: OVERLAY_BeaconInt_Vines_Far
+   - 全场薄雾: OVERLAY_BeaconInt_Haze_Floor (顶点 alpha≈0.28, M_Corrupt BLEND; 不透明度由引擎控制)
+   - 竖井雾团: OVERLAY_BeaconInt_Fog_Shaft (竖井中部半透明深色雾团, 随火盆点亮渐隐)
+
+  锚点清单 (场景局部; Blender 世界坐标 / glTF 局部坐标):
+   ANCHOR_cam_Beacon_boss_end     Blender=(7.200, -7.200, 39.500)  glTF=(7.200, 39.500, 7.200)  
+   ANCHOR_cam_Beacon_boss_intro   Blender=(0.000, -8.600, 39.200)  glTF=(0.000, 39.200, 8.600)  
+   ANCHOR_checkpoint_Beacon_01    Blender=(0.000, -5.500, 0.000)  glTF=(0.000, 0.000, 5.500)  
+   ANCHOR_checkpoint_Beacon_02    Blender=(-6.202, 2.257, 15.000)  glTF=(-6.202, 15.000, -2.257)  
+   ANCHOR_checkpoint_Beacon_03    Blender=(4.242, 5.056, 32.800)  glTF=(4.242, 32.800, -5.056)  
+   ANCHOR_checkpoint_Beacon_04    Blender=(0.800, -5.500, 36.000)  glTF=(0.800, 36.000, 5.500)  
+   ANCHOR_diary_Beacon_01         Blender=(-6.575, -0.575, 6.000)  glTF=(-6.575, 6.000, 0.575)  
+   ANCHOR_enemy_guardian_Beacon_01 Blender=(0.000, 0.000, 36.000)  glTF=(0.000, 36.000, -0.000)  
+   ANCHOR_entry_Beacon            Blender=(0.000, -7.000, 0.000)  glTF=(0.000, 0.000, 7.000)  
+   ANCHOR_exit_trigger_Beacon     Blender=(0.000, -7.850, 0.000)  glTF=(0.000, 0.000, 7.850)  extras=size=[2.60,1.60,3.20]
+   ANCHOR_flame_01                Blender=(-5.552, 0.731, 7.700)  glTF=(-5.552, 7.700, -0.731)  
+   ANCHOR_flame_02                Blender=(-5.552, 0.731, 16.700)  glTF=(-5.552, 16.700, -0.731)  
+   ANCHOR_flame_03                Blender=(-5.552, 0.731, 25.700)  glTF=(-5.552, 25.700, -0.731)  
+   ANCHOR_flame_far               Blender=(-5.592, -0.293, 34.500)  glTF=(-5.592, 34.500, 0.293)  
+   ANCHOR_lamp_flame_01           Blender=(5.940, 5.940, 38.100)  glTF=(5.940, 38.100, -5.940)  
+   ANCHOR_lamp_flame_02           Blender=(-5.940, 5.940, 38.100)  glTF=(-5.940, 38.100, -5.940)  
+   ANCHOR_lamp_flame_03           Blender=(-5.940, -5.940, 38.100)  glTF=(-5.940, 38.100, 5.940)  
+   ANCHOR_lamp_flame_04           Blender=(5.940, -5.940, 38.100)  glTF=(5.940, 38.100, 5.940)  
+   ANCHOR_light_Beacon_01         Blender=(0.000, -3.500, 4.000)  glTF=(0.000, 4.000, 3.500)  extras=color=#8FB6D8,intensity=1.4,radius=9.0
+   ANCHOR_light_Beacon_02         Blender=(6.060, 3.500, 13.000)  glTF=(6.060, 13.000, -3.500)  extras=color=#CFE3F0,intensity=1.6,radius=10.0
+   ANCHOR_light_Beacon_03         Blender=(-3.500, 6.060, 22.000)  glTF=(-3.500, 22.000, -6.060)  extras=color=#F0D8A8,intensity=1.8,radius=10.0
+   ANCHOR_light_Beacon_04         Blender=(3.980, 6.120, 34.600)  glTF=(3.980, 34.600, -6.120)  extras=color=#D9742B,intensity=2.2,radius=8.0
+   ANCHOR_light_Beacon_05         Blender=(-3.200, 5.540, 35.500)  glTF=(-3.200, 35.500, -5.540)  extras=color=#CFE3F0,intensity=2.0,radius=9.0
+   ANCHOR_light_Beacon_06         Blender=(0.000, 0.000, 41.500)  glTF=(0.000, 41.500, -0.000)  extras=color=#F4E8C8,intensity=3.0,radius=14.0
+   ANCHOR_light_Beacon_07         Blender=(0.000, 0.000, 38.200)  glTF=(0.000, 38.200, -0.000)  extras=color=#6A4C93,intensity=1.0,radius=10.0
+   ANCHOR_trigger_brazier_01      Blender=(-5.116, 2.278, 6.000)  glTF=(-5.116, 6.000, -2.278)  extras=size=[1.50,1.50,2.00]
+   ANCHOR_trigger_brazier_02      Blender=(-5.116, 2.278, 15.000)  glTF=(-5.116, 15.000, -2.278)  extras=size=[1.50,1.50,2.00]
+   ANCHOR_trigger_brazier_03      Blender=(-5.116, 2.278, 24.000)  glTF=(-5.116, 24.000, -2.278)  extras=size=[1.50,1.50,2.00]
+   ANCHOR_trigger_far             Blender=(-6.065, 1.289, 32.800)  glTF=(-6.065, 32.800, -1.289)  extras=size=[1.50,1.50,1.50]
+   ANCHOR_trigger_hay             Blender=(3.322, 5.116, 32.800)  glTF=(3.322, 32.800, -5.116)  extras=size=[2.40,2.60,1.20]
+
+  试炼/玩法挂钩:
+   - 入口/出口: ANCHOR_entry_Beacon (0,-7,0) 出生面朝 +Y; ANCHOR_exit_trigger_Beacon (0,-7.85,0, size 2.6x1.6x3.2)。
+   - 检查点: 01 (0,-5.5,0) 入口 / 02 (-6.2,2.26,15) 第二圈平台 / 03 (4.24,5.06,32.8) 第四圈近端平台 / 04 (0.8,-5.5,36) 塔顶入口前 (井口内侧平台)。
+   - 谜题 1..3 (一至三圈): 每个层平台火盆 ANCHOR_trigger_brazier_01..03 (平台面 z=6/15/24, size 1.5x1.5x2.0) + 对应楼梯藤蔓 PART_Vine_0x; 点燃火盆 -> 烧毁藤蔓消失 -> 打开前路; 引擎可在 ANCHOR_flame_0x 加暖黄光/火焰特效。
+   - 谜题 4 (第四圈 风加火): 近端平台干草带 PART_HayStrip (ANCHOR_trigger_hay (r6.1@57° -> (3.32,5.12), z=32.8)) 点燃 -> 火焰沿 PART_HayRope 从近端蔓延到远端火盆 PART_Brazier_Far (ANCHOR_trigger_far / ANCHOR_flame_far z=34.5) -> 点燃远端火盆 -> PART_Bridge_Beam 沿 +Z 升起 3.0m 补上缺口 -> 通过石桥到远端平台并沿剩余阶梯上塔顶; 风向暗示: 近端平台墙面 WB_Mural 浮雕 (火焰随风偏向远方) + PART_WindFlag 风向旗。
+   - 塔顶 Boss: ANCHOR_enemy_guardian_Beacon_01 (0,0,36) 灰烬守卫; 4 灯座 ANCHOR_lamp_flame_01..04 (r8,z=38.1); 演出相机 ANCHOR_cam_Beacon_boss_intro (0,-8.6,39.2) 看向 Boss / ANCHOR_cam_Beacon_boss_end (7.2,-7.2,39.5) 看向塔外远景。
+   - 日记: ANCHOR_diary_Beacon_01 (-6.57,-0.575,6.7) 第一圈平台 (格伦的日记)。
+   - 动态光: ANCHOR_light_Beacon_01..07 (共 7 个 <=8; extras color=#RRGGBB, intensity, radius): 第1圈入口冷蓝微弱 / 第2圈窗光冷白 / 第3圈窗光偏暖 / 第4圈近端壁画暖橙 + 缺口上空冷白 / 塔顶主光 + Boss 周围偏紫。
+  
+  注意事项:
+   - 独立内部场景: 放在世界原点 (0,0,0) 加载, 不要把外部烽火塔的 place (20,115,60) 加进来; 场景原点=塔底地面中心 z=0。
+   - 前缀识别: WB_* = 静态可见主体 (15 对象), PART_* = 互动部件 (18), PROP_* = 道具 (6, 单个<=150), OVERLAY_* = 污染覆盖层 (11, M_Corrupt), COL_* = 碰撞代理 (9, 线框不渲染), ANCHOR_* = 锚点 (30)。
+   - COL_* 无材质、不渲染; COL_BeaconInt_Spiral 40 个扇形楔体 (34 坡面 + 6 平面, 6 三角/个; 近似光滑螺旋坡面, 路线处与可视坡面高差 <=0.09m); COL_BeaconInt_Wall_Inner / Railing 多边形圆筒近似; COL_BeaconInt_Floor_Entry 为 6 三角扁平锥; COL_BeaconInt_Floor_Top 为带最小楼梯井口的 50 面碰撞 (中央六边形 r5.2 + 2 环扇 270°..420°/420°..569° + 西南悬挑台 209°..240°/240°..270° 两段 r8..10; 楼梯井口 209°..270° r4.7..8.0 与可视几何一致无碰撞); COL_PART_BeaconInt_Vine_* 为 8 三角三棱柱挡块; COL_PART_BeaconInt_Bridge_Beam 为 6 三角平顶锥; COL_PART_BeaconInt_Vine_* 烧毁后移除, COL_PART_BeaconInt_Bridge_Beam 随桥 Z 同步上升。
+   - 顶点色 COLOR_0 为线性 RGB, 不要 sRGB 解码; 所有网格带 UV 与 Col; 无贴图依赖; M_Corrupt 的 alpha 仅用于 OVERLAY_..._Haze_Floor / Fog_Shaft; 全部 doubleSided=true。
+   - 导出不含相机/灯光/预览灯架 (ScenePreview_Rig_Beacon 的 PV_Cam/PV_Sun_Key/PV_Sun_Fill 未导出); 7 个动态光由 ANCHOR_light_* 描述, 由引擎创建。
+  真实重导入    : 一致 (网格 59 / 空物体 30 / 锚点 30 / 三角面 22274 / extras 键 27)

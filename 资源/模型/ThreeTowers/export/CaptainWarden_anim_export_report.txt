@@ -1,0 +1,22 @@
+阶段 B 骨骼动画导出报告 (CaptainWarden / CaptainWarden_anim.glb) —— 敌人 · 骨骼动画 (蒙皮 glb)
+  文件名        : //export/CaptainWarden_anim.glb  (1165428 bytes = 1.11 MB)
+  性质          : 阶段 B 蒙皮 glb (skin + animation); 阶段 A 静态 glb export/CaptainWarden.glb 保持不变
+  骨架          : CaptainWarden_Rig (19 骨: root, hips, spine, chest, head, arm_L_upper, arm_L_fore, arm_L_hand, arm_R_upper, arm_R_fore, arm_R_hand, leg_L_upper, leg_L_lower, leg_L_foot, leg_R_upper, leg_R_lower, leg_R_foot, weapon, cape)
+  蒙皮          : 刚性子骨: CaptainWarden_Helmet→head, CaptainWarden_Pauldrons→chest, PART_Weapon_CaptainWarden→weapon, PART_Cape_CaptainWarden→cape, OVERLAY_Corruption_Cape_CaptainWarden→cape
+                 邻近骨混合 (≤2 影响/顶点, 权重和=1): CaptainWarden_Cuirass[hips+spine+chest+head], CaptainWarden_Gauntlets[arm_L_upper+arm_L_fore+arm_L_hand+arm_R_upper+arm_R_fore+arm_R_hand], CaptainWarden_Greaves[leg_L_upper+leg_L_lower+leg_L_foot+leg_R_upper+leg_R_lower+leg_R_foot], OVERLAY_Corruption_Armor_CaptainWarden[hips+spine+chest+head+leg_L_upper+leg_L_lower+leg_R_upper+leg_R_lower]
+  覆盖层        : 随骨骼蒙皮 (阶段 A 的隐藏/显示开关仍按对象名/节点名控制)
+  锚点父级      : ANCHOR_weak_CaptainWarden→chest, ANCHOR_fx_skill_CaptainWarden→root, ANCHOR_drop_orb_CaptainWarden→root (静置世界坐标与阶段 A 一致; 随骨骼运动)
+  CLIP 列表 (7 个; 名称/时长对齐 敌人动画设计.md; 原地无水平位移; 采样 30fps):
+    Idle_loop          目标 3.00s  实测 3.000s  通道≈-  循环 | 循环; 呼吸/微摆; 披风微飘
+    Move_loop          目标 1.10s  实测 1.100s  通道≈-  循环 | 原地行走循环 (位移由代码); 腿摆 ±24° 臂反摆 ±14°; 前倾 4°
+    Attack_Swing       目标 1.30s  实测 1.300s  通道≈-  一次 | 前摇 0.7s 权杖后摆/身体右转蓄力 → 出手 0.2s 横挥扫过身前 → 后摇 0.4s
+    Skill_WaterRing    目标 1.80s  实测 1.800s  通道≈-  一次 | 前摇 0.8s 权杖高举聚水 → 出手 0.5s 砸地 (水圈特效/伤害由代码在 ANCHOR_fx_skill 生成) → 后摇 0.5s 拔杖起身
+    Hurt               目标 0.50s  实测 0.500s  通道≈-  一次 | 后仰硬直 (前摇可被打断)
+    Death              目标 1.50s  实测 1.500s  通道≈-  一次 | 倒地/铠甲散落 (角色死亡; 铠甲散片由引擎/特效处理)
+    Skill_Summon       目标 1.20s  实测 1.200s  通道≈-  一次 | 可选·二阶段: 举武器向天召唤 (左右臂高举, 披风微扬)
+  GLB 解析校验  : PASS (三角面 5538, 蒙皮网格 9, 材质 ['M_Accent', 'M_Corrupt'], 权重和最大误差 0.00000, joints 19)
+  真实重导入    : 一致
+  说明          : 队长 · 水 · 治水官; PART_Weapon_CaptainWarden→weapon 骨 (权杖), PART_Cape_CaptainWarden→cape 骨; 覆盖层同信使长映射
+  PART 说明     : 可动件已改由骨骼驱动 (见 蒙皮 段), 阶段 B 不再用 PART_* 枢轴程序驱动; 节点名仍保留
+  预览          : //previews/anim_CaptainWarden_windup.png, //previews/anim_CaptainWarden_strike.png
+  主工程        : 未保存修改 (ThreeTowers.blend 保持阶段 A 状态); 本 glb 导出时已归零到原点 (正面 -Y / glTF +Z)

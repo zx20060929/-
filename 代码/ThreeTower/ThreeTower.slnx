@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="ThreeTower.vcxproj" Id="9887266a-debd-4d0a-a0e8-10bca4ca71c7" />
+</Solution>

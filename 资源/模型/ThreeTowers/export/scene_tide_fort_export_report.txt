@@ -1,0 +1,97 @@
+导出报告 (S5 潮闸堡内部 / scene_tide_fort.glb)
+  文件名        : //export/scene_tide_fort.glb  (1058632 bytes = 1.01 MB)
+  导出格式      : glTF 2.0 二进制 (.glb), Y 向上 (export_yup=True); 三角化; 含顶点色; 材质导出; 不导出灯光与相机; 空物体导出为节点并保留 extras
+  坐标系        : 内部场景独立文件, 放置在原点 (0,0,0) (不要加外部潮闸堡的 place (78,-98,6)); 场景原点=外院入口地面中心 z=0; 入口 ANCHOR_entry_TideFort 在 Blender (0,2,0) / glTF (0,0,-2), 玩家面朝 +Y (Blender) = -Z (glTF)
+  空间布局      : 外院 x[-20,20] y[0,30] z=0 (中央下沉水池 x[-12,12] y[8,26] 池底 z=-0.8, 周围石岸道, 池中 4 半沉石墩顶 z≈0.05); 台阶 y30..34 宽8 升0.9m (6级, 坡度12.7°); 内院 x[-12,12] y[34,62] z=0.9 (深沟 x[-12,12] y[44,52] 宽8 深4.0 沟底 z=-3.1, 南北石岸); 短走廊 y62..68 宽4.8; 深处圆形水厅 圆心(0,82) 内半径14 z=0.9 (中央下沉小水盆 r2.5 深0.4, 盆底 z=0.5, 4 条放射水槽 + 6 根断柱 + 中央宝珠台)
+  对象数量      : 共 89 个 (静态主体网格 17 + 互动部件网格 6 + 道具网格 4 + 覆盖层网格 7 + 碰撞网格 10 + 锚点空物体 45)
+  三角面数      : 本体 8044 + 互动 992 + 道具 336 = 9372 (预算 30000, 余量 20628) + 覆盖层 1366 (预算 4000, 余量 2634) + 碰撞代理 360 (预算 400, 余量 40) = 总计 11098
+  材质数量      : 4 (M_Accent, M_Corrupt, M_Stone, M_Wood); 全部 BaseColor<-顶点色 Col, 粗糙度 0.9, 金属度 0; COL_* 无材质; 无贴图依赖
+   - M_Corrupt(alphaMode=BLEND,doubleSided=True)
+   - M_Wood(alphaMode=OPAQUE,doubleSided=True)
+   - M_Stone(alphaMode=OPAQUE,doubleSided=True)
+   - M_Accent(alphaMode=OPAQUE,doubleSided=True)
+  锚点数量      : 45  (cam=2 checkpoint=3 diary=2 enemy=5 entry=1 exit_trigger=1 light=7 orb=1 patrol=12 trigger=5 water=6)
+  验收结果      : 10 项全部通过
+  自动修复      : TF_Boss_Floor: 清理零面积面 x11
+  GLB 解析校验  : 与导出前一致 (节点 44 网格 + 45 空物体, 三角面 11098, 材质 4, 顶点属性 COLOR_0 44/44, TEXCOORD_0 44/44, extras 27 项)
+
+  可动件 PART_ (原点=轴心/运动基准, 场景局部坐标; 已加 TideFortInt 段避免重名):
+   - PART_TideFortInt_Bridge       (0,48,-2.42)  2.4 宽 x 7.96 长 x 0.3 厚木板浮桥 + 4 浮筒, 原点=桥面中心(顶面); 初始沉在沟底(z=-2.42), 水位 2 格时沿 +Z 升 3.32m 到 z=0.90 与内院地面齐平; COL_PART_TideFortInt_Bridge 同步
+   - PART_TideFortInt_Valve_Fill   (-9.58,43.1,2.05) 注水阀转轮 直径1.2 原点=轴心(轮面 YZ, 绕 X 旋转), 石质阀屋 1.6x1.6x1.8 在旁 (x -11.4..-9.8, y 42.3..43.9)
+   - PART_TideFortInt_Valve_Drain  (9.58,52.9,2.05)  排水阀转轮 直径1.2 原点=轴心(绕 X 旋转), 阀屋 (x 9.8..11.4, y 52.1..53.7)
+   - PART_TideFortInt_Gauge        (2.5,53.0,0.9)    水位刻度柱 0.5x0.5x4.5 石质, 5 条刻度线 (自下而上, 第 2 条金色高亮 M_Accent 表示正确水位 2 格), 原点=底面中心
+   - PART_TideFortInt_Gate_Inner   (0,62,0.9)        4.0 宽 x 0.5 厚 x 4.5 高石闸门 (内门), 原点=底面中心; 沿 +Z 上提 4.5m; COL_PART_TideFortInt_Gate_Inner 同步
+   - PART_TideFortInt_OrbPedestal  (0,82,0.5)        石质宝珠台 直径1.2 高1.2, 顶部凹坑, 位于下沉水盆中心底部 (盆底 z=0.5); ANCHOR_orb_TideFort (0,82,2.0) 在坑口上方
+
+  覆盖层 OVERLAY_* (独立对象, M_Corrupt; 按区域/谜题分组):
+   - 薄雾: OVERLAY_TideFortInt_Haze_Floor_01 (外院) / _02 (内院) / _03 (走廊+深处), 顶点 alpha≈0.28 (BLEND, 可调)
+   - OVERLAY_TideFortInt_DarkWater_Pool: 外院水池发黑死水 (半透明黑水面体块, 引擎可替换/隐藏)
+   - OVERLAY_TideFortInt_Sludge_Ditch: 深沟淤泥+枯草 (沟底)
+   - OVERLAY_TideFortInt_Roots_Wall: 沿外院/内院/深处墙面的黑紫根须
+   - OVERLAY_TideFortInt_Crystals_Orb: 宝珠台/水盆周围晶簇 (队长被击败后隐藏)
+
+  水位规则 (引擎): 水位 0..4 格, 相对内院地面 z=0.9 的高度分别为 -2.2/-1.2/-0.2/+0.8/+1.8m -> 水面 z = -1.3/-0.3/0.7/1.7/2.7; 水位 2 格时水面 z=0.7, PART_Bridge 升到 z=0.90 与地面齐平可通行; >=3 格淹没桥头。水面不在模型里, 由引擎在 ANCHOR_water_ditch_TideFort_0..4 / ANCHOR_water_pool_TideFort_01 处放置水面。
+
+  锚点清单 (场景局部; Blender 世界坐标 / glTF 局部坐标):
+   ANCHOR_cam_TideFort_boss_end   Blender=(4.500, 74.500, 4.000)  glTF=(4.500, 4.000, -74.500)  
+   ANCHOR_cam_TideFort_boss_intro Blender=(0.000, 66.500, 3.600)  glTF=(0.000, 3.600, -66.500)  
+   ANCHOR_checkpoint_TideFort_01  Blender=(0.000, 4.000, 0.000)  glTF=(0.000, 0.000, -4.000)  
+   ANCHOR_checkpoint_TideFort_02  Blender=(0.000, 38.000, 0.900)  glTF=(0.000, 0.900, -38.000)  
+   ANCHOR_checkpoint_TideFort_03  Blender=(0.000, 70.000, 0.900)  glTF=(0.000, 0.900, -70.000)  
+   ANCHOR_diary_TideFort_01       Blender=(-16.000, 28.000, 0.950)  glTF=(-16.000, 0.950, -28.000)  
+   ANCHOR_diary_TideFort_02       Blender=(10.000, 38.000, 1.600)  glTF=(10.000, 1.600, -38.000)  
+   ANCHOR_enemy_captain_TideFort_01 Blender=(0.000, 92.000, 0.900)  glTF=(0.000, 0.900, -92.000)  
+   ANCHOR_enemy_knight_TideFort_01 Blender=(-14.000, 18.000, 0.000)  glTF=(-14.000, 0.000, -18.000)  
+   ANCHOR_enemy_knight_TideFort_02 Blender=(14.000, 22.000, 0.000)  glTF=(14.000, 0.000, -22.000)  
+   ANCHOR_enemy_shade_TideFort_01 Blender=(-6.000, 14.000, 0.000)  glTF=(-6.000, 0.000, -14.000)  
+   ANCHOR_enemy_shade_TideFort_02 Blender=(6.000, 20.000, 0.000)  glTF=(6.000, 0.000, -20.000)  
+   ANCHOR_entry_TideFort          Blender=(0.000, 2.000, 0.000)  glTF=(0.000, 0.000, -2.000)  
+   ANCHOR_exit_trigger_TideFort   Blender=(0.000, -1.100, 0.000)  glTF=(0.000, 0.000, 1.100)  extras=size=[2.60,1.60,3.20]
+   ANCHOR_light_TideFort_01       Blender=(0.000, 3.000, 6.500)  glTF=(0.000, 6.500, -3.000)  extras=color=#CFE3F0,intensity=1.4,radius=12.0
+   ANCHOR_light_TideFort_02       Blender=(0.000, 17.000, 6.000)  glTF=(0.000, 6.000, -17.000)  extras=color=#7FC4C0,intensity=2.4,radius=16.0
+   ANCHOR_light_TideFort_03       Blender=(3.600, 52.400, 6.000)  glTF=(3.600, 6.000, -52.400)  extras=color=#F0A83C,intensity=2.4,radius=10.0
+   ANCHOR_light_TideFort_04       Blender=(0.000, 48.000, 5.000)  glTF=(0.000, 5.000, -48.000)  extras=color=#8FB6D8,intensity=1.8,radius=12.0
+   ANCHOR_light_TideFort_05       Blender=(0.000, 82.000, 13.500)  glTF=(0.000, 13.500, -82.000)  extras=color=#F4E8C8,intensity=3.2,radius=20.0
+   ANCHOR_light_TideFort_06       Blender=(0.000, 82.000, 2.600)  glTF=(0.000, 2.600, -82.000)  extras=color=#3B7FC4,intensity=1.6,radius=7.0
+   ANCHOR_light_TideFort_07       Blender=(0.000, 82.000, 4.600)  glTF=(0.000, 4.600, -82.000)  extras=color=#F0A83C,intensity=2.2,radius=10.0
+   ANCHOR_orb_TideFort            Blender=(0.000, 82.000, 2.000)  glTF=(0.000, 2.000, -82.000)  
+   ANCHOR_patrol_knight01_TideFort_01 Blender=(-16.000, 10.000, 0.000)  glTF=(-16.000, 0.000, -10.000)  
+   ANCHOR_patrol_knight01_TideFort_02 Blender=(-16.000, 19.000, 0.000)  glTF=(-16.000, 0.000, -19.000)  
+   ANCHOR_patrol_knight01_TideFort_03 Blender=(-16.000, 27.000, 0.000)  glTF=(-16.000, 0.000, -27.000)  
+   ANCHOR_patrol_knight02_TideFort_01 Blender=(16.000, 10.000, 0.000)  glTF=(16.000, 0.000, -10.000)  
+   ANCHOR_patrol_knight02_TideFort_02 Blender=(16.000, 22.000, 0.000)  glTF=(16.000, 0.000, -22.000)  
+   ANCHOR_patrol_knight02_TideFort_03 Blender=(16.000, 27.000, 0.000)  glTF=(16.000, 0.000, -27.000)  
+   ANCHOR_patrol_shade01_TideFort_01 Blender=(-7.000, 12.000, 0.000)  glTF=(-7.000, 0.000, -12.000)  
+   ANCHOR_patrol_shade01_TideFort_02 Blender=(-6.000, 17.000, 0.000)  glTF=(-6.000, 0.000, -17.000)  
+   ANCHOR_patrol_shade01_TideFort_03 Blender=(-2.000, 19.000, 0.000)  glTF=(-2.000, 0.000, -19.000)  
+   ANCHOR_patrol_shade02_TideFort_01 Blender=(6.000, 17.000, 0.000)  glTF=(6.000, 0.000, -17.000)  
+   ANCHOR_patrol_shade02_TideFort_02 Blender=(7.000, 22.000, 0.000)  glTF=(7.000, 0.000, -22.000)  
+   ANCHOR_patrol_shade02_TideFort_03 Blender=(2.000, 21.000, 0.000)  glTF=(2.000, 0.000, -21.000)  
+   ANCHOR_trigger_bridge_TideFort Blender=(0.000, 48.000, 1.000)  glTF=(0.000, 1.000, -48.000)  extras=size=[2.40,7.60,1.20]
+   ANCHOR_trigger_gate_inner_TideFort Blender=(0.000, 62.000, 2.900)  glTF=(0.000, 2.900, -62.000)  extras=size=[4.40,1.20,4.80]
+   ANCHOR_trigger_gauge_TideFort  Blender=(2.500, 53.000, 2.900)  glTF=(2.500, 2.900, -53.000)  extras=size=[1.20,1.20,1.20]
+   ANCHOR_trigger_valve_drain_TideFort Blender=(9.580, 52.900, 2.050)  glTF=(9.580, 2.050, -52.900)  extras=size=[1.40,1.40,1.40]
+   ANCHOR_trigger_valve_fill_TideFort Blender=(-9.580, 43.100, 2.050)  glTF=(-9.580, 2.050, -43.100)  extras=size=[1.40,1.40,1.40]
+   ANCHOR_water_ditch_TideFort_0  Blender=(0.000, 48.000, -1.300)  glTF=(0.000, -1.300, -48.000)  
+   ANCHOR_water_ditch_TideFort_1  Blender=(0.000, 48.000, -0.300)  glTF=(0.000, -0.300, -48.000)  
+   ANCHOR_water_ditch_TideFort_2  Blender=(0.000, 48.000, 0.700)  glTF=(0.000, 0.700, -48.000)  
+   ANCHOR_water_ditch_TideFort_3  Blender=(0.000, 48.000, 1.700)  glTF=(0.000, 1.700, -48.000)  
+   ANCHOR_water_ditch_TideFort_4  Blender=(0.000, 48.000, 2.700)  glTF=(0.000, 2.700, -48.000)  
+   ANCHOR_water_pool_TideFort_01  Blender=(0.000, 17.000, -0.300)  glTF=(0.000, -0.300, -17.000)  
+
+  试炼/玩法挂钩:
+   - 入口/出口: ANCHOR_entry_TideFort (0,2,0) 面朝 +Y; ANCHOR_exit_trigger_TideFort (0,-1.1,0, size 2.6x1.6x3.2)。
+   - 检查点: 01 (0,4,0) 外院入口 / 02 (0,38,0.9) 内院南岸 / 03 (0,70,0.9) 深处水厅入口。
+   - 外院战斗: 蚀影 ANCHOR_enemy_shade_TideFort_01/02 在水池 (-6,14)/(6,20) 从水中浮出; 空甲骑士 ANCHOR_enemy_knight_TideFort_01/02 在岸道 (-14,18)/(14,22); 每组 3 个巡逻点 ANCHOR_patrol_*_TideFort_01..03。
+   - 内院试炼 (闸门与浮桥): 命中注水阀 ANCHOR_trigger_valve_fill_TideFort (转轮心 (-9.58,43.1,2.05)) 水位 +1; 排水阀 ANCHOR_trigger_valve_drain_TideFort (9.58,52.9,2.05) 水位 -1; clamp 0..4; 水位=2 时 PART_Bridge 从 z=-2.42 升到 z=0.90 (桥面中心, ANCHOR_trigger_bridge_TideFort (0,48,1.0, size 2.4x7.6x1.2)); 刻度柱 ANCHOR_trigger_gauge_TideFort (2.5,53,2.9); >=3 格桥头被淹 (引擎判定)。内门 PART_Gate_Inner (0,62,0.9) 上提 4.5m (ANCHOR_trigger_gate_inner_TideFort (0,62,2.9, size 4.4x1.2x4.8))。
+   - 深处 Boss: 水之圆厅 圆心 (0,82) r14; ANCHOR_enemy_captain_TideFort_01 (0,92,0.9) 面朝 -Y; ANCHOR_orb_TideFort (0,82,2.0) 宝珠; 演出相机 ANCHOR_cam_TideFort_boss_intro (0,66.5,3.6) 看向 (0,90,2.2) / ANCHOR_cam_TideFort_boss_end (4.5,74.5,4.0) 看向 (0,82,2.0)。
+   - 日记: ANCHOR_diary_TideFort_01 (-16,28,0.95) 外院 / ANCHOR_diary_TideFort_02 (10,38,1.6) 内院。
+   - 动态光: ANCHOR_light_TideFort_01..07 (共 7 个 <=8; extras color/intensity/radius): 外院 2 (入口冷白 + 水池反光冷青), 内院 2 (刻度柱暖金 + 沟中冷蓝), 深处 3 (顶部主光 + 水盆冷蓝 + 宝珠台暖金)。
+  
+  注意事项:
+   - 独立内部场景: 放在世界原点 (0,0,0) 加载, 不要加外部潮闸堡的 place (78,-98,6); 场景原点=外院入口地面中心 z=0。
+   - 前缀识别: TF_* = 静态可见主体 (17 对象), PART_* = 互动部件 (6), PROP_* = 道具 (4, 单个<=150), OVERLAY_* = 覆盖层 (7, M_Corrupt), COL_* = 碰撞代理 (10, 线框不渲染), ANCHOR_* = 锚点 (45)。
+   - COL_* 无材质、不渲染; 外院水池与深沟为不可走危险区 (无碰撞地面, 由引擎按水位处理); COL_TideFortInt_Bank_Outer 为池周石岸道; COL_TideFortInt_Floor_Inner 为内院南北石岸; COL_PART_TideFortInt_Bridge / Gate 随对应 PART 变换同步。
+   - 顶点色 COLOR_0 为线性 RGB, 不要 sRGB 解码; 所有网格带 UV 与 Col; 无贴图依赖; M_Corrupt 的 alpha 用于薄雾与 DarkWater_Pool; 全部 doubleSided=true。
+   - 导出不含相机/灯光/预览灯架 (ScenePreview_Rig_TideFort 的 PV_Cam/PV_Sun_Key/PV_Sun_Fill 未导出); 7 个动态光由 ANCHOR_light_* 描述, 由引擎创建。
+  真实重导入    : 一致 (网格 44 / 空物体 45 / 锚点 45 / 三角面 11098 / extras 键 27)

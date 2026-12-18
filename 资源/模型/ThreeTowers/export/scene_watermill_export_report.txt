@@ -1,0 +1,89 @@
+导出报告 (S2 水车磨坊内部 / scene_watermill.glb)
+  文件名        : //export/scene_watermill.glb  (1219084 bytes = 1.16 MB)
+  导出格式      : glTF 2.0 二进制 (.glb), Y 向上 (export_yup=True); 三角化; 含顶点色; 材质导出; 不导出灯光与相机; 空物体导出为节点并保留 extras
+  坐标系        : 内部场景独立文件, 直接放在世界原点 (0,0,0) 加载 (不要加外部水车磨坊的 place (32,-14,10.5)); 场景原点=一层大厅地面中心 z=0; 入口 ANCHOR_entry_Watermill 在 Blender (0,-7,0) / glTF (0,0,7), 玩家面朝 +Y (Blender) = -Z (glTF)
+  空间布局      : L1 长方形大厅 22x16 (x -11..11, y -8..8, z=0, 层高 7), +X 端水轮室 8x8 (x 13..21, y -4..4, 经 2m 厚墙门洞 y±2.2 相连, 地面下行回水槽 4x6 深 1.5); L2 长方形 22x16 (z=7, 层高 7), 东墙 (x 11..12.2) 门洞 y 4.4..7.6 后接东侧室外楼梯间 (x 12.2..23.8, y 1.2..11.0): 折返两跑各 20 级宽 3.0 升 7m 坡度 23.63°, 顶平台 (z=14) 经核心层东侧门洞 (角度 3°..22°) 进入 Core; Core 圆形 Boss 房 内半径 11 (z=14, 净高 10, 天窗半径 3), 中央泥池 r4 低于地面 0.5, 四周 4 处浅泥坑 r1.2
+  对象数量      : 共 106 个 (静态主体网格 35 + 互动部件网格 6 + 道具网格 8 + 覆盖层网格 9 + 碰撞网格 12 + 锚点空物体 36)
+  三角面数      : 本体 7764 + 互动 1468 + 道具 724 = 9956 (预算 20000, 余量 10044) + 覆盖层 2470 (预算 4000, 余量 1530) + 碰撞代理 372 (预算 400, 余量 28) = 总计 12798
+  材质数量      : 4 (M_Accent, M_Corrupt, M_Stone, M_Wood); 全部 BaseColor<-顶点色 Col, 粗糙度 0.9, 金属度 0; COL_* 无材质; 无贴图依赖
+   - M_Corrupt(alphaMode=BLEND,doubleSided=True)
+   - M_Stone(alphaMode=OPAQUE,doubleSided=True)
+   - M_Wood(alphaMode=OPAQUE,doubleSided=True)
+   - M_Accent(alphaMode=OPAQUE,doubleSided=True)
+  锚点数量      : 36  (boss=3 cam=2 checkpoint=3 diary=2 enemy=1 entry=1 exit_trigger=1 light=7 trigger=4 water=12)
+  验收结果      : 10 项全部通过
+  GLB 解析校验  : 与导出前一致 (节点 70 网格 + 36 空物体, 三角面 12798, 材质 4, 顶点属性 COLOR_0 70/70, TEXCOORD_0 70/70, extras 26 项)
+
+  可动件 PART_ (原点=轴心/运动基准, 场景局部坐标; 已加 WatermillInt 段避免与外部水车/其他内部场景重名):
+   - PART_WatermillInt_Wheel          (17, 0, 3.4)      绕 glTF X 轴旋转 (轮面 YZ); 直径 6 宽 2, 16 桨板 8 辐条; 污染时卡住, 净化后转动
+   - PART_WatermillInt_FloatPlatform  (-8, 0, -6.5)     4x4x0.4 木浮台, 原点=顶面中心; 沿 Blender +Z = glTF +Y 平移, 行程 +13.5m (z -6.5 -> z 7.0 到 L2)
+   - PART_WatermillInt_PumpWheel      (2.0, 2.5, 8.6)   绕 glTF X 轴旋转; 直径 2.4 宽 1.0, 装在两槽间石水管 (y2.5 z8.6) 上
+   - PART_WatermillInt_FloatCrate     (6.5, 2.5, 7.2)   1.5m 木箱, 原点=底面中心; 在右槽 Tank_R 内随水位沿 +Z 上升 (满水到顶面 z 10.2 与高台平齐, 行程 +1.5m)
+   - PART_WatermillInt_Switch         (6.5, 6.0, 10.5)  圆形石盘按钮 (r0.5), 原点=按钮中心; 可下压 Blender -Z = glTF -Y 0.10m
+   - PART_WatermillInt_Door_Core      (11.7, 6.0, 7.0)  3.2(沿Y) x 0.4(沿X) x 4.5(高) 石质闸门, 原点=底面中心; 沿 Blender +Z = glTF +Y 上提 4.5m (升到 z 11.54..16.0, 上方过 L2 顶板开口)
+   - COL_PART_WatermillInt_FloatPlatform / _FloatCrate / _Door_Core 原点与对应 PART 一致, 需随 PART 同步碰撞位置
+
+  覆盖层 OVERLAY_* (独立对象, M_Corrupt; 按谜题分组, 污染时显示/净化对应谜题后隐藏):
+   - 解谜 1 水槽堵塞: OVERLAY_WatermillInt_Sludge_Trough_01, _02(主堵塞 6m), _03 (一层水槽三段淤泥; 冲开后隐藏)
+   - 水轮/水井: OVERLAY_WatermillInt_Sludge_Wheel (水轮下部三分之一陷泥; 净化后隐藏), OVERLAY_WatermillInt_Sludge_Well (井底淤泥)
+   - 解谜 2 联动水槽: OVERLAY_WatermillInt_Sludge_Pipe (二层石水管堵塞); 核心门: OVERLAY_WatermillInt_Roots_Door (根须封住二层核心门, 南面/西面 x~11.5)
+   - Boss 房: OVERLAY_WatermillInt_Sludge_Boss_Pool (中央泥池起伏淤泥, 对应 Boss '泥沼怪')
+   - 全场: OVERLAY_WatermillInt_Haze_Floor (薄雾层, M_Corrupt alpha 0.28; 不透明度由引擎控制)
+
+  锚点清单 (场景局部; Blender 世界坐标 / glTF 局部坐标):
+   ANCHOR_boss_glow_Watermill_01  Blender=(4.800, 0.000, 15.200)  glTF=(4.800, 15.200, -0.000)  
+   ANCHOR_boss_glow_Watermill_02  Blender=(-2.400, 4.157, 15.200)  glTF=(-2.400, 15.200, -4.157)  
+   ANCHOR_boss_glow_Watermill_03  Blender=(-2.400, -4.157, 15.200)  glTF=(-2.400, 15.200, 4.157)  
+   ANCHOR_cam_Watermill_boss_end  Blender=(7.500, -7.500, 20.500)  glTF=(7.500, 20.500, 7.500)  
+   ANCHOR_cam_Watermill_boss_intro Blender=(8.000, 3.000, 16.500)  glTF=(8.000, 16.500, -3.000)  
+   ANCHOR_checkpoint_Watermill_01 Blender=(0.000, -5.500, 0.000)  glTF=(0.000, 0.000, 5.500)  
+   ANCHOR_checkpoint_Watermill_02 Blender=(12.600, 6.000, 7.000)  glTF=(12.600, 7.000, -6.000)  
+   ANCHOR_checkpoint_Watermill_03 Blender=(8.200, 2.300, 14.000)  glTF=(8.200, 14.000, -2.300)  
+   ANCHOR_diary_Watermill_01      Blender=(-7.500, 5.800, 0.700)  glTF=(-7.500, 0.700, -5.800)  
+   ANCHOR_diary_Watermill_02      Blender=(5.400, 6.900, 10.900)  glTF=(5.400, 10.900, -6.900)  
+   ANCHOR_enemy_guardian_Watermill_01 Blender=(0.000, 0.000, 14.000)  glTF=(0.000, 14.000, -0.000)  
+   ANCHOR_entry_Watermill         Blender=(0.000, -7.000, 0.000)  glTF=(0.000, 0.000, 7.000)  
+   ANCHOR_exit_trigger_Watermill  Blender=(0.000, -7.900, 0.000)  glTF=(0.000, 0.000, 7.900)  extras=size=[2.60,1.60,3.20]
+   ANCHOR_light_Watermill_01      Blender=(0.000, -5.000, 4.200)  glTF=(0.000, 4.200, 5.000)  extras=color=#8FB6D8,intensity=1.8,radius=9.0
+   ANCHOR_light_Watermill_02      Blender=(15.500, 0.000, 4.200)  glTF=(15.500, 4.200, -0.000)  extras=color=#F0A83C,intensity=2.5,radius=9.0
+   ANCHOR_light_Watermill_03      Blender=(2.000, 2.500, 10.500)  glTF=(2.000, 10.500, -2.500)  extras=color=#7FC4C0,intensity=1.8,radius=9.0
+   ANCHOR_light_Watermill_04      Blender=(6.500, 6.000, 12.400)  glTF=(6.500, 12.400, -6.000)  extras=color=#F0A83C,intensity=2.0,radius=8.0
+   ANCHOR_light_Watermill_05      Blender=(0.000, 0.000, 22.600)  glTF=(0.000, 22.600, -0.000)  extras=color=#CFE3F0,intensity=3.0,radius=14.0
+   ANCHOR_light_Watermill_06      Blender=(6.500, 0.000, 15.200)  glTF=(6.500, 15.200, -0.000)  extras=color=#6A4C93,intensity=0.8,radius=9.0
+   ANCHOR_light_Watermill_07      Blender=(0.000, 0.000, 17.000)  glTF=(0.000, 17.000, -0.000)  extras=color=#3FA9A4,intensity=1.6,radius=10.0
+   ANCHOR_trigger_door_core_Watermill Blender=(9.300, 6.000, 7.000)  glTF=(9.300, 7.000, -6.000)  extras=size=[2.00,3.20,3.00]
+   ANCHOR_trigger_lift_top_Watermill Blender=(-8.000, 0.000, 7.000)  glTF=(-8.000, 7.000, -0.000)  extras=size=[4.00,4.00,2.40]
+   ANCHOR_trigger_switch_Watermill Blender=(6.500, 6.000, 10.500)  glTF=(6.500, 10.500, -6.000)  extras=size=[1.20,1.20,1.20]
+   ANCHOR_trigger_trough_block_Watermill Blender=(1.000, 7.200, 2.000)  glTF=(1.000, 2.000, -7.200)  extras=size=[3.00,1.60,1.60]
+   ANCHOR_water_in_Watermill      Blender=(-10.000, 4.000, 1.800)  glTF=(-10.000, 1.800, -4.000)  
+   ANCHOR_water_tank_l_Watermill  Blender=(-2.500, 2.500, 7.200)  glTF=(-2.500, 7.200, -2.500)  
+   ANCHOR_water_tank_r_Watermill  Blender=(6.500, 2.500, 7.200)  glTF=(6.500, 7.200, -2.500)  
+   ANCHOR_water_well_Watermill_0  Blender=(-8.000, 0.000, -8.000)  glTF=(-8.000, -8.000, -0.000)  
+   ANCHOR_water_well_Watermill_1  Blender=(-8.000, 0.000, -7.000)  glTF=(-8.000, -7.000, -0.000)  
+   ANCHOR_water_well_Watermill_2  Blender=(-8.000, 0.000, -6.000)  glTF=(-8.000, -6.000, -0.000)  
+   ANCHOR_water_well_Watermill_3  Blender=(-8.000, 0.000, -5.000)  glTF=(-8.000, -5.000, -0.000)  
+   ANCHOR_water_well_Watermill_4  Blender=(-8.000, 0.000, -4.000)  glTF=(-8.000, -4.000, -0.000)  
+   ANCHOR_water_well_Watermill_5  Blender=(-8.000, 0.000, -3.000)  glTF=(-8.000, -3.000, -0.000)  
+   ANCHOR_water_well_Watermill_6  Blender=(-8.000, 0.000, -2.000)  glTF=(-8.000, -2.000, -0.000)  
+   ANCHOR_water_well_Watermill_7  Blender=(-8.000, 0.000, -1.000)  glTF=(-8.000, -1.000, -0.000)  
+   ANCHOR_water_wheel_in_Watermill Blender=(16.400, 0.000, 6.200)  glTF=(16.400, 6.200, -0.000)  
+
+  试炼/玩法挂钩:
+   - 入口/出口: ANCHOR_entry_Watermill (0,-7,0) 出生面朝 +Y; ANCHOR_exit_trigger_Watermill (0,-7.9,0, size 2.6x1.6x3.2) 出口触发盒。
+   - 检查点: ANCHOR_checkpoint_Watermill_01 (0,-5.5,0) 一层入口 / _02 (12.6,6,7) 核心门后楼梯底平台 / _03 (8.2,2.3,14) 核心层门内。
+   - 谜题 1 水槽: ANCHOR_trigger_trough_block_Watermill (1.0,7.2,2.0); 水从进水口 ANCHOR_water_in_Watermill (-10,4,1.8) 沿 +Y 侧墙石槽流向水轮室, 水轮顶部落水点 ANCHOR_water_wheel_in_Watermill (16.4,0,6.2); 冲开 OVERLAY_..._Sludge_Trough_02 后水道贯通。
+   - 升降水井: 水井 6x6 深 8 (井口 x -11..-5, y -3..3, 井底 z -8), 水位锚点 ANCHOR_water_well_Watermill_0..7 在 (-8,0,z) z=-8..-1 (每米); PART_..._FloatPlatform 顶面从 z -6.5 随水位升到 z 7 (L2 -X 侧, ANCHOR_trigger_lift_top_Watermill (-8,0,7, size 4x4x2.4)); 井壁 8 道亮色刻线。
+   - 谜题 2 联动水槽: 左槽 Tank_L (x -4.5..-0.5, y 0.5..4.5, 槽口 z 9.5) / 右槽 Tank_R (x 4.5..8.5, y 0.5..4.5, 槽口 z 10.0); 石水管 y 2.5 z 8.6 连接两槽; PART_..._PumpWheel 在管上 x=2.0; 水面基准锚点 ANCHOR_water_tank_l_Watermill (-2.5,2.5,7.2) / ANCHOR_water_tank_r_Watermill (6.5,2.5,7.2); 右槽满水时 PART_..._FloatCrate 升到顶面 z 10.2 与高台 (x 4.5..8.5, y 4.5..7.5, 顶 z 10.2) 平齐; PART_..._Switch 在高台上 (6.5,6.0,10.5), ANCHOR_trigger_switch_Watermill 同位置 size 1.2³; 命中开关 -> 核心门开。
+   - 核心门: ANCHOR_trigger_door_core_Watermill (9.3,6.0,7, size 2.0x3.2x3.0) 门内 2m; PART_..._Door_Core 位于 L2 东墙 (x 11.7, y 6.0) 上提 4.5m 露出东侧楼梯间: 西跑(南道) x13.8->21.8 y4.6..7.6 z7->10.5; 中歇台 x21.8..23.8 y4.6..8.0 z10.5 (south of y8; north flight y8..11 starts at x23.8); 东跑(北道) x23.8->15.8 y8.0..11.0 z10.5->14.0; 顶平台 x12.2..15.8 y1.2..11.0 z14; 过道 tab x9.3..12.2 y1.0..3.4 z14 经 Core 东侧门洞 (半径 r11..12.2 弧, 角度 3°..22°) 进 Core。
+   - Boss 房: ANCHOR_enemy_guardian_Watermill_01 (0,0,14); 发光点 ANCHOR_boss_glow_Watermill_01..03 (r=4.8, z=15.2); 演出相机 ANCHOR_cam_Watermill_boss_intro (8.0,3.0,16.5) / ANCHOR_cam_Watermill_boss_end (7.5,-7.5,20.5)。
+   - 日记: ANCHOR_diary_Watermill_01 (-7.5,5.8,0.7) 一层水槽旁 / ANCHOR_diary_Watermill_02 (5.4,6.9,10.9) 二层高台。
+   - 动态光: ANCHOR_light_Watermill_01..07 (共 7 个 <=8; extras: color=#RRGGBB, intensity 0..5, radius 米); 一层 2 (入口冷蓝 + 水轮室暖黄引导), 二层 2 (水槽冷青 + 开关暖黄), 核心层 3 (天窗冷白主光 / 池边微弱紫 / Boss 周围偏青)。
+  
+  注意事项:
+   - 独立内部场景: 放在世界原点 (0,0,0) 加载, 不要把外部水车磨坊的 place (32,-14,10.5) 加进来; 场景原点=一层大厅地面中心 z=0。
+   - 前缀识别: WI_* = 静态可见主体 (35), PART_* = 互动部件 (6), PROP_* = 道具 (8, 单个 <=150 三角面), OVERLAY_* = 污染覆盖层 (9, M_Corrupt), COL_* = 碰撞代理 (12, 线框不渲染), ANCHOR_* = 锚点 (36)。
+   - COL_* 无材质、不渲染, 仅用于碰撞; 水井口四周有不可见碰撞护栏 (COL_WatermillInt_Well_Rim) 防止玩家掉入; L2 地面碰撞为整块盒体 (浮台开口由引擎/平台碰撞处理); Boss 房地面碰撞为整块盒体 (泥池由引擎/池面逻辑处理)。
+   - 顶点色 COLOR_0 为线性 RGB, 不要做 sRGB 解码; 所有网格带 UV 与 Col; 无贴图依赖。
+   - M_Corrupt 的 alpha 用于 OVERLAY_..._Haze_Floor 薄雾; 其余网格不透明; 全部 doubleSided=true。
+   - 导出不含相机/灯光/预览灯架 (ScenePreview_Rig_Watermill 的 PV_Cam/PV_Sun_Key/PV_Sun_Fill 未导出); 7 个动态光由 ANCHOR_light_* 描述, 由引擎创建; 水面不在模型里, 由引擎按 ANCHOR_water_* 锚点放置。
+  真实重导入    : 一致 (网格 70 / 空物体 36 / 锚点 36 / 三角面 12798 / extras 键 26)

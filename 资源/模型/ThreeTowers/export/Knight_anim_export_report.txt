@@ -1,0 +1,20 @@
+阶段 B 骨骼动画导出报告 (Knight / Knight_anim.glb) —— 敌人 · 骨骼动画 (蒙皮 glb)
+  文件名        : //export/Knight_anim.glb  (841220 bytes = 0.80 MB)
+  性质          : 阶段 B 蒙皮 glb (skin + animation); 阶段 A 静态 glb export/Knight.glb 保持不变
+  骨架          : Knight_Rig (18 骨: root, hips, spine, chest, head, arm_L_upper, arm_L_fore, arm_L_hand, arm_R_upper, arm_R_fore, arm_R_hand, leg_L_upper, leg_L_lower, leg_L_foot, leg_R_upper, leg_R_lower, leg_R_foot, weapon)
+  蒙皮          : 刚性子骨: Knight_Helmet→head, Knight_Pauldrons→chest, PART_Sword→weapon, PART_Shield→arm_L_fore
+                 邻近骨混合 (≤2 影响/顶点, 权重和=1): Knight_Cuirass[hips+spine+chest+head], Knight_Gauntlets[arm_L_upper+arm_L_fore+arm_L_hand+arm_R_upper+arm_R_fore+arm_R_hand], Knight_Greaves[leg_L_upper+leg_L_lower+leg_L_foot+leg_R_upper+leg_R_lower+leg_R_foot]
+  覆盖层        : 随骨骼蒙皮 (阶段 A 的隐藏/显示开关仍按对象名/节点名控制)
+  锚点父级      : ANCHOR_sword_tip→weapon, ANCHOR_shield→arm_L_fore, ANCHOR_weak→chest (静置世界坐标与阶段 A 一致; 随骨骼运动)
+  CLIP 列表 (5 个; 名称/时长对齐 敌人动画设计.md; 原地无水平位移; 采样 30fps):
+    Idle_loop          目标 3.00s  实测 3.000s  通道≈-  循环 | 循环; 呼吸/微摆
+    Move_loop          目标 1.20s  实测 1.200s  通道≈-  循环 | 原地行走循环 (位移由代码); 腿摆 ±22° 臂反摆 ±13°; 前倾 4°
+    Attack_Slash       目标 1.40s  实测 1.400s  通道≈-  一次 | 前摇 0.8s 举剑过顶后仰 → 出手 0.2s 下劈 (ANCHOR_sword_tip/武器前锋扫过) → 后摇 0.4s 收剑
+    Hurt               目标 0.50s  实测 0.500s  通道≈-  一次 | 后仰硬直 (前摇可被打断)
+    Death              目标 1.20s  实测 1.200s  通道≈-  一次 | 倒地/铠甲散落 (角色死亡; 铠甲散片由引擎/特效处理)
+  GLB 解析校验  : PASS (三角面 4182, 蒙皮网格 7, 材质 ['M_Accent', 'M_Corrupt'], 权重和最大误差 0.00000, joints 18)
+  真实重导入    : 一致
+  说明          : 杂兵 · 空甲骑士; 可动件改由骨骼驱动: PART_Sword→weapon(arm_R_hand 子骨), PART_Shield→arm_L_fore 刚性
+  PART 说明     : 可动件已改由骨骼驱动 (见 蒙皮 段), 阶段 B 不再用 PART_* 枢轴程序驱动; 节点名仍保留
+  预览          : //previews/anim_Knight_windup.png, //previews/anim_Knight_strike.png
+  主工程        : 未保存修改 (ThreeTowers.blend 保持阶段 A 状态); 本 glb 导出时已归零到原点 (正面 -Y / glTF +Z)

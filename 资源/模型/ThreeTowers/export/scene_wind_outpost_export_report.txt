@@ -1,0 +1,92 @@
+导出报告 (S4 风语哨垒内部 / scene_wind_outpost.glb)
+  文件名        : //export/scene_wind_outpost.glb  (3058944 bytes = 2.92 MB)
+  导出格式      : glTF 2.0 二进制 (.glb), Y 向上 (export_yup=True); 三角化; 含顶点色; 材质导出; 不导出灯光与相机; 空物体导出为节点并保留 extras
+  坐标系        : 独立内部场景, 直接放在世界原点 (0,0,0) 加载 (不要加外部风语哨垒的 place -110,80,32); 场景原点=外院入口地面中心 z=0; ANCHOR_entry_WindOutpost 在 Blender (0,2,0) / glTF (0,0,-2), 玩家面朝 +Y (Blender) = -Z (glTF); 出口触发 ANCHOR_exit_trigger_WindOutpost 在 (0,-2,0) / glTF (0,0,2)
+  空间布局      : 外院 x[-20,20] y[0,32] z=0 (40x32, 露天残墙+半塌瞭望塔 r3 h6 @(0,16)); 台阶 y32..36 宽8 共12级 升1.5m (坡度20.56°); 内院 x[-12,12] y[36,60] z=1.5 (24x24, 三座风铃石台 + 遮挡柱 @(0,52) 2x2 h6 + 内门 y=60); 短走廊 y60..66 宽4; 队长厅圆心(0,80) 内半径14 z=1.5 (r4 圆台高0.4 顶1.9, 6根断柱 r10.4, 宝珠台)。
+  对象数量      : 共 93 个 (静态主体网格 21 + 互动部件网格 8 + 道具网格 8 + 覆盖层网格 6 + 碰撞网格 12 + 锚点空物体 38)
+  三角面数      : 本体 24876 + 互动 3348 + 道具 892 = 29116 (预算 30000, 余量 884) + 覆盖层 2832 (预算 4000, 余量 1168) + 碰撞代理 396 (预算 400, 余量 4) = 总计 32344
+  材质数量      : 4 (M_Accent, M_Corrupt, M_Stone, M_Wood); 全部 BaseColor<-顶点色 Col, 粗糙度 0.9, 金属度 0; COL_* 无材质; 无贴图依赖
+   - M_Corrupt(alphaMode=BLEND,doubleSided=True)
+   - M_Accent(alphaMode=OPAQUE,doubleSided=True)
+   - M_Stone(alphaMode=OPAQUE,doubleSided=True)
+   - M_Wood(alphaMode=OPAQUE,doubleSided=True)
+  锚点数量      : 38  (cam=2 checkpoint=3 diary=2 enemy=5 entry=1 exit_trigger=1 light=7 orb=1 patrol=12 trigger=4)
+  验收结果      : 10 项全部通过
+  GLB 解析校验  : 与导出前一致 (节点 55 网格 + 38 空物体, 三角面 32344, 材质 4, 顶点属性 COLOR_0 55/55, TEXCOORD_0 55/55, extras 26 项)
+
+  互动部件 PART_ (原点=轴心/运动基准, 场景局部坐标):
+   - PART_Pedestal_01 (-8,46,1.5)  3x3x2.0 石台 + 顶部石拱架高2.2 (拱梁底 world z=5.5); 原点=石台底面中心; 静态
+   - PART_Pedestal_02 (8,52,1.5)   同上
+   - PART_Pedestal_03 (0,56,1.5)   同上; 前方 (0,52) 有 COL_Pillar_Bell 2x2x6 遮挡柱
+   - PART_Bell_01 (-8,46,5.5)      原点=悬挂点(拱架底); 青铜钟直径0.8 高1.0 (body z0..-1.02) + 舌到 -1.2; 命中时绕 Blender X = glTF X 轴小幅摆动 (建议 +-12..20 deg)
+   - PART_Bell_02 (8,52,5.5)       同上
+   - PART_Bell_03 (0,56,5.5)       同上; 钟体中心 world z=5.0
+   - PART_Gate_Inner (0,60,1.5)    原点=底面中心; 4.0 宽 x 0.34 厚 x 4.5 高石闸门 (带中央徽记+3竖纹); 沿 Blender +Z = glTF +Y 上提 4.5m 开门
+   - PART_OrbPedestal (0,80,1.9)   原点=底面中心(圆台顶面 z=1.9); 石质 直径1.2 高1.2, 顶部凹陷坑; ANCHOR_orb (0,80,3.1) 在坑口中心
+   - COL_PART_Gate_Inner 原点与 PART_Gate_Inner 一致, 随闸门上移同步碰撞
+
+  覆盖层 OVERLAY_* (独立对象, M_Corrupt; 按谜题/区域分组):
+   - OVERLAY_Haze_Floor_01 外院薄雾 / _02 内院薄雾 / _03 深处+走廊薄雾 (顶点 alpha≈0.26, M_Corrupt alphaMode=BLEND, 可逐对象控制显隐/透明度)
+   - OVERLAY_Roots_Wall 外院残墙/瞭望塔/深处圆墙与断柱的黑紫根须 (4面管状, 共26条)
+   - OVERLAY_Roots_Gate 缠在内门门扇/门框/门楣上的根须; 风铃之门解开后隐藏
+   - OVERLAY_Crystals_Orb 宝珠台/圆台周围紫色晶簇; 队长被击败后隐藏
+
+  锚点清单 (场景局部; Blender 世界坐标 / glTF 局部坐标):
+   ANCHOR_cam_WindOutpost_boss_end    Blender=(4.500, 73.500, 4.200)  glTF=(4.500, 4.200, -73.500)  
+   ANCHOR_cam_WindOutpost_boss_intro  Blender=(0.000, 64.500, 3.800)  glTF=(0.000, 3.800, -64.500)  
+   ANCHOR_checkpoint_WindOutpost_01   Blender=(0.000, 4.000, 0.000)  glTF=(0.000, 0.000, -4.000)  
+   ANCHOR_checkpoint_WindOutpost_02   Blender=(0.000, 40.000, 1.500)  glTF=(0.000, 1.500, -40.000)  
+   ANCHOR_checkpoint_WindOutpost_03   Blender=(0.000, 68.000, 1.500)  glTF=(0.000, 1.500, -68.000)  
+   ANCHOR_diary_WindOutpost_01        Blender=(-16.000, 28.000, 0.950)  glTF=(-16.000, 0.950, -28.000)  
+   ANCHOR_diary_WindOutpost_02        Blender=(10.000, 40.000, 1.500)  glTF=(10.000, 1.500, -40.000)  
+   ANCHOR_enemy_captain_01            Blender=(0.000, 90.000, 1.500)  glTF=(0.000, 1.500, -90.000)  
+   ANCHOR_enemy_knight_01             Blender=(-8.000, 24.000, 0.000)  glTF=(-8.000, 0.000, -24.000)  
+   ANCHOR_enemy_knight_02             Blender=(8.000, 26.000, 0.000)  glTF=(8.000, 0.000, -26.000)  
+   ANCHOR_enemy_shade_01              Blender=(-10.000, 14.000, 0.000)  glTF=(-10.000, 0.000, -14.000)  
+   ANCHOR_enemy_shade_02              Blender=(12.000, 18.000, 0.000)  glTF=(12.000, 0.000, -18.000)  
+   ANCHOR_entry_WindOutpost           Blender=(0.000, 2.000, 0.000)  glTF=(0.000, 0.000, -2.000)  
+   ANCHOR_exit_trigger_WindOutpost    Blender=(0.000, -2.000, 0.000)  glTF=(0.000, 0.000, 2.000)  extras=size=[3.20,1.60,3.00]
+   ANCHOR_light_WindOutpost_01        Blender=(-12.000, 10.000, 7.000)  glTF=(-12.000, 7.000, -10.000)  extras=color=#CFE3F0,intensity=1.2,radius=18.0
+   ANCHOR_light_WindOutpost_02        Blender=(12.000, 22.000, 7.000)  glTF=(12.000, 7.000, -22.000)  extras=color=#CFE3F0,intensity=1.0,radius=16.0
+   ANCHOR_light_WindOutpost_03        Blender=(-7.500, 45.000, 5.500)  glTF=(-7.500, 5.500, -45.000)  extras=color=#F0A83C,intensity=2.0,radius=10.0
+   ANCHOR_light_WindOutpost_04        Blender=(7.500, 50.000, 5.500)  glTF=(7.500, 5.500, -50.000)  extras=color=#F0A83C,intensity=2.0,radius=10.0
+   ANCHOR_light_WindOutpost_05        Blender=(0.000, 80.000, 14.000)  glTF=(0.000, 14.000, -80.000)  extras=color=#F4E8C8,intensity=3.5,radius=22.0
+   ANCHOR_light_WindOutpost_06        Blender=(8.000, 78.000, 9.000)  glTF=(8.000, 9.000, -78.000)  extras=color=#8FB6D8,intensity=1.8,radius=15.0
+   ANCHOR_light_WindOutpost_07        Blender=(0.000, 80.000, 4.600)  glTF=(0.000, 4.600, -80.000)  extras=color=#F0A83C,intensity=2.4,radius=9.0
+   ANCHOR_orb                         Blender=(0.000, 80.000, 3.100)  glTF=(0.000, 3.100, -80.000)  
+   ANCHOR_patrol_knight01_01          Blender=(-10.000, 22.000, 0.000)  glTF=(-10.000, 0.000, -22.000)  
+   ANCHOR_patrol_knight01_02          Blender=(-6.000, 22.000, 0.000)  glTF=(-6.000, 0.000, -22.000)  
+   ANCHOR_patrol_knight01_03          Blender=(-8.500, 28.500, 0.000)  glTF=(-8.500, 0.000, -28.500)  
+   ANCHOR_patrol_knight02_01          Blender=(10.000, 24.000, 0.000)  glTF=(10.000, 0.000, -24.000)  
+   ANCHOR_patrol_knight02_02          Blender=(6.000, 24.000, 0.000)  glTF=(6.000, 0.000, -24.000)  
+   ANCHOR_patrol_knight02_03          Blender=(8.500, 29.000, 0.000)  glTF=(8.500, 0.000, -29.000)  
+   ANCHOR_patrol_shade01_01           Blender=(-12.000, 12.000, 0.000)  glTF=(-12.000, 0.000, -12.000)  
+   ANCHOR_patrol_shade01_02           Blender=(-7.500, 12.500, 0.000)  glTF=(-7.500, 0.000, -12.500)  
+   ANCHOR_patrol_shade01_03           Blender=(-10.500, 18.000, 0.000)  glTF=(-10.500, 0.000, -18.000)  
+   ANCHOR_patrol_shade02_01           Blender=(10.000, 16.000, 0.000)  glTF=(10.000, 0.000, -16.000)  
+   ANCHOR_patrol_shade02_02           Blender=(14.000, 16.500, 0.000)  glTF=(14.000, 0.000, -16.500)  
+   ANCHOR_patrol_shade02_03           Blender=(13.500, 21.000, 0.000)  glTF=(13.500, 0.000, -21.000)  
+   ANCHOR_trigger_bell_01             Blender=(-8.000, 46.000, 5.000)  glTF=(-8.000, 5.000, -46.000)  extras=size=[1.30,1.30,1.30]
+   ANCHOR_trigger_bell_02             Blender=(8.000, 52.000, 5.000)  glTF=(8.000, 5.000, -52.000)  extras=size=[1.30,1.30,1.30]
+   ANCHOR_trigger_bell_03             Blender=(0.000, 56.000, 5.000)  glTF=(0.000, 5.000, -56.000)  extras=size=[1.30,1.30,1.30]
+   ANCHOR_trigger_gate_inner          Blender=(0.000, 60.000, 3.750)  glTF=(0.000, 3.750, -60.000)  extras=size=[4.40,1.20,4.80]
+
+  玩法挂钩:
+   - 入口/出口: ANCHOR_entry_WindOutpost (0,2,0) 面朝 +Y; ANCHOR_exit_trigger_WindOutpost (0,-2,0) size [3.2,1.6,3.0] 位于残破拱门外。
+   - 检查点: ANCHOR_checkpoint_WindOutpost_01 (0,4,0) 外院入口 / _02 (0,40,1.5) 内院 / _03 (0,68,1.5) 队长厅入口。
+   - 外院战斗: ANCHOR_enemy_shade_01 (-10,14,0) / _02 (12,18,0) 蚀影; ANCHOR_enemy_knight_01 (-8,24,0) / _02 (8,26,0) 空甲骑士; 每组 3 个巡逻点 ANCHOR_patrol_<组>_01..03; ANCHOR_diary_WindOutpost_01 (-16,28,0.95) 信使桌旁。
+   - 风铃之门试炼 (内院): 门楣 WO_Gate_Inner_Feathers 左->右为 1/2/3 枚羽毛浮雕 = 吹响顺序; 依次命中 ANCHOR_trigger_bell_01 (-8,46,5.0) -> _02 (8,52,5.0) -> _03 (0,56,5.0) 有效 (错序复位); Bell_03 前方 (0,52) 柱挡住入口直视, 需左右走位; 命中反馈 PART_Bell_0x 绕 X 摆动; 全部正确后隐藏 OVERLAY_Roots_Gate 并让 PART_Gate_Inner 上提 4.5m, 同时移除/禁用 COL_PART_Gate_Inner。触发位置 ANCHOR_trigger_gate_inner (0,60,3.75) size [4.4,1.2,4.8]。
+   - 队长厅: 经走廊 y60..66 进入圆心(0,80) r14 大厅; ANCHOR_enemy_captain_01 (0,90,1.5) 面朝 -Y; 演出相机 ANCHOR_cam_WindOutpost_boss_intro (0,64.5,3.8) 看向队长 / ANCHOR_cam_WindOutpost_boss_end (4.5,73.5,4.2) 看向宝珠台; 击败队长后隐藏 OVERLAY_Crystals_Orb
+   - 宝珠: ANCHOR_orb (0,80,3.1) 位于 PART_OrbPedestal 顶坑口; 圆台 r4 高0.4 需跳跃(0.4m<=1.0m)。
+   - 日记/道具: ANCHOR_diary_WindOutpost_02 (10,40,1.5) 内院; PROP_BrokenFlagpole/PROP_FadedBanner (NE 角 15,27), PROP_WindOutpost_Barrel_01..03, PROP_Crate_01..03, 静态 WO_DiaryTable。
+   - 动态光 (7<=8): ANCHOR_light_WindOutpost_01 (-12,10,7) #CFE3F0 i1.2 r18 / _02 (12,22,7) #CFE3F0 i1.0 r16 外院冷白天光; _03 (-7.5,45,5.5) / _04 (7.5,50,5.5) #F0A83C i2.0 r10 内院风铃暖黄; _05 (0,80,14) #F4E8C8 i3.5 r22 顶部主光 / _06 (8,78,9) #8FB6D8 i1.8 r15 侧面冷蓝 / _07 (0,80,4.6) #F0A83C i2.4 r9 宝珠台暖金。
+
+  注意事项:
+   - 独立内部场景: 放在世界原点 (0,0,0) 加载, 不要叠加外部风语哨垒的 place (-110,80,32); 场景原点=外院入口地面 z=0, 内院/深处地面抬升到 z=1.5。
+   - 命名避让: 同工程 Scene_Windmill 已占用 ANCHOR_entry/checkpoint/light/diary/cam 等全局名, 本场景改用保留引擎前缀并加 WindOutpost 中缀/后缀: ANCHOR_entry_WindOutpost, ANCHOR_exit_trigger_WindOutpost, ANCHOR_checkpoint_WindOutpost_01..03, ANCHOR_diary_WindOutpost_01..02, ANCHOR_cam_WindOutpost_boss_intro/end, ANCHOR_light_WindOutpost_01..07; 碰撞 COL_WindOutpost_Wall_Outer / COL_WindOutpost_Stairs; 道具 PROP_WindOutpost_Barrel_01..03。其余锚点保持规格名 (ANCHOR_orb, ANCHOR_enemy_*, ANCHOR_patrol_*, ANCHOR_trigger_*)。
+   - 前缀识别: WO_* = 静态主体 (21), PART_* = 互动部件 (8), PROP_* = 道具 (8, 单个≤150三角面), OVERLAY_* = 污染覆盖层 (6, M_Corrupt), COL_* = 碰撞代理 (12, 线框显示且不渲染), ANCHOR_* = 锚点 (38)。
+   - COL_* 无材质、不渲染, 仅用于碰撞; 可走面最大坡度 20.56° (台阶)<=30°; 碰撞/可视地面最大高差 0.095m <=0.10m; 碰撞面数 396/400。COL_WindOutpost_Wall_Outer 内含瞭望塔 r3 六棱柱; 队长厅断墙未单列碰撞体 (规格碰撞清单未含, 可另用边界/高度处理)。
+   - 路径检查: 14 条入口->关键点路径全部通过; 走道最小通行宽度 2.4m; 圆台跳跃 0.40m<=1.0m; 最窄 Boss 厅障碍间按 1.2m 校核。
+   - 顶点色 COLOR_0 为线性 RGB, 不要做 sRGB 解码; 所有网格带 UV 与 Col; 无贴图/无骨骼/无内嵌动画。M_Corrupt 为 alphaMode=BLEND (薄雾层), 其余材质 OPAQUE; 全部 doubleSided=true。
+   - 导出不含相机/灯光/预览灯架 (ScenePreview_Rig_WindOutpost 的 PV_Cam/PV_Sun_Key/PV_Sun_Fill 未导出); 场景内 7 个动态光由 ANCHOR_light_WindOutpost_* 的 extras 描述, 由引擎创建。
+  真实重导入    : 一致 (网格 55 / 空物体 38 / 锚点 38 / 三角面 32344 / extras 键 26)

@@ -1,0 +1,13 @@
+# build outputs
+x64/
+Debug/
+Release/
+Win32/
+build_tmp/
+*.obj
+*.pdb
+*.ilk
+# VS
+.vs/
+*.user
+imgui.ini

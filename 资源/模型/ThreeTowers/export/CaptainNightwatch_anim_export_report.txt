@@ -1,0 +1,22 @@
+阶段 B 骨骼动画导出报告 (CaptainNightwatch / CaptainNightwatch_anim.glb) —— 敌人 · 骨骼动画 (蒙皮 glb)
+  文件名        : //export/CaptainNightwatch_anim.glb  (1081396 bytes = 1.03 MB)
+  性质          : 阶段 B 蒙皮 glb (skin + animation); 阶段 A 静态 glb export/CaptainNightwatch.glb 保持不变
+  骨架          : CaptainNightwatch_Rig (19 骨: root, hips, spine, chest, head, arm_L_upper, arm_L_fore, arm_L_hand, arm_R_upper, arm_R_fore, arm_R_hand, leg_L_upper, leg_L_lower, leg_L_foot, leg_R_upper, leg_R_lower, leg_R_foot, weapon, cape)
+  蒙皮          : 刚性子骨: CaptainNightwatch_Helmet→head, CaptainNightwatch_Pauldrons→chest, PART_Weapon_CaptainNightwatch→weapon, PART_Cape_CaptainNightwatch→cape, OVERLAY_Corruption_Cape_CaptainNightwatch→cape
+                 邻近骨混合 (≤2 影响/顶点, 权重和=1): CaptainNightwatch_Cuirass[hips+spine+chest+head], CaptainNightwatch_Gauntlets[arm_L_upper+arm_L_fore+arm_L_hand+arm_R_upper+arm_R_fore+arm_R_hand], CaptainNightwatch_Greaves[leg_L_upper+leg_L_lower+leg_L_foot+leg_R_upper+leg_R_lower+leg_R_foot], OVERLAY_Corruption_Armor_CaptainNightwatch[hips+spine+chest+head+leg_L_upper+leg_L_lower+leg_R_upper+leg_R_lower]
+  覆盖层        : 随骨骼蒙皮 (阶段 A 的隐藏/显示开关仍按对象名/节点名控制)
+  锚点父级      : ANCHOR_weak_CaptainNightwatch→chest, ANCHOR_fx_skill_CaptainNightwatch→root, ANCHOR_drop_orb_CaptainNightwatch→root (静置世界坐标与阶段 A 一致; 随骨骼运动)
+  CLIP 列表 (7 个; 名称/时长对齐 敌人动画设计.md; 原地无水平位移; 采样 30fps):
+    Idle_loop          目标 3.00s  实测 3.000s  通道≈-  循环 | 循环; 呼吸/微摆; 披风微飘
+    Move_loop          目标 1.10s  实测 1.100s  通道≈-  循环 | 原地行走循环 (位移由代码); 腿摆 ±24° 臂反摆 ±14°; 前倾 4°
+    Attack_Thrust      目标 1.20s  实测 1.200s  通道≈-  一次 | 前摇 0.6s 长枪后收/右转蓄力 → 出手 0.2s 直线突刺 (枪尖前伸) → 后摇 0.4s
+    Skill_FireRing     目标 1.60s  实测 1.600s  通道≈-  一次 | 前摇 0.7s 俯身/枪尖朝下蓄力 → 出手 0.4s 横扫 (周身火焰环由代码/特效生成) → 后摇 0.5s
+    Hurt               目标 0.50s  实测 0.500s  通道≈-  一次 | 后仰硬直 (前摇可被打断)
+    Death              目标 1.50s  实测 1.500s  通道≈-  一次 | 倒地/铠甲散落 (角色死亡; 铠甲散片由引擎/特效处理)
+    Skill_Summon       目标 1.20s  实测 1.200s  通道≈-  一次 | 可选·二阶段: 举武器向天召唤 (左右臂高举, 披风微扬)
+  GLB 解析校验  : PASS (三角面 5052, 蒙皮网格 9, 材质 ['M_Accent', 'M_Corrupt'], 权重和最大误差 0.00000, joints 19)
+  真实重导入    : 一致
+  说明          : 队长 · 火 · 守夜长; PART_Weapon_CaptainNightwatch→weapon 骨 (长枪), PART_Cape_CaptainNightwatch→cape 骨; 覆盖层同信使长映射
+  PART 说明     : 可动件已改由骨骼驱动 (见 蒙皮 段), 阶段 B 不再用 PART_* 枢轴程序驱动; 节点名仍保留
+  预览          : //previews/anim_CaptainNightwatch_windup.png, //previews/anim_CaptainNightwatch_strike.png
+  主工程        : 未保存修改 (ThreeTowers.blend 保持阶段 A 状态); 本 glb 导出时已归零到原点 (正面 -Y / glTF +Z)
