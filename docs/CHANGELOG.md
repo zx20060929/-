@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-19 · M1a：地形贴地与角色控制
+
+- 新增 `代码/ThreeTower/src/game/`：`json`（轻量 JSON DOM，无第三方下载）、`terrain`（`terrain_meta.json` + 16-bit 高度图 `stbi_load_16_from_memory` + 双线性 / 法线 / 坡度 / 地标）、`player`（胶囊 r0.4×h1.7、6 m/s、跳跃 1.0m、重力 20、坡度上限 42°、土狼 0.10s、跳跃缓冲 0.12s、边界夹紧）、`session`（60Hz 固定步长、第三人称跟随相机、鼠标视角、滚轮 3–12m、高度图相机避障、`GLFW_CURSOR_DISABLED` 捕获、Esc 暂停、HUD、Nexo `Idle/Run` 手动循环）、`selftest`（`--game-selftest`）。
+- `main.cpp`：新增 `--game`、`--game-selftest`、`--spawn x y`；游戏模式分支不改动默认查看器与 `--selftest` 行为；修复 C4305（`4.2` → `4.2f`）。`ThreeTower.vcxproj(.filters)` 纳入新增源文件；`.gitignore` 新增 `saves/`、`selftest_shots/`。
+- 验证：MSBuild `Release|x64` 通过、无警告；`--game-selftest` 22 PASS / `0 failure(s)`（已知点高程 delta ≤0.001m、行走 6.00m/1s 贴地、跳跃顶点 1.001m、坡度阻挡、边界夹紧）；`--selftest selftest_shots` 23 张截图 / 103 PASS / `0 failure(s)`；`--game --spawn -45 20` 冒烟运行 5s 无崩溃、stderr 为空。
+- 同步：`代码/ThreeTower/README.md`、`docs/项目现状.md`。
+
 ## 2026-12-19 · 开工前评审与决策落地
 
 - 新增 `docs/开工前评审纪要.md`：基线与资产实测（`--selftest` 23 图 / 103 PASS / 0 FAIL；地形高度 11 点对齐）、渲染/架构/玩法/美术/工程缺口清单、外部参考，以及已确认决策 D1–D6。

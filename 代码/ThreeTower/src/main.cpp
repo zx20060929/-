@@ -27,6 +27,8 @@
 
 #include "scene.h"
 #include "post.h"
+#include "game/session.h"
+#include "game/selftest.h"
 
 #include <algorithm>
 #include <cmath>
@@ -95,7 +97,7 @@ static const ViewPreset kPresets[] = {
     {"tidegate",  "潮闸堡",   {78, -98, 9},     -90, 16, 52},
     {"emberhold", "余烬岗",   {55, 95, 38},     -95, 6, 42},
     {"river",     "河谷",     {64, -10, 10},    -65, 20, 95},
-    {"character", "角色",     {0, 0, 11.02f},   -90, 6, 4.2},
+    {"character", "角色",     {0, 0, 11.02f},   -90, 6, 4.2f},
 };
 static const int kPresetCount = (int)(sizeof(kPresets) / sizeof(kPresets[0]));
 static const char* kClipNames[] = {"Idle", "Walk", "Run"};
@@ -432,11 +434,45 @@ static void renderFrame(SceneRenderer& renderer, Scene& scene, PostFX& post, con
 int main(int argc, char** argv)
 {
     bool selftest = false;
+    bool gameMode = false;
+    bool gameSelftest = false;
+    bool hasSpawn = false;
+    float spawnX = 0.0f, spawnY = 0.0f;
     std::string shotDir = "selftest_shots";
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--selftest") == 0) {
             selftest = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') shotDir = argv[++i];
+        } else if (std::strcmp(argv[i], "--game") == 0) {
+            gameMode = true;
+        } else if (std::strcmp(argv[i], "--game-selftest") == 0) {
+            gameSelftest = true;
+        } else if (std::strcmp(argv[i], "--spawn") == 0 && i + 2 < argc) {
+            spawnX = std::strtof(argv[i + 1], nullptr);
+            spawnY = std::strtof(argv[i + 2], nullptr);
+            hasSpawn = true;
+            i += 2;
+        }
+    }
+
+    // Headless gameplay self-test (no window / GL required).
+    if (gameSelftest) {
+        fs::path rt = findAssetRoot();
+        if (rt.empty()) { std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n"); return 1; }
+        fs::path terrainMeta = rt / L"资源" / L"模型" / L"ThreeTowers" / L"terrain" / L"terrain_meta.json";
+        return game::runSelfTest(terrainMeta) == 0 ? 0 : 2;
+    }
+
+    // Gameplay session (terrain + player controller) initializes before GL.
+    game::GameSession gameSession;
+    if (gameMode && !selftest) {
+        fs::path rt = findAssetRoot();
+        if (rt.empty()) { std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n"); return 1; }
+        fs::path terrainMeta = rt / L"资源" / L"模型" / L"ThreeTowers" / L"terrain" / L"terrain_meta.json";
+        std::string gerr;
+        if (!gameSession.init(terrainMeta, hasSpawn, spawnX, spawnY, gerr)) {
+            std::fprintf(stderr, "game init failed: %s\n", gerr.c_str());
+            return 1;
         }
     }
 
@@ -762,6 +798,13 @@ int main(int argc, char** argv)
     }
 
     ViewerState view;
+    if (gameMode && !selftest) {
+        view.showEnemies = false;
+        view.charAuto = false;
+        view.charFollow = false;
+        view.showCharacter = true;
+        gameSession.syncCamera(view.cam.target, view.cam.yaw, view.cam.pitch, view.cam.dist);
+    }
     int fbW = winW, fbH = winH;
 
     // fire light positions are derived from the model's anchors (kept up to date if models change)
@@ -927,7 +970,7 @@ int main(int argc, char** argv)
 
         // ---- character: WASD movement + automatic Idle/Walk/Run ----
         SkinnedInstance& player = scene.skins[scene.charSkin];
-        if (view.charAuto) {
+        if (!gameMode && view.charAuto) {
             glm::vec3 dir(0.0f);
             if (!io.WantCaptureKeyboard) {
                 glm::vec3 eye = view.cam.eye();
@@ -960,10 +1003,10 @@ int main(int argc, char** argv)
             if (clip != player.curClip) { player.curClip = clip; player.curTime = 0.0f; }
             player.playing = true;
         }
-        renderer.updateSkinned(player, dt);
+        if (!gameMode) renderer.updateSkinned(player, dt);
 
         // ---- enemies: each instance advances its own clip / palette ----
-        if (view.enemiesPlay) {
+        if (!gameMode && view.enemiesPlay) {
             for (int e = 0; e < kEnemyCount; ++e) {
                 auto it = scene.skinById.find(kEnemies[e].id);
                 if (it != scene.skinById.end()) renderer.updateSkinned(scene.skins[it->second], dt);
@@ -974,36 +1017,42 @@ int main(int argc, char** argv)
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
-        // camera input (ignored while interacting with ImGui)
-        if (!io.WantCaptureMouse) {
-            if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-                ImVec2 d = io.MouseDelta;
-                view.cam.yaw -= d.x * 0.005f;
-                view.cam.pitch += d.y * 0.005f;
-                if (view.cam.pitch < -0.25f) view.cam.pitch = -0.25f;
-                if (view.cam.pitch > 1.45f) view.cam.pitch = 1.45f;
+        if (gameMode) {
+            gameSession.update(window, renderer, player, dt);
+            gameSession.drawHud();
+        } else {
+            // camera input (ignored while interacting with ImGui)
+            if (!io.WantCaptureMouse) {
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                    ImVec2 d = io.MouseDelta;
+                    view.cam.yaw -= d.x * 0.005f;
+                    view.cam.pitch += d.y * 0.005f;
+                    if (view.cam.pitch < -0.25f) view.cam.pitch = -0.25f;
+                    if (view.cam.pitch > 1.45f) view.cam.pitch = 1.45f;
+                }
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
+                    ImVec2 d = io.MouseDelta;
+                    glm::vec3 fwd = glm::normalize(view.cam.target - view.cam.eye());
+                    glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0, 0, 1)));
+                    glm::vec3 upv = glm::cross(right, fwd);
+                    float k = view.cam.dist * 0.0016f;
+                    view.cam.target += (-right * d.x + upv * d.y) * k;
+                }
+                if (io.MouseWheel != 0.0f) {
+                    view.cam.dist *= std::exp(-io.MouseWheel * 0.12f);
+                    if (view.cam.dist < 4.0f) view.cam.dist = 4.0f;
+                    if (view.cam.dist > 800.0f) view.cam.dist = 800.0f;
+                }
             }
-            if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
-                ImVec2 d = io.MouseDelta;
-                glm::vec3 fwd = glm::normalize(view.cam.target - view.cam.eye());
-                glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0, 0, 1)));
-                glm::vec3 upv = glm::cross(right, fwd);
-                float k = view.cam.dist * 0.0016f;
-                view.cam.target += (-right * d.x + upv * d.y) * k;
+            for (int i = 0; i < kPresetCount && i < 9; ++i) {
+                if (!io.WantCaptureKeyboard && ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false))
+                    view.cam.apply(kPresets[i]);
             }
-            if (io.MouseWheel != 0.0f) {
-                view.cam.dist *= std::exp(-io.MouseWheel * 0.12f);
-                if (view.cam.dist < 4.0f) view.cam.dist = 4.0f;
-                if (view.cam.dist > 800.0f) view.cam.dist = 800.0f;
-            }
-        }
-        for (int i = 0; i < kPresetCount && i < 9; ++i) {
-            if (!io.WantCaptureKeyboard && ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false))
-                view.cam.apply(kPresets[i]);
-        }
 
-        buildUiPanel(view, scene, renderer.lastDrawnItems, renderer.lastDrawnTris, io.Framerate);
+            buildUiPanel(view, scene, renderer.lastDrawnItems, renderer.lastDrawnTris, io.Framerate);
+        }
         ImGui::Render();
+        if (gameMode) gameSession.syncCamera(view.cam.target, view.cam.yaw, view.cam.pitch, view.cam.dist);
 
         post.exposure = view.exposure;
         post.bloomIntensity = view.bloomIntensity;

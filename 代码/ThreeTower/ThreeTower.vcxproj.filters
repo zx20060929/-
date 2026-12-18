@@ -35,6 +35,21 @@
     <ClCompile Include="src\stb_impl.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\json.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\terrain.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\player.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\session.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\selftest.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="third_party\glad\src\gl.c">
       <Filter>third_party\glad</Filter>
     </ClCompile>
@@ -69,6 +84,21 @@
     </ClInclude>
     <ClInclude Include="third_party\stb\stb_image_write.h">
       <Filter>third_party\headers</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\json.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\terrain.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\player.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\session.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\selftest.h">
+      <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>
