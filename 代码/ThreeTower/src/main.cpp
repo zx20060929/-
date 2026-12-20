@@ -436,8 +436,10 @@ int main(int argc, char** argv)
     bool selftest = false;
     bool gameMode = false;
     bool gameSelftest = false;
+    bool newGame = false;
     bool hasSpawn = false;
     float spawnX = 0.0f, spawnY = 0.0f;
+    std::string savePathOverride;
     std::string shotDir = "selftest_shots";
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--selftest") == 0) {
@@ -447,6 +449,10 @@ int main(int argc, char** argv)
             gameMode = true;
         } else if (std::strcmp(argv[i], "--game-selftest") == 0) {
             gameSelftest = true;
+        } else if (std::strcmp(argv[i], "--new") == 0) {
+            newGame = true;
+        } else if (std::strcmp(argv[i], "--save") == 0 && i + 1 < argc) {
+            savePathOverride = argv[++i];
         } else if (std::strcmp(argv[i], "--spawn") == 0 && i + 2 < argc) {
             spawnX = std::strtof(argv[i + 1], nullptr);
             spawnY = std::strtof(argv[i + 2], nullptr);
@@ -460,17 +466,17 @@ int main(int argc, char** argv)
         fs::path rt = findAssetRoot();
         if (rt.empty()) { std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n"); return 1; }
         fs::path terrainMeta = rt / L"资源" / L"模型" / L"ThreeTowers" / L"terrain" / L"terrain_meta.json";
-        return game::runSelfTest(terrainMeta) == 0 ? 0 : 2;
+        return game::runSelfTest(terrainMeta, rt) == 0 ? 0 : 2;
     }
 
-    // Gameplay session (terrain + player controller) initializes before GL.
+    // Gameplay session (terrain + world data + save) initializes before GL.
     game::GameSession gameSession;
     if (gameMode && !selftest) {
         fs::path rt = findAssetRoot();
         if (rt.empty()) { std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n"); return 1; }
-        fs::path terrainMeta = rt / L"资源" / L"模型" / L"ThreeTowers" / L"terrain" / L"terrain_meta.json";
+        fs::path savePath = savePathOverride.empty() ? (rt / L"saves" / L"save.json") : fs::path(savePathOverride);
         std::string gerr;
-        if (!gameSession.init(terrainMeta, hasSpawn, spawnX, spawnY, gerr)) {
+        if (!gameSession.init(rt, savePath, newGame, hasSpawn, spawnX, spawnY, gerr)) {
             std::fprintf(stderr, "game init failed: %s\n", gerr.c_str());
             return 1;
         }
@@ -545,13 +551,16 @@ int main(int argc, char** argv)
         std::printf("character glb not found: %s\n", charPath.string().c_str());
         ++g_failures;
     }
-    // stage B enemies: skinned glb, each one its own skeleton + joint palette
-    for (const EnemyDef& def : kEnemies) {
-        fs::path p = exportDir / def.file;
-        std::printf("loading %-26s ...\n", def.id);
-        if (renderer.loadSkinned(scene, def.id, p.string(), def.place, false, loadErr) < 0) {
-            std::fprintf(stderr, "  FAILED: %s\n", loadErr.c_str());
-            ++g_failures;
+    // stage B enemies: skinned glb, each one its own skeleton + joint palette.
+    // Viewer + --selftest keep the village preview lineup; --game spawns actors per scene instead.
+    if (!gameMode || selftest) {
+        for (const EnemyDef& def : kEnemies) {
+            fs::path p = exportDir / def.file;
+            std::printf("loading %-26s ...\n", def.id);
+            if (renderer.loadSkinned(scene, def.id, p.string(), def.place, false, loadErr) < 0) {
+                std::fprintf(stderr, "  FAILED: %s\n", loadErr.c_str());
+                ++g_failures;
+            }
         }
     }
 
@@ -668,6 +677,7 @@ int main(int argc, char** argv)
     }
 
     // ---- stage B enemies validation (multi-skin) ----
+    if (!gameMode || selftest) {
     std::printf("\n==== enemies report (stage B) ====\n");
     {
         struct ClipExpect { int enemy; const char* name; float dur; };
@@ -796,10 +806,11 @@ int main(int argc, char** argv)
         }
         check(glGetError() == GL_NO_ERROR, "enemies: no GL error after pose upload");
     }
+    }
 
     ViewerState view;
     if (gameMode && !selftest) {
-        view.showEnemies = false;
+        view.showEnemies = true;
         view.charAuto = false;
         view.charFollow = false;
         view.showCharacter = true;
@@ -895,6 +906,7 @@ int main(int argc, char** argv)
                 SkinnedInstance& e = scene.skins[scene.skinById.at(id)];
                 e.curClip = e.findClip(clip); e.curTime = t; e.playing = false; e.finished = false;
                 view.enemyOverlay[e.enemyIndex] = overlay;
+                e.overlayVisible = overlay;
                 renderer.poseSkinned(e);
             };
             ViewPreset knightShot{"enemy_strike", "敌人", {0.0f, -16.0f, 11.3f}, -90, 8, 5.5f};
@@ -907,6 +919,7 @@ int main(int argc, char** argv)
                 SkinnedInstance& en = scene.skins[scene.skinById.at(kEnemies[e].id)];
                 en.curClip = en.findClip("Idle_loop"); en.curTime = 0.0f; en.playing = true;
                 view.enemyOverlay[e] = true;
+                en.overlayVisible = true;
                 renderer.poseSkinned(en);
             }
         }
@@ -952,6 +965,23 @@ int main(int argc, char** argv)
         return exitOk ? 0 : 2;
     }
 
+    // ------------------------------------------------------------ game session bind
+    if (gameMode && !selftest) {
+        std::string berr;
+        if (!gameSession.bind(scene, renderer, scene.charSkin, berr)) {
+            std::fprintf(stderr, "game bind failed: %s\n", berr.c_str());
+            renderer.shutdown();
+            post.shutdown();
+            ImGui_ImplOpenGL3_Shutdown();
+            ImGui_ImplGlfw_Shutdown();
+            ImGui::DestroyContext();
+            glfwDestroyWindow(window);
+            glfwTerminate();
+            return 1;
+        }
+        gameSession.syncCamera(view.cam.target, view.cam.yaw, view.cam.pitch, view.cam.dist);
+    }
+
     // ------------------------------------------------------------ interactive loop
     double lastT = glfwGetTime();
     while (!glfwWindowShouldClose(window)) {
@@ -968,48 +998,60 @@ int main(int argc, char** argv)
         if (view.clean[1]) view.angleWatermill += dt * 0.55f;
         view.angleVane += dt * 0.35f;
 
-        // ---- character: WASD movement + automatic Idle/Walk/Run ----
-        SkinnedInstance& player = scene.skins[scene.charSkin];
-        if (!gameMode && view.charAuto) {
-            glm::vec3 dir(0.0f);
-            if (!io.WantCaptureKeyboard) {
-                glm::vec3 eye = view.cam.eye();
-                glm::vec2 fwd2(view.cam.target.x - eye.x, view.cam.target.y - eye.y);
-                float fl = glm::length(fwd2);
-                if (fl > 1e-4f) fwd2 /= fl;
-                glm::vec2 right2(fwd2.y, -fwd2.x);
-                if (ImGui::IsKeyDown(ImGuiKey_W)) dir += glm::vec3(fwd2.x, fwd2.y, 0.0f);
-                if (ImGui::IsKeyDown(ImGuiKey_S)) dir -= glm::vec3(fwd2.x, fwd2.y, 0.0f);
-                if (ImGui::IsKeyDown(ImGuiKey_D)) dir += glm::vec3(right2.x, right2.y, 0.0f);
-                if (ImGui::IsKeyDown(ImGuiKey_A)) dir -= glm::vec3(right2.x, right2.y, 0.0f);
+        // ---- viewer character: WASD movement + automatic Idle/Walk/Run (not used in --game) ----
+        if (!gameMode) {
+            SkinnedInstance& player = scene.skins[scene.charSkin];
+            if (view.charAuto) {
+                glm::vec3 dir(0.0f);
+                if (!io.WantCaptureKeyboard) {
+                    glm::vec3 eye = view.cam.eye();
+                    glm::vec2 fwd2(view.cam.target.x - eye.x, view.cam.target.y - eye.y);
+                    float fl = glm::length(fwd2);
+                    if (fl > 1e-4f) fwd2 /= fl;
+                    glm::vec2 right2(fwd2.y, -fwd2.x);
+                    if (ImGui::IsKeyDown(ImGuiKey_W)) dir += glm::vec3(fwd2.x, fwd2.y, 0.0f);
+                    if (ImGui::IsKeyDown(ImGuiKey_S)) dir -= glm::vec3(fwd2.x, fwd2.y, 0.0f);
+                    if (ImGui::IsKeyDown(ImGuiKey_D)) dir += glm::vec3(right2.x, right2.y, 0.0f);
+                    if (ImGui::IsKeyDown(ImGuiKey_A)) dir -= glm::vec3(right2.x, right2.y, 0.0f);
+                }
+                float len = glm::length(dir);
+                int clip = 0;
+                if (len > 0.001f && player.speed > 0.001f) {
+                    dir /= len;
+                    bool run = io.KeyShift;
+                    float mps = run ? 4.4f : 1.7f;
+                    player.place.x += dir.x * mps * dt;
+                    player.place.y += dir.y * mps * dt;
+                    float r = std::sqrt(player.place.x * player.place.x + player.place.y * player.place.y);
+                    if (r > 26.0f) { player.place.x *= 26.0f / r; player.place.y *= 26.0f / r; }
+                    player.yaw = std::atan2(dir.x, -dir.y);   // 0 = facing -Y (south)
+                    clip = run ? 2 : 1;
+                    if (view.charFollow) {
+                        glm::vec3 goal = player.place + glm::vec3(0.0f, 0.0f, 0.95f);
+                        view.cam.target = glm::mix(view.cam.target, goal, 1.0f - std::exp(-dt * 5.0f));
+                    }
+                }
+                if (clip != player.curClip) { player.curClip = clip; player.curTime = 0.0f; }
+                player.playing = true;
             }
-            float len = glm::length(dir);
-            int clip = 0;
-            if (len > 0.001f && player.speed > 0.001f) {
-                dir /= len;
-                bool run = io.KeyShift;
-                float mps = run ? 4.4f : 1.7f;
-                player.place.x += dir.x * mps * dt;
-                player.place.y += dir.y * mps * dt;
-                float r = std::sqrt(player.place.x * player.place.x + player.place.y * player.place.y);
-                if (r > 26.0f) { player.place.x *= 26.0f / r; player.place.y *= 26.0f / r; }
-                player.yaw = std::atan2(dir.x, -dir.y);   // 0 = facing -Y (south)
-                clip = run ? 2 : 1;
-                if (view.charFollow) {
-                    glm::vec3 goal = player.place + glm::vec3(0.0f, 0.0f, 0.95f);
-                    view.cam.target = glm::mix(view.cam.target, goal, 1.0f - std::exp(-dt * 5.0f));
+            renderer.updateSkinned(player, dt);
+        }
+
+        // ---- preview enemies: each instance advances its own clip / palette ----
+        if (!gameMode) {
+            if (view.enemiesPlay) {
+                for (int e = 0; e < kEnemyCount; ++e) {
+                    auto it = scene.skinById.find(kEnemies[e].id);
+                    if (it != scene.skinById.end()) renderer.updateSkinned(scene.skins[it->second], dt);
                 }
             }
-            if (clip != player.curClip) { player.curClip = clip; player.curTime = 0.0f; }
-            player.playing = true;
-        }
-        if (!gameMode) renderer.updateSkinned(player, dt);
-
-        // ---- enemies: each instance advances its own clip / palette ----
-        if (!gameMode && view.enemiesPlay) {
+            // sync per-enemy overlay checkbox -> SkinnedInstance::overlayVisible (stable per instance)
             for (int e = 0; e < kEnemyCount; ++e) {
                 auto it = scene.skinById.find(kEnemies[e].id);
-                if (it != scene.skinById.end()) renderer.updateSkinned(scene.skins[it->second], dt);
+                if (it == scene.skinById.end()) continue;
+                SkinnedInstance& en = scene.skins[it->second];
+                const int slot = (en.enemyIndex >= 0 && en.enemyIndex < kMaxEnemySkins) ? en.enemyIndex : 0;
+                en.overlayVisible = view.enemyOverlay[slot];
             }
         }
 
@@ -1018,7 +1060,7 @@ int main(int argc, char** argv)
         ImGui::NewFrame();
 
         if (gameMode) {
-            gameSession.update(window, renderer, player, dt);
+            gameSession.update(window, renderer, dt);
             gameSession.drawHud();
         } else {
             // camera input (ignored while interacting with ImGui)
@@ -1059,6 +1101,7 @@ int main(int argc, char** argv)
         post.bloomEnabled = view.bloom;
         post.ensureSize(fbW, fbH);
         FrameState st = makeFrameState(view, fbW, fbH, post);
+        if (gameMode) gameSession.applyFrameState(st);
         post.beginScene();
         renderer.draw(scene, st);
         post.endScene();

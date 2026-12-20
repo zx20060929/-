@@ -15,27 +15,471 @@
 
 namespace game {
 
-bool GameSession::init(const std::filesystem::path& terrainMetaPath, bool hasSpawn, float spawnX, float spawnY,
-                       std::string& error)
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kYawNorth = kPi;   // PlayerState yaw: 0 = facing -Y (south), pi = +Y (north)
+constexpr float kYawSouth = 0.0f;
+constexpr float kKillPlaneZ = -25.0f;
+constexpr float kCheckpointRadius = 1.5f;
+
+glm::vec2 horizontal2(const glm::vec3& a, const glm::vec3& b)
+{
+    return glm::vec2(a.x - b.x, a.y - b.y);
+}
+
+} // namespace
+
+bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesystem::path& savePath,
+                       bool startNew, bool hasSpawn, float spawnX, float spawnY, std::string& error)
 {
     error.clear();
-    if (!terrain_.load(terrainMetaPath, error)) return false;
+    assetRoot_ = assetRoot;
+    exportDir_ = assetRoot / L"资源" / L"模型" / L"ThreeTowers" / L"export";
+    const std::filesystem::path terrainMeta =
+        assetRoot / L"资源" / L"模型" / L"ThreeTowers" / L"terrain" / L"terrain_meta.json";
+    const std::filesystem::path dataDir = assetRoot / L"资源" / L"玩法数据";
+    savePathFs_ = savePath;
 
-    float sx = 0.0f, sy = 0.0f;
-    if (hasSpawn) {
-        sx = spawnX;
-        sy = spawnY;
-    } else if (const Landmark* village = terrain_.findLandmark("village")) {
-        sx = village->x;
-        sy = village->y;
+    if (!terrain_.load(terrainMeta, error)) return false;
+    if (!world_.load(dataDir, error)) return false;
+    parts_.init(world_);
+    save_ = defaultSave();
+    saveNotice_.clear();
+    saveToast_ = 0.0f;
+
+    glm::vec3 village(0.0f, 0.0f, 0.0f);
+    if (const Landmark* lm = terrain_.findLandmark("village")) {
+        village = glm::vec3(lm->x, lm->y, terrain_.heightAt(lm->x, lm->y));
+    } else {
+        village = glm::vec3(0.0f, 0.0f, terrain_.heightAt(0.0f, 0.0f));
     }
-    const glm::vec3 spawn(sx, sy, terrain_.heightAt(sx, sy));
-    if (!player_.init(terrain_, spawn, error)) return false;
 
-    camTarget_ = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.35f);
-    cameraInit_ = true;
-    accumulator_ = 0.0f;
+    if (!player_.init(terrain_, village, error)) return false;
+
+    initialScene_ = world_.outdoorSceneId();
+    initialAnchor_.clear();
+    initialSpawn_ = village;
+    initialYaw_ = 0.0f;
+    initialIndoor_ = false;
+
+    if (!startNew && !hasSpawn) {
+        SaveData loaded;
+        std::string serr;
+        const SaveLoadResult res = loadSave(savePathFs_, loaded, serr);
+        if (res == SaveLoadResult::Ok) {
+            const SceneDef* sd = world_.findScene(loaded.currentScene);
+            if (!sd) {
+                saveNotice_ = "存档场景无效，已回退新游戏：" + loaded.currentScene;
+            } else if (sd->isOutdoor()) {
+                save_ = loaded;
+                save_.currentScene = sd->id;
+                save_.checkpointId.clear();
+                initialScene_ = sd->id;
+                initialSpawn_ = village;
+                initialIndoor_ = false;
+                saveNotice_ = "已读取存档 · 户外";
+            } else {
+                std::string cp = loaded.checkpointId;
+                bool cpOk = (cp == sd->entryAnchor);
+                if (!cpOk) {
+                    for (const std::string& c : sd->checkpoints)
+                        if (c == cp) { cpOk = true; break; }
+                }
+                if (!cpOk) cp = sd->entryAnchor;
+                save_ = loaded;
+                save_.currentScene = sd->id;
+                save_.checkpointId = cp;
+                initialScene_ = sd->id;
+                initialAnchor_ = cp;
+                initialIndoor_ = true;
+                saveNotice_ = "已读取存档 · " + sd->name;
+            }
+        } else if (res == SaveLoadResult::Invalid) {
+            save_ = defaultSave();
+            saveNotice_ = "存档损坏，已回退新游戏：" + serr;
+        }
+    }
+
+    if (hasSpawn) {
+        const float x = spawnX;
+        const float y = spawnY;
+        initialScene_ = world_.outdoorSceneId();
+        initialAnchor_.clear();
+        initialSpawn_ = glm::vec3(x, y, terrain_.heightAt(x, y));
+        initialYaw_ = 0.0f;
+        initialIndoor_ = false;
+    }
+
+    hp_ = save_.hp;
+    if (hp_ < 1) hp_ = 5;
+    if (hp_ > 5) hp_ = 5;
     return true;
+}
+
+bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex, std::string& error)
+{
+    error.clear();
+    scene_ = &scene;
+    renderer_ = &renderer;
+    charSkin_ = charSkinIndex;
+    if (charSkin_ < 0 || charSkin_ >= static_cast<int>(scene_->skins.size())) {
+        error = "game session bind: character skin not loaded";
+        return false;
+    }
+    scene_->skins[charSkin_].sceneGroup = -1;   // player is visible in every scene group
+    scene_->skins[charSkin_].visible = true;
+
+    // Startup reference check for outdoor doors / gates (indoor scenes validate when lazily loaded).
+    std::string verr;
+    if (!world_.validateAnchors(world_.outdoorSceneId(),
+                                [&](const std::string& name) { return scene_->findAnchor(0, name) != nullptr; },
+                                verr)) {
+        error = "outdoor " + verr;
+        return false;
+    }
+
+    loadedScenes_.clear();
+    loadedScenes_[world_.outdoorSceneId()] = true;
+    actorSkins_.clear();
+    partPivots_.clear();
+    partPoses_.clear();
+
+    TransitionRequest request;
+    if (initialIndoor_) {
+        if (!ensureSceneLoaded(initialScene_, error)) return false;
+        glm::vec3 pos;
+        if (!anchorPosition(initialScene_, initialAnchor_, pos)) {
+            const SceneDef* def = world_.findScene(initialScene_);
+            if (!def || !anchorPosition(initialScene_, def->entryAnchor, pos)) {
+                error = "initial checkpoint anchor missing: " + initialAnchor_;
+                return false;
+            }
+            initialAnchor_ = def->entryAnchor;
+        }
+        request.sceneId = initialScene_;
+        request.anchorName = initialAnchor_;
+        request.spawn = pos;
+        request.yaw = kYawNorth;
+        request.indoor = true;
+    } else {
+        request.sceneId = world_.outdoorSceneId();
+        request.anchorName.clear();
+        request.spawn = initialSpawn_;
+        request.yaw = initialYaw_;
+        request.indoor = false;
+    }
+
+    std::string serr;
+    if (!applySceneSwitch(request, false, serr)) {
+        error = serr;
+        return false;
+    }
+    fade_.reset();
+    transitionCooldown_ = 0.8f;
+    return true;
+}
+
+bool GameSession::anchorPosition(const std::string& sceneId, const std::string& anchorName,
+                                 glm::vec3& out) const
+{
+    const SceneDef* def = world_.findScene(sceneId);
+    if (!def || !scene_) return false;
+    const Anchor* a = scene_->findAnchor(def->sceneGroup, anchorName);
+    if (!a) return false;
+    out = a->world;
+    return true;
+}
+
+void GameSession::collectPartPivots(int group)
+{
+    if (!scene_) return;
+    for (const DrawItem& it : scene_->items) {
+        if (it.isPart && it.sceneGroup == group && !it.nodeName.empty())
+            partPivots_[it.nodeName] = it.pivot;
+    }
+}
+
+void GameSession::spawnActorsForScene(const SceneDef& def)
+{
+    if (!scene_ || !renderer_) return;
+    for (const SceneActorDef& actor : def.actors) {
+        // Static Shade variants are deferred to M3 (needs per-variant node visibility + shader sway).
+        if (actor.glb.empty()) continue;
+        const Anchor* anchor = scene_->findAnchor(def.sceneGroup, actor.anchor);
+        if (!anchor) {
+            std::fprintf(stderr, "[game] actor %s: spawn anchor %s missing\n", actor.id.c_str(),
+                         actor.anchor.c_str());
+            continue;
+        }
+        const std::filesystem::path p = exportDir_ / actor.glb;
+        std::string lerr;
+        const int idx = renderer_->loadSkinned(*scene_, "actor_" + actor.id, p.string(), anchor->world, false,
+                                               lerr);
+        if (idx < 0) {
+            std::fprintf(stderr, "[game] actor %s: load failed: %s\n", actor.id.c_str(), lerr.c_str());
+            continue;
+        }
+        SkinnedInstance& in = scene_->skins[idx];
+        in.sceneGroup = def.sceneGroup;
+        in.visible = true;
+        in.overlayVisible = world_.actorOverlay(actor.id);
+        in.place = anchor->world;
+        in.yaw = 0.0f;
+        SceneRenderer::play(in, "Idle_loop", true);
+        in.playing = true;
+        in.finished = false;
+        renderer_->poseSkinned(in);
+        actorSkins_[actor.id] = idx;
+    }
+}
+
+bool GameSession::ensureSceneLoaded(const std::string& sceneId, std::string& error)
+{
+    error.clear();
+    if (loadedScenes_.find(sceneId) != loadedScenes_.end()) return true;
+    const SceneDef* def = world_.findScene(sceneId);
+    if (!def || def->isOutdoor()) {
+        error = "cannot load scene: " + sceneId;
+        return false;
+    }
+    const std::filesystem::path glb = exportDir_ / def->file;
+    std::string lerr;
+    if (!renderer_->loadGlb(*scene_, def->id, def->name, glb.string(), glm::vec3(0.0f), glm::vec3(0.0f), lerr)) {
+        error = "load " + def->file + " failed: " + lerr;
+        return false;
+    }
+    std::string verr;
+    if (!world_.validateAnchors(def->id,
+                                [&](const std::string& name) {
+                                    return scene_->findAnchor(def->sceneGroup, name) != nullptr;
+                                },
+                                verr)) {
+        error = "scene data mismatch: " + verr;
+        return false;
+    }
+    collectPartPivots(def->sceneGroup);
+    spawnActorsForScene(*def);
+    loadedScenes_[def->id] = true;
+    return true;
+}
+
+void GameSession::refreshPartPoses()
+{
+    partPoses_.clear();
+    const SceneDef* def = world_.findScene(activeScene_);
+    if (!def || def->isOutdoor()) return;
+    for (const PartDef* pd : world_.partsForScene(activeScene_)) {
+        const float v = parts_.value(pd->node);
+        glm::vec3 pivot(0.0f);
+        auto pit = partPivots_.find(pd->node);
+        if (pit != partPivots_.end()) pivot = pit->second;
+        const glm::mat4 delta = PartStates::computeDelta(*pd, pivot, v);
+        if (std::fabs(v) > 1.0e-6f) partPoses_.push_back(PartPose{pd->node, delta});
+        if (!pd->col.empty()) collision_.setPartDelta(pd->node, delta);
+    }
+}
+
+bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosave, std::string& error)
+{
+    error.clear();
+    if (!scene_ || !renderer_ || charSkin_ < 0 || charSkin_ >= static_cast<int>(scene_->skins.size())) {
+        error = "scene switch: session not bound";
+        return false;
+    }
+
+    const SceneDef* def = world_.findScene(request.sceneId);
+    if (!def) {
+        error = "scene switch: unknown scene " + request.sceneId;
+        return false;
+    }
+    const bool indoor = !def->isOutdoor();
+    if (indoor && loadedScenes_.find(def->id) == loadedScenes_.end()) {
+        if (!ensureSceneLoaded(def->id, error)) return false;
+    }
+
+    activeScene_ = def->id;
+    activeSceneGroup_ = def->sceneGroup;
+
+    collision_.clear();
+    collision_.build(scene_->colMeshes, activeSceneGroup_);
+    refreshPartPoses();
+
+    if (indoor) {
+        player_.setCollision(&collision_, true);
+        float groundZ = request.spawn.z;
+        float supZ = groundZ;
+        glm::vec3 supN(0.0f, 0.0f, 1.0f);
+        if (collision_.groundAt(request.spawn.x, request.spawn.y, request.spawn.z - 1.2f,
+                                request.spawn.z + 1.2f, supZ, supN)) {
+            groundZ = supZ;
+        }
+        player_.resetAt(glm::vec3(request.spawn.x, request.spawn.y, groundZ), groundZ, request.yaw);
+        checkpointId_ = request.anchorName;
+        save_.currentScene = activeScene_;
+        save_.checkpointId = checkpointId_;
+    } else {
+        player_.setCollision(&collision_, false);
+        const float x = request.spawn.x;
+        const float y = request.spawn.y;
+        const float z = terrain_.heightAt(x, y);
+        player_.resetAt(glm::vec3(x, y, z), z, request.yaw);
+        checkpointId_.clear();
+        save_.currentScene = activeScene_;
+        save_.checkpointId.clear();
+    }
+    save_.hp = hp_;
+
+    if (hadSceneSwitch_) {
+        camYaw_ = std::atan2(std::cos(request.yaw), -std::sin(request.yaw));
+        camPitch_ = 0.28f;
+        cameraInit_ = false;
+    }
+    hadSceneSwitch_ = true;
+    accumulator_ = 0.0f;
+
+    if (autosave) {
+        std::string werr;
+        if (writeSaveAtomic(savePathFs_, save_, werr)) {
+            saveToastText_ = indoor ? "检查点已保存" : "已保存";
+            saveToast_ = 2.2f;
+        } else {
+            saveNotice_ = "存档写入失败：" + werr;
+        }
+    }
+    transitionCooldown_ = 0.8f;
+
+    // Position the character skinned instance immediately (safe: indices, no stored references).
+    SkinnedInstance& ps = scene_->skins[charSkin_];
+    ps.place = player_.state().pos;
+    ps.yaw = player_.state().yaw;
+    renderer_->poseSkinned(ps);
+    updateActiveActors(0.0f);
+    return true;
+}
+
+void GameSession::beginTransition(const std::string& sceneId, const std::string& anchorName,
+                                  glm::vec3 spawn, float yaw, bool indoor)
+{
+    TransitionRequest req;
+    req.sceneId = sceneId;
+    req.anchorName = anchorName;
+    req.spawn = spawn;
+    req.yaw = yaw;
+    req.indoor = indoor;
+    fade_.begin(req);
+    pendingJump_ = false;
+}
+
+void GameSession::triggerRespawn()
+{
+    hp_ = 5;
+    save_.hp = hp_;
+    const SceneDef* def = world_.findScene(activeScene_);
+    if (def && !def->isOutdoor()) {
+        std::string anchor = checkpointId_.empty() ? def->entryAnchor : checkpointId_;
+        glm::vec3 spawn(0.0f);
+        bool ok = anchorPosition(activeScene_, anchor, spawn);
+        if (!ok) {
+            anchor = def->entryAnchor;
+            ok = anchorPosition(activeScene_, anchor, spawn);
+        }
+        if (!ok) spawn = glm::vec3(0.0f, 0.0f, 0.0f);
+        beginTransition(activeScene_, anchor, spawn, kYawNorth, true);
+    } else {
+        glm::vec3 spawn(0.0f, 0.0f, terrain_.heightAt(0.0f, 0.0f));
+        if (const Landmark* lm = terrain_.findLandmark("village"))
+            spawn = glm::vec3(lm->x, lm->y, terrain_.heightAt(lm->x, lm->y));
+        beginTransition(world_.outdoorSceneId(), std::string(), spawn, kYawSouth, false);
+    }
+    saveToastText_ = "倒下了 · 回到最近检查点";
+    saveToast_ = 2.5f;
+}
+
+void GameSession::handleWorldTriggers()
+{
+    if (!scene_ || transitionCooldown_ > 0.0f || fade_.active()) return;
+    const SceneDef* def = world_.findScene(activeScene_);
+    if (!def) return;
+    const glm::vec3& pos = player_.state().pos;
+
+    if (def->isOutdoor()) {
+        for (const DoorDef& door : def->doors) {
+            const Anchor* a = scene_->findAnchor(def->sceneGroup, door.anchor);
+            if (!a) continue;
+            const float dist = glm::length(horizontal2(pos, a->world));
+            if (dist > door.radius || std::fabs(pos.z - a->world.z) > 3.5f) continue;
+            const SceneDef* target = world_.findScene(door.toScene);
+            if (!target) continue;
+            std::string lerr;
+            if (!ensureSceneLoaded(target->id, lerr)) {
+                saveNotice_ = lerr;
+                return;
+            }
+            glm::vec3 entryPos;
+            if (!anchorPosition(target->id, door.toEntryAnchor, entryPos)) {
+                saveNotice_ = "入口锚点缺失：" + door.toEntryAnchor;
+                return;
+            }
+            beginTransition(target->id, door.toEntryAnchor, entryPos, kYawNorth, true);
+            return;
+        }
+        return;
+    }
+
+    // ---- indoor: exit trigger ----
+    const Anchor* exitAnchor = scene_->findAnchor(def->sceneGroup, def->exitAnchor);
+    if (exitAnchor) {
+        const float dist = glm::length(horizontal2(pos, exitAnchor->world));
+        if (dist <= def->exitRadius && std::fabs(pos.z - exitAnchor->world.z) <= 3.0f) {
+            const DoorDef* door = world_.findDoorTo(def->id);
+            if (door) {
+                const Anchor* ret = scene_->findAnchor(0, door->returnAnchor);
+                if (ret) {
+                    const glm::vec3 spawn = ret->world + door->returnOffset;
+                    beginTransition(world_.outdoorSceneId(), std::string(), spawn, kYawSouth, false);
+                    return;
+                }
+            }
+        }
+    }
+
+    // ---- indoor: checkpoint autosave ----
+    for (const std::string& cp : def->checkpoints) {
+        const Anchor* a = scene_->findAnchor(def->sceneGroup, cp);
+        if (!a) continue;
+        const float dist = glm::length(horizontal2(pos, a->world));
+        if (dist > kCheckpointRadius || std::fabs(pos.z - a->world.z) > 2.2f) continue;
+        if (checkpointId_ == cp) break;
+        checkpointId_ = cp;
+        save_.checkpointId = cp;
+        save_.currentScene = activeScene_;
+        save_.hp = hp_;
+        std::string werr;
+        if (writeSaveAtomic(savePathFs_, save_, werr)) {
+            saveToastText_ = "检查点已保存";
+            saveToast_ = 2.2f;
+        } else {
+            saveNotice_ = "存档写入失败：" + werr;
+        }
+        break;
+    }
+}
+
+void GameSession::updateActiveActors(float dt)
+{
+    if (!scene_ || !renderer_) return;
+    const SceneDef* def = world_.findScene(activeScene_);
+    if (!def) return;
+    for (const SceneActorDef& actor : def->actors) {
+        auto it = actorSkins_.find(actor.id);
+        if (it == actorSkins_.end()) continue;
+        SkinnedInstance& in = scene_->skins[it->second];
+        in.sceneGroup = def->sceneGroup;
+        in.visible = true;
+        in.overlayVisible = world_.actorOverlay(actor.id);
+        renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
+    }
 }
 
 void GameSession::setCursorCaptured(GLFWwindow* window, bool captured)
@@ -72,22 +516,24 @@ void GameSession::updateCamera(float dt)
                         std::cos(camPitch_) * std::sin(camYaw_),
                         std::sin(camPitch_));
     float d = camDist_;
-    const int kSamples = 16;
-    for (int i = 1; i <= kSamples; ++i) {
-        const float t = camDist_ * float(i) / float(kSamples);
-        const glm::vec3 p = camTarget_ + dir * t;
-        if (p.z < terrain_.heightAt(p.x, p.y) + 0.35f) {
-            d = camDist_ * float(i - 1) / float(kSamples);
-            break;
+    if (activeSceneGroup_ == 0) {
+        const int kSamples = 16;
+        for (int i = 1; i <= kSamples; ++i) {
+            const float t = camDist_ * float(i) / float(kSamples);
+            const glm::vec3 p = camTarget_ + dir * t;
+            if (p.z < terrain_.heightAt(p.x, p.y) + 0.35f) {
+                d = camDist_ * float(i - 1) / float(kSamples);
+                break;
+            }
         }
     }
     camEffDist_ = std::clamp(d, 0.8f, camDist_);
 }
 
-void GameSession::update(GLFWwindow* window, SceneRenderer& renderer, SkinnedInstance& player, float dt)
+void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float dt)
 {
     dt = std::clamp(dt, 0.0f, 0.1f);
-    if (!window) return;
+    if (!window || !scene_ || !renderer_) return;
 
     if (firstUpdate_) {
         firstUpdate_ = false;
@@ -103,7 +549,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& renderer, SkinnedIns
     prevEscape_ = escDown;
 
     if (!paused_) {
-        // ---- mouse look ----
+        if (saveToast_ > 0.0f) saveToast_ = std::max(0.0f, saveToast_ - dt);
+        if (transitionCooldown_ > 0.0f) transitionCooldown_ = std::max(0.0f, transitionCooldown_ - dt);
+
+        // ---- mouse look (kept active during fade so the captured cursor stays centered) ----
         if (cursorCaptured_) {
             int ww = 0, wh = 0;
             glfwGetWindowSize(window, &ww, &wh);
@@ -126,40 +575,68 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& renderer, SkinnedIns
             if (wheel != 0.0f) camDist_ = std::clamp(camDist_ * std::exp(-wheel * 0.12f), 3.0f, 12.0f);
         }
 
-        // ---- movement input (camera-relative) ----
-        glm::vec2 move(0.0f, 0.0f);
-        const glm::vec2 fwd(-std::cos(camYaw_), -std::sin(camYaw_));
-        const glm::vec2 right(fwd.y, -fwd.x);
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) move += fwd;
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) move -= fwd;
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) move += right;
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) move -= right;
-
-        const bool spaceDown = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
-        if (spaceDown && !prevSpace_) pendingJump_ = true;
-        prevSpace_ = spaceDown;
-
-        // ---- fixed-step simulation (60 Hz) ----
-        accumulator_ += dt;
-        const float kStep = 1.0f / 60.0f;
-        int steps = 0;
-        while (accumulator_ >= kStep && steps < 6) {
-            PlayerInput in;
-            in.move = move;
-            in.jump = pendingJump_;
+        // ---- fade / scene switch -------------------------------------------------
+        if (fade_.active()) {
+            const bool switched = fade_.advance(dt);
+            if (switched) {
+                std::string serr;
+                if (!applySceneSwitch(fade_.request(), true, serr)) {
+                    std::fprintf(stderr, "[game] scene switch failed: %s\n", serr.c_str());
+                    saveNotice_ = serr;
+                }
+            }
+            prevSpace_ = (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
             pendingJump_ = false;
-            player_.step(kStep, in);
-            accumulator_ -= kStep;
-            ++steps;
-        }
-        if (steps >= 6) accumulator_ = 0.0f;
+            player_.state().speed = 0.0f;
+            player_.state().vel = glm::vec3(0.0f);
+            updateCamera(dt);
+        } else {
+            // ---- movement input (camera-relative) ----
+            glm::vec2 move(0.0f, 0.0f);
+            const glm::vec2 fwd(-std::cos(camYaw_), -std::sin(camYaw_));
+            const glm::vec2 right(fwd.y, -fwd.x);
+            if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) move += fwd;
+            if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) move -= fwd;
+            if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) move += right;
+            if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) move -= right;
 
-        updateCamera(dt);
+            const bool spaceDown = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+            if (spaceDown && !prevSpace_) pendingJump_ = true;
+            prevSpace_ = spaceDown;
+
+            // ---- fixed-step simulation (60 Hz) ----
+            accumulator_ += dt;
+            const float kStep = 1.0f / 60.0f;
+            int steps = 0;
+            while (accumulator_ >= kStep && steps < 6) {
+                PlayerInput in;
+                in.move = move;
+                in.jump = pendingJump_;
+                pendingJump_ = false;
+                player_.step(kStep, in);
+                accumulator_ -= kStep;
+                ++steps;
+            }
+            if (steps >= 6) accumulator_ = 0.0f;
+
+            updateCamera(dt);
+
+            // ---- world triggers: doors / exit / checkpoint / death ----
+            if (player_.state().pos.z < kKillPlaneZ) {
+                triggerRespawn();
+            } else {
+                handleWorldTriggers();
+            }
+
+            // ---- actors idle animation (active scene only) ----
+            updateActiveActors(dt);
+        }
     } else {
         prevSpace_ = (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
     }
 
-    // ---- character rendering state ----
+    // ---- character rendering state (Nexo) ----
+    SkinnedInstance& player = scene_->skins[charSkin_];
     const PlayerState& ps = player_.state();
     player.place = ps.pos;
     player.yaw = ps.yaw;
@@ -173,13 +650,42 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& renderer, SkinnedIns
     }
     player.playing = true;
     player.finished = false;
-    renderer.updateSkinned(player, paused_ ? 0.0f : dt);
-    if (!paused_ && player.curClip >= 0 && player.curClip < static_cast<int>(player.clips.size()) && player.finished) {
-        const float dur = player.clips[player.curClip].duration;
+    const bool animFrozen = paused_ || fade_.active();
+    renderer_->updateSkinned(player, animFrozen ? 0.0f : dt);
+    if (!animFrozen && player.curClip >= 0 && player.curClip < static_cast<int>(player.clips.size()) &&
+        player.finished) {
+        const float dur = player.clips[static_cast<size_t>(player.curClip)].duration;
         player.curTime = dur > 1.0e-5f ? std::fmod(player.curTime, dur) : 0.0f;
         player.playing = true;
         player.finished = false;
-        renderer.poseSkinned(player);
+        renderer_->poseSkinned(player);
+    }
+}
+
+void GameSession::applyFrameState(FrameState& st) const
+{
+    st.activeSceneGroup = activeSceneGroup_;
+    st.partPoses = partPoses_;
+    st.showEnemies = true;
+    st.showCharacter = true;
+
+    if (activeSceneGroup_ > 0) {
+        // Minimal indoor framing for M1b (M1c refines presets, transparency and 16-light ceiling).
+        st.sunColor *= 0.55f;
+        st.skyColor *= 0.85f;
+        st.fogColor *= 0.40f;
+        if (scene_) {
+            for (const Anchor& a : scene_->anchors) {
+                if (a.sceneGroup != activeSceneGroup_) continue;
+                if (a.name.rfind("ANCHOR_light_", 0) != 0 || !a.hasColor) continue;
+                if (st.lightCount >= kMaxPointLights) break;
+                const int i = st.lightCount++;
+                st.lightPos[i] = a.world;
+                st.lightColor[i] = a.extrasColor * a.extrasIntensity;
+                st.lightRadius[i] = a.extrasRadius > 0.0f ? a.extrasRadius : 10.0f;
+                st.lightGlowSize[i] = 0.0f;
+            }
+        }
     }
 }
 
@@ -191,9 +697,30 @@ void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float&
     dist = camEffDist_;
 }
 
+void GameSession::debugSetPosition(glm::vec3 pos)
+{
+    float z = pos.z;
+    if (activeSceneGroup_ > 0) {
+        float sup = z;
+        glm::vec3 n;
+        if (collision_.groundAt(pos.x, pos.y, z - 2.0f, z + 2.0f, sup, n)) z = sup;
+    } else {
+        z = terrain_.heightAt(pos.x, pos.y);
+    }
+    player_.resetAt(glm::vec3(pos.x, pos.y, z), z, player_.state().yaw);
+    cameraInit_ = false;
+}
+
 void GameSession::drawHud() const
 {
+    const float fa = fade_.alpha();
+    if (fa > 0.001f) {
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), ImGui::GetIO().DisplaySize,
+                                                      IM_COL32(0, 0, 0, static_cast<int>(fa * 255.0f)));
+    }
+
     const PlayerState& ps = player_.state();
+    const SceneDef* def = world_.findScene(activeScene_);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
@@ -201,15 +728,26 @@ void GameSession::drawHud() const
     ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.55f);
     ImGui::Begin("##gamehud", nullptr, flags);
-    ImGui::Text("三塔之村 · M1a 地形与角色控制");
+    ImGui::Text("三塔之村 · M1b 碰撞 / 场景 / 存档");
+    ImGui::Text("场景：%s", def ? def->name.c_str() : activeScene_.c_str());
     ImGui::Text("位置 (%.2f, %.2f, %.2f)  %s", static_cast<double>(ps.pos.x), static_cast<double>(ps.pos.y),
                 static_cast<double>(ps.pos.z), ps.grounded ? "着地" : "空中");
-    ImGui::Text("速度 %.1f m/s  坡度 %.1f°", static_cast<double>(ps.speed),
-                static_cast<double>(terrain_.slopeDegAt(ps.pos.x, ps.pos.y)));
+    ImGui::Text("速度 %.1f m/s  生命 %d/5", static_cast<double>(ps.speed), hp_);
+    if (!checkpointId_.empty()) ImGui::Text("检查点：%s", checkpointId_.c_str());
+    if (!saveNotice_.empty()) ImGui::Text("%s", saveNotice_.c_str());
     ImGui::Separator();
     ImGui::Text("WASD 移动 / 空格 跳跃 / 鼠标 视角");
-    ImGui::Text("滚轮 缩放 / Esc 暂停并释放鼠标");
+    ImGui::Text("滚轮 缩放 / Esc 暂停");
     ImGui::End();
+
+    if (saveToast_ > 0.0f && !saveToastText_.empty()) {
+        const ImVec2 ds = ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, 84.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+        ImGui::SetNextWindowBgAlpha(0.55f);
+        ImGui::Begin("##gametoast", nullptr, flags);
+        ImGui::Text("%s", saveToastText_.c_str());
+        ImGui::End();
+    }
 
     if (paused_) {
         const ImVec2 ds = ImGui::GetIO().DisplaySize;

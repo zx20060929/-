@@ -1,5 +1,7 @@
 #include "scene.h"
 
+#include "game/json.h"
+
 #include <cgltf.h>
 #include <stb_image.h>
 
@@ -456,6 +458,69 @@ static bool endsWith(const std::string& s, const char* suffix)
     return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
 }
 
+// Scene groups: 0 = outdoor, 1..6 = indoor scenes (matches scenes.json sceneGroup).
+static int sceneGroupForAssetId(const std::string& assetId)
+{
+    if (assetId == "scene_windmill") return 1;
+    if (assetId == "scene_watermill") return 2;
+    if (assetId == "scene_beacon") return 3;
+    if (assetId == "scene_wind_outpost") return 4;
+    if (assetId == "scene_tide_fort") return 5;
+    if (assetId == "scene_cinder_ridge") return 6;
+    return 0;
+}
+
+static float srgbChannelToLinear(float c)
+{
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+static bool parseHexColorLinear(const std::string& hex, glm::vec3& out)
+{
+    if (hex.size() != 7 || hex[0] != '#') return false;
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    int v[6];
+    for (int i = 0; i < 6; ++i) {
+        v[i] = nibble(hex[static_cast<size_t>(i + 1)]);
+        if (v[i] < 0) return false;
+    }
+    out.r = srgbChannelToLinear(static_cast<float>(v[0] * 16 + v[1]) / 255.0f);
+    out.g = srgbChannelToLinear(static_cast<float>(v[2] * 16 + v[3]) / 255.0f);
+    out.b = srgbChannelToLinear(static_cast<float>(v[4] * 16 + v[5]) / 255.0f);
+    return true;
+}
+
+static void parseAnchorExtras(const cgltf_node* node, Anchor& a)
+{
+    if (!node->extras.data || node->extras.data[0] == '\0') return;
+    game::json::Value ex;
+    std::string jerr;
+    if (!game::json::parse(node->extras.data, ex, jerr) || !ex.isObject()) return;
+    if (const game::json::Value* size = ex.find("size")) {
+        if (size->isArray() && size->array.size() == 3 && size->array[0].isNumber() &&
+            size->array[1].isNumber() && size->array[2].isNumber()) {
+            a.extrasSize = glm::vec3(static_cast<float>(size->array[0].number),
+                                     static_cast<float>(size->array[1].number),
+                                     static_cast<float>(size->array[2].number));
+            a.hasSize = true;
+        }
+    }
+    if (const game::json::Value* color = ex.find("color")) {
+        if (color->isString() && parseHexColorLinear(color->string, a.extrasColor)) a.hasColor = true;
+    }
+    if (const game::json::Value* intensity = ex.find("intensity")) {
+        if (intensity->isNumber()) a.extrasIntensity = static_cast<float>(intensity->number);
+    }
+    if (const game::json::Value* radius = ex.find("radius")) {
+        if (radius->isNumber()) a.extrasRadius = static_cast<float>(radius->number);
+    }
+}
+
 static glm::mat4 pivotRotation(glm::vec3 pivot, const glm::mat4& rot)
 {
     return glm::translate(glm::mat4(1.0f), pivot) * rot *
@@ -599,6 +664,15 @@ static float roughFor(const DrawItem& it)
 // Visibility + model matrix for one item (shared by the shadow and the lit pass).
 static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState& st, glm::mat4& model)
 {
+    // ---- scene group filter (outdoor = 0, indoor 1..6; player skin = -1 always) ----
+    if (it.skinIndex < 0) {
+        if (it.sceneGroup != st.activeSceneGroup) return false;
+    } else {
+        const SkinnedInstance& in = scene.skins[it.skinIndex];
+        if (in.sceneGroup >= 0 && in.sceneGroup != st.activeSceneGroup) return false;
+        if (!in.visible) return false;
+    }
+
     bool visible;
     switch (it.tag) {
         case ItemTag::Terrain:    visible = st.showTerrain;    break;
@@ -612,7 +686,11 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
         switch (it.overlayOf) {
             case OverlayOf::Building: visible = !st.clean[it.overlayOwner];   break;
             case OverlayOf::Fortress: visible = st.corrupt[it.overlayOwner]; break;
-            case OverlayOf::Enemy:    visible = st.enemyOverlay[it.overlayOwner]; break;
+            case OverlayOf::Enemy:
+                // game actors: per-actor flag keyed by stable actor id; viewer preview: legacy array
+                visible = (it.skinIndex >= 0) ? scene.skins[it.skinIndex].overlayVisible
+                                              : st.enemyOverlay[it.overlayOwner];
+                break;
             case OverlayOf::None:     break;
         }
     }
@@ -627,6 +705,15 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
         model = glm::translate(glm::mat4(1.0f), in.place) *
                 glm::rotate(glm::mat4(1.0f), in.yaw, glm::vec3(0, 0, 1)) * model;
         return true;
+    }
+    // indoor PART_* pose delta (data-driven via parts.json; collision syncs separately)
+    if (it.isPart && it.sceneGroup > 0) {
+        for (const PartPose& pose : st.partPoses) {
+            if (pose.node == it.nodeName) {
+                model = pose.delta * model;
+                break;
+            }
+        }
     }
     switch (it.part) {
         case PartKind::Blades:
@@ -882,6 +969,7 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
 
     const glm::mat4 C = gltfToWorldMatrix();
     const glm::mat4 Tplace = glm::translate(glm::mat4(1.0f), place);
+    const int group = sceneGroupForAssetId(assetId);
 
     GLuint embeddedTex = createTextureFromEmbedded(data);
     if (embeddedTex) scene.ownedTextures.push_back(embeddedTex);
@@ -901,21 +989,63 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
 
         if (startsWith(name, "COL_")) {
             sum.nodesCol++;
+            const glm::mat4 model = Tplace * C * Mg;
+            game::ColMesh cm;
+            cm.nodeName = name;
+            cm.assetId = assetId;
+            cm.sceneGroup = group;
+            cm.isPart = startsWith(name, "COL_PART_");
+            if (cm.isPart) cm.partName = name.substr(4);   // strip "COL_" -> "PART_..."
+            cm.pivot = glm::vec3(model * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
             if (node->mesh) {
                 for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
                     const cgltf_primitive* prim = &node->mesh->primitives[pi];
                     const cgltf_accessor* aPos = findAttr(prim, cgltf_attribute_type_position, 0);
-                    cgltf_size n = prim->indices ? prim->indices->count : (aPos ? aPos->count : 0);
-                    sum.colTris += (int)(n / 3);
+                    if (!aPos || aPos->count == 0) continue;
+                    std::vector<glm::vec3> verts((size_t)aPos->count);
+                    for (cgltf_size vi = 0; vi < aPos->count; ++vi) {
+                        float p[3] = {0.0f, 0.0f, 0.0f};
+                        cgltf_accessor_read_float(aPos, vi, p, 3);
+                        const glm::vec4 w = model * glm::vec4(p[0], p[1], p[2], 1.0f);
+                        verts[(size_t)vi] = glm::vec3(w);
+                    }
+                    std::vector<uint32_t> indices;
+                    if (prim->indices) {
+                        indices.resize((size_t)prim->indices->count);
+                        for (cgltf_size ii = 0; ii < prim->indices->count; ++ii)
+                            indices[(size_t)ii] = (uint32_t)cgltf_accessor_read_index(prim->indices, ii);
+                    } else {
+                        indices.resize((size_t)aPos->count);
+                        for (cgltf_size ii = 0; ii < aPos->count; ++ii) indices[(size_t)ii] = (uint32_t)ii;
+                    }
+                    const size_t triCount = indices.size() / 3;
+                    sum.colTris += (int)triCount;
+                    cm.tris.reserve(cm.tris.size() + triCount * 3);
+                    for (size_t ti = 0; ti < triCount; ++ti) {
+                        const uint32_t i0 = indices[ti * 3 + 0];
+                        const uint32_t i1 = indices[ti * 3 + 1];
+                        const uint32_t i2 = indices[ti * 3 + 2];
+                        if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
+                        cm.tris.push_back(verts[i0]);
+                        cm.tris.push_back(verts[i1]);
+                        cm.tris.push_back(verts[i2]);
+                    }
                 }
             }
+            scene.colMeshes.push_back(std::move(cm));
             continue;   // collision proxies: never rendered
         }
         if (startsWith(name, "ANCHOR_")) {
             sum.nodesAnchor++;
             glm::vec3 gltfPos(Mg[3][0], Mg[3][1], Mg[3][2]);
             glm::vec3 w = place + glm::vec3(C * glm::vec4(gltfPos, 1.0f));
-            scene.anchors.push_back({name, assetId, w});
+            Anchor anchor;
+            anchor.name = name;
+            anchor.assetId = assetId;
+            anchor.world = w;
+            anchor.sceneGroup = group;
+            parseAnchorExtras(node, anchor);
+            scene.anchors.push_back(std::move(anchor));
             continue;
         }
 
@@ -963,6 +1093,7 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
             item.isProp = isProp;
             item.hasVColor = hasColor;
             item.sealColor = sealColor;
+            item.sceneGroup = group;
             item.rough = roughFor(item);
             if ((kind == Kind::Grass || kind == Kind::Water) && embeddedTex)
                 item.texture = embeddedTex;
@@ -993,6 +1124,20 @@ int SkinnedInstance::findClip(const std::string& clipName) const
 const BoundAnchor* SkinnedInstance::findAnchor(const std::string& anchorName) const
 {
     for (const BoundAnchor& a : anchors)
+        if (a.name == anchorName) return &a;
+    return nullptr;
+}
+
+const Anchor* Scene::findAnchor(int group, const std::string& anchorName) const
+{
+    for (const Anchor& a : anchors)
+        if (a.sceneGroup == group && a.name == anchorName) return &a;
+    return nullptr;
+}
+
+const Anchor* Scene::findAnchor(const std::string& anchorName) const
+{
+    for (const Anchor& a : anchors)
         if (a.name == anchorName) return &a;
     return nullptr;
 }
@@ -1031,6 +1176,9 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
     in.sourceFile = path;
     in.place = place;
     in.isCharacter = isCharacter;
+    in.sceneGroup = isCharacter ? -1 : 0;   // player always visible; preview enemies outdoor (0)
+    in.visible = true;
+    in.overlayVisible = true;
     in.nodeCount = (int)data->nodes_count;
     int enemyIndex = 0;
     for (const SkinnedInstance& s : scene.skins) if (!s.isCharacter) ++enemyIndex;

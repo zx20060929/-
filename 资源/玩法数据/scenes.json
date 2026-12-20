@@ -1,0 +1,384 @@
+{
+  "version": 1,
+  "outdoorScene": "outdoor",
+  "scenes": [
+    {
+      "id": "outdoor",
+      "name": "麦溪村外景",
+      "kind": "outdoor",
+      "file": "",
+      "sceneGroup": 0,
+      "doors": [
+        {
+          "id": "door_windmill",
+          "anchor": "ANCHOR_Windmill_door_enter",
+          "to": "scene_windmill",
+          "toEntry": "ANCHOR_entry",
+          "returnAnchor": "ANCHOR_Windmill_door_enter",
+          "returnOffset": [0.0, -2.4, 0.0],
+          "radius": 1.25
+        },
+        {
+          "id": "door_watermill",
+          "anchor": "ANCHOR_Watermill_door_enter",
+          "to": "scene_watermill",
+          "toEntry": "ANCHOR_entry_Watermill",
+          "returnAnchor": "ANCHOR_Watermill_door_enter",
+          "returnOffset": [0.0, -2.4, 0.0],
+          "radius": 1.25
+        },
+        {
+          "id": "door_beacon",
+          "anchor": "ANCHOR_door_enter",
+          "to": "scene_beacon",
+          "toEntry": "ANCHOR_entry_Beacon",
+          "returnAnchor": "ANCHOR_door_enter",
+          "returnOffset": [0.0, -5.2, 0.0],
+          "radius": 4.4
+        },
+        {
+          "id": "gate_windwatch",
+          "anchor": "ANCHOR_Windwatch_gate_enter",
+          "to": "scene_wind_outpost",
+          "toEntry": "ANCHOR_entry_WindOutpost",
+          "returnAnchor": "ANCHOR_Windwatch_gate_enter",
+          "returnOffset": [0.0, -2.6, 0.0],
+          "radius": 1.4
+        },
+        {
+          "id": "gate_tidegate",
+          "anchor": "ANCHOR_Tidegate_gate_enter",
+          "to": "scene_tide_fort",
+          "toEntry": "ANCHOR_entry_TideFort",
+          "returnAnchor": "ANCHOR_Tidegate_gate_enter",
+          "returnOffset": [0.0, -2.6, 0.0],
+          "radius": 1.4
+        },
+        {
+          "id": "gate_emberhold",
+          "anchor": "ANCHOR_Emberhold_gate_enter",
+          "to": "scene_cinder_ridge",
+          "toEntry": "ANCHOR_entry_CinderRidge",
+          "returnAnchor": "ANCHOR_Emberhold_gate_enter",
+          "returnOffset": [0.0, -2.6, 0.0],
+          "radius": 1.4
+        }
+      ]
+    },
+    {
+      "id": "scene_windmill",
+      "name": "S1 风车磨坊室内",
+      "kind": "indoor",
+      "file": "scene_windmill.glb",
+      "sceneGroup": 1,
+      "entryAnchor": "ANCHOR_entry",
+      "exitAnchor": "ANCHOR_exit_trigger",
+      "exitRadius": 0.65,
+      "checkpoints": ["ANCHOR_checkpoint_01", "ANCHOR_checkpoint_02", "ANCHOR_checkpoint_03"],
+      "diaries": ["ANCHOR_diary_01", "ANCHOR_diary_02"],
+      "actors": [
+        {
+          "id": "S1_millstone",
+          "kind": "Millstone",
+          "display": "老磨盘",
+          "glb": "Millstone_anim.glb",
+          "anchor": "ANCHOR_enemy_guardian_01",
+          "patrol": [],
+          "role": "boss"
+        }
+      ]
+    },
+    {
+      "id": "scene_watermill",
+      "name": "S2 水车磨坊室内",
+      "kind": "indoor",
+      "file": "scene_watermill.glb",
+      "sceneGroup": 2,
+      "entryAnchor": "ANCHOR_entry_Watermill",
+      "exitAnchor": "ANCHOR_exit_trigger_Watermill",
+      "exitRadius": 0.65,
+      "checkpoints": [
+        "ANCHOR_checkpoint_Watermill_01",
+        "ANCHOR_checkpoint_Watermill_02",
+        "ANCHOR_checkpoint_Watermill_03"
+      ],
+      "diaries": ["ANCHOR_diary_Watermill_01", "ANCHOR_diary_Watermill_02"],
+      "actors": [
+        {
+          "id": "S2_sludge",
+          "kind": "Sludge",
+          "display": "泥沼怪",
+          "glb": "Sludge_anim.glb",
+          "anchor": "ANCHOR_enemy_guardian_Watermill_01",
+          "patrol": [],
+          "role": "boss"
+        }
+      ]
+    },
+    {
+      "id": "scene_beacon",
+      "name": "S3 烽火塔室内",
+      "kind": "indoor",
+      "file": "scene_beacon.glb",
+      "sceneGroup": 3,
+      "entryAnchor": "ANCHOR_entry_Beacon",
+      "exitAnchor": "ANCHOR_exit_trigger_Beacon",
+      "exitRadius": 0.65,
+      "checkpoints": [
+        "ANCHOR_checkpoint_Beacon_01",
+        "ANCHOR_checkpoint_Beacon_02",
+        "ANCHOR_checkpoint_Beacon_03",
+        "ANCHOR_checkpoint_Beacon_04"
+      ],
+      "diaries": ["ANCHOR_diary_Beacon_01"],
+      "actors": [
+        {
+          "id": "S3_ash_guard",
+          "kind": "AshGuard",
+          "display": "灰烬守卫",
+          "glb": "AshGuard_anim.glb",
+          "anchor": "ANCHOR_enemy_guardian_Beacon_01",
+          "patrol": [],
+          "role": "boss"
+        }
+      ]
+    },
+    {
+      "id": "scene_wind_outpost",
+      "name": "S4 风语哨垒内部",
+      "kind": "indoor",
+      "file": "scene_wind_outpost.glb",
+      "sceneGroup": 4,
+      "entryAnchor": "ANCHOR_entry_WindOutpost",
+      "exitAnchor": "ANCHOR_exit_trigger_WindOutpost",
+      "exitRadius": 0.65,
+      "checkpoints": [
+        "ANCHOR_checkpoint_WindOutpost_01",
+        "ANCHOR_checkpoint_WindOutpost_02",
+        "ANCHOR_checkpoint_WindOutpost_03"
+      ],
+      "diaries": ["ANCHOR_diary_WindOutpost_01", "ANCHOR_diary_WindOutpost_02"],
+      "actors": [
+        {
+          "id": "S4_shade_01",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "",
+          "anchor": "ANCHOR_enemy_shade_01",
+          "patrol": [
+            "ANCHOR_patrol_shade01_01",
+            "ANCHOR_patrol_shade01_02",
+            "ANCHOR_patrol_shade01_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S4_shade_02",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "",
+          "anchor": "ANCHOR_enemy_shade_02",
+          "patrol": [
+            "ANCHOR_patrol_shade02_01",
+            "ANCHOR_patrol_shade02_02",
+            "ANCHOR_patrol_shade02_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S4_knight_01",
+          "kind": "Knight",
+          "display": "空甲骑士",
+          "glb": "Knight_anim.glb",
+          "anchor": "ANCHOR_enemy_knight_01",
+          "patrol": [
+            "ANCHOR_patrol_knight01_01",
+            "ANCHOR_patrol_knight01_02",
+            "ANCHOR_patrol_knight01_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S4_knight_02",
+          "kind": "Knight",
+          "display": "空甲骑士",
+          "glb": "Knight_anim.glb",
+          "anchor": "ANCHOR_enemy_knight_02",
+          "patrol": [
+            "ANCHOR_patrol_knight02_01",
+            "ANCHOR_patrol_knight02_02",
+            "ANCHOR_patrol_knight02_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S4_captain_01",
+          "kind": "CaptainMessenger",
+          "display": "空甲信使长",
+          "glb": "CaptainMessenger_anim.glb",
+          "anchor": "ANCHOR_enemy_captain_01",
+          "patrol": [],
+          "role": "captain"
+        }
+      ]
+    },
+    {
+      "id": "scene_tide_fort",
+      "name": "S5 潮闸堡内部",
+      "kind": "indoor",
+      "file": "scene_tide_fort.glb",
+      "sceneGroup": 5,
+      "entryAnchor": "ANCHOR_entry_TideFort",
+      "exitAnchor": "ANCHOR_exit_trigger_TideFort",
+      "exitRadius": 0.65,
+      "checkpoints": [
+        "ANCHOR_checkpoint_TideFort_01",
+        "ANCHOR_checkpoint_TideFort_02",
+        "ANCHOR_checkpoint_TideFort_03"
+      ],
+      "diaries": ["ANCHOR_diary_TideFort_01", "ANCHOR_diary_TideFort_02"],
+      "actors": [
+        {
+          "id": "S5_shade_01",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "",
+          "anchor": "ANCHOR_enemy_shade_TideFort_01",
+          "patrol": [
+            "ANCHOR_patrol_shade01_TideFort_01",
+            "ANCHOR_patrol_shade01_TideFort_02",
+            "ANCHOR_patrol_shade01_TideFort_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S5_shade_02",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "",
+          "anchor": "ANCHOR_enemy_shade_TideFort_02",
+          "patrol": [
+            "ANCHOR_patrol_shade02_TideFort_01",
+            "ANCHOR_patrol_shade02_TideFort_02",
+            "ANCHOR_patrol_shade02_TideFort_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S5_knight_01",
+          "kind": "Knight",
+          "display": "空甲骑士",
+          "glb": "Knight_anim.glb",
+          "anchor": "ANCHOR_enemy_knight_TideFort_01",
+          "patrol": [
+            "ANCHOR_patrol_knight01_TideFort_01",
+            "ANCHOR_patrol_knight01_TideFort_02",
+            "ANCHOR_patrol_knight01_TideFort_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S5_knight_02",
+          "kind": "Knight",
+          "display": "空甲骑士",
+          "glb": "Knight_anim.glb",
+          "anchor": "ANCHOR_enemy_knight_TideFort_02",
+          "patrol": [
+            "ANCHOR_patrol_knight02_TideFort_01",
+            "ANCHOR_patrol_knight02_TideFort_02",
+            "ANCHOR_patrol_knight02_TideFort_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S5_captain_01",
+          "kind": "CaptainWarden",
+          "display": "空甲治水官",
+          "glb": "CaptainWarden_anim.glb",
+          "anchor": "ANCHOR_enemy_captain_TideFort_01",
+          "patrol": [],
+          "role": "captain"
+        }
+      ]
+    },
+    {
+      "id": "scene_cinder_ridge",
+      "name": "S6 余烬岗内部",
+      "kind": "indoor",
+      "file": "scene_cinder_ridge.glb",
+      "sceneGroup": 6,
+      "entryAnchor": "ANCHOR_entry_CinderRidge",
+      "exitAnchor": "ANCHOR_exit_trigger_CinderRidge",
+      "exitRadius": 0.65,
+      "checkpoints": [
+        "ANCHOR_checkpoint_CinderRidge_01",
+        "ANCHOR_checkpoint_CinderRidge_02",
+        "ANCHOR_checkpoint_CinderRidge_03"
+      ],
+      "diaries": ["ANCHOR_diary_CinderRidge_01", "ANCHOR_diary_CinderRidge_02"],
+      "actors": [
+        {
+          "id": "S6_shade_01",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "",
+          "anchor": "ANCHOR_enemy_shade_CinderRidge_01",
+          "patrol": [
+            "ANCHOR_patrol_shade01_CinderRidge_01",
+            "ANCHOR_patrol_shade01_CinderRidge_02",
+            "ANCHOR_patrol_shade01_CinderRidge_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S6_shade_02",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "",
+          "anchor": "ANCHOR_enemy_shade_CinderRidge_02",
+          "patrol": [
+            "ANCHOR_patrol_shade02_CinderRidge_01",
+            "ANCHOR_patrol_shade02_CinderRidge_02",
+            "ANCHOR_patrol_shade02_CinderRidge_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S6_knight_01",
+          "kind": "Knight",
+          "display": "空甲骑士",
+          "glb": "Knight_anim.glb",
+          "anchor": "ANCHOR_enemy_knight_CinderRidge_01",
+          "patrol": [
+            "ANCHOR_patrol_knight01_CinderRidge_01",
+            "ANCHOR_patrol_knight01_CinderRidge_02",
+            "ANCHOR_patrol_knight01_CinderRidge_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S6_knight_02",
+          "kind": "Knight",
+          "display": "空甲骑士",
+          "glb": "Knight_anim.glb",
+          "anchor": "ANCHOR_enemy_knight_CinderRidge_02",
+          "patrol": [
+            "ANCHOR_patrol_knight02_CinderRidge_01",
+            "ANCHOR_patrol_knight02_CinderRidge_02",
+            "ANCHOR_patrol_knight02_CinderRidge_03"
+          ],
+          "role": "minion"
+        },
+        {
+          "id": "S6_captain_01",
+          "kind": "CaptainNightwatch",
+          "display": "空甲守夜长",
+          "glb": "CaptainNightwatch_anim.glb",
+          "anchor": "ANCHOR_enemy_captain_CinderRidge_01",
+          "patrol": [],
+          "role": "captain"
+        }
+      ]
+    }
+  ]
+}

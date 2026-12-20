@@ -1,0 +1,241 @@
+#include "game/collision.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace game {
+
+namespace {
+
+glm::vec3 closestPointOnTriangle(const glm::vec3& p, const glm::vec3& a, const glm::vec3& b,
+                                 const glm::vec3& c)
+{
+    const glm::vec3 ab = b - a;
+    const glm::vec3 ac = c - a;
+    const glm::vec3 ap = p - a;
+    const float d1 = glm::dot(ab, ap);
+    const float d2 = glm::dot(ac, ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) return a;
+
+    const glm::vec3 bp = p - b;
+    const float d3 = glm::dot(ab, bp);
+    const float d4 = glm::dot(ac, bp);
+    if (d3 >= 0.0f && d4 <= d3) return b;
+
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+        const float v = d1 / (d1 - d3);
+        return a + ab * v;
+    }
+
+    const glm::vec3 cp = p - c;
+    const float d5 = glm::dot(ab, cp);
+    const float d6 = glm::dot(ac, cp);
+    if (d6 >= 0.0f && d5 <= d6) return c;
+
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
+        const float w = d2 / (d2 - d6);
+        return a + ac * w;
+    }
+
+    const float va = d3 * d6 - d4 * d5;
+    if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
+        const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return b + (c - b) * w;
+    }
+
+    const float denom = 1.0f / (va + vb + vc);
+    const float v = vb * denom;
+    const float w = vc * denom;
+    return a + ab * v + ac * w;
+}
+
+} // namespace
+
+void CollisionWorld::clear()
+{
+    tris_.clear();
+    partSlotByName_.clear();
+    partDeltas_.clear();
+    sceneGroup_ = 0;
+}
+
+int CollisionWorld::dynamicTriangleCount() const
+{
+    int n = 0;
+    for (const Tri& t : tris_)
+        if (t.partSlot >= 0) ++n;
+    return n;
+}
+
+void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup)
+{
+    clear();
+    sceneGroup_ = sceneGroup;
+    for (const ColMesh& mesh : meshes) {
+        if (mesh.sceneGroup != sceneGroup) continue;
+        int slot = -1;
+        if (mesh.isPart && !mesh.partName.empty()) {
+            auto it = partSlotByName_.find(mesh.partName);
+            if (it == partSlotByName_.end()) {
+                slot = static_cast<int>(partDeltas_.size());
+                partSlotByName_[mesh.partName] = slot;
+                partDeltas_.push_back(glm::mat4(1.0f));
+            } else {
+                slot = it->second;
+            }
+        }
+        const size_t n = mesh.tris.size() / 3;
+        tris_.reserve(tris_.size() + n);
+        for (size_t i = 0; i < n; ++i) {
+            Tri t;
+            t.a = mesh.tris[i * 3 + 0];
+            t.b = mesh.tris[i * 3 + 1];
+            t.c = mesh.tris[i * 3 + 2];
+            t.partSlot = slot;
+            tris_.push_back(t);
+        }
+    }
+}
+
+bool CollisionWorld::setPartDelta(const std::string& partName, const glm::mat4& delta)
+{
+    auto it = partSlotByName_.find(partName);
+    if (it == partSlotByName_.end()) return false;
+    partDeltas_[static_cast<size_t>(it->second)] = delta;
+    return true;
+}
+
+void CollisionWorld::clearPartDeltas()
+{
+    for (glm::mat4& m : partDeltas_) m = glm::mat4(1.0f);
+}
+
+const glm::mat4& CollisionWorld::deltaFor(const Tri& t) const
+{
+    static const glm::mat4 kIdentity(1.0f);
+    if (t.partSlot < 0 || static_cast<size_t>(t.partSlot) >= partDeltas_.size()) return kIdentity;
+    return partDeltas_[static_cast<size_t>(t.partSlot)];
+}
+
+void CollisionWorld::worldTri(const Tri& t, glm::vec3& a, glm::vec3& b, glm::vec3& c) const
+{
+    if (t.partSlot < 0) {
+        a = t.a;
+        b = t.b;
+        c = t.c;
+        return;
+    }
+    const glm::mat4& m = deltaFor(t);
+    a = glm::vec3(m * glm::vec4(t.a, 1.0f));
+    b = glm::vec3(m * glm::vec4(t.b, 1.0f));
+    c = glm::vec3(m * glm::vec4(t.c, 1.0f));
+}
+
+glm::vec3 CollisionWorld::triNormal(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) const
+{
+    return glm::cross(b - a, c - a);
+}
+
+bool CollisionWorld::groundAt(float x, float y, float zMin, float zMax, float& outZ,
+                              glm::vec3& outNormal) const
+{
+    bool found = false;
+    float bestZ = -std::numeric_limits<float>::infinity();
+    glm::vec3 bestNormal(0.0f, 0.0f, 1.0f);
+
+    for (const Tri& t : tris_) {
+        glm::vec3 a, b, c;
+        worldTri(t, a, b, c);
+        const glm::vec3 n = triNormal(a, b, c);
+        if (std::fabs(n.z) < 1.0e-6f) continue;   // vertical face: no surface height
+
+        // XY projection barycentric test (point inside triangle, small edge tolerance).
+        const float denom = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+        if (std::fabs(denom) < 1.0e-7f) continue;
+        const float u = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / denom;
+        const float v = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / denom;
+        const float kEps = 1.0e-5f;
+        if (u < -kEps || v < -kEps || u + v > 1.0f + kEps) continue;
+
+        const float z = a.z - (n.x * (x - a.x) + n.y * (y - a.y)) / n.z;
+        if (z < zMin || z > zMax) continue;
+        if (z > bestZ) {
+            bestZ = z;
+            found = true;
+            const float len = glm::length(n);
+            bestNormal = (len > 1.0e-8f) ? (n / len) : glm::vec3(0.0f, 0.0f, 1.0f);
+            if (bestNormal.z < 0.0f) bestNormal = -bestNormal;
+        }
+    }
+
+    if (!found) return false;
+    outZ = bestZ;
+    outNormal = bestNormal;
+    return true;
+}
+
+bool CollisionWorld::raycastDown(float x, float y, float zMax, float zMin, float& outZ) const
+{
+    glm::vec3 n;
+    return groundAt(x, y, zMin, zMax, outZ, n);
+}
+
+bool CollisionWorld::resolveCapsule(glm::vec3& pos, float radius, float height, glm::vec3& vel,
+                                    bool grounded, bool& hitCeiling) const
+{
+    hitCeiling = false;
+    if (tris_.empty()) return false;
+    const float kEps = 1.0e-4f;
+    const float kBottom = radius;
+    const float kMid = height * 0.5f;
+    const float kTop = std::max(height - radius, radius + 0.05f);
+    const float offsetZ[3] = {kBottom, kMid, kTop};
+
+    bool anyContact = false;
+    for (int pass = 0; pass < 3; ++pass) {
+        bool any = false;
+        for (const Tri& t : tris_) {
+            glm::vec3 a, b, c;
+            worldTri(t, a, b, c);
+            for (int si = 0; si < 3; ++si) {
+                const glm::vec3 center = pos + glm::vec3(0.0f, 0.0f, offsetZ[si]);
+                const glm::vec3 closest = closestPointOnTriangle(center, a, b, c);
+                const glm::vec3 d = center - closest;
+                const float dist2 = glm::dot(d, d);
+                if (dist2 >= radius * radius) continue;
+                glm::vec3 normal;
+                float dist = 0.0f;
+                if (dist2 > 1.0e-12f) {
+                    dist = std::sqrt(dist2);
+                    normal = d / dist;
+                } else {
+                    glm::vec3 n = glm::normalize(triNormal(a, b, c));
+                    if (n.z < 0.0f) n = -n;
+                    normal = n;
+                    dist = 0.0f;
+                }
+                const float push = radius - dist;
+                if (push <= 0.0f) continue;
+
+                // While grounded the ground snap owns floor contacts; ignore them here.
+                if (si == 0 && grounded && normal.z > 0.55f) continue;
+
+                if (si == 2 && normal.z < -0.55f) {
+                    if (vel.z > 0.0f) vel.z = 0.0f;
+                    hitCeiling = true;
+                }
+                const glm::vec3 move = normal * (push + kEps);
+                pos += move;
+                any = true;
+                anyContact = true;
+            }
+        }
+        if (!any) break;
+    }
+    return anyContact;
+}
+
+} // namespace game

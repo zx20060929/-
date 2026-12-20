@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · M1b：COL 碰撞 / 场景框架 / 存档骨架
+
+- 新增 `代码/ThreeTower/src/game/`：`collision`（`COL_*` 三角网格保留、XY 投影地面查询识别楼梯/坡道而非节点 AABB、3 球近似胶囊 vs 三角推离、`COL_PART_*` 随 `PART_*` 变换同步）、`world`（`scenes.json` / `parts.json` 数据加载与启动校验、Actor 列表与按稳定 id 的覆盖层开关、`PartStates` 位姿计算、`FadeController` 0.35s×2 渐黑）、`save`（版本化 JSON、临时文件+rename 原子写、坏档/版本不符回退）、`glbscan`（无 GL 的 glb 元数据/锚点 extras/COL 扫描，供自检）。
+- `player`：新增网格地面模式（室内地板/楼梯支撑、台阶/跌落、坡度限制、墙体/天花板推离）与室外 `COL_*` 墙体碰撞；M1a 地形行为与断言保持不变。`scene`：`DrawItem` / `SkinnedInstance` / `Anchor` 增加 sceneGroup 与 extras（size/color/intensity/radius）、保留 `COL_*` 三角与 `PART_*` 位姿、室内 `PART_*` 随数据驱动、Actors 按场景分组显隐与每实例 `overlayVisible`。`session`：懒加载 6 个室内场景（世界原点）、场景门/闸门/出口触发与 0.35s 渐黑往返、checkpoint 自动存读档、死亡/坠落回最近 checkpoint、室内 7 锚点点光与按场景更新 Actor；`main.cpp` 新增 `--new` / `--save <path>`，`--game` 不再加载村庄南侧 7 个预览敌人。
+- 数据：新增 `资源/玩法数据/scenes.json`（1 外景 + 6 室内、6 扇门/闸门映射、入口/出口/检查点/日记/Actor/巡逻锚点、Actor 容量规则）与 `资源/玩法数据/parts.json`（6 个室内场景全部 55 个 `PART_*`、运动方式/轴/行程与 `COL_PART_*` 对应）。风语/潮闸/余烬岗外景只作入口；烽火塔正门因 `COL_Base` 平台占位采用 4.4m 触发半径与 −5.2m 返回偏移。
+- 验证：MSBuild `Release|x64` 通过无警告；`--game-selftest` 53 PASS / `0 failure(s)`（保留 M1a 22 项，新增：场景/部件/Actor 引用与 55 部件完整性、6 室内锚点与 6 外景门闸锚点存在、锚点 extras、部件位姿、合成平地/斜坡/墙与动态碰撞、真实 S1/S4 COL、S4 楼梯坡面与闸门抬升通行、6 个外景入口可达与返回点安全、渐黑 0.35s、存档原子写/往返/坏档与版本回退）；`--selftest selftest_shots` 23 张截图 / `0 failure(s)`；`--game` 冒烟（外景新游戏、S1/S4 存档恢复含 Actor、坏档回退）各运行 5–7s 存活且 stderr 为空。
+- 说明：`Shade` 静态三变体可视化生成的 Actor 延后到 M3（当前 Actor 列表已登记，`glb` 为空跳过蒙皮加载）；室内透明 `M_Corrupt` / 逐节点 `OVERLAY_*` / 完整室内光照 preset / 灯上限 16 仍按计划在 M1c 处理。
+
 ## 2026-12-19 · M1a：地形贴地与角色控制
 
 - 新增 `代码/ThreeTower/src/game/`：`json`（轻量 JSON DOM，无第三方下载）、`terrain`（`terrain_meta.json` + 16-bit 高度图 `stbi_load_16_from_memory` + 双线性 / 法线 / 坡度 / 地标）、`player`（胶囊 r0.4×h1.7、6 m/s、跳跃 1.0m、重力 20、坡度上限 42°、土狼 0.10s、跳跃缓冲 0.12s、边界夹紧）、`session`（60Hz 固定步长、第三人称跟随相机、鼠标视角、滚轮 3–12m、高度图相机避障、`GLFW_CURSOR_DISABLED` 捕获、Esc 暂停、HUD、Nexo `Idle/Run` 手动循环）、`selftest`（`--game-selftest`）。

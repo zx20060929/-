@@ -1,0 +1,226 @@
+#include "game/save.h"
+
+#include "game/json.h"
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <system_error>
+
+namespace game {
+
+namespace {
+
+std::string escapeJson(const std::string& s)
+{
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+void writeStringArray(std::ostringstream& os, const std::set<std::string>& items)
+{
+    os << "[";
+    bool first = true;
+    for (const std::string& s : items) {
+        if (!first) os << ", ";
+        first = false;
+        os << "\"" << escapeJson(s) << "\"";
+    }
+    os << "]";
+}
+
+bool readStringArray(const json::Value& parent, const char* key, std::set<std::string>& out,
+                     std::string& error)
+{
+    const json::Value* v = parent.find(key);
+    if (!v) return true;
+    if (!v->isArray()) {
+        error = std::string("progress.") + key + " must be an array";
+        return false;
+    }
+    out.clear();
+    for (const json::Value& item : v->array) {
+        if (!item.isString()) {
+            error = std::string("progress.") + key + " items must be strings";
+            return false;
+        }
+        out.insert(item.string);
+    }
+    return true;
+}
+
+} // namespace
+
+SaveData defaultSave()
+{
+    return SaveData{};
+}
+
+SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::string& error)
+{
+    error.clear();
+    out = defaultSave();
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return SaveLoadResult::Missing;
+
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        error = "cannot open save file: " + path.string();
+        return SaveLoadResult::Invalid;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    if (!in.good() && !in.eof()) {
+        error = "cannot read save file";
+        return SaveLoadResult::Invalid;
+    }
+
+    json::Value root;
+    std::string jerr;
+    if (!json::parse(ss.str(), root, jerr)) {
+        error = "save JSON parse error: " + jerr;
+        return SaveLoadResult::Invalid;
+    }
+    if (!root.isObject()) {
+        error = "save root must be an object";
+        return SaveLoadResult::Invalid;
+    }
+    const json::Value* ver = root.find("version");
+    if (!ver || !ver->isNumber()) {
+        error = "save missing numeric version";
+        return SaveLoadResult::Invalid;
+    }
+    const int version = static_cast<int>(ver->number + 0.5);
+    if (version != 1 || std::abs(ver->number - 1.0) > 1.0e-6) {
+        error = "unsupported save version: " + std::to_string(ver->number);
+        return SaveLoadResult::Invalid;
+    }
+    const json::Value* scene = root.find("currentScene");
+    if (!scene || !scene->isString() || scene->string.empty()) {
+        error = "save missing currentScene";
+        return SaveLoadResult::Invalid;
+    }
+    const json::Value* checkpoint = root.find("checkpointId");
+    if (!checkpoint || !checkpoint->isString()) {
+        error = "save missing checkpointId";
+        return SaveLoadResult::Invalid;
+    }
+    const json::Value* hp = root.find("hp");
+    if (!hp || !hp->isNumber()) {
+        error = "save missing hp";
+        return SaveLoadResult::Invalid;
+    }
+    const int hpValue = static_cast<int>(hp->number + (hp->number >= 0 ? 0.5 : -0.5));
+    if (std::abs(hp->number - static_cast<double>(hpValue)) > 1.0e-6 || hpValue < 1 || hpValue > 99) {
+        error = "save hp out of range";
+        return SaveLoadResult::Invalid;
+    }
+
+    SaveData data;
+    data.currentScene = scene->string;
+    data.checkpointId = checkpoint->string;
+    data.hp = hpValue;
+    const json::Value* progress = root.find("progress");
+    if (progress) {
+        if (!progress->isObject()) {
+            error = "save progress must be an object";
+            return SaveLoadResult::Invalid;
+        }
+        if (!readStringArray(*progress, "solvedPuzzles", data.solvedPuzzles, error) ||
+            !readStringArray(*progress, "orbs", data.orbs, error) ||
+            !readStringArray(*progress, "diaries", data.diaries, error) ||
+            !readStringArray(*progress, "defeatedCaptains", data.defeatedCaptains, error) ||
+            !readStringArray(*progress, "flags", data.flags, error)) {
+            return SaveLoadResult::Invalid;
+        }
+    }
+    out = std::move(data);
+    return SaveLoadResult::Ok;
+}
+
+bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, std::string& error)
+{
+    error.clear();
+    std::error_code ec;
+    const std::filesystem::path parent = path.parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            error = "create save directory failed: " + ec.message();
+            return false;
+        }
+    }
+
+    std::ostringstream os;
+    os << "{\n";
+    os << "  \"version\": " << data.version << ",\n";
+    os << "  \"currentScene\": \"" << escapeJson(data.currentScene) << "\",\n";
+    os << "  \"checkpointId\": \"" << escapeJson(data.checkpointId) << "\",\n";
+    os << "  \"hp\": " << data.hp << ",\n";
+    os << "  \"progress\": {\n";
+    os << "    \"solvedPuzzles\": "; writeStringArray(os, data.solvedPuzzles); os << ",\n";
+    os << "    \"orbs\": "; writeStringArray(os, data.orbs); os << ",\n";
+    os << "    \"diaries\": "; writeStringArray(os, data.diaries); os << ",\n";
+    os << "    \"defeatedCaptains\": "; writeStringArray(os, data.defeatedCaptains); os << ",\n";
+    os << "    \"flags\": "; writeStringArray(os, data.flags); os << "\n";
+    os << "  }\n";
+    os << "}\n";
+
+    std::filesystem::path tmp = path;
+    tmp += L".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error = "cannot open temp save file: " + tmp.string();
+            return false;
+        }
+        const std::string text = os.str();
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        out.flush();
+        if (!out) {
+            error = "cannot write temp save file";
+            out.close();
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+    }
+
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        // Windows rename may fail when the destination exists; replace it manually.
+        std::error_code ec2;
+        std::filesystem::remove(path, ec2);
+        ec.clear();
+        std::filesystem::rename(tmp, path, ec);
+        if (ec) {
+            std::filesystem::remove(tmp, ec2);
+            error = "rename temp save failed: " + ec.message();
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace game

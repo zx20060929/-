@@ -1,5 +1,6 @@
 #include "game/player.h"
 
+#include "game/collision.h"
 #include "game/terrain.h"
 
 #include <algorithm>
@@ -12,6 +13,8 @@ bool PlayerController::init(const Terrain& terrain, glm::vec3 spawn, std::string
     error.clear();
     if (!terrain.loaded()) { error = "player init: terrain not loaded"; return false; }
     terrain_ = &terrain;
+    collision_ = nullptr;
+    meshGround_ = false;
     reset(spawn);
     return true;
 }
@@ -34,11 +37,26 @@ void PlayerController::reset(glm::vec3 spawn)
     jumpTimer_ = 0.0f;
 }
 
+void PlayerController::resetAt(glm::vec3 spawn, float groundZ, float yaw)
+{
+    state_ = PlayerState{};
+    state_.pos = glm::vec3(spawn.x, spawn.y, groundZ);
+    state_.yaw = yaw;
+    state_.grounded = true;
+    coyote_ = config_.coyoteTime;
+    jumpTimer_ = 0.0f;
+}
+
+void PlayerController::setCollision(CollisionWorld* world, bool meshGround)
+{
+    collision_ = world;
+    meshGround_ = meshGround;
+}
+
 void PlayerController::step(float dt, const PlayerInput& input)
 {
     if (!terrain_ || dt <= 0.0f) return;
 
-    const float g = config_.gravity;
     state_.blockedBySlope = false;
 
     if (input.jump) jumpTimer_ = config_.jumpBufferTime;
@@ -51,6 +69,14 @@ void PlayerController::step(float dt, const PlayerInput& input)
     const float inLen = glm::length(dir);
     if (inLen > 1.0e-5f) dir /= inLen;
     else dir = glm::vec2(0.0f);
+
+    if (meshGround_) stepMesh(dt, input, dir, inLen);
+    else stepTerrain(dt, input, dir, inLen);
+}
+
+void PlayerController::stepTerrain(float dt, const PlayerInput& /*input*/, const glm::vec2& dir, float inLen)
+{
+    const float g = config_.gravity;
 
     // ---- horizontal movement ----
     float nx = state_.pos.x + dir.x * config_.moveSpeed * dt;
@@ -87,7 +113,6 @@ void PlayerController::step(float dt, const PlayerInput& input)
     // ---- vertical movement ----
     if (state_.grounded) {
         if (jumpTimer_ > 0.0f && coyote_ > 0.0f) {
-            // Discrete (semi-implicit Euler) launch speed chosen so the apex is jumpHeight.
             const float gdt = g * dt;
             state_.vel.z = 0.5f * (gdt + std::sqrt(gdt * gdt + 8.0f * g * config_.jumpHeight));
             state_.grounded = false;
@@ -109,6 +134,102 @@ void PlayerController::step(float dt, const PlayerInput& input)
             state_.vel.z = 0.0f;
             state_.grounded = true;
             state_.airTime = 0.0f;
+        }
+    }
+    if (state_.grounded) state_.vel.x = state_.vel.y = 0.0f;
+
+    // ---- building / fortress COL_* walls (M1b); no-op for M1a when no collision world is bound ----
+    if (collision_ && !collision_->empty()) {
+        bool hitCeiling = false;
+        collision_->resolveCapsule(state_.pos, config_.radius, config_.height, state_.vel,
+                                   state_.grounded, hitCeiling);
+        if (state_.grounded) {
+            // keep feet on the terrain after a horizontal push
+            state_.pos.z = terrain_->heightAt(state_.pos.x, state_.pos.y);
+        }
+    }
+}
+
+void PlayerController::stepMesh(float dt, const PlayerInput& /*input*/, const glm::vec2& dir, float inLen)
+{
+    const float g = config_.gravity;
+    const bool hasWorld = collision_ && !collision_->empty();
+
+    // ---- horizontal movement on mesh ground ----
+    const float nx = state_.pos.x + dir.x * config_.moveSpeed * dt;
+    const float ny = state_.pos.y + dir.y * config_.moveSpeed * dt;
+    bool movedHorizontally = false;
+    if (state_.grounded) {
+        const float oldZ = state_.pos.z;
+        float supZ = oldZ;
+        glm::vec3 supN(0.0f, 0.0f, 1.0f);
+        const bool hasSup = hasWorld && collision_->groundAt(nx, ny, oldZ - 0.40f, oldZ + 0.26f, supZ, supN);
+        if (!hasSup) {
+            // Walked off a ledge: keep moving and start falling.
+            state_.pos.x = nx;
+            state_.pos.y = ny;
+            state_.grounded = false;
+            movedHorizontally = true;
+        } else {
+            const float rise = supZ - oldZ;
+            const float slopeDeg = glm::degrees(std::acos(glm::clamp(std::fabs(supN.z), 0.0f, 1.0f)));
+            if (rise > 0.02f && slopeDeg > config_.maxSlopeDeg) {
+                state_.blockedBySlope = true;
+            } else {
+                state_.pos.x = nx;
+                state_.pos.y = ny;
+                state_.pos.z = supZ;
+                movedHorizontally = true;
+            }
+        }
+    } else {
+        state_.pos.x = nx;
+        state_.pos.y = ny;
+        movedHorizontally = true;
+    }
+    if (inLen > 1.0e-5f) state_.yaw = std::atan2(dir.x, -dir.y);
+    state_.speed = (inLen > 1.0e-5f && (state_.grounded ? movedHorizontally : true)) ? config_.moveSpeed : 0.0f;
+
+    // ---- wall / ceiling push-out ----
+    if (hasWorld) {
+        bool hitCeiling = false;
+        collision_->resolveCapsule(state_.pos, config_.radius, config_.height, state_.vel,
+                                   state_.grounded, hitCeiling);
+    }
+
+    // ---- vertical movement ----
+    if (state_.grounded) {
+        if (jumpTimer_ > 0.0f && coyote_ > 0.0f) {
+            const float gdt = g * dt;
+            state_.vel.z = 0.5f * (gdt + std::sqrt(gdt * gdt + 8.0f * g * config_.jumpHeight));
+            state_.grounded = false;
+            state_.airTime = 0.0f;
+            jumpTimer_ = 0.0f;
+            coyote_ = 0.0f;
+        } else {
+            state_.vel.z = 0.0f;
+        }
+    }
+    if (!state_.grounded) {
+        const float oldZ = state_.pos.z;
+        state_.vel.z -= g * dt;
+        state_.pos.z += state_.vel.z * dt;
+        state_.airTime += dt;
+        if (state_.vel.z <= 0.0f && hasWorld) {
+            float supZ = oldZ;
+            glm::vec3 supN(0.0f, 0.0f, 1.0f);
+            if (collision_->groundAt(state_.pos.x, state_.pos.y, oldZ - 500.0f, oldZ + 0.05f, supZ, supN) &&
+                state_.pos.z <= supZ) {
+                state_.pos.z = supZ;
+                state_.vel.z = 0.0f;
+                state_.grounded = true;
+                state_.airTime = 0.0f;
+            }
+        }
+        if (hasWorld) {
+            bool hitCeiling = false;
+            collision_->resolveCapsule(state_.pos, config_.radius, config_.height, state_.vel,
+                                       state_.grounded, hitCeiling);
         }
     }
     if (state_.grounded) state_.vel.x = state_.vel.y = 0.0f;

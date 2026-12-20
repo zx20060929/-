@@ -12,6 +12,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "game/collision.h"
+
 enum class Kind : int { Lit = 0, Grass = 1, Water = 2, Seal = 3 };
 
 // Visibility driver of an item, resolved once at load time from the node / asset name.
@@ -65,8 +67,9 @@ struct DrawItem {
 
     int skinIndex = -1;         // >= 0: skinned by Scene::skins[skinIndex]
     bool hasVColor = false;     // COLOR_0 present -> vertex color drives albedo
-    int enemyIndex = -1;        // 0..N-1 for enemy skins, -1 otherwise
+    int enemyIndex = -1;        // 0..N-1 for enemy skins, -1 otherwise (viewer preview / legacy)
     glm::vec3 sealColor{1.0f};  // linear RGB, only for SEAL_* items
+    int sceneGroup = 0;         // 0 = outdoor, 1..6 = indoor scenes (see scenes.json)
 };
 
 // ---- skinned mesh (glTF skin + animations) ----
@@ -100,7 +103,10 @@ struct SkinnedInstance {
     glm::vec3 place{0.0f};          // Blender world position of the model origin
     float yaw = 0.0f;               // radians around world Z; 0 = facing -Y (south)
     bool isCharacter = false;       // Nexo: textured, clips ordered Idle/Walk/Run
-    int enemyIndex = -1;            // 0..N-1 for enemies (indexes FrameState::enemyOverlay), -1 otherwise
+    int enemyIndex = -1;            // 0..N-1 for enemies (legacy), -1 otherwise
+    int sceneGroup = 0;             // 0 = outdoor, 1..6 = indoor, -1 = always visible (Nexo)
+    bool visible = true;            // master visibility (actor list / viewer)
+    bool overlayVisible = true;     // per-actor OVERLAY_* visibility keyed by stable actor id (M1b)
 
     int nodeCount = 0;
     std::vector<int> parent;          // -1 for roots
@@ -152,6 +158,13 @@ struct Anchor {
     std::string name;
     std::string assetId;
     glm::vec3 world{0.0f};
+    int sceneGroup = 0;         // 0 = outdoor, 1..6 = indoor scene
+    glm::vec3 extrasSize{0.0f}; // extras.size (Blender axes, metres)
+    bool hasSize = false;
+    glm::vec3 extrasColor{0.0f}; // extras.color converted sRGB hex -> linear RGB
+    bool hasColor = false;
+    float extrasIntensity = 0.0f;
+    float extrasRadius = 0.0f;
 };
 
 struct AssetSummary {
@@ -176,6 +189,7 @@ struct AssetSummary {
 struct Scene {
     std::vector<DrawItem> items;
     std::vector<Anchor> anchors;            // static glb anchors (fixed world positions)
+    std::vector<game::ColMesh> colMeshes;   // COL_* collision proxies (world space)
     std::vector<AssetSummary> assets;
     std::unordered_map<std::string, int> assetById;
     std::vector<GLuint> ownedTextures;
@@ -184,6 +198,15 @@ struct Scene {
     std::unordered_map<std::string, int> skinById;
     bool hasCharacter = false;
     int charSkin = -1;                      // index into skins for the player (Nexo)
+
+    const Anchor* findAnchor(int group, const std::string& anchorName) const;
+    const Anchor* findAnchor(const std::string& anchorName) const;
+};
+
+// Per-frame transform delta of one indoor PART_* node (rendering side; collision synced separately).
+struct PartPose {
+    std::string node;
+    glm::mat4 delta{1.0f};
 };
 
 static const int kMaxPointLights = 8;
@@ -227,9 +250,14 @@ struct FrameState {
     // three fortresses: show OVERLAY_* pollution layers (windwatch, tidegate, emberhold)
     bool corrupt[kFortresses] = {true, true, true};
 
-    // enemies (skinned): master switch + per-enemy OVERLAY_* (shield / corruption) visibility
+    // enemies (skinned): master switch + legacy per-preview-enemy overlay array.
+    // Game actors use SkinnedInstance::overlayVisible (stable actor id) instead.
     bool showEnemies = true;
     bool enemyOverlay[kMaxEnemySkins] = {true, true, true, true, true, true, true, true};
+
+    // scene framework (M1b): only items of this scene group are drawn (player = always visible).
+    int activeSceneGroup = 0;
+    std::vector<PartPose> partPoses;   // indoor PART_* pose deltas for the active scene
 
     int tideLevel = 1;          // 0..4, bridge rises at level == 2
 

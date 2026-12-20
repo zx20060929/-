@@ -1,5 +1,7 @@
-// Capsule-style character controller on the terrain heightfield (M1a).
-// Feet position is the origin; Z up (Blender world). No wall collision yet (see M1b).
+// Capsule-style character controller (M1a terrain + M1b mesh collision).
+// Feet position is the origin; Z up (Blender world).
+// - Terrain mode: ground height from the 16-bit heightmap + optional COL_* wall push-out.
+// - Mesh mode (indoor): floors / stairs / walls from collision triangles (COL_*), incl. dynamic COL_PART_*.
 #pragma once
 
 #include <glm/glm.hpp>
@@ -8,6 +10,7 @@
 
 namespace game {
 
+class CollisionWorld;
 class Terrain;
 
 struct PlayerInput {
@@ -41,6 +44,13 @@ class PlayerController {
 public:
     bool init(const Terrain& terrain, glm::vec3 spawn, std::string& error);
     void reset(glm::vec3 spawn);
+    // Explicit spawn height / yaw (used by scene transitions & indoor spawns).
+    void resetAt(glm::vec3 spawn, float groundZ, float yaw = 0.0f);
+
+    // Enables triangle collision. meshGround=true uses the collision mesh as the floor (indoor).
+    void setCollision(CollisionWorld* world, bool meshGround);
+    bool meshGround() const { return meshGround_; }
+
     void step(float dt, const PlayerInput& input);
 
     const PlayerState& state() const { return state_; }
@@ -49,7 +59,12 @@ public:
     PlayerConfig& config() { return config_; }
 
 private:
+    void stepTerrain(float dt, const PlayerInput& input, const glm::vec2& dir, float inLen);
+    void stepMesh(float dt, const PlayerInput& input, const glm::vec2& dir, float inLen);
+
     const Terrain* terrain_ = nullptr;
+    CollisionWorld* collision_ = nullptr;
+    bool meshGround_ = false;
     PlayerConfig config_;
     PlayerState state_;
     float coyote_ = 0.0f;
