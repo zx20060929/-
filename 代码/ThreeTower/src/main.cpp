@@ -670,6 +670,44 @@ int main(int argc, char** argv)
             }
             check(finiteAll, "character: skin matrices finite for all clips");
             check(glGetError() == GL_NO_ERROR, "character: no GL error after skin upload");
+
+            // Regression: viewer movement keeps running after a one-shot clip ends; the character
+            // must keep cycling Walk/Run instead of freezing on the last frame.
+            bool loopsMarked = true;
+            for (int i = 0; i < 3 && i < (int)c.clips.size(); ++i)
+                loopsMarked = loopsMarked && c.clips[i].loop;
+            check(loopsMarked, "character: Idle/Walk/Run are marked as looping clips");
+            SkinnedInstance& playerInst = scene.skins[scene.charSkin];
+            const float step = 1.0f / 60.0f;
+            for (int ci = 1; ci <= 2 && ci < (int)playerInst.clips.size(); ++ci) {
+                const float dur = playerInst.clips[ci].duration;
+                playerInst.curClip = ci;
+                playerInst.curTime = 0.0f;
+                playerInst.playing = true;
+                playerInst.finished = false;
+                renderer.poseSkinned(playerInst);
+                const std::vector<float> startPose = playerInst.jointBuf;
+                const int frames = static_cast<int>((dur * 2.0f + 0.25f) / step);
+                for (int f = 0; f < frames; ++f) renderer.updateSkinned(playerInst, step);
+                const bool pastDuration = playerInst.curTime > dur;
+                const std::vector<float> advancedPose = playerInst.jointBuf;
+                const float wrapped = dur > 1.0e-5f ? std::fmod(playerInst.curTime, dur) : 0.0f;
+                playerInst.curTime = wrapped;
+                renderer.poseSkinned(playerInst);
+                float wrapDiff = 0.0f;
+                float motionDiff = 0.0f;
+                for (size_t k = 0; k < advancedPose.size() && k < playerInst.jointBuf.size(); ++k) {
+                    wrapDiff = std::max(wrapDiff, std::fabs(advancedPose[k] - playerInst.jointBuf[k]));
+                    if (k < startPose.size())
+                        motionDiff = std::max(motionDiff, std::fabs(startPose[k] - playerInst.jointBuf[k]));
+                }
+                const bool loopPlaybackOk = pastDuration && !playerInst.finished && playerInst.playing &&
+                                            wrapDiff < 1.0e-4f && motionDiff > 1.0e-3f;
+                std::printf("[%s] character: %s keeps animating past %.2fs (t=%.2fs, finished=%d, wrap diff %.2e, pose diff %.2e)\n",
+                            loopPlaybackOk ? "PASS" : "FAIL", playerInst.clips[ci].name.c_str(), dur,
+                            playerInst.curTime, playerInst.finished ? 1 : 0, wrapDiff, motionDiff);
+                if (!loopPlaybackOk) ++g_failures;
+            }
             SkinnedInstance& pw = scene.skins[scene.charSkin];
             pw.curClip = 0; pw.curTime = 0.0f; pw.playing = true; pw.finished = false;
             renderer.poseSkinned(pw);

@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · 修复：主角 Walk/Run 动画停在末帧
+
+- `代码/ThreeTower/src/scene.cpp`：Nexo 的 `Idle / Walk / Run` 在加载后显式标记为循环 clip（不再依赖 `*_loop` 命名），修复查看器持续移动超过 clip 时长后动画停在末帧、位置仍变化的问题。
+- `代码/ThreeTower/src/main.cpp`：`--selftest` 增加主角循环标志断言与 Walk/Run 超过两个时长周期的播放回归检查（不删除旧断言与截图）。
+- 同步 `代码/ThreeTower/README.md`、`docs/项目现状.md`。
+- 验证：MSBuild `Release|x64` 通过无警告；`--selftest selftest_shots` 23 张截图 / 106 PASS / `0 failure(s)`（与旧图逐像素对比 22/23 一致，`view_ui` 仅帧率文字差异）；`--game-selftest` 61 PASS / `0 failure(s)`；无参数启动 `ThreeTower.exe` 实测按住 `W` 超过 2.4s、`Shift+W` 超过 2.4s，角色行走/奔跑姿势持续循环不冻结。
+
 ## 2026-12-21 · M1c 复查修复：相机避墙 / 透明排序 / 阴影
 
 - 修复室内相机靠墙时固定 0.8m 下限可能把相机推过碰撞面的情况；射线命中后按安全距离降低有效下限。

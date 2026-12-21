@@ -1572,6 +1572,11 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
         for (size_t i = 0; i < in.clips.size(); ++i)
             if (!used[i]) ordered.push_back(std::move(in.clips[i]));
         in.clips = std::move(ordered);
+        // Nexo clips are exported without the *_loop suffix but are cyclic animations.
+        for (AnimClip& clip : in.clips) {
+            if (clip.name == "Idle" || clip.name == "Walk" || clip.name == "Run")
+                clip.loop = true;
+        }
     }
 
     // ---- joint matrix texture buffer (RGBA32F, 4 texels per mat4) ----
