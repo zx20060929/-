@@ -10,6 +10,13 @@
 #include <cmath>
 #include <cstring>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace game {
 
 namespace {
@@ -91,6 +98,25 @@ void parseExtras(const cgltf_node* node, GlbAnchorInfo& a)
 
 } // namespace
 
+// Windows：cgltf 走 fopen(ANSI/ACP)。libstdc++ 的 path::string() 在 "C" locale 下无法转换
+// 中文名（产生乱码），而 MSVC STL 走 CP_ACP。这里显式按 CP_ACP 转换，两种工具链行为一致。
+std::string narrowPathAcp(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    const std::wstring w = path.wstring();
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_ACP, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0,
+                                      nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_ACP, 0, w.c_str(), static_cast<int>(w.size()), out.data(), n, nullptr,
+                        nullptr);
+    return out;
+#else
+    return path.string();
+#endif
+}
+
 bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId, int sceneGroup,
                    glm::vec3 place, GlbStaticInfo& out, std::string& error)
 {
@@ -98,11 +124,12 @@ bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId
     out = GlbStaticInfo{};
     cgltf_options options = {};
     cgltf_data* data = nullptr;
-    if (cgltf_parse_file(&options, path.string().c_str(), &data) != cgltf_result_success || !data) {
+    const std::string narrowPath = narrowPathAcp(path);
+    if (cgltf_parse_file(&options, narrowPath.c_str(), &data) != cgltf_result_success || !data) {
         error = "cgltf_parse_file failed: " + path.filename().string();
         return false;
     }
-    if (cgltf_load_buffers(&options, data, path.string().c_str()) != cgltf_result_success) {
+    if (cgltf_load_buffers(&options, data, narrowPath.c_str()) != cgltf_result_success) {
         cgltf_free(data);
         error = "cgltf_load_buffers failed: " + path.filename().string();
         return false;

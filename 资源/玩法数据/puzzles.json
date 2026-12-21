@@ -95,6 +95,28 @@
       "effects": [
         {"op": "flag", "target": "S1:core_open"}
       ]
+    },
+    {
+      "id": "S5_tide_valve",
+      "scene": "scene_tide_fort",
+      "type": "counter",
+      "stepAction": "adjust_water_level",
+      "counterSteps": [
+        {"target": "S5_valve_fill", "value": 1},
+        {"target": "S5_valve_drain", "value": -1}
+      ],
+      "counterMin": 0,
+      "counterMax": 4,
+      "counterGoal": 2,
+      "drivesTide": true,
+      "completeTextKey": "toast.tide_bridge_ready",
+      "linkedParts": [
+        {"node": "PART_TideFortInt_Bridge", "ratio": 2.0}
+      ],
+      "effects": [
+        {"op": "partMove", "target": "PART_TideFortInt_Gate_Inner", "value": 1.0, "duration": 1.5},
+        {"op": "disableCol", "target": "PART_TideFortInt_Gate_Inner"}
+      ]
     }
   ],
   "interactions": [
@@ -107,6 +129,16 @@
       "requiresFlag": "boss:S4_captain",
       "grantOrb": "wind",
       "diaryKey": "diary.WindOutpost_02"
+    },
+    {
+      "id": "S5_orb_water",
+      "scene": "scene_tide_fort",
+      "anchor": "ANCHOR_orb_TideFort",
+      "radius": 2.6,
+      "promptKey": "prompt.orb_water",
+      "requiresFlag": "boss:S5_captain",
+      "grantOrb": "water",
+      "diaryKey": "diary.TideFort_02"
     },
     {
       "id": "S4_diary_01",
@@ -150,6 +182,22 @@
       "radius": 2.2,
       "promptKey": "prompt.diary",
       "diaryKey": "diary.Windmill_02"
+    },
+    {
+      "id": "S5_diary_01",
+      "scene": "scene_tide_fort",
+      "anchor": "ANCHOR_diary_TideFort_01",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.TideFort_01"
+    },
+    {
+      "id": "S5_diary_02",
+      "scene": "scene_tide_fort",
+      "anchor": "ANCHOR_diary_TideFort_02",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.TideFort_02"
     }
   ]
 }

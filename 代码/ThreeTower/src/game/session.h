@@ -100,6 +100,11 @@ public:
     void debugMarkSolved(const std::string& id);
     void debugDefeatCaptain(const std::string& name);
     void debugReloadPuzzles();
+    // 自检：强制执行谜题 → 部件/水位同步链（无头模式不走 update 固定 tick）。
+    // sceneId 非空时临时按该场景同步（模拟玩家身处 S5），不改真实 activeScene_。
+    void debugSyncPuzzles(const std::string& sceneId = {});
+    // 当前潮闸堡水位（S5 水位谜题 drivesTide 计数；自检断言用）。
+    int tideLevel() const { return tideLevel_; }
     bool hasDiary(const std::string& key) const { return save_.diaries.count(key) > 0; }
     bool hasFlag(const std::string& flag) const { return save_.flags.count(flag) > 0; }
     bool diaryOpen() const { return diaryOpen_; }
@@ -137,8 +142,10 @@ private:
     // 部件摆动脉冲清零：先复位部件值再清表，避免部件卡在半途角度。
     void resetPartPulses();
     void advancePartTweens(float dt);
-    // 进度谜题 linkedParts → 部件值联动（含反向齿轮）。
+    // 进度谜题 linkedParts → 部件值联动（含反向齿轮）；counter 谜题（S5 水位浮桥）同样联动。
     void syncLinkedParts();
+    // drivesTide 的 counter 谜题（S5 水位）：计数同步到 tideLevel_ / 存档，≥3 淹桥提示。
+    void syncTideLevel();
     // 该部件是否由当前场景进度谜题的 linkedParts 驱动（M2 演示写入需让位）。
     bool isLinkedPart(const std::string& node) const;
     // M3 E 交互：可用性判定 / 执行 / 当前提示文本。
@@ -231,6 +238,7 @@ private:
         std::string actorId;
     };
     std::vector<ShadeVisual> shadeVisuals_;                       // 当前场景 Shade 静态变体显隐
+    std::vector<glm::vec3> cfgShieldPoints_;                      // 当前守护者护盾点世界坐标（applyFrameState 光点用）
     std::unordered_map<std::string, glm::vec3> partPivots_;
     std::vector<PartPose> partPoses_;
     OverlayState overlays_;
@@ -244,7 +252,7 @@ private:
     // 游戏模式 FrameState 归属（不再取自查看器 ViewerState）。
     bool clean_[kBuildings] = {false, false, false};
     bool corrupt_[kFortresses] = {true, true, true};
-    int tideLevel_ = 1;
+    int tideLevel_ = 0;   // 潮闸堡水位 0..4（S5 水位谜题 drivesTide 计数同步；存档恢复）
     float angleWindmill_ = 0.0f;
     float angleWatermill_ = 0.0f;
     float angleVane_ = 0.0f;

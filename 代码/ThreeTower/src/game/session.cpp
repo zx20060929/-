@@ -136,6 +136,8 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     hpHalf_ = save_.hpHalf;
     if (hpHalf_ < 1) hpHalf_ = maxHpHalf_;
     if (hpHalf_ > maxHpHalf_) hpHalf_ = maxHpHalf_;
+    // 潮闸堡水位（S5）：init 即从存档恢复（headless 自检不走 bind / applySceneSwitch）。
+    tideLevel_ = std::clamp(save_.tideLevel, 0, 4);
 
     // B1 修复：--new / --spawn 立即原子覆盖旧存档。否则玩家在户外直接退出（不进门、不踩
     // checkpoint）时旧存档仍在，下次普通启动会读回旧进度，"新游戏"失效。
@@ -251,13 +253,13 @@ void GameSession::spawnActorsForScene(const SceneDef& def)
             // Shade 是静态三变体 glb（无骨骼 / 无 clip）：一次 loadGlb 加载三个变体节点，
             // 由 applyFrameState 的 ItemVisual 只显示当前堡垒元素对应的那个变体。
             const std::string assetId = "actor_" + actor.id;
-            if (!renderer_->loadGlb(*scene_, assetId, actor.display, p.string(), anchor->world,
+            if (!renderer_->loadGlb(*scene_, assetId, actor.display, narrowPathAcp(p), anchor->world,
                                     glm::vec3(1.0f), def.sceneGroup, lerr)) {
                 std::fprintf(stderr, "[game] shade %s: load failed: %s\n", actor.id.c_str(), lerr.c_str());
             }
             continue;
         }
-        const int idx = renderer_->loadSkinned(*scene_, "actor_" + actor.id, p.string(), anchor->world, false,
+        const int idx = renderer_->loadSkinned(*scene_, "actor_" + actor.id, narrowPathAcp(p), anchor->world, false,
                                                lerr);
         if (idx < 0) {
             std::fprintf(stderr, "[game] actor %s: load failed: %s\n", actor.id.c_str(), lerr.c_str());
@@ -318,7 +320,7 @@ bool GameSession::ensureSceneLoaded(const std::string& sceneId, std::string& err
     }
 
     std::string lerr;
-    if (!renderer_->loadGlb(*scene_, def->id, def->name, glb.string(), glm::vec3(0.0f), glm::vec3(0.0f),
+    if (!renderer_->loadGlb(*scene_, def->id, def->name, narrowPathAcp(glb), glm::vec3(0.0f), glm::vec3(0.0f),
                             def->sceneGroup, lerr)) {
         sceneLoadFailures_[sceneId] = 5.0f;
         error = "load " + def->file + " failed: " + lerr;
@@ -444,10 +446,16 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     clearNodeStyles();
     syncCombatScene(*def);
     // M3 谜题：载入已解集合 + 幂等重放已解谜题效果（门保持开启 / OVERLAY 保持隐藏）。
-    puzzles_.load(puzzleData_, save_.solvedPuzzles);
+    // counter 谜题（S5 水位）以存档 tideLevel 作为计数初值恢复。
+    std::unordered_map<std::string, int> counterInit;
+    for (const PuzzleDef& p : puzzleData_.puzzles())
+        if (p.drivesTide && p.scene == activeScene_) counterInit[p.id] = save_.tideLevel;
+    puzzles_.load(puzzleData_, save_.solvedPuzzles, counterInit.empty() ? nullptr : &counterInit);
+    tideLevel_ = std::clamp(save_.tideLevel, 0, 4);
     puzzles_.restoreScene(activeScene_);
     applyPuzzleEffects(true);
     syncLinkedParts();
+    syncTideLevel();
     // M3 E 交互点：解析当前场景交互锚点（含可选 offset）。
     sceneInteractions_.clear();
     for (const InteractionDef& in : puzzleData_.interactions()) {
@@ -499,6 +507,7 @@ void GameSession::triggerRespawn()
     partTweens_.clear();
     puzzles_.resetUnsolved(save_.solvedPuzzles);
     applyPuzzleEffects(true);
+    syncTideLevel();   // 未解水位谜题复位到 counterMin（并写档），浮桥/水面同步回落
     // 当前场景敌人动画复位为待机（逻辑侧敌人已由 resetAfterRespawn 恢复）。
     const SceneDef* cur = world_.findScene(activeScene_);
     if (cur && scene_) {
@@ -616,8 +625,8 @@ void GameSession::updateActiveActors(float dt)
             in.visible = false;
             continue;
         }
-        // Millerstone 击败后：Outro / Liberate 期间保持可见并播放 Liberate；Done 后隐藏模型。
-        if (boss_.managesActor(id) && boss_.defeated() && boss_.def().templateType == "millstone") {
+        // 守护者击败后：Outro / Liberate 期间保持可见并播放 Liberate；Done 后隐藏模型。
+        if (boss_.managesActor(id) && boss_.defeated() && boss_.guardian()) {
             if (boss_.phase() == BossPhase::Done) {
                 in.visible = false;
                 continue;
@@ -763,6 +772,19 @@ void GameSession::syncBossScene(const SceneDef& def, const std::vector<ActorSpaw
             break;
         }
     }
+    // 守护者护盾点世界坐标：按 shieldTargetPrefix 从 targets.json 解析（如 S1_root_01..03 / S2_glow_01..03）。
+    cfgShieldPoints_.clear();
+    if (!cfg.def.shieldTargetPrefix.empty()) {
+        for (const TargetDef& t : combatData_.targets()) {
+            if (t.scene != def.id) continue;
+            if (t.id.rfind(cfg.def.shieldTargetPrefix, 0) != 0) continue;
+            const std::string rest = t.id.substr(cfg.def.shieldTargetPrefix.size());
+            if (rest.empty() || rest.find_first_not_of("0123456789") != std::string::npos) continue;
+            if (const Anchor* a = scene_ ? scene_->findAnchor(def.sceneGroup, t.anchor) : nullptr)
+                cfg.shieldPositions.push_back(a->world);
+        }
+        cfgShieldPoints_ = cfg.shieldPositions;
+    }
     // 破甲覆盖层按「未破甲」重置：ArmorOff 只在本次战斗内生效，重生 / 重进场景后应恢复显示。
     world_.setActorOverlay(bossActor->id, true);
     if (!cfg.def.defeatCaptain.empty() && save_.defeatedCaptains.count(cfg.def.defeatCaptain) > 0)
@@ -776,10 +798,11 @@ void GameSession::syncBossScene(const SceneDef& def, const std::vector<ActorSpaw
         // 重进场景 / 读档：幂等重放击败演出的 endEffects（隐藏晶簇 / 写 flag），
         // 否则 overlays_.clear() 后 OVERLAY_Crystals_Orb 会重新出现。
         if (!cfg.def.endCinematic.empty()) applyCinematicEndEffects(cfg.def.endCinematic, true);
-        if (cfg.def.templateType == "millstone") {
-            for (int r = 1; r <= 3; ++r)
-                overlays_.setHidden("OVERLAY_Roots_Boss_0" + std::to_string(r), true);
-            overlays_.setHidden("OVERLAY_Haze_Floor", true);
+        // 守护者：预置隐藏逐点护盾覆盖层（磨盘 OVERLAY_Roots_Boss_01..03 等，前缀数据外置）。
+        if (!cfg.def.shieldOverlayPrefix.empty()) {
+            const int count = std::clamp(cfg.def.rootsCount, 1, 4);
+            for (int r = 1; r <= count; ++r)
+                overlays_.setHidden(cfg.def.shieldOverlayPrefix + std::to_string(r), true);
         }
     }
 }
@@ -836,27 +859,67 @@ void GameSession::applyBossEvents()
                 break;
             }
             case BossEvent::Type::RootBroken: {
-                // 逐根隐藏场景根须覆盖层 OVERLAY_Roots_Boss_0x（模型侧由 ItemVisual 隐藏）。
-                overlays_.setHidden("OVERLAY_Roots_Boss_0" + std::to_string(ev.index + 1), true);
-                // 根须碎散的紫色粒子
-                const glm::vec3 c = boss_.configured() ? boss_.home() : glm::vec3(0.0f);
+                // 守护者护盾点破碎：有逐点覆盖层前缀（磨盘）则隐藏 OVERLAY_<prefix><n>；
+                // 无前缀（泥沼怪）只在护盾点坐标炸水花。粒子颜色按模板（根须紫 / 冲刷水蓝）。
+                const bool roots = boss_.configured() && !boss_.def().shieldOverlayPrefix.empty();
+                if (roots)
+                    overlays_.setHidden(boss_.def().shieldOverlayPrefix + std::to_string(ev.index + 1), true);
+                const glm::vec3 c = ev.pos != glm::vec3(0.0f)
+                                        ? ev.pos
+                                        : (boss_.configured() ? boss_.home() : glm::vec3(0.0f));
+                const glm::vec3 col = roots ? glm::vec3(0.55f, 0.25f, 0.85f) * 1.8f
+                                            : elementGlowColor(Element::Water);
                 for (int k = 0; k < 10; ++k) {
                     const float ang = static_cast<float>(k) * (6.2831853f / 10.0f);
                     VfxParticle p;
-                    p.pos = c + glm::vec3(std::cos(ang) * 0.8f, std::sin(ang) * 0.8f, 1.5f);
+                    p.pos = c + glm::vec3(std::cos(ang) * 0.8f, std::sin(ang) * 0.8f, 0.4f);
                     p.vel = glm::vec3(std::cos(ang) * 2.0f, std::sin(ang) * 2.0f, 1.6f);
                     p.life = 0.5f;
                     p.maxLife = 0.5f;
-                    p.color = glm::vec3(0.55f, 0.25f, 0.85f) * 1.8f;
+                    p.color = col;
                     p.size = 0.35f;
                     vfxParticles_.push_back(p);
                 }
                 break;
             }
             case BossEvent::Type::RootReset:
-                for (int r = 1; r <= 3; ++r)
-                    overlays_.setHidden("OVERLAY_Roots_Boss_0" + std::to_string(r), false);
+                if (boss_.configured() && !boss_.def().shieldOverlayPrefix.empty()) {
+                    const int count = std::clamp(boss_.def().rootsCount, 1, 4);
+                    for (int r = 1; r <= count; ++r)
+                        overlays_.setHidden(boss_.def().shieldOverlayPrefix + std::to_string(r), false);
+                }
                 break;
+            case BossEvent::Type::RingBurst: {
+                // 队长水环：环身蓝色水花一圈。
+                const int count = 14;
+                for (int k = 0; k < count; ++k) {
+                    const float ang = static_cast<float>(k) * (6.2831853f / static_cast<float>(count));
+                    VfxParticle p;
+                    p.pos = ev.pos + glm::vec3(std::cos(ang) * ev.value, std::sin(ang) * ev.value, 0.15f);
+                    p.vel = glm::vec3(std::cos(ang) * 1.2f, std::sin(ang) * 1.2f, 1.8f);
+                    p.life = 0.45f;
+                    p.maxLife = 0.45f;
+                    p.color = elementGlowColor(Element::Water);
+                    p.size = 0.3f;
+                    vfxParticles_.push_back(p);
+                }
+                break;
+            }
+            case BossEvent::Type::LeapSplash: {
+                // 守护者跃砸落点淤泥池：深棕泥点飞溅。
+                for (int k = 0; k < 12; ++k) {
+                    const float ang = static_cast<float>(k) * (6.2831853f / 12.0f);
+                    VfxParticle p;
+                    p.pos = ev.pos + glm::vec3(std::cos(ang) * 0.6f, std::sin(ang) * 0.6f, 0.15f);
+                    p.vel = glm::vec3(std::cos(ang) * 2.6f, std::sin(ang) * 2.6f, 2.2f);
+                    p.life = 0.55f;
+                    p.maxLife = 0.55f;
+                    p.color = glm::vec3(0.32f, 0.22f, 0.12f) * 1.6f;
+                    p.size = 0.38f;
+                    vfxParticles_.push_back(p);
+                }
+                break;
+            }
             case BossEvent::Type::WindowStart:
                 break;
         }
@@ -1020,10 +1083,13 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
     // M3：先交给谜题运行时（序列 / 进度 / 计数），再应用其效果（开门三效果等）。
     puzzles_.onReaction(e.targetId, e.action, activeScene_, e.tier == CastTier::Charged);
     applyPuzzleEffects(false);
-    // M3：守护者根须（S1_root_0x + break_roots 连续事件）→ BossRuntime exposure 累积。
-    if (e.action == "break_roots" && e.targetId.rfind("S1_root_0", 0) == 0 && e.targetId.size() >= 10) {
-        const int ri = static_cast<int>(e.targetId.back() - '1');
-        if (ri >= 0 && ri < 3) {
+    // M3/M4：守护者护盾点（S1_root_0x 强化风根须 / S2_glow_0x 强化水冲刷，事件在 applyBossEvents
+    // drain 前转发，M3 已验证此模式无吞事件）→ BossRuntime exposure 累积。
+    if (boss_.guardian() && !boss_.def().shieldTargetPrefix.empty() &&
+        e.targetId.rfind(boss_.def().shieldTargetPrefix, 0) == 0) {
+        const std::string rest = e.targetId.substr(boss_.def().shieldTargetPrefix.size());
+        if (!rest.empty() && rest.size() <= 2 && rest.find_first_not_of("0123456789") == std::string::npos) {
+            const int ri = std::clamp(std::stoi(rest) - 1, 0, 3);
             boss_.onRootReaction(ri, 0.1f);
             applyBossEvents();
         }
@@ -1313,6 +1379,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 puzzles_.tick(kStep);
                 applyPuzzleEffects(false);
                 syncLinkedParts();
+                syncTideLevel();
                 advancePartTweens(kStep);
                 // ---- M3 敌人 FSM：写回 pos/yaw，命中前摇结束时发出攻击请求 ----
                 {
@@ -1520,15 +1587,35 @@ void GameSession::applyFrameState(FrameState& st) const
             st.itemVisuals.push_back(iv);
         }
     }
-    // M3：磨盘模型侧根须 OVERLAY_Roots_01..03 逐根隐藏（ItemVisual 优先于 skinned overlayVisible）。
-    if (boss_.configured() && boss_.def().templateType == "millstone") {
-        const std::string millAsset = "actor_" + boss_.actorId();
-        for (int r = 0; r < 3; ++r) {
-            ItemVisual iv;
-            iv.assetId = millAsset;
-            iv.nodeName = "OVERLAY_Roots_0" + std::to_string(r + 1);
-            iv.visible = !boss_.rootHidden(r);
-            st.itemVisuals.push_back(iv);
+    // M3/M4：守护者模型侧逐点护盾覆盖层（磨盘 OVERLAY_Roots_01..03）逐点隐藏
+    //（ItemVisual 优先于 skinned overlayVisible）；泥沼怪整体壳 OVERLAY_SludgeShell 全破或击败后隐藏。
+    if (boss_.configured() && boss_.guardian()) {
+        const std::string guardianAsset = "actor_" + boss_.actorId();
+        const bool allBroken = boss_.rootIndex() >= boss_.shieldCount() || boss_.defeated();
+        if (!boss_.def().shellOverlay.empty()) {
+            ItemVisual shell;
+            shell.assetId = guardianAsset;
+            shell.nodeName = boss_.def().shellOverlay;
+            shell.visible = !allBroken;
+            st.itemVisuals.push_back(shell);
+        }
+        if (boss_.def().templateType == "millstone") {
+            for (int r = 0; r < boss_.shieldCount(); ++r) {
+                ItemVisual iv;
+                iv.assetId = guardianAsset;
+                iv.nodeName = "OVERLAY_Roots_0" + std::to_string(r + 1);
+                iv.visible = !boss_.rootHidden(r);
+                st.itemVisuals.push_back(iv);
+            }
+        }
+        // 泥沼怪：护盾阶段在未破的护盾点上方画蓝色呼吸光点（瞄准提示；护盾点坐标由 syncBossScene 解析）。
+        if (!boss_.def().shellOverlay.empty() && boss_.shieldWashing() && !boss_.windowOpen()) {
+            for (int r = 0; r < boss_.shieldCount() && r < static_cast<int>(cfgShieldPoints_.size()); ++r) {
+                if (boss_.rootHidden(r)) continue;
+                const glm::vec3 pos = cfgShieldPoints_[static_cast<size_t>(r)] +
+                                      glm::vec3(0.0f, 0.0f, 0.35f + 0.1f * std::sin(simTime_ * 3.0f + r));
+                st.glowSprites.push_back(GlowSprite{pos, elementGlowColor(Element::Water) * 0.8f, 0.45f});
+            }
         }
     }
 
@@ -1759,12 +1846,35 @@ bool GameSession::isLinkedPart(const std::string& node) const
 void GameSession::syncLinkedParts()
 {
     for (const PuzzleDef& p : puzzleData_.puzzles()) {
-        if (p.scene != activeScene_ || p.type != "progress" || p.linkedParts.empty()) continue;
-        const float prog = puzzles_.progressOf(p.id);
+        if (p.scene != activeScene_ || p.linkedParts.empty()) continue;
+        float src = -1.0f;
+        if (p.type == "progress") {
+            src = puzzles_.progressOf(p.id);
+        } else if (p.type == "counter" && p.counterMax > 0) {
+            // 计数 / counterMax × ratio：S5 浮桥 ratio 2.0 → 水位 2 时桥升满、≥3 保持顶（被水面淹没）。
+            src = static_cast<float>(puzzles_.counterOf(p.id)) / static_cast<float>(p.counterMax);
+        }
+        if (src < 0.0f) continue;
         for (const LinkedPartDef& lp : p.linkedParts) {
-            const float target = std::clamp(prog * lp.ratio, 0.0f, 1.0f);
+            const float target = std::clamp(src * lp.ratio, 0.0f, 1.0f);
             if (std::fabs(parts_.value(lp.node) - target) > 1.0e-4f) setPartValue(lp.node, target);
         }
+    }
+}
+
+void GameSession::syncTideLevel()
+{
+    if (!puzzles_.loaded()) return;   // 谜题状态未载入（headless / 异常路径）时不动水位
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (!p.drivesTide || p.scene != activeScene_) continue;
+        const int level = std::clamp(puzzles_.counterOf(p.id), 0, 4);
+        if (level == tideLevel_) continue;
+        const bool rising = level > tideLevel_;
+        tideLevel_ = level;
+        save_.tideLevel = level;
+        if (rising && level >= 3) showToast(texts_.get("toast.tide_high"), 2.2f, 1);
+        std::string werr;
+        saveNow(werr);
     }
 }
 
@@ -1915,6 +2025,15 @@ void GameSession::debugDefeatCaptain(const std::string& name)
 void GameSession::debugReloadPuzzles()
 {
     puzzles_.load(puzzleData_, save_.solvedPuzzles);
+}
+
+void GameSession::debugSyncPuzzles(const std::string& sceneId)
+{
+    const std::string saved = activeScene_;
+    if (!sceneId.empty()) activeScene_ = sceneId;
+    syncLinkedParts();
+    syncTideLevel();
+    activeScene_ = saved;
 }
 
 void GameSession::updateInteractionPrompt()

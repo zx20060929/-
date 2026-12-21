@@ -1457,8 +1457,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     cpr3.load(cpd, none, &init);
                     const bool initOk = cpr3.counterOf("S4_bell_gate") == 1 && !cpr3.isSolved("S4_bell_gate");
                     counterOk = solveOk && clampOk && initOk;
-                    counterDetail = fmt("solve=%d clamp=%d init=%d", solveOk ? 1.0 : 0.0, clampOk ? 1.0 : 0.0,
-                                        initOk ? 1.0 : 0.0);
+                    counterDetail = fmt("solve=%.0f clamp=%.0f init=%.0f", solveOk ? 1.0 : 0.0,
+                                        clampOk ? 1.0 : 0.0, initOk ? 1.0 : 0.0);
                 } else {
                     counterDetail = edited ? cerr2 : "replace failed";
                 }
@@ -1755,6 +1755,33 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             s2.buildingClean(0) && s2.hasOrb("wind");
         ch.check(beforeOk && grantOk && frameOk && loadOk,
                  "session: wind orb sets outdoor windmill clean[0] (SEAL lit / blades) and persists");
+        std::filesystem::remove_all(cdir, cec);
+    }
+
+    // ---- 3j-2. M4b: 水之宝珠 → 水车磨坊外景解放态（clean[1] / SEAL / PART_Wheel+PART_Sluice 驱动核对）----
+    {
+        const std::filesystem::path cdir = std::filesystem::temp_directory_path() / "threetower_m4_clean";
+        std::error_code cec;
+        std::filesystem::remove_all(cdir, cec);
+        std::filesystem::create_directories(cdir, cec);
+        const std::filesystem::path cpath = cdir / "clean.json";
+        SaveData fresh = defaultSave();
+        std::string werr;
+        writeSaveAtomic(cpath, fresh, werr);
+        GameSession s1;
+        std::string gerr;
+        const bool ok1 = s1.init(assetRoot, cpath, true, false, 0.0f, 0.0f, gerr);
+        const bool beforeOk = ok1 && !s1.buildingClean(1);
+        const bool grantOk = s1.grantOrb("water") && s1.buildingClean(1) && !s1.buildingClean(0);
+        FrameState fs;
+        s1.applyFrameState(fs);
+        GameSession s2;
+        std::string gerr2;
+        const bool loadOk = s2.init(assetRoot, cpath, false, false, 0.0f, 0.0f, gerr2) &&
+                            s2.buildingClean(1) && s2.hasOrb("water");
+        ch.check(beforeOk && grantOk && fs.clean[1] && !fs.clean[0] && loadOk,
+                 "session: water orb sets outdoor watermill clean[1] (SEAL lit / wheel turns / sluice lifts) and persists",
+                 fmt("fs=%.0f load=%.0f", fs.clean[1] ? 1.0 : 0.0, loadOk ? 1.0 : 0.0));
         std::filesystem::remove_all(cdir, cec);
     }
 
@@ -2090,6 +2117,161 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ok = ok && persistOk;
         ch.check(ok, "flow: new save -> S4 -> wind orb -> S1 chain -> millstone -> clean[0] persists across reload");
         std::filesystem::remove_all(fdir, ec);
+    }
+
+    // ---- 3n. M4a: 治水官水环 / S5 水位谜题 / 浮桥联动 / 存档水位 ----
+    {
+        // A：CaptainWarden boss 块（clip 数据化 / 水环参数 / 召唤）
+        const EnemyDef* warden = combatData.findEnemy("CaptainWarden");
+        const bool wardenOk = warden && warden->boss.defined &&
+                              warden->boss.templateType == "captain" &&
+                              warden->boss.meleeClip == "Attack_Swing" &&
+                              warden->boss.chargeStyle == "ring" &&
+                              warden->boss.chargeClip == "Skill_WaterRing" &&
+                              warden->boss.ringRadius > 3.0f &&
+                              warden->boss.triggerAnchor == "ANCHOR_checkpoint_TideFort_03" &&
+                              warden->boss.introCinematic == "S5_captain_intro" &&
+                              warden->boss.endCinematic == "S5_captain_end" &&
+                              warden->boss.defeatCaptain == "CaptainWarden" && warden->boss.summonEnabled;
+        ch.check(wardenOk, "boss: CaptainWarden water-ring captain block loads from data");
+
+        // B：水环触发 → 环身 AoE（近战圈外、环内），无位移不触发直线冲锋
+        if (wardenOk) {
+            CombatRuntime combat;
+            std::vector<ActorSpawn> spawns;
+            spawns.push_back(ActorSpawn{"boss_warden", "CaptainWarden", "water", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+            ActorSpawn s1{"boss_summon_1", "Shade", "water", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f};
+            s1.dormant = true;
+            spawns.push_back(s1);
+            ActorSpawn s2{"boss_summon_2", "Shade", "water", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f};
+            s2.dormant = true;
+            spawns.push_back(s2);
+            combat.loadScene({}, spawns, combatData, magic);
+            BossConfig cfg;
+            cfg.actorId = "boss_warden";
+            cfg.kind = "CaptainWarden";
+            cfg.actorIndex = 0;
+            cfg.def = warden->boss;
+            cfg.def.introCinematic.clear();
+            cfg.def.endCinematic.clear();
+            cfg.home = glm::vec3(0.0f, 0.0f, 0.0f);
+            cfg.hasTrigger = true;
+            cfg.triggerPos = glm::vec3(0.0f, 0.0f, 0.0f);   // 玩家 (0,3.3) 在半径 5.5 内：首 tick 即开战
+            cfg.summonIndices = {1, 2};
+            cfg.summonSpawn = {glm::vec3(-3.0f, -2.0f, 0.0f), glm::vec3(3.0f, -2.0f, 0.0f)};
+            BossRuntime boss;
+            boss.configure(cfg);
+            AiQuery aq;
+            CombatQuery cq;
+            CombatTickInput cin;
+            cin.playerPos = glm::vec3(0.0f, 3.3f, 0.0f);   // dist 3.3：近战 2.9 外、水环 3.8 内
+            bool ringEvent = false, sawRingClip = false;
+            float minDist = 1.0e9f;
+            for (int i = 0; i < 180; ++i) {
+                combat.tick(kStep, cin, cq);
+                boss.tick(kStep, combat, cin.playerPos, true, aq);
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::RingBurst) ringEvent = true;
+                if (boss.currentClip() == "Skill_WaterRing") sawRingClip = true;
+                const glm::vec3& p = combat.actors().spawn(0).pos;
+                minDist = std::min(minDist, glm::length(glm::vec2(p.x - 0.0f, p.y - 3.3f)));
+            }
+            const bool ringOk = ringEvent && sawRingClip && minDist > 1.5f &&
+                                combat.snapshot().player.hpHalf < 10;
+            ch.check(ringOk, "boss: Warden casts water-ring AoE in place (no dash) outside melee range",
+                     fmt("minDist=%.2f hp=%.0f", static_cast<double>(minDist),
+                         static_cast<double>(combat.snapshot().player.hpHalf)));
+        }
+
+        // C：S5 水位 counter 谜题（真实数据）：注水 +1 / 排水 -1 / goal 2 解开 / clamp 0..4 / counterInit 恢复
+        {
+            TextData td2;
+            std::string terr2;
+            PuzzleData pd5;
+            std::string perr5;
+            const bool loadOk = td2.load(dataDir, terr2) &&
+                                pd5.load(dataDir, exportDir, world, combatData, magic, &td2, perr5);
+            const PuzzleDef* tide = loadOk ? pd5.findPuzzle("S5_tide_valve") : nullptr;
+            const bool defOk = tide && tide->type == "counter" && tide->drivesTide &&
+                               tide->counterGoal == 2 && tide->counterMax == 4 &&
+                               tide->counterSteps.size() == 2 && tide->linkedParts.size() == 1 &&
+                               tide->linkedParts[0].node == "PART_TideFortInt_Bridge" &&
+                               std::fabs(tide->linkedParts[0].ratio - 2.0f) < 1.0e-4f;
+            bool counterOk = false;
+            std::string counterDetail;
+            if (defOk) {
+                PuzzleRuntime pr;
+                const std::set<std::string> none;
+                pr.load(pd5, none);
+                pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+                const bool up1 = pr.counterOf("S5_tide_valve") == 1 && !pr.isSolved("S5_tide_valve");
+                pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
+                const bool down1 = pr.counterOf("S5_tide_valve") == 0;
+                pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+                pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+                const bool solvedAt2 = pr.isSolved("S5_tide_valve") && pr.counterOf("S5_tide_valve") == 2;
+                std::vector<PuzzleEffect> ev = pr.drainEffects();
+                bool gateMove = false, gateCol = false, toastOk = false;
+                for (const PuzzleEffect& e : ev) {
+                    if (e.op == "partMove" && e.target == "PART_TideFortInt_Gate_Inner") gateMove = true;
+                    if (e.op == "disableCol" && e.target == "PART_TideFortInt_Gate_Inner") gateCol = true;
+                    if (e.op == "toast" && e.target == "toast.tide_bridge_ready") toastOk = true;
+                }
+                // 已解后再注水：计数继续 clamp 到 4（淹桥），谜题保持已解。
+                pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+                pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+                const bool clamp4 = pr.counterOf("S5_tide_valve") == 4 && pr.isSolved("S5_tide_valve");
+                const bool drainOk = (up1 && down1 && solvedAt2 && gateMove && gateCol && toastOk && clamp4);
+                // counterInit：存档水位 3 → 计数恢复 3（≥goal 保持已解）
+                std::unordered_map<std::string, int> init{{"S5_tide_valve", 3}};
+                PuzzleRuntime pr2;
+                pr2.load(pd5, none, &init);
+                const bool initOk = pr2.counterOf("S5_tide_valve") == 3 && pr2.isSolved("S5_tide_valve");
+                counterOk = drainOk && initOk;
+                counterDetail = fmt("gate+toast=%.0f clamp=%.0f init=%.0f",
+                                    (gateMove && gateCol && toastOk) ? 1.0 : 0.0, clamp4 ? 1.0 : 0.0,
+                                    initOk ? 1.0 : 0.0);
+            }
+            ch.check(defOk && counterOk, "puzzle: S5 tide valve counter fills/drains, solves at level 2, clamps 0..4",
+                     counterDetail);
+        }
+
+        // D：会话水位同步链：debug 解谜 → 桥 part 值 1.0 / tideLevel 2 / 存档落盘 / 重载恢复
+        {
+            const std::filesystem::path tdir = std::filesystem::temp_directory_path() / "threetower_m4_tide";
+            std::error_code tec;
+            std::filesystem::remove_all(tdir, tec);
+            std::filesystem::create_directories(tdir, tec);
+            const std::filesystem::path tpath = tdir / "tide.json";
+            SaveData fresh = defaultSave();
+            std::string werr;
+            writeSaveAtomic(tpath, fresh, werr);
+            GameSession s;
+            std::string gerr;
+            const bool initOk = s.init(assetRoot, tpath, true, false, 0.0f, 0.0f, gerr);
+            s.debugMarkSolved("S5_tide_valve");
+            s.debugSyncPuzzles("scene_tide_fort");   // 模拟身处 S5 的同步链
+            const bool syncOk = initOk && s.tideLevel() == 2 &&
+                                std::fabs(s.partValue("PART_TideFortInt_Bridge") - 1.0f) < 1.0e-4f &&
+                                s.save().tideLevel == 2;
+            SaveData onDisk;
+            std::string derr;
+            const bool persisted = loadSave(tpath, onDisk, derr) == SaveLoadResult::Ok && onDisk.tideLevel == 2;
+            // 重载：水位初值恢复 + 浮桥 part 值恢复（headless 无 bind，先手动载入谜题状态，
+            // 真实流程由 applySceneSwitch 在 bind 中完成 puzzles_.load + counterInit）。
+            GameSession s2;
+            std::string gerr2;
+            const bool reloadOk = s2.init(assetRoot, tpath, false, false, 0.0f, 0.0f, gerr2);
+            s2.debugReloadPuzzles();
+            s2.debugSyncPuzzles("scene_tide_fort");
+            const bool restoreOk = reloadOk && s2.tideLevel() == 2 &&
+                                   std::fabs(s2.partValue("PART_TideFortInt_Bridge") - 1.0f) < 1.0e-4f;
+            ch.check(syncOk && persisted && restoreOk,
+                     "session: tide counter drives bridge part + save.tideLevel persists across reload",
+                     fmt("sync=%.0f persisted=%.0f restore=%.0f", syncOk ? 1.0 : 0.0,
+                         persisted ? 1.0 : 0.0, restoreOk ? 1.0 : 0.0));
+            std::filesystem::remove_all(tdir, tec);
+        }
     }
 
     int indoorScenes = 0;

@@ -685,6 +685,7 @@ static PartKind partKindFor(const std::string& nodeName)
 {
     if (nodeName == "PART_Blades") return PartKind::Blades;
     if (nodeName == "PART_Wheel") return PartKind::Wheel;
+    if (nodeName == "PART_Sluice") return PartKind::Sluice;
     if (nodeName == "PART_Vane") return PartKind::Vane;
     if (nodeName == "PART_Bridge") return PartKind::Bridge;
     if (nodeName == "PART_Fuel") return PartKind::Fuel;
@@ -798,6 +799,10 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
                 glm::mat4 rot = glm::rotate(glm::mat4(1.0f), st.angleWatermill, glm::vec3(1, 0, 0));
                 model = pivotRotation(it.pivot, rot) * model;
             }
+            break;
+        case PartKind::Sluice:
+            // 水车磨坊解放：闸板沿 +Z 提起 1.5m（闸板高 1.2 + 余量），泄流通水。
+            if (st.clean[1]) model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.5f)) * model;
             break;
         case PartKind::Vane: {
             glm::mat4 rot = glm::rotate(glm::mat4(1.0f), st.angleVane, glm::vec3(0, 0, 1));

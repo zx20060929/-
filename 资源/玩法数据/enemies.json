@@ -80,7 +80,24 @@
       "radius": 0.7,
       "contactDamageHalf": 2,
       "contactCooldown": 1.0,
-      "knockback": 3.0
+      "knockback": 3.0,
+      "boss": {
+        "template": "captain",
+        "triggerAnchor": "ANCHOR_checkpoint_TideFort_03",
+        "triggerRadius": 5.5,
+        "introCinematic": "S5_captain_intro",
+        "endCinematic": "S5_captain_end",
+        "phaseThreshold": 0.5,
+        "defeatCaptain": "CaptainWarden",
+        "moveSpeed": 2.6,
+        "meleeClip": "Attack_Swing",
+        "chargeStyle": "ring",
+        "chargeClip": "Skill_WaterRing",
+        "ringRadius": 3.8,
+        "attack": {"range": 2.9, "arcDeg": 130, "windup": 0.7, "recover": 0.5, "cooldown": 1.6, "damageHalf": 2},
+        "charge": {"enabled": true, "windup": 0.8, "speed": 12.0, "duration": 0.6, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.5},
+        "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
+      }
     },
     {
       "kind": "CaptainNightwatch",
@@ -109,7 +126,8 @@
         "charge": {"enabled": true, "windup": 0.5, "speed": 7.0, "duration": 0.5, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.8},
         "roots": {"count": 3, "exposureNeeded": 2.0, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 10.0},
         "slam": {"radius": 3.5, "windup": 1.0, "damageHalf": 2, "cooldown": 3.0},
-        "roll": {"windup": 0.5, "speed": 7.0, "duration": 0.5}
+        "roll": {"windup": 0.5, "speed": 7.0, "duration": 0.5},
+        "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
       }
     },
     {

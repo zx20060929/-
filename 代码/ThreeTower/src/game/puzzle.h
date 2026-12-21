@@ -40,6 +40,8 @@ public:
     std::vector<PuzzleEffect> drainEffects();
     std::vector<std::string> drainSolved();
 
+    bool loaded() const { return data_ != nullptr; }
+
     bool isSolved(const std::string& id) const;
     int sequenceIndex(const std::string& id) const;
     int sequenceLength(const std::string& id) const;

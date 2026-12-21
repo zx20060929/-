@@ -29,6 +29,7 @@
 #include "post.h"
 #include "game/session.h"
 #include "game/selftest.h"
+#include "game/glbscan.h"
 
 #include <algorithm>
 #include <cmath>
@@ -532,7 +533,7 @@ int main(int argc, char** argv)
     for (const AssetDef& def : kAssets) {
         fs::path p = exportDir / def.file;   // def.file is plain ASCII, no u8path needed
         std::printf("loading %-10s ...\n", def.id);
-        if (!renderer.loadGlb(scene, def.id, def.display, p.string(), def.place, def.sealColor, 0, loadErr)) {
+        if (!renderer.loadGlb(scene, def.id, def.display, game::narrowPathAcp(p), def.place, def.sealColor, 0, loadErr)) {
             std::fprintf(stderr, "  FAILED: %s\n", loadErr.c_str());
             ++g_failures;
         }
@@ -543,7 +544,7 @@ int main(int argc, char** argv)
         charPath = root / L"资源" / L"角色" / L"NexoITCH" / L"game" / L"NexoITCH.glb";
     std::printf("character file: %s\n", charPath.filename().string().c_str());
     if (fs::exists(charPath)) {
-        if (!renderer.loadCharacter(scene, charPath.string(), loadErr)) {
+        if (!renderer.loadCharacter(scene, game::narrowPathAcp(charPath), loadErr)) {
             std::fprintf(stderr, "character FAILED: %s\n", loadErr.c_str());
             ++g_failures;
         }
@@ -557,7 +558,7 @@ int main(int argc, char** argv)
         for (const EnemyDef& def : kEnemies) {
             fs::path p = exportDir / def.file;
             std::printf("loading %-26s ...\n", def.id);
-            if (renderer.loadSkinned(scene, def.id, p.string(), def.place, false, loadErr) < 0) {
+            if (renderer.loadSkinned(scene, def.id, game::narrowPathAcp(p), def.place, false, loadErr) < 0) {
                 std::fprintf(stderr, "  FAILED: %s\n", loadErr.c_str());
                 ++g_failures;
             }

@@ -64,6 +64,20 @@
       "continuous": true
     },
     {
+      "id": "S5_valve_fill",
+      "scene": "scene_tide_fort",
+      "anchor": "ANCHOR_trigger_valve_fill_TideFort",
+      "reaction": "water_container_valve",
+      "part": "PART_TideFortInt_Valve_Fill"
+    },
+    {
+      "id": "S5_valve_drain",
+      "scene": "scene_tide_fort",
+      "anchor": "ANCHOR_trigger_valve_drain_TideFort",
+      "reaction": "water_container_valve",
+      "part": "PART_TideFortInt_Valve_Drain"
+    },
+    {
       "id": "S3_hay",
       "scene": "scene_beacon",
       "anchor": "ANCHOR_trigger_hay",

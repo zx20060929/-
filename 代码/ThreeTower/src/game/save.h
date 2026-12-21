@@ -23,6 +23,7 @@ struct SaveData {
     std::string currentScene = "outdoor";
     std::string checkpointId;
     int hpHalf = 10;   // 半心单位（10 = 5 心；0.5 心伤害可精确表示）
+    int tideLevel = 0; // 潮闸堡水位 0..4（S5 注/排水阀谜题；0 = 新档/无进度）
     std::set<std::string> solvedPuzzles;
     std::set<std::string> orbs;
     std::set<std::string> diaries;

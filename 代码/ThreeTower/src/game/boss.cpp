@@ -8,7 +8,6 @@ namespace game {
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kLiberateDuration = 4.5f;
 
 float horizDist(const glm::vec3& a, const glm::vec3& b)
 {
@@ -47,15 +46,21 @@ void BossRuntime::configure(const BossConfig& config)
     chargeCooldown_ = 0.0f;
     summonCooldown_ = 0.0f;
     slamCooldown_ = 0.0f;
-    rootIndex_ = 0;
-    rootExposure_ = 0.0f;
-    rootEventHold_ = 0.0f;
-    rootsBroken_[0] = rootsBroken_[1] = rootsBroken_[2] = false;
+    shieldCount_ = std::clamp(config.def.rootsCount, 1, kMaxShieldPoints);
+    resetShieldPoints();
     pendingWindow_ = false;
     windowTime_ = 0.0f;
     enrage_ = false;
     liberateTime_ = 0.0f;
     liberateCinematicStarted_ = false;
+}
+
+void BossRuntime::resetShieldPoints()
+{
+    rootIndex_ = 0;
+    rootExposure_ = 0.0f;
+    rootEventHold_ = 0.0f;
+    for (bool& b : rootsBroken_) b = false;
 }
 
 void BossRuntime::resetAfterRespawn()
@@ -75,10 +80,7 @@ void BossRuntime::resetAfterRespawn()
     chargeCooldown_ = 0.0f;
     summonCooldown_ = 0.0f;
     slamCooldown_ = 0.0f;
-    rootIndex_ = 0;
-    rootExposure_ = 0.0f;
-    rootEventHold_ = 0.0f;
-    rootsBroken_[0] = rootsBroken_[1] = rootsBroken_[2] = false;
+    resetShieldPoints();
     pendingWindow_ = false;
     windowTime_ = 0.0f;
     enrage_ = false;
@@ -104,26 +106,28 @@ float BossRuntime::hpFraction(const CombatRuntime& combat) const
 bool BossRuntime::rootHidden(int index) const
 {
     if (defeated_) return true;
-    if (index < 0 || index >= 3) return false;
+    if (index < 0 || index >= kMaxShieldPoints) return false;
     return rootsBroken_[index];
 }
 
 void BossRuntime::onRootReaction(int rootIndex, float dt)
 {
-    if (!configured() || cfg_.def.templateType != "millstone" || defeated_ || enrage_) return;
-    if (phase_ != BossPhase::Shield && phase_ != BossPhase::Phase2) return;
-    if (rootIndex != rootIndex_) return;   // 只能按 01 → 02 → 03 顺序破根
+    if (!configured() || !guardian() || defeated_ || enrage_) return;
+    if (!(phase_ == BossPhase::Shield || phase_ == BossPhase::Phase2)) return;
+    if (rootIndex != rootIndex_) return;   // 只能按 01 → 02 → … 顺序破点
     rootExposure_ += dt;
     rootEventHold_ = 0.25f;
     if (rootExposure_ + 1.0e-4f >= cfg_.def.rootExposureNeeded) {
-        if (rootIndex >= 0 && rootIndex < 3) rootsBroken_[rootIndex] = true;
+        if (rootIndex >= 0 && rootIndex < kMaxShieldPoints) rootsBroken_[rootIndex] = true;
         BossEvent ev;
         ev.type = BossEvent::Type::RootBroken;
         ev.index = rootIndex;
+        if (rootIndex >= 0 && rootIndex < static_cast<int>(cfg_.shieldPositions.size()))
+            ev.pos = cfg_.shieldPositions[static_cast<size_t>(rootIndex)];
         events_.push_back(ev);
         ++rootIndex_;
         rootExposure_ = 0.0f;
-        if (rootIndex_ >= cfg_.def.rootsCount) pendingWindow_ = true;
+        if (rootIndex_ >= shieldCount_) pendingWindow_ = true;
     }
 }
 
@@ -134,7 +138,7 @@ void BossRuntime::notifyCinematicFinished(const std::string& cinematicId)
     cinematicWait_ = false;
     waitCinematic_.clear();
     if (phase_ == BossPhase::Intro) {
-        phase_ = cfg_.def.templateType == "millstone" ? BossPhase::Shield : BossPhase::Combat;
+        phase_ = guardian() ? BossPhase::Shield : BossPhase::Combat;
     } else if (phase_ == BossPhase::Outro) {
         phase_ = BossPhase::Done;
     }
@@ -159,10 +163,10 @@ void BossRuntime::enterDefeated()
     def.type = BossEvent::Type::Defeat;
     def.text = !cfg_.def.defeatCaptain.empty() ? cfg_.def.defeatCaptain : cfg_.def.defeatFlag;
     events_.push_back(std::move(def));
-    if (cfg_.def.templateType == "millstone") {
-        // 守护者：先播 Liberate 4.5s，再播 end 演出（末镜头），结束才 Done。
+    if (guardian()) {
+        // 守护者：先播 Liberate（时长数据外置：磨盘 4.5s / 泥沼怪 4.0s），再播 end 演出（末镜头），结束才 Done。
         phase_ = BossPhase::Outro;
-        liberateTime_ = kLiberateDuration;
+        liberateTime_ = cfg_.def.liberateDuration;
         liberateCinematicStarted_ = false;
         clip_ = "Liberate";
         clipOnce_ = true;
@@ -224,8 +228,8 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
     events_.clear();
     if (!configured() || !(dt > 0.0f)) return;
     if (defeated_) {
-        // 守护者 Outro：Liberate 4.5s → end 演出 → Done。
-        if (cfg_.def.templateType == "millstone" && phase_ == BossPhase::Outro) {
+        // 守护者 Outro：Liberate（def.liberateDuration）→ end 演出 → Done。
+        if (guardian() && phase_ == BossPhase::Outro) {
             clip_ = "Liberate";
             clipOnce_ = true;
             liberateTime_ -= dt;
@@ -240,7 +244,7 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
                 }
             }
         } else {
-            phase_ = cfg_.def.templateType == "millstone" ? phase_ : BossPhase::Done;
+            phase_ = guardian() ? phase_ : BossPhase::Done;
         }
         return;
     }
@@ -266,7 +270,7 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
                     cinematicWait_ = true;
                     waitCinematic_ = d.introCinematic;
                 } else {
-                    phase_ = d.templateType == "millstone" ? BossPhase::Shield : BossPhase::Combat;
+                    phase_ = guardian() ? BossPhase::Shield : BossPhase::Combat;
                 }
             }
             break;
@@ -278,16 +282,16 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
             break;
         case BossPhase::Combat:
         case BossPhase::Phase2:
-            if (d.templateType == "millstone") tickMillstone(dt, combat, playerPos, playerAlive, query);
+            if (guardian()) tickGuardian(dt, combat, playerPos, playerAlive, query);
             else tickCaptain(dt, combat, playerPos, playerAlive, query);
             break;
         case BossPhase::Shield:
-            // Millstone 一轮根须阶段（Window 之外）。
-            if (d.templateType == "millstone") tickMillstone(dt, combat, playerPos, playerAlive, query);
+            // 守护者一轮护盾点阶段（窗口之外）。
+            if (guardian()) tickGuardian(dt, combat, playerPos, playerAlive, query);
             break;
         case BossPhase::Window:
         case BossPhase::Window2:
-            tickMillstoneWindow(dt, combat);
+            tickGuardianWindow(dt, combat);
             break;
         case BossPhase::Defeated:
         case BossPhase::Outro:
@@ -308,7 +312,7 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
 // ---------------------------------------------------------------------------
 
 bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3& playerPos,
-                                bool playerAlive, const AiQuery& query, bool millstone)
+                                bool playerAlive, const AiQuery& query, bool guardian)
 {
     if (action_ == Action::None) return false;
     const BossDef& d = cfg_.def;
@@ -319,16 +323,17 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
     const float dist = horizDist(pos, playerPos);
     actionTime_ += dt;
 
-    const float chargeWindup = millstone ? d.rollWindup : d.chargeWindup;
-    const float chargeSpeed = millstone ? d.rollSpeed : d.chargeSpeed;
-    const float chargeDuration = millstone ? d.rollDuration : d.chargeDuration;
-    const char* chargeClip = millstone ? "Attack_Roll" : "Skill_Charge";
+    // 守护者二轮位移（Roll / Leap）与队长冲刺共用同一动作槽，参数按模板取自数据。
+    const float chargeWindup = guardian ? d.rollWindup : d.chargeWindup;
+    const float chargeSpeed = guardian ? d.rollSpeed : d.chargeSpeed;
+    const float chargeDuration = guardian ? d.rollDuration : d.chargeDuration;
+    const std::string& chargeClip = guardian ? d.rollClip : d.chargeClip;
 
     switch (action_) {
         case Action::AttackWindup: {
             const glm::vec3 toPlayer = dirTo(pos, playerPos);
             actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
-            clip_ = "Attack_Slash";
+            clip_ = d.meleeClip;
             clipOnce_ = true;
             if (actionTime_ >= d.attackWindup) {
                 if (!actionHitDone_) {
@@ -346,7 +351,7 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
             break;
         }
         case Action::AttackRecover: {
-            clip_ = "Attack_Slash";
+            clip_ = d.meleeClip;
             clipOnce_ = true;
             if (actionTime_ >= d.attackRecover) {
                 action_ = Action::None;
@@ -359,9 +364,21 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
             clip_ = chargeClip;
             clipOnce_ = true;
             if (actionTime_ >= chargeWindup) {
-                action_ = Action::ChargeDash;
-                actionTime_ = 0.0f;
-                dashTargetsHit_ = 0;
+                if (!guardian && d.chargeStyle == "ring") {
+                    // 治水官水环：环身 AoE（伤害 + 水环特效），不位移。
+                    if (playerAlive && dist <= d.ringRadius) {
+                        combat.tryEnemyHitPlayer(d.chargeDamageHalf, dirTo(pos, playerPos), 0.0f);
+                    }
+                    emit(BossEvent::Type::RingBurst, "", -1);
+                    events_.back().pos = pos;
+                    events_.back().value = d.ringRadius;
+                    action_ = Action::ChargeRecover;
+                    actionTime_ = 0.0f;
+                } else {
+                    action_ = Action::ChargeDash;
+                    actionTime_ = 0.0f;
+                    dashTargetsHit_ = 0;
+                }
             }
             break;
         }
@@ -383,6 +400,15 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
                 if (combat.tryEnemyHitPlayer(d.chargeDamageHalf, actionDir_, 0.0f)) dashTargetsHit_ = 1;
             }
             if (blocked || actionTime_ >= chargeDuration) {
+                // leap（泥沼怪跃砸）：位移结束在落点放淤泥池 AoE。
+                if (guardian && d.rollAoE) {
+                    if (playerAlive && horizDist(pos, playerPos) <= d.slamRadius) {
+                        combat.tryEnemyHitPlayer(d.slamDamageHalf, dirTo(pos, playerPos), 0.0f);
+                    }
+                    emit(BossEvent::Type::LeapSplash, "", -1);
+                    events_.back().pos = pos;
+                    events_.back().value = d.slamRadius;
+                }
                 action_ = Action::ChargeRecover;
                 actionTime_ = 0.0f;
                 moving_ = false;
@@ -468,6 +494,7 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
         return;
     }
 
+    // 二阶段技能优先级：召唤 → 水环（环身 AoE，近战圈外）→ 直线冲刺 → 近战弧。
     if (phase2_ && d.summonEnabled && summonCooldown_ <= 0.0f && hasDormantSummon(actors)) {
         action_ = Action::SummonWindup;
         actionTime_ = 0.0f;
@@ -476,26 +503,39 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
         actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
         return;
     }
-    if (d.chargeEnabled && chargeCooldown_ <= 0.0f && dist > d.attackRange && dist <= d.chargeTriggerDist) {
-        action_ = Action::ChargeWindup;
-        actionTime_ = 0.0f;
-        actionDir_ = dirTo(pos, playerPos);
-        clip_ = "Skill_Charge";
-        clipOnce_ = true;
-        actors.setPose(idx, pos, std::atan2(actionDir_.x, -actionDir_.y));
-        BossEvent tele;
-        tele.type = BossEvent::Type::ChargeTelegraph;
-        tele.pos = pos;
-        tele.dir = actionDir_;
-        tele.value = d.chargeSpeed * d.chargeDuration;
-        events_.push_back(std::move(tele));
-        return;
+    if (d.chargeEnabled && chargeCooldown_ <= 0.0f) {
+        if (d.chargeStyle == "ring") {
+            // 水环：玩家在近战圈外、环半径内时环身 AoE。
+            if (dist > d.attackRange && dist <= d.ringRadius) {
+                action_ = Action::ChargeWindup;
+                actionTime_ = 0.0f;
+                actionDir_ = dirTo(pos, playerPos);
+                clip_ = d.chargeClip;
+                clipOnce_ = true;
+                actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+                return;
+            }
+        } else if (dist > d.attackRange && dist <= d.chargeTriggerDist) {
+            action_ = Action::ChargeWindup;
+            actionTime_ = 0.0f;
+            actionDir_ = dirTo(pos, playerPos);
+            clip_ = d.chargeClip;
+            clipOnce_ = true;
+            actors.setPose(idx, pos, std::atan2(actionDir_.x, -actionDir_.y));
+            BossEvent tele;
+            tele.type = BossEvent::Type::ChargeTelegraph;
+            tele.pos = pos;
+            tele.dir = actionDir_;
+            tele.value = d.chargeSpeed * d.chargeDuration;
+            events_.push_back(std::move(tele));
+            return;
+        }
     }
     if (dist <= d.attackRange && attackCooldown_ <= 0.0f) {
         action_ = Action::AttackWindup;
         actionTime_ = 0.0f;
         actionHitDone_ = false;
-        clip_ = "Attack_Slash";
+        clip_ = d.meleeClip;
         clipOnce_ = true;
         actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
         return;
@@ -526,10 +566,10 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
 }
 
 // ---------------------------------------------------------------------------
-// 守护者（Millstone）
+// 守护者（Millstone / Sludge 共用：破 N 个护盾点 → 输出窗口 → 二轮 → Liberate）
 // ---------------------------------------------------------------------------
 
-void BossRuntime::openMillstoneWindow(CombatRuntime& combat)
+void BossRuntime::openGuardianWindow(CombatRuntime& combat)
 {
     pendingWindow_ = false;
     windowTime_ = cfg_.def.windowDuration;
@@ -545,14 +585,11 @@ void BossRuntime::openMillstoneWindow(CombatRuntime& combat)
     action_ = Action::None;
 }
 
-void BossRuntime::enterMillstonePhase2(CombatRuntime& combat)
+void BossRuntime::enterGuardianPhase2(CombatRuntime& combat)
 {
     phase2_ = true;
     phase_ = BossPhase::Phase2;
-    rootIndex_ = 0;
-    rootExposure_ = 0.0f;
-    rootEventHold_ = 0.0f;
-    rootsBroken_[0] = rootsBroken_[1] = rootsBroken_[2] = false;
+    resetShieldPoints();
     attackCooldown_ = 0.0f;
     chargeCooldown_ = 0.0f;
     slamCooldown_ = 0.0f;
@@ -561,12 +598,12 @@ void BossRuntime::enterMillstonePhase2(CombatRuntime& combat)
     BossEvent reset;
     reset.type = BossEvent::Type::RootReset;
     events_.push_back(std::move(reset));
-    // 二轮召唤 2 只预备 Shade
-    activateSummons(combat, 2);
+    // 二轮召唤（数量数据外置：磨盘 2 / 泥沼怪 2；未配置 summon 块则不召唤）。
+    if (cfg_.def.summonEnabled) activateSummons(combat, cfg_.def.summonCount);
 }
 
-void BossRuntime::tickMillstone(float dt, CombatRuntime& combat, const glm::vec3& playerPos,
-                                bool playerAlive, const AiQuery& query)
+void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3& playerPos,
+                               bool playerAlive, const AiQuery& query)
 {
     const BossDef& d = cfg_.def;
     ActorRuntime& actors = combat.actors();
@@ -579,16 +616,16 @@ void BossRuntime::tickMillstone(float dt, CombatRuntime& combat, const glm::vec3
     chargeCooldown_ = std::max(0.0f, chargeCooldown_ - dt);
     slamCooldown_ = std::max(0.0f, slamCooldown_ - dt);
 
-    // 根须 exposure 未命中衰减（1.5/s）。
+    // 护盾点 exposure 未命中衰减（rootExposureDecay / s）。
     rootEventHold_ = std::max(0.0f, rootEventHold_ - dt);
     if (rootEventHold_ <= 0.0f && rootExposure_ > 0.0f) {
         rootExposure_ = std::max(0.0f, rootExposure_ - d.rootExposureDecay * dt);
     }
-    // 根须未全破（非 enrage）：无敌（伤害门 0）。
+    // 护盾点未全破（非 enrage）：无敌（伤害门 0）。
     if (!enrage_) combat.setDamageGate(0.0f);
 
     // 全破 → 打开输出窗口。
-    if (pendingWindow_) openMillstoneWindow(combat);
+    if (pendingWindow_) openGuardianWindow(combat);
     if (windowOpen()) return;
 
     if (advanceAction(dt, combat, playerPos, playerAlive, query, true)) return;
@@ -600,8 +637,8 @@ void BossRuntime::tickMillstone(float dt, CombatRuntime& combat, const glm::vec3
         return;
     }
 
-    // 二轮：Slam AoE（r=3.5）
-    if (phase2_ && slamCooldown_ <= 0.0f && dist <= d.slamRadius) {
+    // 二轮：近身砸地 AoE（磨盘 Attack_Slam；跃砸型守护者由 leap 落地 AoE 覆盖，不再触发）。
+    if (phase2_ && !d.rollAoE && slamCooldown_ <= 0.0f && dist <= d.slamRadius) {
         action_ = Action::SlamWindup;
         actionTime_ = 0.0f;
         clip_ = "Attack_Slam";
@@ -609,13 +646,13 @@ void BossRuntime::tickMillstone(float dt, CombatRuntime& combat, const glm::vec3
         actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
         return;
     }
-    // 二轮：Roll（前摇缩短）
+    // 二轮：位移（Roll / Leap，前摇缩短；leap 落地附带淤泥池 AoE）。
     if (phase2_ && d.chargeEnabled && chargeCooldown_ <= 0.0f && dist > d.attackRange &&
         dist <= d.chargeTriggerDist) {
         action_ = Action::ChargeWindup;
         actionTime_ = 0.0f;
         actionDir_ = dirTo(pos, playerPos);
-        clip_ = "Attack_Roll";
+        clip_ = d.rollClip;
         clipOnce_ = true;
         actors.setPose(idx, pos, std::atan2(actionDir_.x, -actionDir_.y));
         BossEvent tele;
@@ -631,7 +668,7 @@ void BossRuntime::tickMillstone(float dt, CombatRuntime& combat, const glm::vec3
         action_ = Action::AttackWindup;
         actionTime_ = 0.0f;
         actionHitDone_ = false;
-        clip_ = "Attack_Slash";
+        clip_ = d.meleeClip;
         clipOnce_ = true;
         actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
         return;
@@ -661,7 +698,7 @@ void BossRuntime::tickMillstone(float dt, CombatRuntime& combat, const glm::vec3
     clipOnce_ = false;
 }
 
-void BossRuntime::tickMillstoneWindow(float dt, CombatRuntime& combat)
+void BossRuntime::tickGuardianWindow(float dt, CombatRuntime& combat)
 {
     moving_ = false;
     clip_ = "Idle_loop";
@@ -669,14 +706,13 @@ void BossRuntime::tickMillstoneWindow(float dt, CombatRuntime& combat)
     windowTime_ = std::max(0.0f, windowTime_ - dt);
     if (windowTime_ > 0.0f) return;
     if (phase_ == BossPhase::Window) {
-        enterMillstonePhase2(combat);
+        enterGuardianPhase2(combat);
     } else {
         // 二轮窗口也结束仍未击败：狂怒，移除伤害门（可正常击杀）。
         enrage_ = true;
         combat.setDamageGate(-1.0f);
         phase_ = BossPhase::Phase2;
-        rootIndex_ = 0;
-        rootExposure_ = 0.0f;
+        resetShieldPoints();
     }
 }
 

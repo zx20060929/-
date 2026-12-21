@@ -302,11 +302,30 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 !readNumber(*bossValue, "phaseThreshold", bd.phaseThreshold, false, error, bctx) ||
                 !readString(*bossValue, "defeatCaptain", bd.defeatCaptain, false, error, bctx) ||
                 !readString(*bossValue, "defeatFlag", bd.defeatFlag, false, error, bctx) ||
-                !readNumber(*bossValue, "moveSpeed", bd.moveSpeed, false, error, bctx)) {
+                !readNumber(*bossValue, "moveSpeed", bd.moveSpeed, false, error, bctx) ||
+                !readString(*bossValue, "meleeClip", bd.meleeClip, false, error, bctx) ||
+                !readString(*bossValue, "chargeStyle", bd.chargeStyle, false, error, bctx) ||
+                !readString(*bossValue, "chargeClip", bd.chargeClip, false, error, bctx) ||
+                !readNumber(*bossValue, "ringRadius", bd.ringRadius, false, error, bctx) ||
+                !readString(*bossValue, "rollClip", bd.rollClip, false, error, bctx) ||
+                !readBool(*bossValue, "rollAoE", bd.rollAoE, false, error, bctx) ||
+                !readString(*bossValue, "shieldOverlayPrefix", bd.shieldOverlayPrefix, false, error, bctx) ||
+                !readString(*bossValue, "shieldTargetPrefix", bd.shieldTargetPrefix, false, error, bctx) ||
+                !readString(*bossValue, "shellOverlay", bd.shellOverlay, false, error, bctx) ||
+                !readNumber(*bossValue, "liberateDuration", bd.liberateDuration, false, error, bctx)) {
                 return false;
             }
-            if (bd.templateType != "captain" && bd.templateType != "millstone") {
+            if (bd.templateType != "captain" && bd.templateType != "millstone" &&
+                bd.templateType != "sludge") {
                 error = bctx + ": unknown template '" + bd.templateType + "'";
+                return false;
+            }
+            if (bd.chargeStyle != "dash" && bd.chargeStyle != "ring" && bd.chargeStyle != "leap") {
+                error = bctx + ": chargeStyle must be dash / ring / leap";
+                return false;
+            }
+            if (bd.ringRadius <= 0.0f || bd.liberateDuration <= 0.0f) {
+                error = bctx + ": ringRadius / liberateDuration must be positive";
                 return false;
             }
             if (bd.phaseThreshold <= 0.0f || bd.phaseThreshold >= 1.0f || bd.triggerRadius <= 0.0f ||

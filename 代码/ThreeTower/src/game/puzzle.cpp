@@ -46,7 +46,8 @@ void PuzzleRuntime::resetUnsolved(const std::set<std::string>& solved)
             st.solved = true;
             st.seqIndex = static_cast<int>(def.steps.size());
             st.progress = 1.0f;
-            st.counter = def.counterMax;
+            const int goal = def.counterGoal > 0 ? def.counterGoal : def.counterMax;
+            st.counter = def.type == "counter" ? goal : def.counterMax;
             continue;
         }
         // 未解：进度复位；若之前有进度则发出 resetEffects（风铃复位等）。
@@ -88,7 +89,10 @@ void PuzzleRuntime::solveState(State& st)
     const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
     if (def.type == "sequence") st.seqIndex = static_cast<int>(def.steps.size());
     if (def.type == "progress") st.progress = 1.0f;
-    if (def.type == "counter") st.counter = def.counterMax;
+    // counter：计数已达到 counterGoal（默认 counterMax）；写回 goal 而非 counterMax，
+    // 否则水位谜题（0..4 中 2 即解）会被顶到上限。
+    if (def.type == "counter")
+        st.counter = def.counterGoal > 0 ? def.counterGoal : def.counterMax;
     emitEffects(def.effects);
     if (!def.completeTextKey.empty()) {
         PuzzleEffect toast;
@@ -129,9 +133,11 @@ void PuzzleRuntime::onReaction(const std::string& targetId, const std::string& a
 {
     if (!data_) return;
     for (State& st : states_) {
-        if (st.solved) continue;
         const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
         if (def.scene != sceneId) continue;
+        // counter（S5 水位）：已解后仍继续计数（水位可继续注 / 排，淹桥判定依赖）；
+        // 其余类型已解即跳过（效果已应用且不重发）。
+        if (st.solved && def.type != "counter") continue;
         // requires 依赖（如 S1_crate 需先解开 S1_lift）。
         if (!def.requiresPuzzles.empty()) {
             bool met = true;
@@ -201,7 +207,7 @@ void PuzzleRuntime::onReaction(const std::string& targetId, const std::string& a
             // M4 修复：计数达到目标值（counterGoal，默认 counterMax）即解开——
             // 否则 counter 型谜题（水位 / 目标计数）只 clamp 计数、永远不会 solve。
             const int goal = def.counterGoal > 0 ? def.counterGoal : def.counterMax;
-            if (st.counter >= goal) solveState(st);
+            if (!st.solved && st.counter >= goal) solveState(st);
         }
     }
     propagateChains();

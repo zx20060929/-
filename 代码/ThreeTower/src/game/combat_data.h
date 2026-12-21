@@ -82,6 +82,18 @@ struct BossDef {
     float rollWindup = 0.5f;
     float rollSpeed = 7.0f;
     float rollDuration = 0.5f;
+    // M4：动作 clip 数据化（不同敌人 clip 名不同：信使长 Attack_Slash，治水官 Attack_Swing 等）
+    std::string meleeClip = "Attack_Slash";   // 近战弧 clip
+    std::string chargeStyle = "dash";         // 冲刺槽位行为：dash 直线冲锋 | ring 环身 AoE | leap 跃砸（守护者）
+    std::string chargeClip = "Skill_Charge";  // 队长冲刺/技能 clip
+    float ringRadius = 3.8f;                  // ring：环身 AoE 半径
+    std::string rollClip = "Attack_Roll";     // 守护者二轮位移 clip（泥沼怪 Attack_Leap）
+    bool rollAoE = false;                     // 位移结束落地 AoE（leap 落点淤泥池）
+    // M4：守护者护盾点视觉挂钩（每点覆盖层前缀 / 反应目标 id 前缀 / 破盾整体壳）
+    std::string shieldOverlayPrefix = "OVERLAY_Roots_Boss_0";  // 每点隐藏节点前缀（空=无逐点覆盖层）
+    std::string shieldTargetPrefix = "S1_root_0";              // targets.json 目标 id 前缀（VFX 定位）
+    std::string shellOverlay;                                  // 护盾整体覆盖层（泥沼怪 OVERLAY_SludgeShell）
+    float liberateDuration = 4.5f;            // Liberate 演出时长（磨盘 4.5s / 泥沼怪 4.0s）
 };
 
 struct EnemyDef {

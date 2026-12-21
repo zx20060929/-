@@ -337,6 +337,24 @@
           "role": "minion"
         },
         {
+          "id": "S5_summon_01",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_captain_TideFort_01",
+          "patrol": [],
+          "role": "summon"
+        },
+        {
+          "id": "S5_summon_02",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_captain_TideFort_01",
+          "patrol": [],
+          "role": "summon"
+        },
+        {
           "id": "S5_captain_01",
           "kind": "CaptainWarden",
           "display": "空甲治水官",

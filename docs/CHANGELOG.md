@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: M4a S5 潮闸堡水位线与治水官 + M4b 水车外景解放态
+
+- `enemies.json`：`CaptainWarden` 配 boss 块（captain 模板复用：HP20 / 50% 二阶段 / `meleeClip: Attack_Swing` / `chargeStyle: ring` + `chargeClip: Skill_WaterRing` 环身水环 AoE r3.8 / 召唤 2 Shade / 触发锚点 `ANCHOR_checkpoint_TideFort_03` / intro·end 演出 / `defeatCaptain`）；`Millstone` 的二轮召唤改由 `summon` 块数据驱动（原硬编码 2 只清除）。
+- `boss.h/.cpp`：守护者流程泛化——磨盘/泥沼怪共用「破 N 个护盾点 → 输出窗口 → 二轮 → Liberate」状态机（点数/暴露/窗口/伤害门/Liberate 时长全部 `BossDef` 数据外置，护盾点数组上限 4）；队长/守护者动作 clip 名数据化（`meleeClip`/`chargeClip`/`rollClip`）；新增水环（ring，原地 AoE + `RingBurst` 特效事件）与跃砸落地 AoE（`rollAoE` + `LeapSplash` 淤泥池事件）；`BossConfig.shieldPositions` 解析护盾点坐标。
+- `puzzles.json` + `targets.json`：S5 水位谜题 `S5_tide_valve`（counter 型：注水阀 +1 / 排水阀 -1，clamp 0..4，`counterGoal: 2` 解开开内门；`drivesTide` 标记水位驱动；`linkedParts` 浮桥 ratio 2.0 → 水位 2 桥升满、≥3 顶部被水面淹没）；S5_orb_water / S5_diary_01..02 交互。
+- `session.cpp/.h`：`syncTideLevel()`（drivesTide 计数 ↔ `tideLevel_` / `FrameState.tideLevel` / 存档，≥3 淹桥提示）；`SaveData.tideLevel` 持久化（v2 兼容，缺省 0）；`syncLinkedParts` 支持 counter 型；守护者护盾点 VFX（未破点呼吸光点 / 破点爆散，磨盘逐根须覆盖层前缀数据化）；水反应最小反馈（溅水花 + 阀门转动积累）；`applyCinematicEndEffects` 兜底沿用 M3 链路，`S1_millstone_end` 的净化 `hideOverlay` 迁移到演出 endEffects（数据驱动）。
+- `scene.cpp/.h`：`PART_Sluice` 纳入 `PartKind::Sluice`——水车磨坊解放态（clean[1]）闸板沿 +Z 提起 1.5m；`PART_Wheel` 绕 X 转 / `SEAL_Water` 点亮 / `OVERLAY_*` 隐藏沿用引擎既有 clean 驱动。
+- `glbscan.h/.cpp` + `main.cpp`：新增 `narrowPathAcp`（Windows 下按 CP_ACP 转换路径供 fopen/cgltf 窄字符 API）；修复 libstdc++ `path::string()` 在中文路径上产生 UTF-8 乱码导致 cgltf 加载失败的问题（g++ 构建下原先 6 项自检因此失败，现全部通过）。
+- `texts.json`：S5 队长 intro/end 演出（endEffects：隐藏 `OVERLAY_TideFortInt_Crystals_Orb` + flag `boss:S5_captain`）、水位提示 / 淹桥提示 / 水线日记 / `prompt.orb_water`。
+- `scenes.json`：S5 增加两个 `role=summon` 预备 Shade。
+- `--game-selftest`：新增 6 项（CaptainWarden 数据块；水环原地 AoE 无冲刺；S5 水位 counter 注/排/解开/clamp/counterInit；水位→浮桥 part 值→存档→重载恢复；水之宝珠 clean[1] 解放态），共 141 项 0 failure；`--selftest` 23 张 0 failure。
+- 验证：g++ 完整构建（headless）通过全部自检；MSVC `Release|x64` 构建仍需人工确认（本机 MSBuild 被安全策略拦截，同 M3）。
+
 ## 2026-12-21 · fix: M4 前置修复（counter 谜题永不解开 / 数据校验补缺 / 硬编码 toast 迁移）
 
 M3 审查遗留问题修复，为 M4 水线铺路：

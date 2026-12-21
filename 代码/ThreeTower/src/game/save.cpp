@@ -176,6 +176,13 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
     data.version = 2;
     data.currentScene = scene->string;
     data.checkpointId = checkpoint->string;
+    if (const json::Value* tide = root.find("tideLevel")) {
+        if (!tide->isNumber() || !std::isfinite(tide->number) || tide->number < 0.0 || tide->number > 4.0) {
+            error = "save tideLevel out of range";
+            return SaveLoadResult::Invalid;
+        }
+        data.tideLevel = static_cast<int>(tide->number + 0.5);
+    }
     const json::Value* progress = root.find("progress");
     if (progress) {
         if (!progress->isObject()) {
@@ -213,6 +220,7 @@ bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, st
     os << "  \"currentScene\": \"" << escapeJson(data.currentScene) << "\",\n";
     os << "  \"checkpointId\": \"" << escapeJson(data.checkpointId) << "\",\n";
     os << "  \"hpHalf\": " << data.hpHalf << ",\n";
+    os << "  \"tideLevel\": " << std::min(std::max(data.tideLevel, 0), 4) << ",\n";
     os << "  \"progress\": {\n";
     os << "    \"solvedPuzzles\": "; writeStringArray(os, data.solvedPuzzles); os << ",\n";
     os << "    \"orbs\": "; writeStringArray(os, data.orbs); os << ",\n";

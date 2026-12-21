@@ -30,6 +30,7 @@ struct BossConfig {
     glm::vec3 triggerPos{0.0f};
     std::vector<int> summonIndices;     // 预备休眠 summon actor 的 ActorRuntime 下标
     std::vector<glm::vec3> summonSpawn; // 对应激活站位
+    std::vector<glm::vec3> shieldPositions; // 守护者护盾点世界坐标（按 shieldTargetPrefix 从 targets 解析）
     bool preDefeated = false;
 };
 
@@ -41,9 +42,11 @@ struct BossEvent {
         Toast,            // text = text key
         ActivateSummon,   // index = actor index
         ChargeTelegraph,  // pos/dir/value(距离) 地面光带预警
-        RootBroken,       // index = 根须序号 0..2
-        RootReset,        // 二轮根须重置（全部恢复显示）
-        WindowStart       // value = 窗口时长 s
+        RootBroken,       // index = 护盾点序号 0..N-1, pos = 护盾点坐标（守护者通用）
+        RootReset,        // 二轮护盾点重置（全部恢复显示）
+        WindowStart,      // value = 窗口时长 s
+        RingBurst,        // pos = 中心, value = 半径（队长水环）
+        LeapSplash        // pos = 落点（守护者 leap 落地淤泥池）
     };
     Type type = Type::Toast;
     std::string text;
@@ -71,16 +74,22 @@ public:
     bool phase2() const { return phase2_; }
     bool defeated() const { return defeated_; }
     float hpFraction(const CombatRuntime& combat) const;
+    // 守护者模板（millstone / sludge 共用破 N 点 → 窗口 → 二轮 → Liberate 流程）。
+    bool guardian() const { return configured() && (cfg_.def.templateType == "millstone" ||
+                                                    cfg_.def.templateType == "sludge"); }
 
-    // ---- Millstone / 守护者 ----
-    // 连续强化风反应事件（每次通道 tick 调用）：仅当前顺序根须累积 exposure，满则破根。
+    // ---- 守护者护盾点（原 Millstone 根须，M4 泛化）----
+    // 连续强化反应事件（每次通道 tick 调用）：仅当前顺序护盾点累积 exposure，满则破点。
     void onRootReaction(int rootIndex, float dt);
     bool rootHidden(int index) const;
+    int shieldCount() const { return shieldCount_; }
     int rootIndex() const { return rootIndex_; }
     float rootExposure() const { return rootExposure_; }
     float windowRemaining() const { return windowTime_; }
     bool windowOpen() const { return phase_ == BossPhase::Window || phase_ == BossPhase::Window2; }
     bool enraged() const { return enrage_; }
+    // 护盾阶段（Shield / Phase2 且窗口未开）：护盾点可被冲刷、光点可见。
+    bool shieldWashing() const { return phase_ == BossPhase::Shield || phase_ == BossPhase::Phase2; }
 
     // 演出结束时由会话通知（Intro / Outro 推进）。
     void notifyCinematicFinished(const std::string& cinematicId);
@@ -100,14 +109,15 @@ private:
     void emit(BossEvent::Type type, const std::string& text = {}, int index = -1);
     void tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& playerPos, bool playerAlive,
                      const AiQuery& query);
-    void tickMillstone(float dt, CombatRuntime& combat, const glm::vec3& playerPos, bool playerAlive,
-                       const AiQuery& query);
-    void tickMillstoneWindow(float dt, CombatRuntime& combat);
-    void enterMillstonePhase2(CombatRuntime& combat);
-    void openMillstoneWindow(CombatRuntime& combat);
-    // 共享动作状态机（Attack / Charge|Roll / Summon / Slam）；返回 true = 本 tick 被动作占用。
+    void tickGuardian(float dt, CombatRuntime& combat, const glm::vec3& playerPos, bool playerAlive,
+                      const AiQuery& query);
+    void tickGuardianWindow(float dt, CombatRuntime& combat);
+    void enterGuardianPhase2(CombatRuntime& combat);
+    void openGuardianWindow(CombatRuntime& combat);
+    void resetShieldPoints();
+    // 共享动作状态机（Attack / Charge|Roll|Leap / Summon / Slam）；返回 true = 本 tick 被动作占用。
     bool advanceAction(float dt, CombatRuntime& combat, const glm::vec3& playerPos, bool playerAlive,
-                       const AiQuery& query, bool millstone);
+                       const AiQuery& query, bool guardian);
     bool hasDormantSummon(const ActorRuntime& actors) const;
     void activateSummons(CombatRuntime& combat, int maxCount);
     glm::vec3 dirTo(const glm::vec3& from, const glm::vec3& to) const;
@@ -132,11 +142,13 @@ private:
     float summonCooldown_ = 0.0f;
     float slamCooldown_ = 0.0f;
 
-    // Millstone 根须 / 窗口 / Liberate
+    // 守护者护盾点 / 窗口 / Liberate（点数由 BossDef.rootsCount 数据驱动，上限 4）
+    static constexpr int kMaxShieldPoints = 4;
+    int shieldCount_ = 3;
     int rootIndex_ = 0;
     float rootExposure_ = 0.0f;
     float rootEventHold_ = 0.0f;
-    bool rootsBroken_[3] = {false, false, false};
+    bool rootsBroken_[kMaxShieldPoints] = {false, false, false, false};
     bool pendingWindow_ = false;
     float windowTime_ = 0.0f;
     bool enrage_ = false;

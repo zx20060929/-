@@ -21,7 +21,7 @@ enum class AlphaMode : unsigned char { Opaque = 0, Mask = 1, Blend = 2 };
 // Visibility driver of an item, resolved once at load time from the node / asset name.
 enum class ItemTag : unsigned char { Static, Terrain, Grass, River, Character, Enemy };
 enum class OverlayOf : unsigned char { None, Building, Fortress, Enemy };
-enum class PartKind : unsigned char { None, Blades, Wheel, Vane, Bridge, Fuel };
+enum class PartKind : unsigned char { None, Blades, Wheel, Vane, Bridge, Fuel, Sluice };
 
 static const int kBuildings = 3;         // windmill, watermill, beacon
 static const int kFortresses = 3;        // windwatch, tidegate, emberhold
