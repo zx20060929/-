@@ -3,6 +3,17 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 老磨盘 Boss 与 S1 净化（M3 完成）
+
+- `combat.h/.cpp`：新增 Boss 伤害门 `setDamageGate(cap)` / `damageGateRemaining`（窗口内限制对普通 HP 敌人的伤害总量；0 = 无敌；hitsMode 不受限；loadScene / 重生复位）。
+- `combat_data.h/.cpp` + `enemies.json`：`BossDef` 新增 Millstone 参数（roots: count/exposureNeeded/decayPerSecond/windowDuration/damageCap；slam: radius/windup/damageHalf/cooldown；roll: windup/speed/duration），`Millstone` 配 HP20 / 根须 3 根 / 2s exposure / 1.5×s 衰减 / 10s 窗口上限 10 / 二轮 Slam r3.5 + Roll。
+- `boss.h/.cpp`：Millstone 分支——Shield 根须阶段（伤害门 0；`onRootReaction` 仅当前顺序根须累积 exposure、满 2s 破根 → RootBroken 事件；未命中 1.5/s 衰减）→ Window 10s（伤害门 10）→ 二轮根须重置 + 召唤 2 Shade（RootReset / ActivateSummon）→ Window2 → 超时狂怒移除伤害门；击败 → Liberate 4.5s → end 演出 → Done；`rootHidden/rootExposure/windowRemaining/enraged` 查询。
+- `scenes.json`：S1 加 `element: wind` 与 2 个 `role=summon` Shade 预备 actor；`targets.json` 新增 `S1_root_01..03`（corrupt_roots，continuous）。
+- `session.cpp`：`handleReactionEvent` 将 `break_roots`（S1_root_0x）转交 BossRuntime；`applyBossEvents` 处理 RootBroken（隐藏 `OVERLAY_Roots_Boss_0x` + 紫色粒子）/ RootReset / WindowStart；`applyFrameState` 为磨盘模型 `OVERLAY_Roots_01..03` 生成 ItemVisual 逐根隐藏（优先于 skinned overlayVisible）；`updateActiveActors` 击败后 Outro/Liberate 保持可见播放 Liberate、Done 后隐藏；`flag boss:S1_millstone` 触发 S1 净化（隐藏 OVERLAY_Haze_Floor）并确保 clean[0]；已击败预置隐藏 Boss + 根须覆盖层；新增 `debugMarkSolved/debugDefeatCaptain/debugReloadPuzzles` 自检钩子。
+- `--game-selftest`：新增 3 项（伤害门；老磨盘根须顺序/衰减/窗口/二轮/狂怒/Liberate 4.5s；新档→S4→宝珠→S1 谜题链→磨盘→clean[0] 全流程落盘与重载），总计 134 项；`--selftest` 23 张 / `0 failure(s)`。
+- M3 风线样板完成（M3a S4 堡垒线 + 风车解放；M3b S1 谜题链 + 老磨盘 + 净化）。
+- 验证：Release|x64 构建通过；`--game-selftest` 134 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`；`--game` 外景 / S4 / S1 各 6s 冒烟存活、stderr 空。
+
 ## 2026-12-21 · feat: S1 谜题链
 
 - `combat_data.h/.cpp` + `combat.h/.cpp` + `targets.json`：`TargetDef/ReactionTarget.continuous`（强化通道每 0.1s 都发出反应事件，普通目标仍单次去重）；新增 `S1_crate`（light_crate → push，continuous），`S1_vane` 补 continuous。

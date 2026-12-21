@@ -373,6 +373,59 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                     return false;
                 }
             }
+            if (const json::Value* roots = bossValue->find("roots")) {
+                if (!roots->isObject()) {
+                    error = bctx + ": 'roots' must be an object";
+                    return false;
+                }
+                const std::string rctx = bctx + ".roots";
+                if (!readInt(*roots, "count", bd.rootsCount, false, error, rctx) ||
+                    !readNumber(*roots, "exposureNeeded", bd.rootExposureNeeded, false, error, rctx) ||
+                    !readNumber(*roots, "decayPerSecond", bd.rootExposureDecay, false, error, rctx) ||
+                    !readNumber(*roots, "windowDuration", bd.windowDuration, false, error, rctx) ||
+                    !readNumber(*roots, "damageCap", bd.windowDamageCap, false, error, rctx)) {
+                    return false;
+                }
+                if (bd.rootsCount < 1 || bd.rootExposureNeeded <= 0.0f || bd.rootExposureDecay < 0.0f ||
+                    bd.windowDuration <= 0.0f || bd.windowDamageCap < 0.0f) {
+                    error = rctx + ": invalid roots parameters";
+                    return false;
+                }
+            }
+            if (const json::Value* slam = bossValue->find("slam")) {
+                if (!slam->isObject()) {
+                    error = bctx + ": 'slam' must be an object";
+                    return false;
+                }
+                const std::string sctx2 = bctx + ".slam";
+                if (!readNumber(*slam, "radius", bd.slamRadius, false, error, sctx2) ||
+                    !readNumber(*slam, "windup", bd.slamWindup, false, error, sctx2) ||
+                    !readNumber(*slam, "damageHalf", bd.slamDamageHalf, false, error, sctx2) ||
+                    !readNumber(*slam, "cooldown", bd.slamCooldown, false, error, sctx2)) {
+                    return false;
+                }
+                if (bd.slamRadius <= 0.0f || bd.slamWindup <= 0.0f || bd.slamDamageHalf < 0.0f ||
+                    bd.slamCooldown <= 0.0f) {
+                    error = sctx2 + ": invalid slam parameters";
+                    return false;
+                }
+            }
+            if (const json::Value* roll = bossValue->find("roll")) {
+                if (!roll->isObject()) {
+                    error = bctx + ": 'roll' must be an object";
+                    return false;
+                }
+                const std::string rlctx = bctx + ".roll";
+                if (!readNumber(*roll, "windup", bd.rollWindup, false, error, rlctx) ||
+                    !readNumber(*roll, "speed", bd.rollSpeed, false, error, rlctx) ||
+                    !readNumber(*roll, "duration", bd.rollDuration, false, error, rlctx)) {
+                    return false;
+                }
+                if (bd.rollWindup <= 0.0f || bd.rollSpeed <= 0.0f || bd.rollDuration <= 0.0f) {
+                    error = rlctx + ": invalid roll parameters";
+                    return false;
+                }
+            }
         }
         enemies_.push_back(std::move(enemy));
     }

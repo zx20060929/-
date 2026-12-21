@@ -607,6 +607,23 @@ void GameSession::updateActiveActors(float dt)
             in.visible = false;
             continue;
         }
+        // Millerstone 击败后：Outro / Liberate 期间保持可见并播放 Liberate；Done 后隐藏模型。
+        if (boss_.managesActor(id) && boss_.defeated() && boss_.def().templateType == "millstone") {
+            if (boss_.phase() == BossPhase::Done) {
+                in.visible = false;
+                continue;
+            }
+            in.visible = true;
+            in.place = sp.pos;
+            in.yaw = sp.yaw;
+            const std::string& want = boss_.currentClip();
+            int clip = in.findClip(want.c_str());
+            if (clip < 0) clip = in.findClip("Idle_loop");
+            if (clip >= 0 && in.curClip != clip)
+                SceneRenderer::play(in, in.clips[static_cast<size_t>(clip)].name.c_str(), false);
+            renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
+            continue;
+        }
         // 已死亡：有 Death clip 则播完（mode 2），否则隐藏。
         if (!actors.alive(i)) {
             if (mode != 2 || in.findClip("Death") < 0) {
@@ -741,7 +758,14 @@ void GameSession::syncBossScene(const SceneDef& def, const std::vector<ActorSpaw
         cfg.preDefeated = true;
     if (!cfg.def.defeatFlag.empty() && save_.flags.count(cfg.def.defeatFlag) > 0) cfg.preDefeated = true;
     boss_.configure(cfg);
-    if (cfg.preDefeated) combat_.actors().setDormant(bossIndex, true);
+    if (cfg.preDefeated) {
+        combat_.actors().setDormant(bossIndex, true);
+        if (cfg.def.templateType == "millstone") {
+            for (int r = 1; r <= 3; ++r)
+                overlays_.setHidden("OVERLAY_Roots_Boss_0" + std::to_string(r), true);
+            overlays_.setHidden("OVERLAY_Haze_Floor", true);
+        }
+    }
 }
 
 void GameSession::applyBossEvents()
@@ -790,6 +814,30 @@ void GameSession::applyBossEvents()
                 }
                 break;
             }
+            case BossEvent::Type::RootBroken: {
+                // 逐根隐藏场景根须覆盖层 OVERLAY_Roots_Boss_0x（模型侧由 ItemVisual 隐藏）。
+                overlays_.setHidden("OVERLAY_Roots_Boss_0" + std::to_string(ev.index + 1), true);
+                // 根须碎散的紫色粒子
+                const glm::vec3 c = boss_.configured() ? boss_.home() : glm::vec3(0.0f);
+                for (int k = 0; k < 10; ++k) {
+                    const float ang = static_cast<float>(k) * (6.2831853f / 10.0f);
+                    VfxParticle p;
+                    p.pos = c + glm::vec3(std::cos(ang) * 0.8f, std::sin(ang) * 0.8f, 1.5f);
+                    p.vel = glm::vec3(std::cos(ang) * 2.0f, std::sin(ang) * 2.0f, 1.6f);
+                    p.life = 0.5f;
+                    p.maxLife = 0.5f;
+                    p.color = glm::vec3(0.55f, 0.25f, 0.85f) * 1.8f;
+                    p.size = 0.35f;
+                    vfxParticles_.push_back(p);
+                }
+                break;
+            }
+            case BossEvent::Type::RootReset:
+                for (int r = 1; r <= 3; ++r)
+                    overlays_.setHidden("OVERLAY_Roots_Boss_0" + std::to_string(r), false);
+                break;
+            case BossEvent::Type::WindowStart:
+                break;
         }
     }
 }
@@ -917,12 +965,18 @@ void GameSession::handleCombatEvents()
         }
         auto it = actorSkins_.find(aid);
         if (e.died) {
-            actorAnimMode_[aid] = 2;
-            if (it == actorSkins_.end()) continue;   // Shade 静态资产由 shadeVisuals_ 隐藏
+            if (it == actorSkins_.end()) {
+                actorAnimMode_[aid] = 2;
+                continue;   // Shade 静态资产由 shadeVisuals_ 隐藏
+            }
             SkinnedInstance& in = scene_->skins[it->second];
             if (in.findClip("Death") >= 0) {
+                actorAnimMode_[aid] = 2;
                 SceneRenderer::play(in, "Death", true);
+            } else if (boss_.managesActor(aid) && in.findClip("Liberate") >= 0) {
+                actorAnimMode_[aid] = 0;   // 守护者：由 Boss Outro 播放 Liberate
             } else {
+                actorAnimMode_[aid] = 2;
                 in.visible = false;
             }
         } else if (it != actorSkins_.end()) {
@@ -942,6 +996,14 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
     // M3：先交给谜题运行时（序列 / 进度 / 计数），再应用其效果（开门三效果等）。
     puzzles_.onReaction(e.targetId, e.action, activeScene_, e.tier == CastTier::Charged);
     applyPuzzleEffects(false);
+    // M3：守护者根须（S1_root_0x + break_roots 连续事件）→ BossRuntime exposure 累积。
+    if (e.action == "break_roots" && e.targetId.rfind("S1_root_0", 0) == 0 && e.targetId.size() >= 10) {
+        const int ri = static_cast<int>(e.targetId.back() - '1');
+        if (ri >= 0 && ri < 3) {
+            boss_.onRootReaction(ri, 0.1f);
+            applyBossEvents();
+        }
+    }
     const bool hasPart = !e.part.empty() && world_.findPart(e.part) != nullptr;
     if (e.action == "ring") {
         if (hasPart) partPulses_[e.part] = PartPulse{0.35f, 0.35f};   // 摆动脉冲 0->1->0
@@ -1397,6 +1459,17 @@ void GameSession::applyFrameState(FrameState& st) const
             st.itemVisuals.push_back(iv);
         }
     }
+    // M3：磨盘模型侧根须 OVERLAY_Roots_01..03 逐根隐藏（ItemVisual 优先于 skinned overlayVisible）。
+    if (boss_.configured() && boss_.def().templateType == "millstone") {
+        const std::string millAsset = "actor_" + boss_.actorId();
+        for (int r = 0; r < 3; ++r) {
+            ItemVisual iv;
+            iv.assetId = millAsset;
+            iv.nodeName = "OVERLAY_Roots_0" + std::to_string(r + 1);
+            iv.visible = !boss_.rootHidden(r);
+            st.itemVisuals.push_back(iv);
+        }
+    }
 
     const SceneDef* def = world_.findScene(activeScene_);
     if (def && !def->isOutdoor()) {
@@ -1572,7 +1645,13 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
     } else if (e.op == "toast") {
         if (!restore) showToast(texts_.get(e.target), 1.6f, 0);
     } else if (e.op == "flag") {
-        if (save_.flags.insert(e.target).second) {
+        const bool added = save_.flags.insert(e.target).second;
+        // M3：老磨盘被击败 → S1 核心层净化（隐藏薄雾层；风车外景 clean[0] 已由宝珠解锁）。
+        if (e.target == "boss:S1_millstone") {
+            overlays_.setHidden("OVERLAY_Haze_Floor", true);
+            clean_[0] = true;
+        }
+        if (added) {
             std::string werr;
             saveNow(werr);
         }
@@ -1720,6 +1799,29 @@ bool GameSession::debugRunInteraction(const std::string& id)
     const InteractionDef* in = puzzleData_.findInteraction(id);
     if (!in) return false;
     return runInteraction(*in);
+}
+
+void GameSession::debugMarkSolved(const std::string& id)
+{
+    if (save_.solvedPuzzles.insert(id).second) {
+        std::string werr;
+        saveNow(werr);
+    }
+    puzzles_.load(puzzleData_, save_.solvedPuzzles);
+}
+
+void GameSession::debugDefeatCaptain(const std::string& name)
+{
+    if (name.empty()) return;
+    if (save_.defeatedCaptains.insert(name).second) {
+        std::string werr;
+        saveNow(werr);
+    }
+}
+
+void GameSession::debugReloadPuzzles()
+{
+    puzzles_.load(puzzleData_, save_.solvedPuzzles);
 }
 
 void GameSession::updateInteractionPrompt()

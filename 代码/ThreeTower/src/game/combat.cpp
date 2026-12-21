@@ -138,6 +138,7 @@ void CombatRuntime::loadScene(const std::vector<ReactionTarget>& targets,
     cancelCasting();   // 清蓄力 / 通道状态与通道已触发记录
     reactionEvents_.clear();
     enemyHitEvents_.clear();
+    damageGateRemaining_ = -1.0f;
 
     // 保留玩家状态（血 / 冷却 / 元素 / 宝珠 / 无敌与翻滚计时），仅按新数据校正上限。
     const int dataMaxHp = data.player().maxHpHalf;
@@ -175,6 +176,7 @@ void CombatRuntime::resetAfterRespawn(const CombatData& data, const MagicData& m
     knockbackTime_ = 0.0f;
     cancelCasting();
     projectiles_.clear();
+    damageGateRemaining_ = -1.0f;
 
     actors_.resetAfterRespawn();
     // 保留 player_.element、lastOrbMask_、debugOrbMask_（复活不丢当前元素与调试宝珠）。
@@ -681,7 +683,21 @@ void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier,
     }
 
     ActorDamageResult res;
-    if (hasDamage && damage > 0.0f) res = actors_.applyHit(index, element, damage);
+    // M3 伤害门：窗口内对普通 HP 敌人限制伤害总量；hitsMode（Shade）不受限。
+    float damageToApply = hasDamage ? damage : 0.0f;
+    bool applyDamage = hasDamage && damage > 0.0f;
+    const bool gated = damageGateRemaining_ >= 0.0f && !(def && def->hitsMode);
+    if (applyDamage && gated) {
+        damageToApply = std::min(damageToApply, std::max(0.0f, damageGateRemaining_));
+        if (damageToApply <= 1.0e-5f) {
+            applyDamage = false;
+            damageToApply = 0.0f;
+        }
+    }
+    if (applyDamage) {
+        res = actors_.applyHit(index, element, damageToApply);
+        if (res.hit && gated) damageGateRemaining_ = std::max(0.0f, damageGateRemaining_ - res.damageDealt);
+    }
     if (!statusId.empty() && magic_) {
         if (const ElementStatusDef* status = magic_->findStatus(statusId)) actors_.applyStatus(index, *status);
     }
@@ -690,7 +706,7 @@ void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier,
     ev.actorIndex = index;
     ev.element = element;
     ev.tier = tier;
-    ev.damage = hasDamage ? damage : 0.0f;
+    ev.damage = applyDamage ? damageToApply : 0.0f;
     ev.died = res.died;
     ev.staggered = actors_.staggered(index);
     ev.wet = actors_.wet(index);
@@ -724,6 +740,11 @@ void CombatRuntime::debugDamagePlayerHalf(int half)
     // 走完整受击逻辑：受无敌帧限制（连续扣血请间隔 > hurtInvulnerable，或用 debugSetHp）。
     damagePlayer(half);
     syncSnapshot();
+}
+
+void CombatRuntime::setDamageGate(float cap)
+{
+    damageGateRemaining_ = cap;
 }
 
 bool CombatRuntime::tryEnemyHitPlayer(float halfDamage, const glm::vec3& dir, float knockbackSpeed)

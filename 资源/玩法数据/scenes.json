@@ -70,6 +70,7 @@
       "name": "S1 风车磨坊室内",
       "kind": "indoor",
       "file": "scene_windmill.glb",
+      "element": "wind",
       "sceneGroup": 1,
       "lighting": {"sunScale": 0.30, "skyScale": 0.50, "groundScale": 0.55, "fogScale": 0.35, "fogDensity": 0.0060, "shadows": false},
       "entryAnchor": "ANCHOR_entry",
@@ -86,6 +87,24 @@
           "anchor": "ANCHOR_enemy_guardian_01",
           "patrol": [],
           "role": "boss"
+        },
+        {
+          "id": "S1_summon_01",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_guardian_01",
+          "patrol": [],
+          "role": "summon"
+        },
+        {
+          "id": "S1_summon_02",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_guardian_01",
+          "patrol": [],
+          "role": "summon"
         }
       ]
     },

@@ -97,6 +97,9 @@ public:
     bool overlayHidden(const std::string& node) const;
     float partValue(const std::string& node) const { return parts_.value(node); }
     bool debugRunInteraction(const std::string& id);
+    void debugMarkSolved(const std::string& id);
+    void debugDefeatCaptain(const std::string& name);
+    void debugReloadPuzzles();
     bool hasDiary(const std::string& key) const { return save_.diaries.count(key) > 0; }
     bool hasFlag(const std::string& flag) const { return save_.flags.count(flag) > 0; }
     bool diaryOpen() const { return diaryOpen_; }

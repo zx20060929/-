@@ -40,6 +40,30 @@
       "continuous": true
     },
     {
+      "id": "S1_root_01",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_boss_roots_01",
+      "reaction": "corrupt_roots",
+      "part": "",
+      "continuous": true
+    },
+    {
+      "id": "S1_root_02",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_boss_roots_02",
+      "reaction": "corrupt_roots",
+      "part": "",
+      "continuous": true
+    },
+    {
+      "id": "S1_root_03",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_boss_roots_03",
+      "reaction": "corrupt_roots",
+      "part": "",
+      "continuous": true
+    },
+    {
       "id": "S3_hay",
       "scene": "scene_beacon",
       "anchor": "ANCHOR_trigger_hay",

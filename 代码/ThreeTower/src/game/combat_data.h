@@ -69,7 +69,19 @@ struct BossDef {
     int summonCount = 2;
     float summonCooldown = 12.0f;
     float summonWindup = 0.6f;
-    float summonDamageHalf = 0.0f;
+    // Millstone / 守护者：根须暴露 + 输出窗口 + 二轮技能
+    int rootsCount = 3;
+    float rootExposureNeeded = 2.0f;
+    float rootExposureDecay = 1.5f;
+    float windowDuration = 10.0f;
+    float windowDamageCap = 10.0f;
+    float slamRadius = 3.5f;
+    float slamWindup = 1.0f;
+    float slamDamageHalf = 2.0f;
+    float slamCooldown = 3.0f;
+    float rollWindup = 0.5f;
+    float rollSpeed = 7.0f;
+    float rollDuration = 0.5f;
 };
 
 struct EnemyDef {

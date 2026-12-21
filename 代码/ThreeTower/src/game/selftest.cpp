@@ -1799,6 +1799,221 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
     }
 
+    // ---- 3l. M3b: 老磨盘 Boss + 伤害门（headless）----
+    if (const EnemyDef* millDef = combatData.findEnemy("Millstone")) {
+        if (millDef->boss.defined) {
+            const float ks = 1.0f / 60.0f;
+            AiQuery aq;
+            CombatQuery cq;
+            // 伤害门：1.0 心上限，消耗完后免伤；关闭后恢复
+            {
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"gate_k", "Knight", "", glm::vec3(0.0f, 6.0f, 0.0f), 3.14159265f});
+                CombatRuntime c;
+                c.loadScene({}, spawns, combatData, magic);
+                c.setDamageGate(1.0f);
+                auto fire = [&](std::vector<EnemyHitEvent>& evs) {
+                    c.debugCastBasic(Element::Wind, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                    for (int i = 0; i < 60; ++i) {
+                        CombatTickInput cin;
+                        cin.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                        c.tick(ks, cin, cq);
+                        for (const EnemyHitEvent& e : c.drainEnemyHitEvents()) evs.push_back(e);
+                    }
+                };
+                std::vector<EnemyHitEvent> e1, e2, e3, e4;
+                fire(e1);
+                fire(e2);
+                fire(e3);
+                const bool gateOk = std::fabs(c.actors().hp(0) - 3.0f) < 1.0e-3f &&
+                                    std::fabs(c.damageGateRemaining()) < 1.0e-4f;
+                c.setDamageGate(-1.0f);
+                fire(e4);
+                const bool gateOffOk = std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f;
+                ch.check(gateOk && gateOffOk,
+                         "combat: damage gate caps HP damage (1.0 hearts) then blocks hits until disabled");
+            }
+            // Millstone：根须顺序 / 2s exposure / 1.5/s 衰减 / 10s 窗口 / 二轮 / 狂怒 / Liberate 4.5s
+            {
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"mill", "Millstone", "wind", glm::vec3(0.0f, 0.0f, 14.0f), 0.0f});
+                ActorSpawn s1{"mill_summon_1", "Shade", "wind", glm::vec3(0.0f, 0.0f, 14.0f), 0.0f};
+                s1.dormant = true;
+                spawns.push_back(s1);
+                ActorSpawn s2{"mill_summon_2", "Shade", "wind", glm::vec3(0.0f, 0.0f, 14.0f), 0.0f};
+                s2.dormant = true;
+                spawns.push_back(s2);
+                CombatRuntime combat;
+                combat.loadScene({}, spawns, combatData, magic);
+                BossConfig cfg;
+                cfg.actorId = "mill";
+                cfg.kind = "Millstone";
+                cfg.actorIndex = 0;
+                cfg.def = millDef->boss;
+                cfg.def.introCinematic.clear();
+                cfg.home = glm::vec3(0.0f, 0.0f, 14.0f);
+                cfg.hasTrigger = true;
+                cfg.triggerPos = glm::vec3(0.0f, -8.0f, 14.0f);
+                cfg.summonIndices = {1, 2};
+                cfg.summonSpawn = {glm::vec3(-3.0f, -3.0f, 14.0f), glm::vec3(3.0f, -3.0f, 14.0f)};
+                BossRuntime boss;
+                boss.configure(cfg);
+                CombatTickInput cin;
+                cin.playerPos = glm::vec3(0.0f, -8.0f, 14.0f);
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);   // 触发 → Shield
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);   // Shield 首 tick 设置伤害门 0
+                const bool shieldOk = boss.phase() == BossPhase::Shield &&
+                                      std::fabs(combat.damageGateRemaining()) < 1.0e-4f;
+                // 错序根须被忽略
+                boss.onRootReaction(1, 0.1f);
+                const bool orderIgnore = boss.rootIndex() == 0 && boss.rootExposure() == 0.0f;
+                // 1.9s < 2s，停手后衰减 1.5/s
+                for (int i = 0; i < 19; ++i) {
+                    boss.onRootReaction(0, 0.1f);
+                    combat.tick(ks, cin, cq);
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    boss.drainEvents();
+                }
+                const float expBefore = boss.rootExposure();
+                for (int i = 0; i < 30; ++i) {
+                    combat.tick(ks, cin, cq);
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    boss.drainEvents();
+                }
+                const float expAfter = boss.rootExposure();
+                const bool decayOk = expBefore > 1.8f && expAfter < expBefore - 0.2f && boss.rootIndex() == 0;
+                // 依次破 3 根（第 1 根再补 20 次）
+                auto breakRoot = [&](int rootIdx, std::vector<BossEvent>& out) {
+                    for (int i = 0; i < 20; ++i) boss.onRootReaction(rootIdx, 0.1f);
+                    for (const BossEvent& e : boss.drainEvents()) out.push_back(e);
+                };
+                std::vector<BossEvent> broken;
+                breakRoot(0, broken);
+                const bool root0Ok = boss.rootIndex() == 1 && boss.rootHidden(0) && !boss.rootHidden(1);
+                breakRoot(1, broken);
+                breakRoot(2, broken);
+                int brokenEv = 0;
+                for (const BossEvent& e : broken)
+                    if (e.type == BossEvent::Type::RootBroken) ++brokenEv;
+                const bool rootsOk = root0Ok && brokenEv == 3 && boss.rootIndex() == 3;
+                // 下一 tick 打开输出窗口 10s（伤害门 10）
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);
+                bool winEv = false;
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::WindowStart && std::fabs(e.value - 10.0f) < 1.0e-4f)
+                        winEv = true;
+                const bool windowOk = winEv && boss.windowOpen() &&
+                                      std::fabs(boss.windowRemaining() - 10.0f) < 0.1f &&
+                                      std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-4f;
+                // 10s 窗口结束 → 二轮：根须重置 + 召唤 2 Shade + 无敵
+                for (int i = 0; i < 610; ++i) {
+                    combat.tick(ks, cin, cq);
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    boss.drainEvents();
+                }
+                const bool phase2Ok = boss.phase2() && boss.phase() == BossPhase::Phase2 &&
+                                      !boss.rootHidden(0) && !boss.rootHidden(1) && !boss.rootHidden(2) &&
+                                      !combat.actors().dormant(1) && !combat.actors().dormant(2) &&
+                                      std::fabs(combat.damageGateRemaining()) < 1.0e-4f;
+                // 二轮破 3 根 → Window2 → 10s 不杀 → 狂怒解除伤害门
+                std::vector<BossEvent> b2;
+                breakRoot(0, b2);
+                breakRoot(1, b2);
+                breakRoot(2, b2);
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);
+                boss.drainEvents();
+                const bool win2Ok = boss.phase() == BossPhase::Window2 &&
+                                    std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-4f;
+                for (int i = 0; i < 610; ++i) {
+                    combat.tick(ks, cin, cq);
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    boss.drainEvents();
+                }
+                const bool enrageOk = boss.enraged() && combat.damageGateRemaining() < 0.0f;
+                ch.check(shieldOk && orderIgnore && decayOk && rootsOk && windowOk && phase2Ok && win2Ok &&
+                             enrageOk,
+                         "boss: millstone roots (order/2s/decay) -> 10s window cap 10 -> phase2 reset+summon -> window2 -> enrage",
+                         fmt("expBefore=%.2f expAfter=%.2f", static_cast<double>(expBefore),
+                             static_cast<double>(expAfter)));
+                // 击败：Liberate 4.5s（期间不开始 end 演出）→ end 演出 → Done
+                combat.actors().applyHit(0, Element::Wind, 20.0f);
+                boss.tick(ks, combat, cin.playerPos, true, aq);
+                bool defeatEv = false;
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::Defeat && e.text == "boss:S1_millstone") defeatEv = true;
+                const bool liberateStartOk = defeatEv && boss.phase() == BossPhase::Outro &&
+                                             boss.currentClip() == "Liberate" && boss.rootHidden(0);
+                bool earlyCine = false;
+                for (int i = 0; i < 264; ++i) {   // 4.4s
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    for (const BossEvent& e : boss.drainEvents())
+                        if (e.type == BossEvent::Type::StartCinematic) earlyCine = true;
+                }
+                bool endCine = false;
+                for (int i = 0; i < 15; ++i) {   // +0.25s → 越过 4.5s
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    for (const BossEvent& e : boss.drainEvents())
+                        if (e.type == BossEvent::Type::StartCinematic && e.text == "S1_millstone_end")
+                            endCine = true;
+                }
+                boss.notifyCinematicFinished("S1_millstone_end");
+                const bool doneOk = boss.phase() == BossPhase::Done;
+                ch.check(liberateStartOk && !earlyCine && endCine && doneOk,
+                         "boss: millstone defeat -> Liberate 4.5s -> end cinematic -> Done");
+            }
+        } else {
+            ch.check(false, "boss: enemies.json Millstone boss block missing");
+        }
+    }
+
+    // ---- 3m. M3 全流程 headless 脚本：新档 → S4 → 宝珠 → S1 → Boss → clean[0] ----
+    {
+        const std::filesystem::path fdir = std::filesystem::temp_directory_path() / "threetower_m3_flow";
+        std::error_code ec;
+        std::filesystem::remove_all(fdir, ec);
+        std::filesystem::create_directories(fdir, ec);
+        const std::filesystem::path fpath = fdir / "flow.json";
+        SaveData fresh = defaultSave();
+        std::string werr;
+        writeSaveAtomic(fpath, fresh, werr);
+        GameSession s;
+        std::string gerr;
+        bool ok = s.init(assetRoot, fpath, true, false, 0.0f, 0.0f, gerr);
+        ok = ok && !s.hasOrb("wind") && !s.buildingClean(0);
+        // S4：风铃门 → 队长败 → 宝珠台取珠（日记入档）
+        s.debugMarkSolved("S4_bell_gate");
+        s.debugDefeatCaptain("CaptainMessenger");
+        s.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S4_captain", 1.0f, 0.0f});
+        ok = ok && s.debugRunInteraction("S4_orb_wind") && s.hasOrb("wind") && s.buildingClean(0) &&
+             s.hasDiary("diary.WindOutpost_02");
+        // S1：风轮 → 升降台 → 木箱 → 核心门 → chain
+        s.debugMarkSolved("S1_vane");
+        ok = ok && s.debugRunInteraction("S1_lift_interact");
+        s.debugMarkSolved("S1_crate");
+        ok = ok && s.debugRunInteraction("S1_door_interact") && s.hasFlag("S1:core_open");
+        // 老磨盘击败 → 净化 flag
+        s.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S1_millstone", 1.0f, 0.0f});
+        ok = ok && s.hasFlag("boss:S1_millstone") && s.buildingClean(0);
+        // 重载存档：进度全部保留
+        GameSession s2;
+        std::string gerr2;
+        const bool reloadOk = s2.init(assetRoot, fpath, false, false, 0.0f, 0.0f, gerr2);
+        const SaveData& sd = s2.save();
+        const bool persistOk = reloadOk && s2.hasOrb("wind") && s2.buildingClean(0) &&
+                               s2.hasFlag("boss:S1_millstone") && s2.hasFlag("S1:core_open") &&
+                               sd.defeatedCaptains.count("CaptainMessenger") == 1 &&
+                               sd.solvedPuzzles.count("S4_bell_gate") == 1 &&
+                               sd.solvedPuzzles.count("S1_path_open") == 1 &&
+                               sd.orbs.count("wind") == 1;
+        ok = ok && persistOk;
+        ch.check(ok, "flow: new save -> S4 -> wind orb -> S1 chain -> millstone -> clean[0] persists across reload");
+        std::filesystem::remove_all(fdir, ec);
+    }
+
     int indoorScenes = 0;
     bool sceneFilesOk = true;
     bool sceneGroupsOk = true;

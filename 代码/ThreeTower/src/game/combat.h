@@ -124,6 +124,11 @@ public:
     // halfDamage 为半心单位（四舍五入）；dir 为击退方向（水平）；knockbackSpeed<=0 用 player.json 默认值。
     bool tryEnemyHitPlayer(float halfDamage, const glm::vec3& dir, float knockbackSpeed = 0.0f);
 
+    // M3 Boss 伤害门：cap >= 0 启用（当前窗口内对普通 HP 敌人最多允许造成 cap 心伤害；0 = 无敌）；
+    // cap < 0 关闭（默认）。Shade 等 hitsMode 敌人不受伤害门限制；状态施加（硬直 / 水湿 / 灼烧）不受限。
+    void setDamageGate(float cap);
+    float damageGateRemaining() const { return damageGateRemaining_; }
+
     // 调试 / 自检入口（不经过 InputState）：
     // 走完整受击逻辑（受受击/翻滚无敌帧限制）；测试死亡请用 debugSetHp，或多次间隔调用。
     void debugDamagePlayerHalf(int half);   // 直接扣半心（走受击无敌/死亡判定，可测受击与死亡）
@@ -177,6 +182,7 @@ private:
     std::vector<std::string> channelTriggered_;   // 本次通道已触发过的反应目标 id
     unsigned lastOrbMask_ = 0;                    // 最近一次 tick 的有效宝珠掩码
     unsigned debugOrbMask_ = 0;                   // debugGrantOrbs 设置的掩码
+    float damageGateRemaining_ = -1.0f;           // <0 = 伤害门关闭
 
     std::vector<ReactionEvent> reactionEvents_;
     std::vector<EnemyHitEvent> enemyHitEvents_;
