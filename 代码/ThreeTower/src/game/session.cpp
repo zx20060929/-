@@ -1,6 +1,7 @@
 #include "game/session.h"
 
 #include "game/glbscan.h"
+#include "game/hud.h"
 
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
@@ -29,6 +30,17 @@ constexpr float kCheckpointRadius = 1.5f;
 glm::vec2 horizontal2(const glm::vec3& a, const glm::vec3& b)
 {
     return glm::vec2(a.x - b.x, a.y - b.y);
+}
+
+// 元素发光颜色（线性空间近似，HDR 加法精灵用）：风 #2E9C8B / 水 #3B7FC4 / 火 #D9742B。
+glm::vec3 elementGlowColor(Element e)
+{
+    switch (e) {
+        case Element::Wind: return glm::vec3(0.18f, 0.61f, 0.55f) * 1.8f;
+        case Element::Water: return glm::vec3(0.23f, 0.50f, 0.77f) * 1.8f;
+        case Element::Fire: return glm::vec3(0.85f, 0.45f, 0.17f) * 2.0f;
+    }
+    return glm::vec3(1.0f);
 }
 
 } // namespace
@@ -221,9 +233,7 @@ void GameSession::spawnActorsForScene(const SceneDef& def)
 {
     if (!scene_ || !renderer_) return;
     for (const SceneActorDef& actor : def.actors) {
-        // Shade 是静态三变体 glb（无骨骼 / 无 clip）：M2 步骤 8 接静态变体显示前先跳过，
-        // 避免按蒙皮模型加载失败刷 stderr。
-        if (actor.glb.empty() || actor.kind == "Shade") continue;
+        if (actor.glb.empty()) continue;
         const Anchor* anchor = scene_->findAnchor(def.sceneGroup, actor.anchor);
         if (!anchor) {
             std::fprintf(stderr, "[game] actor %s: spawn anchor %s missing\n", actor.id.c_str(),
@@ -232,6 +242,16 @@ void GameSession::spawnActorsForScene(const SceneDef& def)
         }
         const std::filesystem::path p = exportDir_ / actor.glb;
         std::string lerr;
+        if (actor.kind == "Shade") {
+            // Shade 是静态三变体 glb（无骨骼 / 无 clip）：一次 loadGlb 加载三个变体节点，
+            // 由 applyFrameState 的 ItemVisual 只显示当前堡垒元素对应的那个变体。
+            const std::string assetId = "actor_" + actor.id;
+            if (!renderer_->loadGlb(*scene_, assetId, actor.display, p.string(), anchor->world,
+                                    glm::vec3(1.0f), def.sceneGroup, lerr)) {
+                std::fprintf(stderr, "[game] shade %s: load failed: %s\n", actor.id.c_str(), lerr.c_str());
+            }
+            continue;
+        }
         const int idx = renderer_->loadSkinned(*scene_, "actor_" + actor.id, p.string(), anchor->world, false,
                                                lerr);
         if (idx < 0) {
@@ -402,6 +422,9 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     ps.yaw = player_.state().yaw;
     renderer_->poseSkinned(ps);
     partPulses_.clear();
+    vfxParticles_.clear();
+    actorHitFlash_.clear();
+    clearNodeStyles();
     syncCombatScene(*def);
     updateActiveActors(0.0f);
     return true;
@@ -425,6 +448,9 @@ void GameSession::triggerRespawn()
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
     partPulses_.clear();
+    vfxParticles_.clear();
+    actorHitFlash_.clear();
+    clearNodeStyles();
     combat_.resetAfterRespawn(combatData_, magicData_);
     // 当前场景敌人动画复位为待机（逻辑侧敌人已由 resetAfterRespawn 恢复）。
     const SceneDef* cur = world_.findScene(activeScene_);
@@ -579,13 +605,44 @@ void GameSession::syncCombatScene(const SceneDef& def)
         SceneRenderer::play(in, "Idle_loop", true);
         actorAnimMode_[actor.id] = 0;
     }
+    // Shade 静态变体：按堡垒元素选择节点（一次 loadGlb 加载三个变体，ItemVisual 控制显隐）。
+    shadeVisuals_.clear();
+    for (const SceneActorDef& actor : def.actors) {
+        if (actor.kind != "Shade") continue;
+        if (!scene_ || scene_->assetById.find("actor_" + actor.id) == scene_->assetById.end()) continue;
+        const EnemyDef* ed = combatData_.findEnemy("Shade");
+        std::string variant;
+        if (ed) {
+            if (def.element == "wind") variant = ed->variantWind;
+            else if (def.element == "water") variant = ed->variantWater;
+            else if (def.element == "fire") variant = ed->variantFire;
+        }
+        shadeVisuals_.push_back(ShadeVisual{"actor_" + actor.id, variant, actor.id});
+        actorAnimMode_[actor.id] = 0;
+    }
 }
 
 void GameSession::handleCombatEvents()
 {
     for (const EnemyHitEvent& e : combat_.drainEnemyHitEvents()) {
         if (!scene_ || e.actorIndex < 0 || e.actorIndex >= combat_.actors().count()) continue;
-        const std::string& aid = combat_.actors().spawn(e.actorIndex).id;
+        const ActorSpawn& sp = combat_.actors().spawn(e.actorIndex);
+        const std::string& aid = sp.id;
+        // 受击闪白 + 命中粒子（最小 VFX；对 Shade 与蒙皮敌人生效）。
+        actorHitFlash_[aid] = 0.15f;
+        const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, 0.9f);
+        const glm::vec3 pcol = elementGlowColor(e.element);
+        for (int k = 0; k < 6; ++k) {
+            const float ang = (float(k) + 0.5f) * (6.2831853f / 6.0f);
+            VfxParticle p;
+            p.pos = center;
+            p.vel = glm::vec3(std::cos(ang) * 2.2f, std::sin(ang) * 2.2f, 1.2f + 0.3f * float(k % 2));
+            p.life = 0.35f;
+            p.maxLife = 0.35f;
+            p.color = pcol;
+            p.size = 0.28f;
+            vfxParticles_.push_back(p);
+        }
         auto it = actorSkins_.find(aid);
         if (it == actorSkins_.end()) continue;
         SkinnedInstance& in = scene_->skins[it->second];
@@ -837,6 +894,18 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     if (pit->second.remaining <= 0.0f) pit = partPulses_.erase(pit);
                     else ++pit;
                 }
+                // 受击闪白计时 + 命中粒子（固定步长）。
+                for (auto& kv : actorHitFlash_) kv.second = std::max(0.0f, kv.second - kStep);
+                for (auto vit = vfxParticles_.begin(); vit != vfxParticles_.end();) {
+                    vit->life -= kStep;
+                    if (vit->life <= 0.0f) {
+                        vit = vfxParticles_.erase(vit);
+                        continue;
+                    }
+                    vit->pos += vit->vel * kStep;
+                    vit->vel.z -= 6.0f * kStep;
+                    ++vit;
+                }
                 const PlayerCombatState& pcs = combat_.snapshot().player;
 
                 PlayerInput in;
@@ -900,6 +969,17 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         player.finished = false;
         renderer_->poseSkinned(player);
     }
+
+    // ---- 受击闪白：逐 actor nodeTint（key = skin id / Shade assetId "actor_<id>"） ----
+    for (auto it = actorHitFlash_.begin(); it != actorHitFlash_.end();) {
+        if (it->second > 0.0f) {
+            setNodeStyle("actor_" + it->first, glm::vec3(1.6f, 1.6f, 1.6f), glm::vec3(0.5f, 0.5f, 0.5f));
+            ++it;
+        } else {
+            clearNodeStyle("actor_" + it->first);
+            it = actorHitFlash_.erase(it);
+        }
+    }
 }
 
 void GameSession::applyFrameState(FrameState& st) const
@@ -918,6 +998,42 @@ void GameSession::applyFrameState(FrameState& st) const
     st.angleVane = angleVane_;
     st.nodeTints = nodeTints_;
     if (scene_) overlays_.apply(scene_->overlayNodes, st.overlayAlpha);
+
+    // M2 最小 VFX：弹体 + 拖尾 / 通道前端 / 命中粒子 → 独立 glow 点精灵（不占 16 灯槽）。
+    st.glowSprites.clear();
+    const CombatSnapshot& cs = combat_.snapshot();
+    for (const Projectile& p : cs.projectiles) {
+        const glm::vec3 col = elementGlowColor(p.element);
+        st.glowSprites.push_back(GlowSprite{p.pos, col, 0.55f});
+        st.glowSprites.push_back(GlowSprite{p.pos - p.dir * 0.45f, col * 0.5f, 0.32f});
+        st.glowSprites.push_back(GlowSprite{p.pos - p.dir * 0.9f, col * 0.25f, 0.2f});
+    }
+    if (cs.player.castPhase == CastPhase::Channeling) {
+        const glm::vec3 col = elementGlowColor(cs.player.element);
+        const glm::vec3 aim(-std::cos(camPitch_) * std::cos(camYaw_),
+                            -std::cos(camPitch_) * std::sin(camYaw_), -std::sin(camPitch_));
+        const glm::vec3 origin = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.2f);
+        st.glowSprites.push_back(GlowSprite{origin + aim * 1.6f, col, 0.9f});
+        st.glowSprites.push_back(GlowSprite{origin + aim * 3.0f, col * 0.6f, 0.6f});
+    }
+    for (const VfxParticle& p : vfxParticles_) {
+        const float k = std::max(0.0f, p.life / p.maxLife);
+        st.glowSprites.push_back(GlowSprite{p.pos, p.color * k, p.size * (0.4f + 0.6f * k)});
+    }
+    // Shade 静态变体显隐：三变体节点只显示当前堡垒元素对应者，死亡后全部隐藏。
+    st.itemVisuals.clear();
+    for (const ShadeVisual& sv : shadeVisuals_) {
+        bool dead = false;
+        auto mit = actorAnimMode_.find(sv.actorId);
+        if (mit != actorAnimMode_.end() && mit->second == 2) dead = true;
+        for (const char* node : {"Shade_Body", "Shade_Body_Tide", "Shade_Body_Cinder"}) {
+            ItemVisual iv;
+            iv.assetId = sv.assetId;
+            iv.nodeName = node;
+            iv.visible = !dead && sv.variant == node;
+            st.itemVisuals.push_back(iv);
+        }
+    }
 
     const SceneDef* def = world_.findScene(activeScene_);
     if (def && !def->isOutdoor()) {
@@ -1058,52 +1174,35 @@ void GameSession::debugSetPosition(glm::vec3 pos)
 
 void GameSession::drawHud() const
 {
-    const float fa = fade_.alpha();
-    if (fa > 0.001f) {
-        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), ImGui::GetIO().DisplaySize,
-                                                      IM_COL32(0, 0, 0, static_cast<int>(fa * 255.0f)));
+    const PlayerCombatState& pcs = combat_.snapshot().player;
+    HudSnapshot snap;
+    snap.hpHalf = pcs.hpHalf;
+    snap.maxHpHalf = pcs.maxHpHalf;
+    snap.hurtFlash = pcs.hurtFlash;
+    snap.element = pcs.element;
+    snap.hasOrb[0] = hasOrb("wind");
+    snap.hasOrb[1] = hasOrb("water");
+    snap.hasOrb[2] = hasOrb("fire");
+    snap.cooldown = pcs.cooldown;
+    snap.cooldownTotal = pcs.cooldownTotal;
+    snap.castPhase = static_cast<int>(pcs.castPhase);
+    snap.chargeTime = pcs.chargeTime;
+    snap.channelTime = pcs.channelTime;
+    if (const SpellDef* sp = magicData_.findSpell(elementName(pcs.element))) {
+        snap.chargeThreshold = sp->charged.chargeTime;
+        snap.channelDuration = sp->charged.activeDuration;
     }
-
-    const PlayerState& ps = player_.state();
     const SceneDef* def = world_.findScene(activeScene_);
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-                             ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
-                             ImGuiWindowFlags_NoNav;
-    ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.55f);
-    ImGui::Begin("##gamehud", nullptr, flags);
-    ImGui::Text("三塔之村 · M1c 碰撞 / 场景 / 渲染");
-    ImGui::Text("场景：%s", def ? def->name.c_str() : activeScene_.c_str());
-    ImGui::Text("位置 (%.2f, %.2f, %.2f)  %s", static_cast<double>(ps.pos.x), static_cast<double>(ps.pos.y),
-                static_cast<double>(ps.pos.z), ps.grounded ? "着地" : "空中");
-    ImGui::Text("速度 %.1f m/s  生命 %d.%d / %d 心", static_cast<double>(ps.speed), hpHalf_ / 2,
-                (hpHalf_ % 2) * 5, maxHpHalf_ / 2);
-    if (!checkpointId_.empty()) ImGui::Text("检查点：%s", checkpointId_.c_str());
-    if (!saveNotice_.empty() && saveNoticeTime_ > 0.0f) ImGui::Text("%s", saveNotice_.c_str());
-    ImGui::Separator();
-    ImGui::Text("WASD 移动 / 空格 跳跃 / 鼠标 视角");
-    ImGui::Text("滚轮 缩放 / Esc 暂停");
-    ImGui::End();
-
-    if (saveToast_ > 0.0f && !saveToastText_.empty()) {
-        const ImVec2 ds = ImGui::GetIO().DisplaySize;
-        ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, 84.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-        ImGui::SetNextWindowBgAlpha(0.55f);
-        ImGui::Begin("##gametoast", nullptr, flags);
-        ImGui::Text("%s", saveToastText_.c_str());
-        ImGui::End();
-    }
-
-    if (paused_) {
-        const ImVec2 ds = ImGui::GetIO().DisplaySize;
-        ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowBgAlpha(0.75f);
-        ImGui::Begin("##gamepaused", nullptr, flags);
-        ImGui::Text("已暂停");
-        ImGui::Text("Esc 继续 · 关闭窗口退出");
-        ImGui::End();
-    }
+    snap.sceneName = def ? def->name : activeScene_;
+    snap.checkpoint = checkpointId_;
+    snap.notice = (saveNoticeTime_ > 0.0f) ? saveNotice_ : std::string();
+    snap.toast = (saveToast_ > 0.0f) ? saveToastText_ : std::string();
+    snap.paused = paused_;
+    snap.fadeAlpha = fade_.alpha();
+    snap.pos = player_.state().pos;
+    snap.speed = player_.state().speed;
+    snap.grounded = player_.state().grounded;
+    game::drawHud(snap);
 }
 
 } // namespace game

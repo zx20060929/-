@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 最小 VFX、HUD 与 Shade 静态三变体（M2 完成）
+
+- `scene.h/.cpp`：`FrameState` 新增默认空的 `glowSprites`（独立加法点精灵，不占 16 灯槽）与 `itemVisuals`（逐资产/逐节点显隐与 alpha）；`drawGlowPass` 合并绘制灯光与 glowSprites，`resolveItem` 应用 ItemVisual；默认空 → 查看器与 `--selftest` 23 图不变。
+- 新增 `hud.h/.cpp`：`HudSnapshot` + ImDrawList HUD——生命心（支持半心）、三系元素与宝珠解锁状态、施法冷却环、蓄力/通道条、受击红边、渐黑、暂停、toast 与操作提示；`session.drawHud` 改为构造快照调用 `game::drawHud`。
+- `session.h/.cpp`：弹体 + 拖尾 / 通道前端光点 / 命中粒子（`vfxParticles_`）写入 `glowSprites`；敌人受击 0.15s 白色闪白（nodeTint）；`Shade` 改为 `loadGlb` 静态加载三变体，按堡垒 `element` 用 `ItemVisual` 只显示对应节点（死亡隐藏）；场景切换 / 重生清理 VFX、闪白与着色。
+- `ThreeTower.vcxproj` 登记 `hud.h/.cpp`。
+- 验证：Release|x64 构建通过；`--game-selftest` 105 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`；`--game` 外景与 S4 室内各 5s 冒烟存活、stderr 空（Shade 静态加载成功）。
+
 ## 2026-12-21 · feat: 元素反应事件驱动部件与着色
 
 - `session.h/.cpp`：`handleReactionEvent` 分派——`ring` 对风铃部件施加 0.35s 摆动脉冲（`partPulses_` 固定 tick 衰减并 `setPartValue` 同步渲染与碰撞）、`turn` 对风轮累进旋转（+0.25 封顶 1）、`burn` 给干草部件加橙红 tint/emissive、`light`/`fan_flame` 给火盆加暖色高亮、`extinguish` 清除（新增 `clearNodeStyle(key)`）；场景切换与重生清空脉冲。M2 仅幂等演示，不解门、不记谜题序列。

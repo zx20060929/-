@@ -278,6 +278,23 @@ struct NodeTint {
     glm::vec3 emissive{0.0f, 0.0f, 0.0f};
 };
 
+// M2: independent additive glow sprites (projectiles / channel / hit particles); not counted
+// against the 16 point-light slots. Default empty -> viewer / --selftest unchanged.
+struct GlowSprite {
+    glm::vec3 pos{0.0f};
+    glm::vec3 color{1.0f};   // linear RGB (added)
+    float size = 0.5f;       // world-space billboard size (m)
+};
+
+// M2: per-asset / per-node visibility + opacity override for static items (e.g. Shade variants).
+// nodeName empty = applies to every item of the asset. Default empty -> unchanged.
+struct ItemVisual {
+    std::string assetId;
+    std::string nodeName;
+    bool visible = true;
+    float alpha = 1.0f;
+};
+
 // Per-frame state driving visibility, lighting, shadows and part animation.
 struct FrameState {
     glm::mat4 viewProj{1.0f};
@@ -330,6 +347,8 @@ struct FrameState {
     // M1c rendering controls:
     std::vector<float> overlayAlpha;   // opacity factor per Scene::overlayNodes entry (0 = hidden; empty = 1)
     std::vector<NodeTint> nodeTints;   // per-item / per-actor tint + emissive overrides
+    std::vector<GlowSprite> glowSprites;   // M2 additive glow sprites (empty = none)
+    std::vector<ItemVisual> itemVisuals;   // M2 static item visibility / alpha overrides
 
     int tideLevel = 1;          // 0..4, bridge rises at level == 2
 

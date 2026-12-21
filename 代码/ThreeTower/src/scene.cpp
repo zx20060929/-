@@ -721,6 +721,14 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
         overlayAlpha = a;
     }
 
+    // M2: per-asset / per-node visibility + opacity override (Shade variants etc.)
+    for (const ItemVisual& iv : st.itemVisuals) {
+        if (iv.assetId != it.assetId) continue;
+        if (!iv.nodeName.empty() && iv.nodeName != it.nodeName) continue;
+        if (!iv.visible || iv.alpha <= 0.0005f) return false;
+        overlayAlpha = std::min(overlayAlpha, std::clamp(iv.alpha, 0.0f, 1.0f));
+    }
+
     bool visible;
     switch (it.tag) {
         case ItemTag::Terrain:    visible = st.showTerrain;    break;
@@ -2032,13 +2040,16 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
 void SceneRenderer::drawGlowPass(const FrameState& st)
 {
     const int lc = glm::clamp(st.lightCount, 0, kMaxPointLights);
-    if (lc <= 0) return;
 
     std::vector<GlowVert> glows;
-    glows.reserve(lc);
+    glows.reserve(static_cast<size_t>(lc) + st.glowSprites.size());
     for (int i = 0; i < lc; ++i) {
         if (st.lightGlowSize[i] <= 0.0f) continue;
         glows.push_back({st.lightPos[i], st.lightColor[i] * 0.85f, st.lightGlowSize[i]});
+    }
+    for (const GlowSprite& g : st.glowSprites) {
+        if (g.size <= 0.0f) continue;
+        glows.push_back({g.pos, g.color, g.size});
     }
     if (glows.empty()) return;
 

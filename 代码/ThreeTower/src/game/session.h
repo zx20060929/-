@@ -154,6 +154,22 @@ private:
     std::unordered_map<std::string, int> actorAnimMode_;          // actorId -> 0 idle / 1 hurt / 2 death
     struct PartPulse { float remaining = 0.0f; float duration = 0.0f; };
     std::unordered_map<std::string, PartPulse> partPulses_;       // 部件摆动脉冲（风铃 ring）
+    std::unordered_map<std::string, float> actorHitFlash_;        // actorId -> 受击闪白剩余时间
+    struct VfxParticle {
+        glm::vec3 pos{0.0f};
+        glm::vec3 vel{0.0f};
+        float life = 0.0f;
+        float maxLife = 0.0f;
+        glm::vec3 color{1.0f};
+        float size = 0.2f;
+    };
+    std::vector<VfxParticle> vfxParticles_;                       // 命中粒子（最小 VFX）
+    struct ShadeVisual {
+        std::string assetId;
+        std::string variant;   // 目标变体节点名（Shade_Body / _Tide / _Cinder）
+        std::string actorId;
+    };
+    std::vector<ShadeVisual> shadeVisuals_;                       // 当前场景 Shade 静态变体显隐
     std::unordered_map<std::string, glm::vec3> partPivots_;
     std::vector<PartPose> partPoses_;
     OverlayState overlays_;
