@@ -756,7 +756,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             {
                 // 场景 A：Knight(0,10) / Shade(0,6, wind) / 风铃 bell(3,5,1)（x=3 不挡 +Y 弹道）
                 std::vector<ActorSpawn> spawns;
-                spawns.push_back(ActorSpawn{"c_knight", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 0.0f});
+                spawns.push_back(ActorSpawn{"c_knight", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 3.14159265f});   // 背向玩家（避开正面盾）
                 spawns.push_back(ActorSpawn{"c_shade", "Shade", "wind", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f});
                 std::vector<ReactionTarget> targets;
                 ReactionTarget bell;
@@ -815,7 +815,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             {
                 // 场景 B：单独 Knight 点燃 → 灼烧 3 次 DoT（4 - 1 - 1.5 = 1.5 存活）
                 std::vector<ActorSpawn> spawns;
-                spawns.push_back(ActorSpawn{"b_knight", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 0.0f});
+                spawns.push_back(ActorSpawn{"b_knight", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 3.14159265f});   // 背向玩家（避开正面盾）
                 CombatRuntime combat;
                 combat.loadScene({}, spawns, combatData, magic);
                 CombatTickInput in;
@@ -1147,6 +1147,63 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 if (combat.snapshot().player.hpHalf < 10) { damaged = true; break; }
             }
             ch.check(damaged, "ai: moving Shade reaches player and contact damage follows ActorRuntime pos");
+        }
+        // F：M3 Knight 盾挡（正面挡水火・背面受伤・风破盾后不再挡）
+        {
+            auto fireOne = [&](CombatRuntime& combat, Element el, const glm::vec3& origin,
+                               const glm::vec3& dir, std::vector<EnemyHitEvent>& events) {
+                CombatQuery cq;
+                combat.debugCastBasic(el, origin, dir);
+                for (int i = 0; i < 60; ++i) {
+                    CombatTickInput cin;
+                    cin.playerPos = glm::vec3(origin.x, origin.y, 0.0f);
+                    combat.tick(kStep, cin, cq);
+                    for (const EnemyHitEvent& e : combat.drainEnemyHitEvents()) events.push_back(e);
+                }
+            };
+            // 正面：Knight 在 (0,6) 面向 -Y（yaw=0），玩家在南侧向北射
+            auto makeFront = [&](CombatRuntime& combat) {
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"shield_k", "Knight", "", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f});
+                combat.loadScene({}, spawns, combatData, magic);
+            };
+            const glm::vec3 south(0.0f, 0.0f, 1.0f);
+            const glm::vec3 north(0.0f, 12.0f, 1.0f);
+            const glm::vec3 dirUp(0.0f, 1.0f, 0.0f);
+            const glm::vec3 dirDown(0.0f, -1.0f, 0.0f);
+            {
+                CombatRuntime c;
+                makeFront(c);
+                std::vector<EnemyHitEvent> ev;
+                fireOne(c, Element::Water, south, dirUp, ev);
+                const bool blockedWater = ev.size() == 1 && ev[0].blocked &&
+                                          std::fabs(c.actors().hp(0) - 4.0f) < 1.0e-4f && !c.actors().wet(0);
+                ev.clear();
+                fireOne(c, Element::Fire, south, dirUp, ev);
+                const bool blockedFire = ev.size() == 1 && ev[0].blocked &&
+                                         std::fabs(c.actors().hp(0) - 4.0f) < 1.0e-4f && !c.actors().burning(0);
+                // 风：不被盾挡，照常伤害 + 硬直破盾
+                ev.clear();
+                fireOne(c, Element::Wind, south, dirUp, ev);
+                const bool windBreaks = ev.size() == 1 && !ev[0].blocked && c.actors().staggered(0) &&
+                                        std::fabs(c.actors().hp(0) - 3.5f) < 1.0e-3f;
+                // 破盾（硬直）期间正面水弹不再被挡
+                ev.clear();
+                fireOne(c, Element::Water, south, dirUp, ev);
+                const bool openAfterBreak = ev.size() == 1 && !ev[0].blocked &&
+                                            std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f && c.actors().wet(0);
+                ch.check(blockedWater && blockedFire && windBreaks && openAfterBreak,
+                         "combat: Knight shield blocks front water/fire, wind breaks shield + staggers, then unblocked");
+            }
+            {
+                CombatRuntime c;
+                makeFront(c);
+                std::vector<EnemyHitEvent> ev;
+                fireOne(c, Element::Water, north, dirDown, ev);   // 从背面命中
+                ch.check(ev.size() == 1 && !ev[0].blocked && std::fabs(c.actors().hp(0) - 3.0f) < 1.0e-3f &&
+                             c.actors().wet(0),
+                         "combat: Knight shield does not block attacks from behind");
+            }
         }
     } else {
         ch.check(false, "ai: wind_stagger status required for FSM tests");

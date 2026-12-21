@@ -29,6 +29,12 @@ struct EnemyAiDef {
     float leashRadius = 12.0f;      // 离出生点超过此水平距离则脱战回巡逻
 };
 
+struct EnemyShieldDef {
+    bool enabled = false;          // Knight 正面盾：非破盾状态下正面挡水火
+    float frontAngleDeg = 60.0f;   // 入射方向与朝向夹角 < 此角度判正面
+    unsigned blocksMask = 0;       // 被盾挡的元素位掩码（bit = Element 枚举值）
+};
+
 struct EnemyDef {
     std::string kind;            // "Knight" | "Shade" | "CaptainMessenger" | ...
     float hp = 1.0f;             // 心单位（hitsMode=true 时忽略）
@@ -41,6 +47,7 @@ struct EnemyDef {
     float knockback = 2.0f;      // 击退强度
     std::string variantWind, variantWater, variantFire; // Shade 三变体节点名（其他敌人为空）
     EnemyAiDef ai;               // 通用敌人 FSM 参数（enemies.json "ai" 块）
+    EnemyShieldDef shield;       // 正面盾（enemies.json "shield" 块，如 Knight）
 };
 
 struct PlayerDef {

@@ -720,6 +720,25 @@ void GameSession::handleCombatEvents()
         if (!scene_ || e.actorIndex < 0 || e.actorIndex >= combat_.actors().count()) continue;
         const ActorSpawn& sp = combat_.actors().spawn(e.actorIndex);
         const std::string& aid = sp.id;
+        if (e.blocked) {
+            // M3 Knight 盾挡：在盾面/命中处逆入射方向溅火花（无受击闪白、无 Hurt 动画）。
+            glm::vec3 facing(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
+            const glm::vec3 tangent(-facing.y, facing.x, 0.0f);
+            const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, 1.0f) + facing * 0.5f;
+            for (int k = 0; k < 7; ++k) {
+                const float spread = (static_cast<float>(k) - 3.0f) * 0.55f;
+                VfxParticle p;
+                p.pos = center;
+                p.vel = -facing * (2.0f + 0.4f * float(k % 2)) + tangent * spread +
+                        glm::vec3(0.0f, 0.0f, 1.0f + 0.4f * float(k % 3));
+                p.life = 0.28f;
+                p.maxLife = 0.28f;
+                p.color = glm::vec3(1.0f, 0.82f, 0.42f) * 1.9f;
+                p.size = 0.22f;
+                vfxParticles_.push_back(p);
+            }
+            continue;
+        }
         // 受击闪白 + 命中粒子（最小 VFX；对 Shade 与蒙皮敌人生效）。
         actorHitFlash_[aid] = 0.15f;
         const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, 0.9f);

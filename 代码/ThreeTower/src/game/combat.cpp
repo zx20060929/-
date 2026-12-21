@@ -519,7 +519,7 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
                             pointInCone(origin, dir, charged.range, cosHalf, sp.pos, def->radius);
         if (!inCone) continue;
         hitActorWithSpell(i, element, CastTier::Charged, charged.damagePerTick, hasDmg,
-                          charged.appliesStatus);
+                          charged.appliesStatus, dir);
     }
 
     // 锥形内反应目标：单次通道每目标只触发一次
@@ -642,13 +642,43 @@ void CombatRuntime::applyProjectileSplash(const Projectile& projectile, const gl
         const glm::vec3 center = actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
         if (glm::distance(hitPoint, center) > projectile.impactRadius + def->radius) continue;
         hitActorWithSpell(i, projectile.element, CastTier::Basic, projectile.damage, projectile.hasDamage,
-                          projectile.appliesStatus);
+                          projectile.appliesStatus, projectile.dir);
     }
 }
 
 void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier, float damage,
-                                      bool hasDamage, const std::string& statusId)
+                                      bool hasDamage, const std::string& statusId,
+                                      const glm::vec3& attackDir)
 {
+    // M3 Knight 正面盾：未硬直（未破盾）时，正面（入射方向与朝向夹角 < frontAngleDeg）
+    // 的水/火命中被挡下：免伤免状态，仅发出 blocked 事件。风不在 blocks 列表内，照常命中并破盾硬直。
+    const EnemyDef* def = actors_.def(index);
+    if (def && def->shield.enabled && actors_.alive(index) && !actors_.staggered(index)) {
+        const unsigned bit = 1u << static_cast<unsigned>(element);
+        if ((def->shield.blocksMask & bit) != 0u) {
+            const ActorSpawn& sp = actors_.spawn(index);
+            glm::vec3 facing(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
+            glm::vec3 toAttacker = normalizeOr(glm::vec3(-attackDir.x, -attackDir.y, 0.0f),
+                                               glm::vec3(0.0f, -1.0f, 0.0f));
+            const float cosLim = std::cos(def->shield.frontAngleDeg * kPi / 180.0f);
+            if (glm::dot(facing, toAttacker) >= cosLim) {
+                EnemyHitEvent ev;
+                ev.actorIndex = index;
+                ev.element = element;
+                ev.tier = tier;
+                ev.damage = 0.0f;
+                ev.blocked = true;
+                ev.died = false;
+                ev.staggered = actors_.staggered(index);
+                ev.wet = actors_.wet(index);
+                ev.burning = actors_.burning(index);
+                ev.pos = sp.pos;
+                enemyHitEvents_.push_back(std::move(ev));
+                return;
+            }
+        }
+    }
+
     ActorDamageResult res;
     if (hasDamage && damage > 0.0f) res = actors_.applyHit(index, element, damage);
     if (!statusId.empty() && magic_) {

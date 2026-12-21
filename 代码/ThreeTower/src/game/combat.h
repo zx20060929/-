@@ -88,6 +88,7 @@ struct EnemyHitEvent {
     bool staggered = false;
     bool wet = false;
     bool burning = false;
+    bool blocked = false;   // M3: 被 Knight 正面盾挡下（免伤免状态，供火花 VFX）
     glm::vec3 pos{0.0f};
 };
 
@@ -155,7 +156,7 @@ private:
     void processContactDamage(const glm::vec3& playerPos, float playerYaw);
     void updateProjectiles(float dt, const CombatQuery& query);
     void hitActorWithSpell(int index, Element element, CastTier tier, float damage, bool hasDamage,
-                           const std::string& statusId);
+                           const std::string& statusId, const glm::vec3& attackDir);
     void applyProjectileSplash(const Projectile& projectile, const glm::vec3& hitPoint);
     void emitReaction(const ReactionTarget& target, Element element, CastTier tier);
 

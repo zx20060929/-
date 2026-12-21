@@ -254,6 +254,37 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 return false;
             }
         }
+
+        // 可选 shield 块：正面盾（Knight 挡水火，风破盾）。
+        if (const json::Value* shValue = value.find("shield")) {
+            if (!shValue->isObject()) {
+                error = ectx + ": 'shield' must be an object";
+                return false;
+            }
+            const std::string sctx = ectx + ".shield";
+            enemy.shield.enabled = true;
+            if (!readPositive(*shValue, "frontAngleDeg", enemy.shield.frontAngleDeg, false, error,
+                              sctx)) {
+                return false;
+            }
+            const json::Value* blocks = shValue->find("blocks");
+            if (!blocks || !blocks->isArray() || blocks->array.empty()) {
+                error = sctx + ": missing non-empty 'blocks' array";
+                return false;
+            }
+            for (const json::Value& b : blocks->array) {
+                if (!b.isString()) {
+                    error = sctx + ".blocks: entry must be a string";
+                    return false;
+                }
+                Element el;
+                if (!parseElement(b.string, el)) {
+                    error = sctx + ".blocks: unknown element '" + b.string + "'";
+                    return false;
+                }
+                enemy.shield.blocksMask |= (1u << static_cast<unsigned>(el));
+            }
+        }
         enemies_.push_back(std::move(enemy));
     }
     const char* requiredKinds[] = {"Knight", "Shade", "CaptainMessenger"};

@@ -14,6 +14,10 @@
       "contactDamageHalf": 2,
       "contactCooldown": 1.0,
       "knockback": 2.5,
+      "shield": {
+        "frontAngleDeg": 60,
+        "blocks": ["water", "fire"]
+      },
       "ai": {
         "moveSpeed": 2.2,
         "patrolSpeed": 1.2,
