@@ -247,7 +247,8 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
     ActorRuntime& actors = combat.actors();
     if (cfg_.actorIndex < 0 || cfg_.actorIndex >= actors.count()) return;
     if (!actors.alive(cfg_.actorIndex)) {
-        if (phase_ != BossPhase::Dormant && phase_ != BossPhase::Intro) enterDefeated();
+        // 任何阶段死亡都算击败（含数据异常导致的未开战死亡），保证流程不软锁。
+        enterDefeated();
         return;
     }
     const BossDef& d = cfg_.def;
@@ -294,6 +295,12 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
             moving_ = false;
             break;
     }
+
+    // 未开战（Dormant / Intro 演出中）Boss 无敌：否则玩家可在触发半径外远程击杀，
+    // 导致 Defeat 事件永不发出、后续 flag / 宝珠交互永久卡死。
+    // 按本 tick 结束后的阶段设置，使「触发即开战」的那一 tick 后立刻可受伤。
+    actors.setInvulnerable(cfg_.actorIndex,
+                           phase_ == BossPhase::Dormant || phase_ == BossPhase::Intro);
 }
 
 // ---------------------------------------------------------------------------

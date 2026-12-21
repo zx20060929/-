@@ -276,7 +276,12 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
 
     // ---- 3. 敌人状态 tick（DoT 死亡事件）----
     {
-        std::vector<int> dotDeaths = actors_.tick(dt, *magic_);
+        // DoT 与直接命中共享同一伤害门额度（否则 Boss 护盾阶段可被灼烧磨死）。
+        float dotConsumed = 0.0f;
+        std::vector<int> dotDeaths = actors_.tick(dt, *magic_, damageGateRemaining_, &dotConsumed);
+        if (damageGateRemaining_ >= 0.0f) {
+            damageGateRemaining_ = std::max(0.0f, damageGateRemaining_ - dotConsumed);
+        }
         for (int index : dotDeaths) {
             if (index < 0 || index >= actors_.count()) continue;
             EnemyHitEvent ev;
@@ -653,6 +658,8 @@ void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier,
                                       bool hasDamage, const std::string& statusId,
                                       const glm::vec3& attackDir)
 {
+    // 无敌目标（Boss 未开战 / 演出中）：免伤免状态，不产生命中事件（含灼烧状态不被施加）。
+    if (actors_.invulnerable(index)) return;
     // M3 Knight 正面盾：未硬直（未破盾）时，正面（入射方向与朝向夹角 < frontAngleDeg）
     // 的水/火命中被挡下：免伤免状态，仅发出 blocked 事件。风不在 blocks 列表内，照常命中并破盾硬直。
     const EnemyDef* def = actors_.def(index);

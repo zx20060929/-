@@ -50,6 +50,9 @@ public:
     // 休眠（M3 召唤预备 actor）：休眠期间不算存活（不参与命中 / 接触 / 祭坛），可被 activate。
     void setDormant(int index, bool dormant);
     bool dormant(int index) const;
+    // 无敌（M3 Boss 未开战 / 演出中）：不结算直接命中与灼烧 DoT，状态计时照常推进。
+    void setInvulnerable(int index, bool invulnerable);
+    bool invulnerable(int index) const;
 
     int count() const { return static_cast<int>(actors_.size()); }
     int aliveCount() const;
@@ -74,8 +77,10 @@ public:
     // - 灼烧：仅对非 hitsMode 且存活的敌人每满 1s 结算一次 damagePerSecond 心伤害（dps 取自 magic.findStatus("burn")）；
     //   3s 灼烧应恰好结算 3 次（t=1,2,3s）；hp<=0 死亡。hitsMode（Shade）不折算 DoT 伤害（仅计时）。
     // - contactCooldown 递减到 0
+    // dotCap >= 0 时 DoT 伤害受其上限约束（0 = 不造成伤害），实际造成量累加到 *dotConsumed（伤害门用）。
     // 返回本 tick 因 DoT 死亡的 actor 索引列表。
-    std::vector<int> tick(float dt, const MagicData& magic);
+    std::vector<int> tick(float dt, const MagicData& magic, float dotCap = -1.0f,
+                          float* dotConsumed = nullptr);
 
     // 接触伤害：若 index 存活、def->contactDamageHalf > 0、contactCooldown <= 0，
     // 则把 contactCooldown 设为 def->contactCooldown 并返回 true（调用方据此扣玩家血与击退）。
@@ -105,6 +110,7 @@ private:
         ActorStatus status;
         bool alive = true;
         bool dormant = false;       // M3 召唤预备休眠
+        bool invulnerable = false;  // M3 Boss 未开战 / 演出中无敌
         bool initialDormant = false;
         glm::vec3 initialPos{0.0f};
         float initialYaw = 0.0f;

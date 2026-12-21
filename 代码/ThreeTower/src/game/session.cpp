@@ -26,6 +26,8 @@ constexpr float kYawNorth = kPi;   // PlayerState yaw: 0 = facing -Y (south), pi
 constexpr float kYawSouth = 0.0f;
 constexpr float kKillPlaneZ = -25.0f;
 constexpr float kCheckpointRadius = 1.5f;
+// 老磨盘击败 flag：S1 核心层净化 + 风车外景解放（enemies.json Millstone.defeatFlag）。
+constexpr const char* kMillstoneFlag = "boss:S1_millstone";
 
 glm::vec2 horizontal2(const glm::vec3& a, const glm::vec3& b)
 {
@@ -369,6 +371,14 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
 
     collision_.clear();
     collision_.build(scene_->colMeshes, activeSceneGroup_);
+    // 反向部件表须在首次 refreshPartPoses 之前建好，否则反向齿轮首帧方向错误。
+    reverseParts_.clear();
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_) continue;
+        for (const LinkedPartDef& lp : p.linkedParts) {
+            if (lp.reverse) reverseParts_[lp.node] = true;
+        }
+    }
     refreshPartPoses();
     overlays_.clear();
     partTweens_.clear();
@@ -428,7 +438,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     ps.place = player_.state().pos;
     ps.yaw = player_.state().yaw;
     renderer_->poseSkinned(ps);
-    partPulses_.clear();
+    resetPartPulses();
     vfxParticles_.clear();
     actorHitFlash_.clear();
     clearNodeStyles();
@@ -440,13 +450,6 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     syncLinkedParts();
     // M3 E 交互点：解析当前场景交互锚点（含可选 offset）。
     sceneInteractions_.clear();
-    reverseParts_.clear();
-    for (const PuzzleDef& p : puzzleData_.puzzles()) {
-        if (p.scene != activeScene_) continue;
-        for (const LinkedPartDef& lp : p.linkedParts) {
-            if (lp.reverse) reverseParts_[lp.node] = true;
-        }
-    }
     for (const InteractionDef& in : puzzleData_.interactions()) {
         if (in.scene != activeScene_) continue;
         glm::vec3 ipos(0.0f);
@@ -478,18 +481,24 @@ void GameSession::triggerRespawn()
 {
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
-    partPulses_.clear();
+    resetPartPulses();
     vfxParticles_.clear();
     actorHitFlash_.clear();
     clearNodeStyles();
         combat_.resetAfterRespawn(combatData_, magicData_);
         ai_.resetAfterRespawn();
         boss_.resetAfterRespawn();
-        if (boss_.configured() && boss_.defeated() && boss_.actorIndex() >= 0)
-            combat_.actors().setDormant(boss_.actorIndex(), true);
+        if (boss_.configured() && boss_.actorIndex() >= 0) {
+            // 已击败保持休眠隐藏；未击败回到 Dormant，立即恢复无敌（resetAfterRespawn 会清掉该标志，
+            // 而 boss_.tick 要到下一固定步才重新设置，中间存在一帧可被击杀的窗口）。
+            const bool defeated = boss_.defeated();
+            if (defeated) combat_.actors().setDormant(boss_.actorIndex(), true);
+            combat_.actors().setInvulnerable(boss_.actorIndex(), !defeated);
+        }
+    // 先清补间再应用谜题复位 / 已解恢复，避免半途补间残留覆盖恢复值。
+    partTweens_.clear();
     puzzles_.resetUnsolved(save_.solvedPuzzles);
     applyPuzzleEffects(true);
-    partTweens_.clear();
     // 当前场景敌人动画复位为待机（逻辑侧敌人已由 resetAfterRespawn 恢复）。
     const SceneDef* cur = world_.findScene(activeScene_);
     if (cur && scene_) {
@@ -754,12 +763,19 @@ void GameSession::syncBossScene(const SceneDef& def, const std::vector<ActorSpaw
             break;
         }
     }
+    // 破甲覆盖层按「未破甲」重置：ArmorOff 只在本次战斗内生效，重生 / 重进场景后应恢复显示。
+    world_.setActorOverlay(bossActor->id, true);
     if (!cfg.def.defeatCaptain.empty() && save_.defeatedCaptains.count(cfg.def.defeatCaptain) > 0)
         cfg.preDefeated = true;
     if (!cfg.def.defeatFlag.empty() && save_.flags.count(cfg.def.defeatFlag) > 0) cfg.preDefeated = true;
     boss_.configure(cfg);
+    // configure 后阶段为 Dormant：立即置无敌，避免首个 combat tick（早于 boss tick）被远程击杀。
+    combat_.actors().setInvulnerable(bossIndex, !cfg.preDefeated);
     if (cfg.preDefeated) {
         combat_.actors().setDormant(bossIndex, true);
+        // 重进场景 / 读档：幂等重放击败演出的 endEffects（隐藏晶簇 / 写 flag），
+        // 否则 overlays_.clear() 后 OVERLAY_Crystals_Orb 会重新出现。
+        if (!cfg.def.endCinematic.empty()) applyCinematicEndEffects(cfg.def.endCinematic, true);
         if (cfg.def.templateType == "millstone") {
             for (int r = 1; r <= 3; ++r)
                 overlays_.setHidden("OVERLAY_Roots_Boss_0" + std::to_string(r), true);
@@ -774,7 +790,12 @@ void GameSession::applyBossEvents()
         switch (ev.type) {
             case BossEvent::Type::StartCinematic:
                 startCinematic(ev.text);
-                if (!cinematic_.active()) boss_.notifyCinematicFinished(ev.text);
+                if (!cinematic_.active()) {
+                    // 演出起不来（锚点缺失 / 场景不符 / 渐黑中）：仍须应用其 endEffects，
+                    // 否则 flag 永不写入会让后续宝珠交互 / 净化永久卡死。
+                    applyCinematicEndEffects(ev.text, false);
+                    boss_.notifyCinematicFinished(ev.text);
+                }
                 break;
             case BossEvent::Type::ArmorOff:
                 world_.setActorOverlay(ev.text, false);
@@ -859,9 +880,12 @@ AiQuery GameSession::makeAiQuery() const
             outZ = terrain_.heightAt(x, y);
             return true;
         }
+        // outZ 入参为调用方当前高度（AI / Boss 传入 next.z）：按相对窗口查询，
+        // 避免多层室内（如 S1 二层 z=7）被固定 [-1,4] 窗口拉回下层。
+        const float refZ = outZ;
         float sup = 0.0f;
         glm::vec3 n;
-        if (collision_.groundAt(x, y, -1.0f, 4.0f, sup, n)) {
+        if (collision_.groundAt(x, y, refZ - 1.5f, refZ + 1.5f, sup, n)) {
             outZ = sup;
             return true;
         }
@@ -1009,7 +1033,11 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
         if (hasPart) partPulses_[e.part] = PartPulse{0.35f, 0.35f};   // 摆动脉冲 0->1->0
         showToast(texts_.get("toast.bell_hit"), 1.2f, 0);
     } else if (e.action == "turn") {
-        if (hasPart) setPartValue(e.part, std::min(1.0f, parts_.value(e.part) + 0.25f));
+        // 由进度谜题 linkedParts 驱动的部件（如风轮）不再走 M2 演示写入，
+        // 否则每 tick 被 syncLinkedParts 按 progress 覆盖，造成单帧抖动。
+        if (hasPart && !isLinkedPart(e.part)) {
+            setPartValue(e.part, std::min(1.0f, parts_.value(e.part) + 0.25f));
+        }
         showToast("风轮转动", 1.2f, 0);
     } else if (e.action == "burn") {
         if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.6f, 0.3f), glm::vec3(0.5f, 0.15f, 0.05f));
@@ -1334,7 +1362,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             updateInteractionPrompt();
 
             // ---- world triggers: doors / exit / checkpoint / death ----
-            if (combat_.snapshot().player.dead || player_.state().pos.z < kKillPlaneZ) {
+            // 演出刚启动（如 Boss 击败 end 演出）时本步不重生：重生会清掉 Boss 的演出等待状态。
+            if (cinematic_.active()) {
+                // 演出期间世界冻结，暂停死亡 / 切场景判定。
+            } else if (combat_.snapshot().player.dead || player_.state().pos.z < kKillPlaneZ) {
                 triggerRespawn();
             } else {
                 handleWorldTriggers();
@@ -1541,6 +1572,8 @@ void GameSession::applyOrbCleanState()
     if (hasOrb("wind")) clean_[0] = true;
     if (hasOrb("water")) clean_[1] = true;
     if (hasOrb("fire")) clean_[2] = true;
+    // 守护者已净化（读档 / 重进场景）：风车外景保持解放态，不因宝珠状态回退。
+    if (save_.flags.count(kMillstoneFlag) > 0) clean_[0] = true;
 }
 
 bool GameSession::hasOrb(const std::string& orb) const
@@ -1598,7 +1631,8 @@ void GameSession::setTideLevel(int level)
 
 void GameSession::applyPuzzleEffects(bool restore)
 {
-    for (const PuzzleEffect& e : puzzles_.drainEffects()) applyPuzzleEffect(e, restore);
+    // 先落「已解」再应用效果：效果里可能含 grantOrb / diary / flag（各自写档），
+    // 反序会在中途崩溃时留下「宝珠已发但谜题未记」的存档。
     bool newlySolved = false;
     for (const std::string& id : puzzles_.drainSolved()) {
         if (!restore && save_.solvedPuzzles.insert(id).second) newlySolved = true;
@@ -1607,6 +1641,7 @@ void GameSession::applyPuzzleEffects(bool restore)
         std::string werr;
         saveNow(werr);
     }
+    for (const PuzzleEffect& e : puzzles_.drainEffects()) applyPuzzleEffect(e, restore);
 }
 
 void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
@@ -1647,7 +1682,7 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
     } else if (e.op == "flag") {
         const bool added = save_.flags.insert(e.target).second;
         // M3：老磨盘被击败 → S1 核心层净化（隐藏薄雾层；风车外景 clean[0] 已由宝珠解锁）。
-        if (e.target == "boss:S1_millstone") {
+        if (e.target == kMillstoneFlag) {
             overlays_.setHidden("OVERLAY_Haze_Floor", true);
             clean_[0] = true;
         }
@@ -1671,6 +1706,24 @@ void GameSession::advancePartTweens(float dt)
         if (k >= 1.0f) it = partTweens_.erase(it);
         else ++it;
     }
+}
+
+void GameSession::resetPartPulses()
+{
+    // 脉冲是 0→1→0 的瞬时摆动；直接清表会让部件停在半途角度，先归零再清。
+    for (const auto& kv : partPulses_) setPartValue(kv.first, 0.0f);
+    partPulses_.clear();
+}
+
+bool GameSession::isLinkedPart(const std::string& node) const
+{
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_) continue;
+        for (const LinkedPartDef& lp : p.linkedParts) {
+            if (lp.node == node) return true;
+        }
+    }
+    return false;
 }
 
 void GameSession::syncLinkedParts()
@@ -1723,6 +1776,16 @@ void GameSession::startCinematic(const std::string& id)
     player_.state().speed = 0.0f;
     player_.state().vel = glm::vec3(0.0f);
     promptText_.clear();
+}
+
+void GameSession::applyCinematicEndEffects(const std::string& id, bool restore)
+{
+    const CinematicDef* def = texts_.findCinematic(id);
+    if (!def) return;
+    for (const PuzzleEffectDef& d : def->endEffects) {
+        PuzzleEffect e{d.op, d.target, d.value, d.duration};
+        applyPuzzleEffect(e, restore);
+    }
 }
 
 void GameSession::finishCinematic()

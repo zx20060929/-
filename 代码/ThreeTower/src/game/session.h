@@ -134,9 +134,13 @@ private:
     // M3 谜题效果应用（restore=true 时瞬间生效且不弹提示 / 演出）。
     void applyPuzzleEffects(bool restore);
     void applyPuzzleEffect(const PuzzleEffect& e, bool restore);
+    // 部件摆动脉冲清零：先复位部件值再清表，避免部件卡在半途角度。
+    void resetPartPulses();
     void advancePartTweens(float dt);
     // 进度谜题 linkedParts → 部件值联动（含反向齿轮）。
     void syncLinkedParts();
+    // 该部件是否由当前场景进度谜题的 linkedParts 驱动（M2 演示写入需让位）。
+    bool isLinkedPart(const std::string& node) const;
     // M3 E 交互：可用性判定 / 执行 / 当前提示文本。
     bool interactionAvailable(const InteractionDef& in) const;
     bool runInteraction(const InteractionDef& in);
@@ -146,6 +150,8 @@ private:
     // M3 演出：开始（解当前场景锚点）与结束（应用 endEffects）。
     void startCinematic(const std::string& id);
     void finishCinematic();
+    // 按演出 id 直接应用其 endEffects（演出起不来时的兜底 / 重进场景时的幂等恢复）。
+    void applyCinematicEndEffects(const std::string& id, bool restore);
     // 构建当前场景的战斗场景（ActorSpawn + targets.json 反应目标）并重置敌人动画。
     void syncCombatScene(const SceneDef& def);
     // 消费战斗事件：敌人受击/死亡动画、反应事件驱动部件 / 着色。

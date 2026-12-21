@@ -22,6 +22,8 @@ void PuzzleRuntime::load(const PuzzleData& data, const std::set<std::string>& so
         st.counter = st.solved ? def.counterMax : def.counterMin;
         states_.push_back(st);
     }
+    // 存档里前置已解但 chain 缺失（异常存档 / 调试钩子）时，进场景即补解，避免链式 flag 永久缺失。
+    propagateChains();
 }
 
 void PuzzleRuntime::resetUnsolved(const std::set<std::string>& solved)

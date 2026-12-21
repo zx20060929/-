@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · fix: M3 审查修复（Boss 软锁 / DoT 绕门 / 存档恢复幂等）
+
+对 M3 做独立只读审查（4 个 subagent 分域 + 主 Agent 复核）后修复的问题：
+
+- `actor.h/.cpp`：新增 `setInvulnerable/invulnerable`（Boss 未开战 / 演出中免伤免状态）；`ActorRuntime::tick` 增加 `dotCap`/`dotConsumed` 入参，灼烧 DoT 与直接命中共享伤害门额度，且无敌期间照常消耗累积器（避免解无敌后补扣多秒灼烧）。
+- `combat.cpp`：`hitActorWithSpell` 对无敌目标直接返回（免伤免状态）；`tick` 将 `damageGateRemaining_` 传给 DoT 结算并按实际消耗递减。修复「灼烧可绕过护盾阶段伤害门磨死守护者」。
+- `boss.cpp`：未开战（Dormant / Intro）Boss 置无敌，防止玩家在触发半径外远程击杀却因 `phase_==Dormant/Intro` 不发 Defeat 事件导致宝珠交互永久卡死；改为任意阶段死亡都触发 `enterDefeated()`。
+- `session.cpp/.h`：演出启动失败时兜底应用其 endEffects（含 `boss:S4_captain` flag），避免宝珠台单点依赖演出；重进场景 / 读档时幂等重放击败演出的 endEffects（晶簇 overlay 不再重现）；`clean_[0]` 从 `boss:S1_millstone` flag 恢复；respawn 后 Boss 立即恢复无敌、破甲 overlay 复位、先清补间再应用谜题恢复、脉冲部件归零；`reverseParts_` 提前到首次 `refreshPartPoses` 之前；`makeAiQuery` 室内地面查询改为相对当前 z 的窗口（多层室内不再被拉回下层）；`turn` 演示写入让位给进度谜题 linkedParts；`applyPuzzleEffects` 先落「已解」再应用效果；`PuzzleRuntime::load` 补 `propagateChains()`。
+- 验证：全部 `src/game/*.cpp` 通过 `g++ -std=c++20 -fsyntax-only` 语法检查；纯逻辑自检（AI / Boss 根须链 / 伤害门 / 灼烧 DoT / 谜题）全部 PASS。因本机 MSBuild 被安全策略拦截，未能用 MSVC 重新构建；含 glb 扫描的 6 项在 g++ 构建下受中文路径 locale 影响失败（原版 MSVC exe 这 6 项 PASS），与本次改动无关。交付前需人工跑一次 `Release|x64` 构建 + `--selftest` + `--game-selftest` 确认 134 项全过。
+
 ## 2026-12-21 · feat: 老磨盘 Boss 与 S1 净化（M3 完成）
 
 - `combat.h/.cpp`：新增 Boss 伤害门 `setDamageGate(cap)` / `damageGateRemaining`（窗口内限制对普通 HP 敌人的伤害总量；0 = 无敌；hitsMode 不受限；loadScene / 重生复位）。

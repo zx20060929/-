@@ -10,7 +10,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 ## 快速开始
 
 1. VS 打开 `ThreeTower.slnx`，平台选 **x64**（工具集 v145），F5 运行（1280×720 + ImGui 面板）。注意 `x64/` 被 `.gitignore` 忽略，clone 后需先构建，仓库里没有现成 exe。
-2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，134 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
+2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，106 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
 3. 游戏模式（M1c）：`ThreeTower.exe --game`（默认出生麦溪村；若存在 `saves/save.json` 则恢复存档）；`--new` 忽略存档开始新游戏；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并释放鼠标。
 4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，134 项断言，结尾应为 `0 failure(s)`。
 

@@ -60,6 +60,7 @@ void ActorRuntime::loadScene(const std::vector<ActorSpawn>& spawns, const Combat
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
         a.contactCooldown = 0.0f;
+        a.invulnerable = false;
         a.variantNode.clear();
         if (a.def->hitsMode) {
             Element fort;
@@ -87,6 +88,7 @@ void ActorRuntime::resetAfterRespawn()
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
         a.contactCooldown = 0.0f;
+        a.invulnerable = false;
     }
 }
 
@@ -120,6 +122,18 @@ bool ActorRuntime::dormant(int index) const
     return actors_[index].dormant;
 }
 
+void ActorRuntime::setInvulnerable(int index, bool invulnerable)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    actors_[index].invulnerable = invulnerable;
+}
+
+bool ActorRuntime::invulnerable(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return false;
+    return actors_[index].invulnerable;
+}
+
 int ActorRuntime::aliveCount() const
 {
     int n = 0;
@@ -134,7 +148,7 @@ ActorDamageResult ActorRuntime::applyHit(int index, Element element, float damag
     ActorDamageResult result;
     if (index < 0 || index >= static_cast<int>(actors_.size())) return result;
     Actor& a = actors_[index];
-    if (!a.alive || a.dormant) return result;
+    if (!a.alive || a.dormant || a.invulnerable) return result;
 
     result.hit = true;
     const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
@@ -204,7 +218,7 @@ void ActorRuntime::applyStatus(int index, const ElementStatusDef& status)
     }
 }
 
-std::vector<int> ActorRuntime::tick(float dt, const MagicData& magic)
+std::vector<int> ActorRuntime::tick(float dt, const MagicData& magic, float dotCap, float* dotConsumed)
 {
     std::vector<int> diedByDot;
     if (dt <= 0.0f) return diedByDot;
@@ -213,6 +227,8 @@ std::vector<int> ActorRuntime::tick(float dt, const MagicData& magic)
     const float burnDps = burnDef ? burnDef->damagePerSecond : 0.0f;
     // 60Hz 固定步长下 60 * (1/60) 存在浮点误差，用 epsilon 保证整秒恰好结算。
     const float kTickEps = 1e-4f;
+    // 伤害门剩余额度（dotCap >= 0 时启用；跨 actor 共享，Boss 窗口内由 CombatRuntime 递减）。
+    float capRemaining = dotCap;
 
     for (int i = 0; i < static_cast<int>(actors_.size()); ++i) {
         Actor& a = actors_[i];
@@ -236,13 +252,21 @@ std::vector<int> ActorRuntime::tick(float dt, const MagicData& magic)
             a.status.burnTickAccum += dt;
 
             const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
+            // hitsMode（Shade）不折算 DoT 伤害，仅计时（保持原行为）。
             if (!d.hitsMode) {
                 // 先按累积时间结算满 1s 的 DoT tick（stepTimer 之后结算，3s 灼烧恰好 3 次）。
+                // 无敌期间照常消耗累积器（不结算伤害），避免解除无敌后一次性补扣多秒灼烧。
                 while (a.status.burnTickAccum >= 1.0f - kTickEps) {
                     a.status.burnTickAccum = std::max(0.0f, a.status.burnTickAccum - 1.0f);
                     if (!a.alive) break;
-                    if (burnDps > 0.0f) {
-                        a.hp = std::max(0.0f, a.hp - burnDps);
+                    if (a.invulnerable) continue;
+                    // DoT 与直接命中同样受伤害门约束（否则护盾阶段可被灼烧磨死）。
+                    float dmg = burnDps;
+                    if (capRemaining >= 0.0f) dmg = std::min(dmg, std::max(0.0f, capRemaining));
+                    if (dmg > 1.0e-5f) {
+                        a.hp = std::max(0.0f, a.hp - dmg);
+                        if (capRemaining >= 0.0f) capRemaining = std::max(0.0f, capRemaining - dmg);
+                        if (dotConsumed) *dotConsumed += dmg;
                         if (a.hp <= 0.0f) {
                             a.alive = false;
                             diedByDot.push_back(i);
