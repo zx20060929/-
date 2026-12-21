@@ -3,6 +3,22 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: M4c S2 水车磨坊谜题链 + M4d 泥沼怪守护者（M4 水线完成）
+
+- `puzzles.json`：S2 谜题链——`S2_trough`（progress：强化水 `flush_mud` 冲刷 → 隐藏三段水槽淤泥 / 水轮陷泥 + 浮台升起对接 0.4815）、`S2_well`（interact：浮台升顶 + 井底淤泥）、`S2_tank`（progress：左槽 `adjust_water_level` → `PART_WatermillInt_PumpWheel` 联动 + 水管淤泥 + 木箱浮起）、`S2_switch`（interact：石盘下压 + `PART_WatermillInt_Door_Core` 上提禁碰 + 门根须）、`S2_path_open`（chain → flag `S2:core_open`）；S2_well/switch 交互与两则日记。
+- `targets.json`：S2_trough / S2_tank_l / S2_glow_01..03（sludge 反应，通道 continuous）。
+- `session.cpp` + `world.h/.cpp`：室内可选 `killZ`（scenes.json），低于该高度（S2 井底 -4.5）触发 respawn；`selftest.cpp` 3k-2 S2 谜题链断言 + 临时数据副本 CRLF 归一化。
+- `enemies.json`：Sludge boss 块（template sludge：破 3 个泥壳光点——强化水冲刷每点 3.0s，targets 前缀 `S2_glow_0`；整体壳 `OVERLAY_SludgeShell`；窗口 10s 上限 10；二轮 `Attack_Leap` 跃砸 + 落点 3.5m 淤泥池 AoE（LeapSplash）；近战 `Attack_Fling`；召唤 2 Shade；Liberate 4.0s；defeatFlag `boss:S2_sludge`；演出 S2_sludge_intro·end）——守护者模板 sludge 复用 M4a 泛化流程，零新增逻辑分支。
+- `texts.json`：S2_sludge_intro / S2_sludge_end（endEffects：隐藏薄雾层 + Boss 泥池 + 写 flag）与两条字幕；`scenes.json` S2 加 2 个 role=summon 预备 Shade + killZ -4.5。
+- `selftest.cpp`：新增 3o 泥沼怪 headless（错序忽略 / 3×3s 冲刷 / 窗口 / 二轮召唤 / Leap splash / 狂怒 / Liberate 4.0s → S2_sludge_end → Done）。
+- 至此 M4 水线全通：S5 潮闸堡水位 → 治水官 → 水之宝珠 → 水车外景解放 → S2 谜题链 → 泥沼怪。`--game-selftest` 147 项（141 + M4c 3 + M4d 3）。
+- 验证：g++ 完整构建；`--game-selftest` 147 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`；`--game` 外景与 S2 室内各 6–7s 冒烟存活、stderr 空。
+
+## 2026-12-21 · fix: exe 路径宽字符化修复 g++ 构建启动崩溃
+
+- `main.cpp` `findAssetRoot`：`GetModuleFileNameA` 返回 GBK 窄字节，libstdc++ 的 `fs::path(窄)` 按 UTF-8 解析中文路径抛 `filesystem_error(Illegal byte sequence)`（MSVC STL 按 ACP 转换无此问题）；改用 `GetModuleFileNameW` + 宽字符构造，MSVC/MinGW 两边一致。
+- 验证：g++ 构建后 `--game-selftest` 147 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · feat: M4a S5 潮闸堡水位线与治水官 + M4b 水车外景解放态
 
 - `enemies.json`：`CaptainWarden` 配 boss 块（captain 模板复用：HP20 / 50% 二阶段 / `meleeClip: Attack_Swing` / `chargeStyle: ring` + `chargeClip: Skill_WaterRing` 环身水环 AoE r3.8 / 召唤 2 Shade / 触发锚点 `ANCHOR_checkpoint_TideFort_03` / intro·end 演出 / `defeatCaptain`）；`Millstone` 的二轮召唤改由 `summon` 块数据驱动（原硬编码 2 只清除）。
