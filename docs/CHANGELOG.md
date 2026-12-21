@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 纯逻辑战斗核心（ActorRuntime + CombatRuntime）
+
+- 新增 `actor.h/.cpp`：`ActorRuntime` 管理敌人 HP、Shade 按命中次数（本系 1 次 / 非本系 2 次，三变体节点名）、元素状态（硬直 / 水湿减速 0.7x / 灼烧 DoT 3×0.5 心）、wet 阻断与熄灭灼烧、接触伤害冷却、`resetAfterRespawn`。
+- 新增 `combat.h/.cpp`：`CombatRuntime` 纯 CPU 实现——基础施法弹体（扫掠最近命中：世界/地形/敌人球体/反应目标 AABB、溅射、状态施加）、强化蓄力通道（宝珠门控、1.2s 蓄力、早松取消、25 tick 锥形伤害、单次通道反应目标去重、3s 冷却）、元素切换、翻滚（4m/0.4s/0.4s 无敌/0.8s 冷却）、受击 1s 无敌 + 击退、死亡判定、反应事件与敌人受击事件队列。
+- `ThreeTower.vcxproj` 登记新源文件；`--game-selftest` 新增 11 项 headless 战斗核心断言，总计 104 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 104 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · feat: 统一固定步长、存档 v2 半心与进度/部件 API
 
 - `save.h/.cpp`：存档升级 v2（`hpHalf` 半心单位 1..20，可精确表示 0.5 心）；读 v1 档自动迁移（`hp` 心 ×2 夹到 1..10）；写档始终输出 v2。

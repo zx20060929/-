@@ -167,6 +167,8 @@
     <ClCompile Include="src\game\magic.cpp" />
     <ClCompile Include="src\game\combat_data.cpp" />
     <ClCompile Include="src\game\input.cpp" />
+    <ClCompile Include="src\game\actor.cpp" />
+    <ClCompile Include="src\game\combat.cpp" />
     <ClCompile Include="src\game\glbscan.cpp" />
     <ClCompile Include="src\game\session.cpp" />
     <ClCompile Include="src\game\selftest.cpp" />
@@ -190,6 +192,8 @@
     <ClInclude Include="src\game\magic.h" />
     <ClInclude Include="src\game\combat_data.h" />
     <ClInclude Include="src\game\input.h" />
+    <ClInclude Include="src\game\actor.h" />
+    <ClInclude Include="src\game\combat.h" />
     <ClInclude Include="src\game\glbscan.h" />
     <ClInclude Include="src\game\session.h" />
     <ClInclude Include="src\game\selftest.h" />

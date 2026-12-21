@@ -1,6 +1,8 @@
 #include "game/selftest.h"
 
+#include "game/actor.h"
 #include "game/collision.h"
+#include "game/combat.h"
 #include "game/combat_data.h"
 #include "game/glbscan.h"
 #include "game/input.h"
@@ -647,6 +649,318 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool diagOk = diagHit && t2 > 0.0f && std::fabs(p2.z - terrain.heightAt(p2.x, p2.y)) < 0.1f;
         ch.check(downOk && underOk && upMiss && diagOk, "terrain: raycast hits heightfield (down/under/up/slant)",
                  fmt("down t=%.2f slant t=%.2f", static_cast<double>(t), static_cast<double>(t2)));
+    }
+
+    // ---- 3f. M2 combat core (headless): ActorRuntime + CombatRuntime ----
+    {
+        const ElementStatusDef* stStagger = magic.findStatus("wind_stagger");
+        const ElementStatusDef* stWet = magic.findStatus("wet");
+        const ElementStatusDef* stBurn = magic.findStatus("burn");
+        if (stStagger && stWet && stBurn && combatLoaded) {
+            // Shade 命中次数：本系 1 次、非本系 2 次；Knight 走 HP
+            {
+                ActorRuntime ar;
+                std::vector<ActorSpawn> sp;
+                sp.push_back(ActorSpawn{"a_shade0", "Shade", "wind", glm::vec3(0, 0, 0), 0.0f});
+                sp.push_back(ActorSpawn{"a_shade1", "Shade", "wind", glm::vec3(2, 0, 0), 0.0f});
+                sp.push_back(ActorSpawn{"a_knight", "Knight", "", glm::vec3(4, 0, 0), 0.0f});
+                ar.loadScene(sp, combatData);
+                const ActorDamageResult same = ar.applyHit(0, Element::Wind, 0.5f);
+                const ActorDamageResult other1 = ar.applyHit(1, Element::Water, 1.0f);
+                const bool other1Alive = ar.alive(1);
+                const ActorDamageResult other2 = ar.applyHit(1, Element::Fire, 1.0f);
+                const ActorDamageResult k1 = ar.applyHit(2, Element::Wind, 0.5f);
+                const float kHp1 = ar.hp(2);
+                const ActorDamageResult k2 = ar.applyHit(2, Element::Water, 1.0f);
+                const bool ok = same.hit && same.died && !ar.alive(0) && other1.hit && !other1.died &&
+                                other1Alive && other2.died && !ar.alive(1) && k1.hit && !k1.died &&
+                                std::fabs(kHp1 - 3.5f) < 1.0e-4f && k2.hit && !k2.died &&
+                                std::fabs(ar.hp(2) - 2.5f) < 1.0e-4f && ar.variantNode(0) == "Shade_Body";
+                ch.check(ok, "actor: Shade same-element 1 hit / other-element 2 hits; Knight HP damage",
+                         fmt("knight hp=%.2f", static_cast<double>(ar.hp(2))));
+            }
+            // wet 阻断灼烧、灼烧 3 次 DoT、硬直清零速度
+            {
+                ActorRuntime ar;
+                std::vector<ActorSpawn> sp;
+                sp.push_back(ActorSpawn{"k0", "Knight", "", glm::vec3(0, 0, 0), 0.0f});
+                sp.push_back(ActorSpawn{"k1", "Knight", "", glm::vec3(2, 0, 0), 0.0f});
+                sp.push_back(ActorSpawn{"k2", "Knight", "", glm::vec3(4, 0, 0), 0.0f});
+                ar.loadScene(sp, combatData);
+                ar.applyStatus(0, *stBurn);
+                ar.applyStatus(1, *stWet);
+                ar.applyStatus(1, *stBurn);   // 被 wet 拒绝
+                ar.applyStatus(2, *stBurn);
+                ar.applyStatus(2, *stWet);    // 水湿熄灭灼烧
+                ar.applyStatus(0, *stStagger);
+                const bool wetSlow = std::fabs(ar.speedMultiplier(1) - 0.7f) < 1.0e-4f;
+                const bool pre = ar.burning(0) && !ar.burning(1) && !ar.burning(2) && ar.wet(1) &&
+                                 ar.staggered(0) && ar.speedMultiplier(0) == 0.0f;
+                std::vector<int> deaths;
+                for (int i = 0; i < 181; ++i) {   // 3s + 1 tick：保证 3s 计时浮点归零
+                    auto d = ar.tick(kStep, magic);
+                    deaths.insert(deaths.end(), d.begin(), d.end());
+                }
+                // 3s：k0 灼烧结算 3 次 × 0.5 = 1.5 心（4 -> 2.5）；硬直 1.5s 与 wet 3s 均已结束
+                const bool post = std::fabs(ar.hp(0) - 2.5f) < 1.0e-3f && !ar.burning(0) &&
+                                  !ar.wet(1) && !ar.staggered(0) &&
+                                  std::fabs(ar.speedMultiplier(0) - 1.0f) < 1.0e-4f && deaths.empty() &&
+                                  std::fabs(ar.hp(1) - 4.0f) < 1.0e-4f;
+                ch.check(pre && wetSlow && post,
+                         "actor: wet blocks/clears burn, burn DoT ticks 3x0.5, stagger/wet timers expire",
+                         fmt("k0 hp=%.2f", static_cast<double>(ar.hp(0))));
+            }
+            // 重生重置
+            {
+                ActorRuntime ar;
+                std::vector<ActorSpawn> sp;
+                sp.push_back(ActorSpawn{"r0", "Knight", "", glm::vec3(0, 0, 0), 0.0f});
+                sp.push_back(ActorSpawn{"r1", "Shade", "wind", glm::vec3(2, 0, 0), 0.0f});
+                ar.loadScene(sp, combatData);
+                ar.applyHit(0, Element::Wind, 2.0f);
+                ar.applyHit(1, Element::Wind, 0.5f);
+                ar.applyStatus(0, *stBurn);
+                ar.resetAfterRespawn();
+                const bool ok = ar.alive(0) && ar.alive(1) && std::fabs(ar.hp(0) - 4.0f) < 1.0e-4f &&
+                                ar.sameHitsTaken(1) == 0 && ar.otherHitsTaken(1) == 0 && !ar.burning(0) &&
+                                ar.aliveCount() == 2;
+                ch.check(ok, "actor: resetAfterRespawn restores HP, hits, status and alive count");
+            }
+
+            // ---- CombatRuntime：弹体 / 状态 / 反应 ----
+            CombatQuery query;
+            {
+                // 场景 A：Knight(0,10) / Shade(0,6, wind) / 风铃 bell(3,5,1)（x=3 不挡 +Y 弹道）
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"c_knight", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 0.0f});
+                spawns.push_back(ActorSpawn{"c_shade", "Shade", "wind", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f});
+                std::vector<ReactionTarget> targets;
+                ReactionTarget bell;
+                bell.id = "t_bell";
+                bell.reaction = "wind_bell";
+                bell.part = "PART_Bell_01";
+                bell.center = glm::vec3(3.0f, 5.0f, 1.0f);
+                bell.halfExtents = glm::vec3(0.65f, 0.65f, 0.65f);
+                targets.push_back(bell);
+                CombatRuntime combat;
+                combat.loadScene(targets, spawns, combatData, magic);
+                CombatTickInput in;
+                in.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                in.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                in.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+
+                // T1 风弹命中 Shade（本系一击），冷却 0.5s
+                combat.debugCastBasic(Element::Wind, in.aimOrigin, in.aimDir);
+                const bool spawned = combat.snapshot().projectiles.size() == 1 &&
+                                     std::fabs(combat.snapshot().player.cooldown - 0.5f) < 1.0e-4f;
+                bool shadeDied = false;
+                int windHits = 0;
+                for (int i = 0; i < 30; ++i) {
+                    combat.tick(kStep, in, query);
+                    for (const EnemyHitEvent& e : combat.drainEnemyHitEvents()) {
+                        if (e.actorIndex == 1 && e.died) shadeDied = true;
+                        ++windHits;
+                    }
+                }
+                const bool t1 = spawned && shadeDied && windHits == 1 && !combat.actors().alive(1) &&
+                                combat.actors().alive(0) && combat.snapshot().projectiles.empty() &&
+                                combat.snapshot().player.cooldown <= 0.01f;
+                ch.check(t1, "combat: wind bolt kills wind-fortress Shade in one hit and goes on cooldown");
+
+                // T2 水弹命中 Knight：-1 心 + wet（0.7x 减速）
+                combat.debugCastBasic(Element::Water, in.aimOrigin, in.aimDir);
+                for (int i = 0; i < 50; ++i) {
+                    combat.tick(kStep, in, query);
+                    combat.drainEnemyHitEvents();
+                }
+                const bool t2 = std::fabs(combat.actors().hp(0) - 3.0f) < 1.0e-3f &&
+                                combat.actors().wet(0) &&
+                                std::fabs(combat.actors().speedMultiplier(0) - 0.7f) < 1.0e-3f;
+                ch.check(t2, "combat: water bolt deals 1.0 damage and applies wet (0.7x speed)");
+
+                // T3 wet 期间火弹命中：扣血但灼烧被拒绝
+                combat.debugCastBasic(Element::Fire, in.aimOrigin, in.aimDir);
+                for (int i = 0; i < 50; ++i) {
+                    combat.tick(kStep, in, query);
+                    combat.drainEnemyHitEvents();
+                }
+                const bool t3 = std::fabs(combat.actors().hp(0) - 2.0f) < 1.0e-3f &&
+                                !combat.actors().burning(0);
+                ch.check(t3, "combat: fire bolt under wet deals damage but burn is blocked");
+            }
+            {
+                // 场景 B：单独 Knight 点燃 → 灼烧 3 次 DoT（4 - 1 - 1.5 = 1.5 存活）
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"b_knight", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 0.0f});
+                CombatRuntime combat;
+                combat.loadScene({}, spawns, combatData, magic);
+                CombatTickInput in;
+                in.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                in.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                combat.debugCastBasic(Element::Fire, in.aimOrigin, in.aimDir);
+                for (int i = 0; i < 50; ++i) {
+                    combat.tick(kStep, in, query);
+                    combat.drainEnemyHitEvents();
+                }
+                const bool burningNow = combat.actors().burning(0);
+                const float hpAfterIgnite = combat.actors().hp(0);
+                for (int i = 0; i < 180; ++i) {
+                    combat.tick(kStep, in, query);
+                    combat.drainEnemyHitEvents();
+                }
+                const bool t4 = burningNow && std::fabs(hpAfterIgnite - 3.0f) < 1.0e-3f &&
+                                std::fabs(combat.actors().hp(0) - 1.5f) < 1.0e-3f &&
+                                !combat.actors().burning(0) && combat.actors().alive(0);
+                ch.check(t4, "combat: burn DoT ticks 3 times for 0.5 hearts each after ignition",
+                         fmt("hp=%.2f", static_cast<double>(combat.actors().hp(0))));
+            }
+            {
+                // 场景 C：强化通道（风）——宝珠门控 / 蓄力 1.2s / 25 tick / 3s 冷却 / 早松取消 / 目标去重
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"ch_knight", "Knight", "", glm::vec3(0.0f, 12.0f, 0.0f), 0.0f});
+                std::vector<ReactionTarget> targets;
+                ReactionTarget bell;
+                bell.id = "c_bell";
+                bell.reaction = "wind_bell";
+                bell.part = "PART_Bell_01";
+                bell.center = glm::vec3(0.0f, 4.0f, 1.0f);
+                bell.halfExtents = glm::vec3(0.65f, 0.65f, 0.65f);
+                targets.push_back(bell);
+                CombatRuntime chan;
+                chan.loadScene(targets, spawns, combatData, magic);
+                CombatTickInput cin;
+                cin.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                cin.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                chan.debugBeginCharge(Element::Wind);
+                const bool gated = chan.snapshot().player.castPhase == CastPhase::Idle;   // 无宝珠不能蓄力
+                chan.debugGrantOrbs(1u);   // wind
+                chan.debugBeginCharge(Element::Wind);
+                const bool charging = chan.snapshot().player.castPhase == CastPhase::Charging;
+                for (int i = 0; i < 72; ++i) chan.tick(kStep, cin, query);   // 1.2s 蓄力
+                const bool charged = chan.snapshot().player.castPhase == CastPhase::Charging &&
+                                     chan.snapshot().player.chargeTime >= 1.19f;
+                chan.debugReleaseCharge();
+                const bool channeling = chan.snapshot().player.castPhase == CastPhase::Channeling;
+                int chargedHits = 0;
+                std::vector<ReactionEvent> cevents;
+                for (int i = 0; i < 150; ++i) {
+                    chan.tick(kStep, cin, query);
+                    for (const EnemyHitEvent& e : chan.drainEnemyHitEvents())
+                        if (e.tier == CastTier::Charged) ++chargedHits;
+                    for (const ReactionEvent& e : chan.drainReactionEvents()) cevents.push_back(e);
+                }
+                const float chHp = chan.actors().hp(0);
+                const bool channelDone =
+                    chargedHits >= 24 && chargedHits <= 25 &&
+                    std::fabs(chHp - (4.0f - chargedHits * 0.125f)) < 0.01f && chan.actors().staggered(0) &&
+                    chan.snapshot().player.castPhase == CastPhase::Idle &&
+                    chan.snapshot().player.cooldown > 2.9f && cevents.size() == 1 &&
+                    cevents[0].action == "ring" && cevents[0].tier == CastTier::Charged;
+                for (int i = 0; i < 180; ++i) chan.tick(kStep, cin, query);   // 等 3s 冷却结束
+                chan.debugBeginCharge(Element::Wind);
+                for (int i = 0; i < 30; ++i) chan.tick(kStep, cin, query);    // 0.5s 早松
+                chan.debugReleaseCharge();
+                const bool earlyCancel = chan.snapshot().player.castPhase == CastPhase::Idle &&
+                                         chan.snapshot().player.cooldown <= 0.001f;
+                ch.check(gated && charging && charged && channeling && channelDone && earlyCancel,
+                         "combat: charged channel needs orb, charges 1.2s, 25 ticks, 3s cooldown; early release cancels",
+                         fmt("hits=%.0f hp=%.3f", static_cast<double>(chargedHits), static_cast<double>(chHp)));
+            }
+            {
+                // 场景 D：翻滚无敌 0.4s / 受击无敌 1s / 死亡禁止施法
+                CombatRuntime solo;
+                solo.loadScene({}, {}, combatData, magic);
+                InputState is;
+                CombatTickInput in2;
+                in2.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                in2.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                in2.moveDir = glm::vec2(1.0f, 0.0f);
+                in2.input = &is;
+                std::array<bool, kActionCount> raw{};
+                raw[static_cast<std::size_t>(Action::Roll)] = true;
+                is.update(raw);
+                solo.tick(kStep, in2, query);
+                is.consumeEdges();
+                const PlayerCombatState& p0 = solo.snapshot().player;
+                const bool rolling = p0.rolling && std::fabs(p0.rollTime - 0.4f) < 0.03f &&
+                                     std::fabs(p0.rollDir.x - 1.0f) < 1.0e-3f &&
+                                     std::fabs(p0.rollSpeed - 10.0f) < 1.0e-3f &&
+                                     std::fabs(p0.rollCooldown - 0.8f) < 0.03f;
+                solo.debugDamagePlayerHalf(2);   // 翻滚无敌：忽略
+                const bool dodge = solo.snapshot().player.hpHalf == 10;
+                raw[static_cast<std::size_t>(Action::Roll)] = false;
+                is.update(raw);
+                for (int i = 0; i < 24; ++i) {
+                    solo.tick(kStep, in2, query);
+                    is.consumeEdges();
+                }
+                solo.debugDamagePlayerHalf(2);
+                const bool hurt = solo.snapshot().player.hpHalf == 8 &&
+                                  solo.snapshot().player.hurtFlash > 0.0f &&
+                                  solo.snapshot().player.invulnerable > 0.9f;
+                solo.debugDamagePlayerHalf(2);   // 受击无敌：忽略
+                const bool hurtGuard = solo.snapshot().player.hpHalf == 8;
+                for (int i = 0; i < 62; ++i) {
+                    solo.tick(kStep, in2, query);
+                    is.consumeEdges();
+                }
+                solo.debugDamagePlayerHalf(2);
+                const bool hurtAgain = solo.snapshot().player.hpHalf == 6;
+                solo.debugSetHp(0);
+                solo.debugCastBasic(Element::Wind, in2.aimOrigin, in2.aimDir);
+                const bool deadOk = solo.snapshot().player.dead && solo.snapshot().projectiles.empty();
+                ch.check(rolling && dodge && hurt && hurtGuard && hurtAgain && deadOk,
+                         "combat: roll grants 0.4s i-frames; hurt 1s i-frames; death blocks casting");
+            }
+            {
+                // 场景 E：Shade 接触伤害 0.5 心 + 击退 + 冷却
+                std::vector<ActorSpawn> csp;
+                csp.push_back(ActorSpawn{"c_shade", "Shade", "wind", glm::vec3(0.0f, 0.6f, 0.0f), 0.0f});
+                CombatRuntime contact;
+                contact.loadScene({}, csp, combatData, magic);
+                CombatTickInput in3;
+                in3.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                in3.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                contact.tick(kStep, in3, query);
+                const bool touched = contact.snapshot().player.hpHalf == 9 &&
+                                     contact.snapshot().player.knockbackVel.y < -1.0f;
+                for (int i = 0; i < 14; ++i) contact.tick(kStep, in3, query);   // 0.23s：击退结束
+                const bool kbEnded = glm::length(contact.snapshot().player.knockbackVel) < 1.0e-4f;
+                const bool stillOne = contact.snapshot().player.hpHalf == 9;
+                for (int i = 0; i < 20; ++i) contact.tick(kStep, in3, query);   // 共 0.58s：仍只扣一次
+                const bool noRepeat = contact.snapshot().player.hpHalf == 9;
+                ch.check(touched && kbEnded && stillOne && noRepeat,
+                         "combat: Shade contact deals 0.5 heart, knockback decays, cooldown prevents repeat");
+            }
+            {
+                // 场景 F：风弹命中风铃目标 → 基础反应事件 ring
+                std::vector<ReactionTarget> rtargets;
+                ReactionTarget rbell;
+                rbell.id = "r_bell";
+                rbell.reaction = "wind_bell";
+                rbell.part = "PART_Bell_01";
+                rbell.center = glm::vec3(3.0f, 5.0f, 1.0f);
+                rbell.halfExtents = glm::vec3(0.65f, 0.65f, 0.65f);
+                rtargets.push_back(rbell);
+                CombatRuntime react;
+                react.loadScene(rtargets, {}, combatData, magic);
+                CombatTickInput in4;
+                in4.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                in4.aimDir = glm::normalize(glm::vec3(3.0f, 5.0f, 0.0f));
+                react.debugCastBasic(Element::Wind, in4.aimOrigin, in4.aimDir);
+                std::vector<ReactionEvent> revents;
+                for (int i = 0; i < 40; ++i) {
+                    react.tick(kStep, in4, query);
+                    for (const ReactionEvent& e : react.drainReactionEvents()) revents.push_back(e);
+                }
+                const bool reactOk = revents.size() == 1 && revents[0].targetId == "r_bell" &&
+                                     revents[0].action == "ring" && revents[0].part == "PART_Bell_01" &&
+                                     revents[0].tier == CastTier::Basic && revents[0].element == Element::Wind;
+                ch.check(reactOk, "combat: wind bolt hitting a bell target emits ring ReactionEvent (Basic)");
+            }
+        } else {
+            ch.check(false, "actor/combat: status defs and combat data required for runtime tests");
+        }
     }
 
     int indoorScenes = 0;

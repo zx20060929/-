@@ -1,0 +1,762 @@
+#include "game/combat.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace game {
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kEnemyCenterZ = 0.9f;          // 敌人受击球心相对脚底的高度
+constexpr float kContactExtraRadius = 0.5f;    // 接触判定在敌人半径外的额外水平距离
+constexpr float kContactMaxHeightDiff = 1.8f;  // 接触判定允许的最大高度差
+constexpr float kHurtFlashDuration = 0.25f;
+constexpr float kChargeEps = 1.0e-4f;          // 蓄力达标比较的浮点容差
+constexpr float kTickEps = 1.0e-4f;            // 通道 tick 累积比较的浮点容差
+
+glm::vec3 normalizeOr(const glm::vec3& v, const glm::vec3& fallback)
+{
+    const float len = glm::length(v);
+    if (len < 1.0e-6f) return fallback;
+    return v / len;
+}
+
+// 点是否位于以 origin 为顶点、dir 为中轴、半角余弦 cosHalf、射程 range 的锥形内。
+// extraRange 用于把目标半径计入射程（角度仍按点方向判定）。
+bool pointInCone(const glm::vec3& origin, const glm::vec3& dir, float range, float cosHalf,
+                 const glm::vec3& point, float extraRange)
+{
+    const glm::vec3 v = point - origin;
+    const float dist = glm::length(v);
+    if (dist > range + extraRange) return false;
+    if (dist < 1.0e-4f) return true;
+    return glm::dot(v / dist, dir) >= cosHalf;
+}
+
+float coneCosHalf(const SpellCastDef& charged)
+{
+    if (charged.coneAngleDeg >= 359.0f) return -2.0f;
+    const float halfDeg = std::max(0.0f, charged.coneAngleDeg * 0.5f);
+    return std::cos(halfDeg * kPi / 180.0f);
+}
+
+struct ResolvedSweep {
+    bool hit = false;
+    float dist = 0.0f;
+    glm::vec3 point{0.0f};
+};
+
+// 统一 worldSweep / terrainSweep 返回值：优先采用 point；若 point 明显不在线段附近
+// （提供者只填了 t），按 t 反推（t∈[0,1] 视为沿段比例，否则视为沿段距离）。
+ResolvedSweep resolveSweep(const std::optional<CombatHit>& opt, const glm::vec3& a, const glm::vec3& b,
+                           const glm::vec3& segDir, float segLen)
+{
+    ResolvedSweep out;
+    if (!opt || segLen <= 1.0e-7f) return out;
+    glm::vec3 p = opt->point;
+    const float along = glm::dot(p - a, segDir);
+    const float clamped = std::clamp(along, 0.0f, segLen);
+    const float perp = glm::length((p - a) - segDir * clamped);
+    if (along < -1.0e-3f || along > segLen + 1.0e-3f || perp > 1.0e-2f) {
+        const float t = opt->t;
+        if (t <= 1.0f) {
+            p = a + (b - a) * t;
+        } else {
+            p = a + segDir * std::min(t, segLen);
+        }
+    }
+    out.hit = true;
+    out.point = p;
+    out.dist = std::clamp(glm::dot(p - a, segDir), 0.0f, segLen);
+    return out;
+}
+
+// 线段 a->b 与球（center, radius）的首次相交参数 t∈[0,1]；起点在球内时 t=0。
+bool sweepSphere(const glm::vec3& a, const glm::vec3& b, const glm::vec3& center, float radius, float& outT)
+{
+    const glm::vec3 d = b - a;
+    const glm::vec3 m = a - center;
+    const float r2 = radius * radius;
+    const float mm = glm::dot(m, m);
+    if (mm <= r2) {
+        outT = 0.0f;
+        return true;
+    }
+    const float dd = glm::dot(d, d);
+    if (dd < 1.0e-12f) return false;
+    const float md = glm::dot(m, d);
+    const float c = mm - r2;
+    const float disc = md * md - dd * c;
+    if (disc < 0.0f) return false;
+    const float t = (-md - std::sqrt(disc)) / dd;
+    if (t < 0.0f || t > 1.0f) return false;
+    outT = t;
+    return true;
+}
+
+// 线段 a->b 与 AABB [mn, mx] 的 slab 求交，outT 为进入参数 t∈[0,1]（起点在盒内时 t=0）。
+bool sweepAabb(const glm::vec3& a, const glm::vec3& b, const glm::vec3& mn, const glm::vec3& mx, float& outT)
+{
+    const glm::vec3 d = b - a;
+    float tmin = 0.0f;
+    float tmax = 1.0f;
+    for (int axis = 0; axis < 3; ++axis) {
+        const float da = d[axis];
+        if (std::fabs(da) < 1.0e-8f) {
+            if (a[axis] < mn[axis] || a[axis] > mx[axis]) return false;
+            continue;
+        }
+        float t1 = (mn[axis] - a[axis]) / da;
+        float t2 = (mx[axis] - a[axis]) / da;
+        if (t1 > t2) std::swap(t1, t2);
+        tmin = std::max(tmin, t1);
+        tmax = std::min(tmax, t2);
+        if (tmin > tmax) return false;
+    }
+    outT = tmin;
+    return true;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// 场景装载 / 复活重置
+// ---------------------------------------------------------------------------
+
+void CombatRuntime::loadScene(const std::vector<ReactionTarget>& targets,
+                              const std::vector<ActorSpawn>& actorSpawns, const CombatData& data,
+                              const MagicData& magic)
+{
+    data_ = &data;
+    magic_ = &magic;
+    targets_ = targets;
+    actors_.loadScene(actorSpawns, data);
+
+    projectiles_.clear();
+    cancelCasting();   // 清蓄力 / 通道状态与通道已触发记录
+    reactionEvents_.clear();
+    enemyHitEvents_.clear();
+
+    // 保留玩家状态（血 / 冷却 / 元素 / 宝珠 / 无敌与翻滚计时），仅按新数据校正上限。
+    const int dataMaxHp = data.player().maxHpHalf;
+    if (dataMaxHp > 0) player_.maxHpHalf = dataMaxHp;
+    if (player_.maxHpHalf <= 0) player_.maxHpHalf = 10;
+    player_.hpHalf = std::clamp(player_.hpHalf, 0, player_.maxHpHalf);
+    if (player_.hpHalf <= 0) {
+        player_.hpHalf = 0;
+        onPlayerDied();
+    }
+    syncSnapshot();
+}
+
+void CombatRuntime::resetAfterRespawn(const CombatData& data, const MagicData& magic)
+{
+    data_ = &data;
+    magic_ = &magic;
+
+    const PlayerDef& pd = data.player();
+    player_.maxHpHalf = pd.maxHpHalf > 0 ? pd.maxHpHalf : 10;
+    player_.hpHalf = player_.maxHpHalf;
+    player_.dead = false;
+    player_.invulnerable = 0.0f;
+    player_.rollTime = 0.0f;
+    player_.rollCooldown = 0.0f;
+    player_.rollDir = glm::vec3(0.0f);
+    player_.rollSpeed = 0.0f;
+    player_.rolling = false;
+    player_.knockbackVel = glm::vec3(0.0f);
+    player_.hurtFlash = 0.0f;
+    player_.cooldown = 0.0f;
+    player_.cooldownTotal = 0.0f;
+    hurtInvuln_ = 0.0f;
+    rollInvuln_ = 0.0f;
+    knockbackTime_ = 0.0f;
+    cancelCasting();
+    projectiles_.clear();
+
+    actors_.resetAfterRespawn();
+    // 保留 player_.element、lastOrbMask_、debugOrbMask_（复活不丢当前元素与调试宝珠）。
+    syncSnapshot();
+}
+
+// ---------------------------------------------------------------------------
+// 主循环
+// ---------------------------------------------------------------------------
+
+void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery& query)
+{
+    if (!(dt > 0.0f)) dt = 0.0f;
+    if (!data_ || !magic_) {
+        syncSnapshot();
+        return;
+    }
+
+    lastOrbMask_ = in.orbMask | debugOrbMask_;
+
+    // ---- 1a. 玩家计时递减 ----
+    player_.hurtFlash = std::max(0.0f, player_.hurtFlash - dt);
+    player_.cooldown = std::max(0.0f, player_.cooldown - dt);
+    player_.rollCooldown = std::max(0.0f, player_.rollCooldown - dt);
+    hurtInvuln_ = std::max(0.0f, hurtInvuln_ - dt);
+    rollInvuln_ = std::max(0.0f, rollInvuln_ - dt);
+    if (player_.rollTime > 0.0f) player_.rollTime = std::max(0.0f, player_.rollTime - dt);
+    if (knockbackTime_ > 0.0f) {
+        knockbackTime_ = std::max(0.0f, knockbackTime_ - dt);
+        if (knockbackTime_ <= 0.0f) {
+            knockbackTime_ = 0.0f;
+            player_.knockbackVel = glm::vec3(0.0f);
+        }
+    }
+
+    // ---- 1b. 输入处理（死亡后不响应）----
+    if (!player_.dead) {
+        const PlayerDef& pd = data_->player();
+        const InputState* input = in.input;
+
+        // 元素切换：仅 Idle 可切；蓄力 / 通道中不切
+        if (input != nullptr && player_.castPhase == CastPhase::Idle) {
+            if (input->pressed(Action::Wind)) player_.element = Element::Wind;
+            if (input->pressed(Action::Water)) player_.element = Element::Water;
+            if (input->pressed(Action::Fire)) player_.element = Element::Fire;
+        }
+
+        // 翻滚（Shift pressed）
+        if (input != nullptr && input->pressed(Action::Roll) && player_.rollCooldown <= 0.0f &&
+            player_.rollTime <= 0.0f) {
+            glm::vec3 dir(0.0f);
+            const float moveLen = glm::length(in.moveDir);
+            if (moveLen > 1.0e-4f) {
+                dir = glm::vec3(in.moveDir.x / moveLen, in.moveDir.y / moveLen, 0.0f);
+            } else {
+                dir = glm::vec3(std::sin(in.playerYaw), -std::cos(in.playerYaw), 0.0f);
+            }
+            player_.rollDir = normalizeOr(dir, glm::vec3(0.0f, -1.0f, 0.0f));
+            player_.rollTime = pd.rollDuration;
+            player_.rollCooldown = pd.rollCooldown;
+            player_.rollSpeed = pd.rollDuration > 1.0e-5f ? pd.rollDistance / pd.rollDuration : 0.0f;
+            player_.rolling = true;
+            rollInvuln_ = std::max(rollInvuln_, pd.rollInvulnerable);
+        }
+
+        // 基础施法（Basic pressed）
+        if (input != nullptr && input->pressed(Action::Basic)) {
+            tryBasicCast(in.aimOrigin, in.aimDir);
+        }
+
+        // 强化蓄力（Charge pressed / held / released）
+        if (input != nullptr) {
+            if (player_.castPhase == CastPhase::Idle) {
+                if (input->pressed(Action::Charge)) tryBeginCharge(player_.element);
+            }
+            if (player_.castPhase == CastPhase::Charging) {
+                if (input->released(Action::Charge)) {
+                    releaseCharge();
+                } else if (input->held(Action::Charge)) {
+                    player_.chargeTime += dt;
+                } else {
+                    // 边沿已被清（暂停 / 渐黑）→ 取消蓄力，避免卡在 Charging
+                    cancelCasting();
+                }
+            }
+        } else if (player_.castPhase == CastPhase::Charging) {
+            // headless（input == nullptr）：debugBeginCharge 之后持续累积蓄力
+            player_.chargeTime += dt;
+        }
+
+        // 强化通道推进
+        if (player_.castPhase == CastPhase::Channeling) updateChannel(dt, in);
+    }
+
+    // ---- 2. 弹体推进与命中 ----
+    updateProjectiles(dt, query);
+
+    // ---- 3. 敌人状态 tick（DoT 死亡事件）----
+    {
+        std::vector<int> dotDeaths = actors_.tick(dt, *magic_);
+        for (int index : dotDeaths) {
+            if (index < 0 || index >= actors_.count()) continue;
+            EnemyHitEvent ev;
+            ev.actorIndex = index;
+            ev.element = Element::Fire;   // 灼烧 DoT
+            ev.tier = CastTier::Basic;
+            ev.damage = 0.0f;
+            ev.died = true;
+            ev.staggered = actors_.staggered(index);
+            ev.wet = actors_.wet(index);
+            ev.burning = actors_.burning(index);
+            ev.pos = actors_.spawn(index).pos;
+            enemyHitEvents_.push_back(std::move(ev));
+        }
+    }
+
+    // ---- 4. 接触伤害 ----
+    if (!player_.dead) processContactDamage(in.playerPos, in.playerYaw);
+
+    // ---- 5. 快照 ----
+    syncSnapshot();
+}
+
+// ---------------------------------------------------------------------------
+// 玩家：受击 / 死亡 / 接触伤害
+// ---------------------------------------------------------------------------
+
+bool CombatRuntime::damagePlayer(int half)
+{
+    if (player_.dead) return false;
+    if (hurtInvuln_ > 0.0f || rollInvuln_ > 0.0f) return false;
+    if (half <= 0) return false;
+
+    player_.hpHalf = std::max(0, player_.hpHalf - half);
+    PlayerDef defaults;
+    const float hurtInvuln = data_ ? data_->player().hurtInvulnerable : defaults.hurtInvulnerable;
+    hurtInvuln_ = std::max(hurtInvuln_, hurtInvuln);
+    player_.hurtFlash = kHurtFlashDuration;
+    if (player_.hpHalf <= 0) {
+        player_.hpHalf = 0;
+        onPlayerDied();
+    }
+    return true;
+}
+
+void CombatRuntime::onPlayerDied()
+{
+    player_.dead = true;
+    cancelCasting();
+    player_.rollTime = 0.0f;
+    player_.rolling = false;
+    rollInvuln_ = 0.0f;
+    player_.knockbackVel = glm::vec3(0.0f);
+    knockbackTime_ = 0.0f;
+}
+
+void CombatRuntime::processContactDamage(const glm::vec3& playerPos, float playerYaw)
+{
+    if (player_.dead) return;
+    // 无敌期间（受击 / 翻滚）不扣血也不消耗敌人的接触冷却。
+    if (hurtInvuln_ > 0.0f || rollInvuln_ > 0.0f) return;
+
+    const PlayerDef& pd = data_->player();
+    const int actorCount = actors_.count();
+    for (int i = 0; i < actorCount; ++i) {
+        if (!actors_.alive(i)) continue;
+        const EnemyDef* def = actors_.def(i);
+        if (!def) continue;
+        const int half = static_cast<int>(std::lround(def->contactDamageHalf));
+        if (half <= 0) continue;
+
+        const ActorSpawn& sp = actors_.spawn(i);
+        const float dx = playerPos.x - sp.pos.x;
+        const float dy = playerPos.y - sp.pos.y;
+        const float horiz = std::sqrt(dx * dx + dy * dy);
+        if (!(horiz < def->radius + kContactExtraRadius)) continue;
+        if (!(std::fabs(playerPos.z - sp.pos.z) < kContactMaxHeightDiff)) continue;
+        if (!actors_.consumeContactHit(i)) continue;
+
+        if (!damagePlayer(half)) continue;
+        if (!player_.dead) {
+            glm::vec3 push(0.0f);
+            if (horiz > 1.0e-5f) {
+                push = glm::vec3(dx / horiz, dy / horiz, 0.0f);
+            } else {
+                push = glm::vec3(std::sin(playerYaw), -std::cos(playerYaw), 0.0f);
+            }
+            player_.knockbackVel = normalizeOr(push, glm::vec3(0.0f, -1.0f, 0.0f)) * pd.knockbackSpeed;
+            knockbackTime_ = pd.knockbackDuration;
+        }
+        break;   // 本 tick 只结算一次接触受击（随后进入受击无敌）
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 施法：基础 / 蓄力 / 通道
+// ---------------------------------------------------------------------------
+
+const SpellDef* CombatRuntime::currentSpell() const
+{
+    if (!magic_) return nullptr;
+    return magic_->findSpell(std::string(elementName(player_.element)));
+}
+
+bool CombatRuntime::orbUnlocked(Element element) const
+{
+    const unsigned mask = lastOrbMask_ | debugOrbMask_;
+    return (mask & (1u << static_cast<unsigned>(element))) != 0u;
+}
+
+bool CombatRuntime::tryBasicCast(const glm::vec3& origin, const glm::vec3& dir)
+{
+    if (player_.dead || player_.castPhase != CastPhase::Idle || player_.cooldown > 0.0f) return false;
+    const SpellDef* spell = currentSpell();
+    if (!spell || !spell->basic.hasDamage) return false;
+    spawnBasicProjectile(player_.element, spell->basic, origin, dir);
+    return true;
+}
+
+void CombatRuntime::spawnBasicProjectile(Element element, const SpellCastDef& basic, const glm::vec3& origin,
+                                         const glm::vec3& dir)
+{
+    Projectile p;
+    p.element = element;
+    p.pos = origin;
+    p.dir = normalizeOr(dir, glm::vec3(0.0f, 1.0f, 0.0f));
+    p.speed = basic.projectileSpeed;
+    p.radius = basic.projectileRadius;
+    p.impactRadius = basic.impactRadius;
+    p.traveled = 0.0f;
+    p.maxRange = basic.range;
+    p.damage = basic.damage;
+    p.hasDamage = basic.hasDamage;
+    p.appliesStatus = basic.appliesStatus;
+    projectiles_.push_back(std::move(p));
+
+    player_.cooldown = basic.cooldown;
+    player_.cooldownTotal = basic.cooldown;
+}
+
+bool CombatRuntime::tryBeginCharge(Element element)
+{
+    if (player_.dead || player_.castPhase != CastPhase::Idle || player_.cooldown > 0.0f) return false;
+    if (!orbUnlocked(element)) return false;
+    if (!magic_ || magic_->findSpell(std::string(elementName(element))) == nullptr) return false;
+    startCharge(element);
+    return true;
+}
+
+void CombatRuntime::startCharge(Element element)
+{
+    player_.element = element;
+    player_.castPhase = CastPhase::Charging;
+    player_.chargeTime = 0.0f;
+    player_.channelTime = 0.0f;
+    channelTickAccum_ = 0.0f;
+    channelTriggered_.clear();
+}
+
+void CombatRuntime::releaseCharge()
+{
+    if (player_.castPhase != CastPhase::Charging) return;
+    const SpellDef* spell = currentSpell();
+    if (!spell) {
+        cancelCasting();
+        return;
+    }
+    const SpellCastDef& charged = spell->charged;
+    if (player_.chargeTime + kChargeEps >= charged.chargeTime) {
+        player_.castPhase = CastPhase::Channeling;
+        player_.chargeTime = 0.0f;
+        player_.channelTime = charged.activeDuration;
+        channelTickAccum_ = 0.0f;
+        channelTriggered_.clear();
+    } else {
+        cancelCasting();   // 早松：无消耗无冷却
+    }
+}
+
+void CombatRuntime::cancelCasting()
+{
+    player_.castPhase = CastPhase::Idle;
+    player_.chargeTime = 0.0f;
+    player_.channelTime = 0.0f;
+    channelTickAccum_ = 0.0f;
+    channelTriggered_.clear();
+}
+
+void CombatRuntime::updateChannel(float dt, const CombatTickInput& in)
+{
+    const SpellDef* spell = currentSpell();
+    if (!spell) {
+        cancelCasting();
+        return;
+    }
+    const SpellCastDef& charged = spell->charged;
+    const glm::vec3 aimDir = normalizeOr(in.aimDir, glm::vec3(0.0f, 1.0f, 0.0f));
+
+    const float prev = player_.channelTime;
+    const float step = std::min(dt, prev);   // 通道只结算有效持续时间内的时间
+    player_.channelTime = std::max(0.0f, prev - dt);
+    channelTickAccum_ += step;
+
+    const float interval = charged.tickInterval;
+    if (interval > 1.0e-5f) {
+        int guard = 0;
+        while (channelTickAccum_ + kTickEps >= interval && guard < 4096) {
+            channelTickAccum_ -= interval;
+            if (channelTickAccum_ < 0.0f) channelTickAccum_ = 0.0f;
+            settleChannelTick(charged, in.aimOrigin, aimDir);
+            ++guard;
+        }
+    }
+
+    if (player_.channelTime <= 1.0e-5f) {
+        player_.channelTime = 0.0f;
+        player_.castPhase = CastPhase::Idle;
+        player_.cooldown = charged.cooldown;
+        player_.cooldownTotal = charged.cooldown;
+        channelTickAccum_ = 0.0f;
+        channelTriggered_.clear();
+    }
+}
+
+void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::vec3& origin,
+                                      const glm::vec3& dir)
+{
+    const Element element = player_.element;
+    const float cosHalf = coneCosHalf(charged);
+    const bool hasDmg = charged.hasDamagePerTick || charged.damagePerTick > 0.0f;
+
+    // 锥形内敌人：每 tick 结算一次 damagePerTick + 状态
+    const int actorCount = actors_.count();
+    for (int i = 0; i < actorCount; ++i) {
+        if (!actors_.alive(i)) continue;
+        const EnemyDef* def = actors_.def(i);
+        if (!def) continue;
+        const ActorSpawn& sp = actors_.spawn(i);
+        const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
+        // 同时以敌人中心与脚底基准点判定，避免施法原点高度与敌人基准不一致时漏判。
+        const bool inCone = pointInCone(origin, dir, charged.range, cosHalf, center, def->radius) ||
+                            pointInCone(origin, dir, charged.range, cosHalf, sp.pos, def->radius);
+        if (!inCone) continue;
+        hitActorWithSpell(i, element, CastTier::Charged, charged.damagePerTick, hasDmg,
+                          charged.appliesStatus);
+    }
+
+    // 锥形内反应目标：单次通道每目标只触发一次
+    for (const ReactionTarget& target : targets_) {
+        if (std::find(channelTriggered_.begin(), channelTriggered_.end(), target.id) !=
+            channelTriggered_.end()) {
+            continue;
+        }
+        if (!pointInCone(origin, dir, charged.range, cosHalf, target.center, 0.0f)) continue;
+        emitReaction(target, element, CastTier::Charged);
+        channelTriggered_.push_back(target.id);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 弹体推进与命中
+// ---------------------------------------------------------------------------
+
+void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
+{
+    if (projectiles_.empty() || dt <= 0.0f) return;
+
+    std::vector<Projectile> kept;
+    kept.reserve(projectiles_.size());
+
+    for (Projectile p : projectiles_) {
+        if (p.maxRange <= 0.0f) continue;
+        const float remaining = p.maxRange - p.traveled;
+        if (remaining <= 1.0e-6f) continue;
+
+        const glm::vec3 dir = normalizeOr(p.dir, glm::vec3(0.0f, 1.0f, 0.0f));
+        float step = p.speed * dt;
+        if (step > remaining) step = remaining;
+        if (step < 0.0f) step = 0.0f;
+        if (step <= 1.0e-7f) {
+            kept.push_back(std::move(p));   // 速度为 0 / dt 极小：保留弹体
+            continue;
+        }
+
+        const glm::vec3 a = p.pos;
+        const glm::vec3 b = a + dir * step;
+
+        struct BestHit {
+            bool valid = false;
+            int kind = 0;   // 1 world, 2 terrain, 3 enemy, 4 reaction target
+            float dist = 0.0f;
+            glm::vec3 point{0.0f};
+            int target = -1;
+        } best;
+
+        auto consider = [&best](int kind, float dist, const glm::vec3& point, int target) {
+            if (!best.valid || dist < best.dist) {
+                best.valid = true;
+                best.kind = kind;
+                best.dist = dist;
+                best.point = point;
+                best.target = target;
+            }
+        };
+
+        // 1) 世界碰撞
+        if (query.worldSweep) {
+            const ResolvedSweep r = resolveSweep(query.worldSweep(a, b), a, b, dir, step);
+            if (r.hit) consider(1, r.dist, r.point, -1);
+        }
+        // 2) 地形碰撞
+        if (query.terrainSweep) {
+            const ResolvedSweep r = resolveSweep(query.terrainSweep(a, b), a, b, dir, step);
+            if (r.hit) consider(2, r.dist, r.point, -1);
+        }
+        // 3) 敌人球体（球心 = spawn.pos + (0,0,0.9)，半径 = def->radius + 弹体半径）
+        const int actorCount = actors_.count();
+        for (int i = 0; i < actorCount; ++i) {
+            if (!actors_.alive(i)) continue;
+            const EnemyDef* def = actors_.def(i);
+            if (!def) continue;
+            const glm::vec3 center = actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
+            float t = 0.0f;
+            if (!sweepSphere(a, b, center, def->radius + p.radius, t)) continue;
+            consider(3, t * step, center, -1);   // 敌人命中点 = 敌人球心
+        }
+        // 4) 反应目标 AABB（slab 求交）
+        for (int k = 0; k < static_cast<int>(targets_.size()); ++k) {
+            const ReactionTarget& target = targets_[static_cast<std::size_t>(k)];
+            const glm::vec3 mn = target.center - target.halfExtents;
+            const glm::vec3 mx = target.center + target.halfExtents;
+            float t = 0.0f;
+            if (!sweepAabb(a, b, mn, mx, t)) continue;
+            const glm::vec3 point = a + (b - a) * t;
+            consider(4, t * step, point, k);
+        }
+
+        p.traveled += step;
+        if (!best.valid) {
+            p.pos = b;
+            if (p.traveled >= p.maxRange - 1.0e-5f) continue;   // 射程耗尽，移除
+            kept.push_back(std::move(p));
+            continue;
+        }
+
+        // 命中处理（最近命中）：命中即移除弹体
+        p.pos = best.point;
+        if (best.kind == 4 && best.target >= 0 && best.target < static_cast<int>(targets_.size())) {
+            emitReaction(targets_[static_cast<std::size_t>(best.target)], p.element, CastTier::Basic);
+        }
+        // 世界 / 地形 / 敌人 / 反应目标：在命中点按 impactRadius 结算敌人（主目标 + 溅射，每敌一次）
+        applyProjectileSplash(p, best.point);
+    }
+
+    projectiles_.swap(kept);
+}
+
+void CombatRuntime::applyProjectileSplash(const Projectile& projectile, const glm::vec3& hitPoint)
+{
+    const int actorCount = actors_.count();
+    for (int i = 0; i < actorCount; ++i) {
+        if (!actors_.alive(i)) continue;
+        const EnemyDef* def = actors_.def(i);
+        if (!def) continue;
+        const glm::vec3 center = actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
+        if (glm::distance(hitPoint, center) > projectile.impactRadius + def->radius) continue;
+        hitActorWithSpell(i, projectile.element, CastTier::Basic, projectile.damage, projectile.hasDamage,
+                          projectile.appliesStatus);
+    }
+}
+
+void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier, float damage,
+                                      bool hasDamage, const std::string& statusId)
+{
+    ActorDamageResult res;
+    if (hasDamage && damage > 0.0f) res = actors_.applyHit(index, element, damage);
+    if (!statusId.empty() && magic_) {
+        if (const ElementStatusDef* status = magic_->findStatus(statusId)) actors_.applyStatus(index, *status);
+    }
+
+    EnemyHitEvent ev;
+    ev.actorIndex = index;
+    ev.element = element;
+    ev.tier = tier;
+    ev.damage = hasDamage ? damage : 0.0f;
+    ev.died = res.died;
+    ev.staggered = actors_.staggered(index);
+    ev.wet = actors_.wet(index);
+    ev.burning = actors_.burning(index);
+    ev.pos = actors_.spawn(index).pos;
+    enemyHitEvents_.push_back(std::move(ev));
+}
+
+void CombatRuntime::emitReaction(const ReactionTarget& target, Element element, CastTier tier)
+{
+    if (!magic_) return;
+    const ReactionDef* reaction = magic_->findReaction(target.reaction);
+    if (!reaction) return;
+
+    ReactionEvent ev;
+    ev.targetId = target.id;
+    ev.reactionId = target.reaction;
+    ev.action = reaction->action(element, tier);
+    ev.part = target.part;
+    ev.element = element;
+    ev.tier = tier;
+    reactionEvents_.push_back(std::move(ev));
+}
+
+// ---------------------------------------------------------------------------
+// 调试 / 自检入口
+// ---------------------------------------------------------------------------
+
+void CombatRuntime::debugDamagePlayerHalf(int half)
+{
+    // 走完整受击逻辑：受无敌帧限制（连续扣血请间隔 > hurtInvulnerable，或用 debugSetHp）。
+    damagePlayer(half);
+    syncSnapshot();
+}
+
+void CombatRuntime::debugGrantOrbs(unsigned mask)
+{
+    debugOrbMask_ = mask;
+    lastOrbMask_ = mask;   // 同步清除上一次 tick 遗留的有效掩码，避免 debug 路径读到过期宝珠
+}
+
+void CombatRuntime::debugSetHp(int hpHalf)
+{
+    const int maxHp = player_.maxHpHalf > 0 ? player_.maxHpHalf : 10;
+    player_.hpHalf = std::clamp(hpHalf, 0, maxHp);
+    if (player_.hpHalf <= 0) {
+        player_.hpHalf = 0;
+        if (!player_.dead) onPlayerDied();
+    }
+    syncSnapshot();
+}
+
+void CombatRuntime::debugCastBasic(Element element, const glm::vec3& origin, const glm::vec3& dir)
+{
+    if (player_.dead || player_.castPhase != CastPhase::Idle) return;
+    player_.element = element;
+    tryBasicCast(origin, dir);
+    syncSnapshot();
+}
+
+void CombatRuntime::debugBeginCharge(Element element)
+{
+    if (player_.dead) return;
+    tryBeginCharge(element);
+    syncSnapshot();
+}
+
+void CombatRuntime::debugReleaseCharge()
+{
+    releaseCharge();
+    syncSnapshot();
+}
+
+// ---------------------------------------------------------------------------
+// 事件队列 / 快照
+// ---------------------------------------------------------------------------
+
+std::vector<ReactionEvent> CombatRuntime::drainReactionEvents()
+{
+    std::vector<ReactionEvent> out;
+    out.swap(reactionEvents_);
+    return out;
+}
+
+std::vector<EnemyHitEvent> CombatRuntime::drainEnemyHitEvents()
+{
+    std::vector<EnemyHitEvent> out;
+    out.swap(enemyHitEvents_);
+    return out;
+}
+
+void CombatRuntime::syncSnapshot()
+{
+    player_.invulnerable = std::max(hurtInvuln_, rollInvuln_);
+    player_.rolling = player_.rollTime > 0.0f;
+    snapshot_.player = player_;
+    snapshot_.projectiles = projectiles_;
+}
+
+} // namespace game
