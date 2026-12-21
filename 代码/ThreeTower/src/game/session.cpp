@@ -144,6 +144,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
         std::string werr;
         if (!writeSaveAtomic(savePathFs_, save_, werr)) setSaveNotice("存档写入失败：" + werr);
     }
+    applyOrbCleanState();
     return true;
 }
 
@@ -401,6 +402,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
         save_.checkpointId.clear();
     }
     save_.hpHalf = hpHalf_;
+    applyOrbCleanState();
 
     // B2 修复：首次进入外景也按出生朝向初始化相机，不再由 hadSceneSwitch_ 门控，
     // 否则初始相机在角色正面、而切场景返回后在背面，行为不一致。
@@ -1064,6 +1066,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             debugGrantAllOrbs();
             input_.consumeEdges();
         }
+        // M3 外景建筑可动件角度（解放后持续转动）。
+        if (clean_[0]) angleWindmill_ += dt * 0.65f;
+        if (clean_[1]) angleWatermill_ += dt * 0.55f;
+        angleVane_ += dt * 0.35f;
 
         if (saveToast_ > 0.0f) {
             saveToast_ = std::max(0.0f, saveToast_ - dt);
@@ -1438,9 +1444,18 @@ bool GameSession::grantOrb(const std::string& orb)
     save_.orbs.insert(orb);
     std::string werr;
     if (!saveNow(werr)) return false;
+    applyOrbCleanState();
     const std::string key = "toast.orb_" + orb;
     showToast(texts_.has(key) ? texts_.get(key) : ("获得宝珠：" + orb), 2.4f, 1);
     return true;
+}
+
+void GameSession::applyOrbCleanState()
+{
+    // 拥有宝珠 → 对应外景建筑切解放态（OVERLAY_* 隐藏、SEAL 点亮、可动件启动）。
+    if (hasOrb("wind")) clean_[0] = true;
+    if (hasOrb("water")) clean_[1] = true;
+    if (hasOrb("fire")) clean_[2] = true;
 }
 
 bool GameSession::hasOrb(const std::string& orb) const

@@ -1653,6 +1653,33 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
     }
 
+    // ---- 3j. M3a: 风之宝珠 → 外景风车解放态（clean[0] / SEAL / 叶片转动）----
+    {
+        const std::filesystem::path cdir = std::filesystem::temp_directory_path() / "threetower_m3_clean";
+        std::error_code cec;
+        std::filesystem::remove_all(cdir, cec);
+        std::filesystem::create_directories(cdir, cec);
+        const std::filesystem::path cpath = cdir / "clean.json";
+        SaveData fresh = defaultSave();
+        std::string werr;
+        writeSaveAtomic(cpath, fresh, werr);
+        GameSession s1;
+        std::string gerr;
+        const bool ok1 = s1.init(assetRoot, cpath, true, false, 0.0f, 0.0f, gerr);
+        const bool beforeOk = ok1 && !s1.buildingClean(0) && !s1.buildingClean(1);
+        const bool grantOk = s1.grantOrb("wind") && s1.buildingClean(0) && !s1.buildingClean(1);
+        FrameState fs;
+        s1.applyFrameState(fs);
+        const bool frameOk = fs.clean[0] && !fs.clean[1] && !fs.clean[2];
+        GameSession s2;
+        std::string gerr2;
+        const bool loadOk = s2.init(assetRoot, cpath, false, false, 0.0f, 0.0f, gerr2) &&
+                            s2.buildingClean(0) && s2.hasOrb("wind");
+        ch.check(beforeOk && grantOk && frameOk && loadOk,
+                 "session: wind orb sets outdoor windmill clean[0] (SEAL lit / blades) and persists");
+        std::filesystem::remove_all(cdir, cec);
+    }
+
     int indoorScenes = 0;
     bool sceneFilesOk = true;
     bool sceneGroupsOk = true;

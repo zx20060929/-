@@ -100,6 +100,11 @@ public:
     bool hasDiary(const std::string& key) const { return save_.diaries.count(key) > 0; }
     bool hasFlag(const std::string& flag) const { return save_.flags.count(flag) > 0; }
     bool diaryOpen() const { return diaryOpen_; }
+    // ---- M3 建筑解放 debug / selftest hooks ----
+    bool buildingClean(int index) const {
+        return index >= 0 && index < kBuildings ? clean_[index] : false;
+    }
+    float windmillAngle() const { return angleWindmill_; }
     // ---- M3 cinematic debug / selftest hooks ----
     bool cinematicActive() const { return cinematic_.active(); }
     const std::string& cinematicId() const { return cinematic_.id(); }
@@ -131,6 +136,8 @@ private:
     bool interactionAvailable(const InteractionDef& in) const;
     bool runInteraction(const InteractionDef& in);
     void updateInteractionPrompt();
+    // 宝珠→外景建筑解放态（风/水/火对应 clean[0..2]）。
+    void applyOrbCleanState();
     // M3 演出：开始（解当前场景锚点）与结束（应用 endEffects）。
     void startCinematic(const std::string& id);
     void finishCinematic();

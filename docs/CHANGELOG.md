@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 风车外景解放（M3a 完成）
+
+- `session.h/.cpp`：`applyOrbCleanState`（拥有风/水/火宝珠 → 外景 `clean_[0..2]` 对应置解放：OVERLAY_* 隐藏、SEAL 点亮、可动件启动）；init / 场景切换 / `grantOrb` 同步调用；游戏模式 `angleWindmill_`（clean[0] 0.65 rad/s）、`angleWatermill_`（clean[1] 0.55）、`angleVane_`（0.35）随时间推进；新增 `buildingClean/windmillAngle` 调试钩子。
+- `--game-selftest`：新增 1 项（风之宝珠 → clean[0] + `applyFrameState` + 读档保持），总计 126 项。
+- M3a 验收点：S4 敌人 FSM / Knight 盾挡 / 风铃之门序列 / E 交互与宝珠日记 / 演出系统 / 队长信使长战 / 风车外景解放全部完成。
+- 验证：Release|x64 构建通过；`--game-selftest` 126 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · feat: 队长信使长长战
 
 - `combat_data.h/.cpp` + `enemies.json`：新增 `BossDef`（`boss` 块：template / triggerAnchor / triggerRadius / intro·end 演出 / phaseThreshold / defeatCaptain·Flag / 近战·冲刺·召唤参数）；`CaptainMessenger` 配 HP20、50% 二阶段、Skill_Charge 冲刺（前摇 1s + 12m/s×0.6s）、Skill_Summon 2 只预备 Shade（CD 12s）。
