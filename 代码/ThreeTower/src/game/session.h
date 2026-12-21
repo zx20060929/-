@@ -16,6 +16,7 @@
 #include <glm/glm.hpp>
 
 #include "game/ai.h"
+#include "game/audio.h"
 #include "game/boss.h"
 #include "game/cinematic.h"
 #include "game/collision.h"
@@ -29,6 +30,7 @@
 #include "game/save.h"
 #include "game/terrain.h"
 #include "game/texts.h"
+#include "game/vfx.h"
 #include "game/world.h"
 #include "scene.h"
 
@@ -54,10 +56,15 @@ public:
     // Applies gameplay-driven FrameState fields (active scene group, part poses, indoor lights).
     void applyFrameState(FrameState& st) const;
 
-    void drawHud() const;
+    void drawHud();
     void syncCamera(glm::vec3& target, float& yaw, float& pitch, float& dist) const;
-
+    // 暂停菜单「退出游戏」后由 main.cpp 轮询关闭窗口。
+    bool quitRequested() const { return quitRequested_; }
     bool paused() const { return paused_; }
+    // 全局设置（暂停菜单可改；测试/外部读取用）。
+    float mouseSensitivity() const { return mouseSensitivity_; }
+    bool debugHudVisible() const { return debugHudVisible_; }
+    const AudioSystem& audio() const { return audio_; }
     const std::string& activeScene() const { return activeScene_; }
     int activeSceneGroup() const { return activeSceneGroup_; }
     float fadeAlpha() const { return fade_.alpha(); }
@@ -198,6 +205,17 @@ private:
 
     void setCursorCaptured(GLFWwindow* window, bool captured);
     void updateCamera(float dt);
+    // ---- VFX / 战斗手感辅助 ----
+    // 施法起点（角色右手/法杖前方，保证第三人称视角能看到出手特效）。
+    glm::vec3 castOrigin(const glm::vec3& aimDir) const;
+    // 通道光束末端：视线方向与碰撞/地形求交（室内外自动选择）。
+    glm::vec3 channelEndPoint(const glm::vec3& origin, const glm::vec3& dir, float range) const;
+    // HUD 投影矩阵（与 syncCamera 使用同一相机与震屏偏移）。
+    glm::mat4 hudViewProj(const glm::vec2& displaySize) const;
+    // 固定步长内检测施法 / 受击 / 翻滚 / 落地边沿，并消费弹体终结事件。
+    void processCombatTransitions(const PlayerCombatState& pcs, const glm::vec3& aimDir, float step);
+    void handleProjectileImpactEvents();
+    void resetCombatFeedbackState();
     // 提示条与通知：notice 带 6s 超时且成功写档即清空；toast 按优先级避免死亡提示被自动存档覆盖。
     void setSaveNotice(const std::string& text);
     void showToast(const std::string& text, float duration, int priority);
@@ -248,16 +266,27 @@ private:
     struct PartPulse { float remaining = 0.0f; float duration = 0.0f; };
     std::unordered_map<std::string, PartPulse> partPulses_;       // 部件摆动脉冲（风铃 ring）
     std::unordered_map<std::string, float> actorHitFlash_;        // actorId -> 受击闪白剩余时间
-    struct VfxParticle {
-        glm::vec3 pos{0.0f};
-        glm::vec3 vel{0.0f};
-        float life = 0.0f;
-        float maxLife = 0.0f;
-        glm::vec3 color{1.0f};
-        float size = 0.2f;
-        float gravity = 6.0f;
-    };
-    std::vector<VfxParticle> vfxParticles_;                       // 命中粒子（最小 VFX）
+    VfxSystem vfx_;                                               // 世界空间 VFX（粒子 / 光束 / 飘字 / 震屏 / 顿帧）
+    AudioSystem audio_;                                           // 轻量音效
+    bool debugHudVisible_ = false;                                // F3 调试信息面板（PT-07 默认隐藏）
+    bool quitRequested_ = false;
+    int pendingPauseAction_ = 0;   // 1 继续 / 2 回到最近检查点 / 3 退出（drawHud 写入，update 处理）
+    float mouseSensitivity_ = 1.0f;
+    float playTime_ = 0.0f;        // 运行时间（底部操作提示淡出用）
+    bool hitStopFrozen_ = false;   // 本帧因命中停顿冻结固定步长
+    // 固定步长内边沿检测（触发 VFX / 音效）
+    CastPhase prevCastPhase_ = CastPhase::Idle;
+    float prevCooldown_ = 0.0f;
+    int prevHpHalf_ = 10;
+    bool prevRolling_ = false;
+    bool prevGrounded_ = true;
+    float fallSpeed_ = 0.0f;
+    float rollDustTimer_ = 0.0f;
+    bool channelActive_ = false;
+    glm::vec3 channelOrigin_{0.0f};
+    glm::vec3 channelDir_{0.0f, 1.0f, 0.0f};
+    glm::vec3 channelEnd_{0.0f};
+    std::unordered_map<int, int> actorStatusMask_;   // actorIndex -> 已弹字的状态位掩码（1 硬直 / 2 湿 / 4 灼烧）
     struct ShadeVisual {
         std::string assetId;
         std::string variant;   // 目标变体节点名（Shade_Body / _Tide / _Cinder）
@@ -317,8 +346,8 @@ private:
     std::vector<PuzzleEffectDef> cinematicEndEffects_;   // 当前演出结束（或跳过后）效果
 
     float camYaw_ = -1.5707963f;   // camera south of player, looking north
-    float camPitch_ = 0.28f;
-    float camDist_ = 6.5f;
+    float camPitch_ = 0.22f;
+    float camDist_ = 4.6f;   // 越肩近距离：角色与施法特效更突出
     float camEffDist_ = 6.5f;
     glm::vec3 camTarget_{0.0f, 0.0f, 11.35f};
 };

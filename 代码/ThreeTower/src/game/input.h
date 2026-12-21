@@ -38,6 +38,7 @@ enum class Action : unsigned char {
     Fire,          // 3
     Pause,         // Escape
     DebugOrbs,     // F2
+    DebugHud,      // F3（切换调试信息面板）
     Count
 };
 

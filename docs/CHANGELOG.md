@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: 世界空间 VFX、音效与正式 HUD/暂停菜单（PT-06 / PT-07）
+
+- **VFX 运行时**：新增 `src/game/vfx.h/.cpp`（纯逻辑 VfxSystem：带纹理粒子、贴地冲击环、带状光束、伤害飘字、屏幕震动 / 命中停顿 / 全屏闪光；三系施法/命中/蓄力/通道/受击/翻滚/落地/拾取/蒸汽/水花预设，确定性随机）。`FrameState` 新增 `vfxSprites` / `vfxBeams`；`scene.cpp` 新增 `loadVfxTextures`（20 张 256×256 CC0 贴图 → `GL_TEXTURE_2D_ARRAY`）与 `drawVfxPass`（公告板 / 贴地环 / 相机朝向带状光束，alpha→加法两批绘制，空数据时零开销、不影响 `--selftest` 截图）。
+- **战斗手感与魔法可见性**：越肩相机（目标向右肩偏移，室外 1.15m / 室内 0.65m，距离 4.6m，俯角 0.22）；施法从角色右手前方 `castOrigin` 发出并收敛到「相机眼 + 相机前向」的准星世界瞄准点（修正越肩后准星偏移）；三系基础弹体核心（火/水/风各 3–4 层贴图精灵 + 非加色底衬 + 拖尾粒子）；蓄力脚下双环 + 聚能手球（满蓄力金白脉动）；强化通道双层光束（FireJet / Flame / LightningVine）+ 沿束流粒子 + 末端闪光；`combat` 新增 `ProjectileImpactEvent`（kind 0 射程耗尽 / 1 世界 / 2 地形 / 3 敌人 / 4 反应目标，带命中点与法线）；命中/格挡/击破/元素状态首次触发飘字与顿帧 / 震屏 / 闪光；翻滚尘土、落地尘土、拾取金环、受击红爆。
+- **音效**：新增 `src/game/audio.h/.cpp`（WinMM `waveOut` 10 声部池 + WAV 自解码，22kHz 单声道 16-bit；未初始化 / 无音频设备安全 no-op），`资源/音效/` 22 个 WAV（21 个 CC0 + `charge.wav` CC BY 4.0 leohpaz，见 `资源/音效/CREDITS.md`）；`资源/特效/CREDITS.md` 记录 20 张贴图（CC0 Kenney）来源。`session` 接入施法/命中/蓄力/爆炸/受击/蒸汽/水花/拾取/风铃/UI/落地与 `[audio] sfx loaded 22/22, ready=1` 启动日志。
+- **HUD / 暂停菜单（PT-07）**：`hud.h/.cpp` 重写——调试信息面板默认隐藏（F3 切换，`Action::DebugHud`）；操作提示去掉调试键并在约 30s 后淡出；暂停菜单改为可交互 ImGui 窗口（继续 / 回到最近检查点 / 退出 / 鼠标灵敏度 / 音效音量 / 按键说明）；新增 Boss 顶部血条与阶段提示、敌人头顶血条与状态点、伤害与「破盾/水湿/灼烧/格挡/命中/击破！」飘字、全屏闪光；`session.drawHud()` 投影世界坐标、汇总设置与菜单动作；`main.cpp` 轮询 `quitRequested()` 正常关窗；`ThreeTower.vcxproj` 增加 `vfx` / `audio` 源文件。
+- **自检**：`--game-selftest` 178 → **182 项**（新增 VfxSystem 生命周期与确定性、`ProjectileImpactEvent` 三态、20 贴图 + 22 WAV 资源完整性、音频未初始化 no-op）；`--selftest` 23 图 / 109 项不变。真实键鼠注入 + 窗口截图验证：室外三系基础/蓄力/通道可辨识、室内 S4 击破解敌与火通道、默认无调试 HUD、F3 可开、暂停菜单悬停与点击生效。`docs/游戏测试问题汇总.md` PT-06 / PT-07 标为已修复并补 §10 修复记录。
+
 ## 2026-12-22 · fix: 修复试玩 P1 问题（输入法冲突 / S6 碰撞缺口 / S5 落水软锁 / 穿门输入）
 
 - `main.cpp`：PT-02 在窗口创建与重新获焦时对游戏窗口解绑 IME（`ImmAssociateContext` / `ImmAssociateContextEx`，`GLFW_EXPOSE_NATIVE_WIN32` + `glfwGetWin32Window`）；Shift 翻滚不再切换系统输入法，中文模式下 WASD/空格/F2/Esc 不再被吞。`ThreeTower.vcxproj` 补 `imm32.lib;winmm.lib`。

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "game/collision.h"
+#include "game/vfx.h"
 
 enum class Kind : int { Lit = 0, Grass = 1, Water = 2, Seal = 3 };
 // glTF material alphaMode (M1c): opaque pass / alpha-test discard / blended transparent pass.
@@ -366,6 +367,8 @@ struct FrameState {
     std::vector<float> overlayAlpha;   // opacity factor per Scene::overlayNodes entry (0 = hidden; empty = 1)
     std::vector<NodeTint> nodeTints;   // per-item / per-actor tint + emissive overrides
     std::vector<GlowSprite> glowSprites;   // M2 additive glow sprites (empty = none)
+    std::vector<game::VfxSprite> vfxSprites;   // 世界空间纹理公告板特效（默认空，不影响 viewer/selftest）
+    std::vector<game::VfxBeam> vfxBeams;       // 世界空间带状光束特效（默认空）
     std::vector<ItemVisual> itemVisuals;   // M2 static item visibility / alpha overrides
     std::vector<WaterPlane> waterPlanes;   // M4 procedural water surfaces (empty = none)
 
@@ -403,6 +406,9 @@ public:
     // Nexo convenience wrapper: loadSkinned(..., id "character", place (0,0,10), isCharacter).
     bool loadCharacter(Scene& scene, const std::string& path, std::string& err);
 
+    // 加载 资源/特效/ 下 14 张世界空间特效贴图（CC0）为 2D 纹理数组；缺失的文件用程序化光斑兜底。
+    bool loadVfxTextures(const std::string& dir, std::string& err);
+
     // Clips / posing
     static void play(SkinnedInstance& in, const std::string& clipName, bool restart = false);
     void poseSkinned(SkinnedInstance& in);              // sample curClip @ curTime -> joint palette + anchors
@@ -428,12 +434,14 @@ private:
     struct SkyUniforms { GLint invViewProj = -1, sunDir = -1, sunColor = -1, skyTop = -1, skyHorizon = -1; };
     struct ShadowUniforms { GLint lightVP = -1, model = -1, skinned = -1, jointMat = -1; };
     struct GlowUniforms { GLint viewProj = -1, pxPerMeter = -1; };
+    struct VfxUniforms { GLint viewProj = -1, texArray = -1; };
 
     bool buildPrograms(std::string& err);
     void drawShadowPass(Scene& scene, const FrameState& st);
     void drawSkyPass(const FrameState& st);
     void drawScenePass(Scene& scene, const FrameState& st, bool shadowOn);
     void drawTransparentPass(Scene& scene, const FrameState& st, bool shadowOn);
+    void drawVfxPass(const FrameState& st);
     void drawGlowPass(const FrameState& st);
     const SkinnedAsset* getSkinnedAsset(const std::string& path, std::string& err);
 
@@ -453,6 +461,10 @@ private:
 
     // fire glow point sprites (dynamic, rebuilt each frame)
     GLuint glowVao_ = 0, glowVbo_ = 0;
+    // 世界空间 VFX：纹理数组 + 动态四边形缓冲
+    GLuint vfxTexArray_ = 0;
+    GLuint vfxVao_ = 0, vfxVbo_ = 0;
+    VfxUniforms vfxU_;
     // M4 water plane unit quad (XY plane, scaled/translated per WaterPlane)
     GLuint waterVao_ = 0, waterVbo_ = 0, waterEbo_ = 0;
 };

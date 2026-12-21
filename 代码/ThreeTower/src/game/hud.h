@@ -2,6 +2,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -9,7 +10,43 @@
 
 namespace game {
 
-// M2 HUD 快照：会话每帧构造，纯数据；drawHud 只读快照 + ImGui，不依赖 Scene/GLFW。
+// 世界坐标飘字（伤害数字 / 破盾 / 水湿 / 灼烧提示），屏幕像素坐标由会话投影后填入。
+struct HudFloatText {
+    glm::vec2 pos{0.0f};
+    std::string text;
+    glm::vec4 color{1.0f, 0.95f, 0.85f, 1.0f};
+    float alpha = 1.0f;
+    float scale = 1.0f;
+    bool big = false;
+};
+
+// 杂兵头顶血条（世界坐标屏幕投影后）。
+struct HudEnemyBar {
+    glm::vec2 pos{0.0f};
+    std::string name;
+    float frac = 1.0f;
+    bool hitsMode = false;      // Shade：显示剩余命中次数
+    int hitsCur = 0;
+    int hitsMax = 1;
+    bool staggered = false;
+    bool wet = false;
+    bool burning = false;
+    float alpha = 1.0f;
+};
+
+// Boss / 队长顶部血条 + 阶段提示。
+struct HudBossBar {
+    bool visible = false;
+    std::string name;
+    float frac = 1.0f;
+    std::string phaseText;
+    bool shieldPhase = false;
+    bool staggered = false;
+    bool wet = false;
+    bool burning = false;
+};
+
+// HUD 快照：会话每帧构造，纯数据；drawHud 只读快照 + 写回暂停菜单交互（非 const）。
 struct HudSnapshot {
     int hpHalf = 10;                 // 当前半心（10 = 5 心）
     int maxHpHalf = 10;
@@ -38,24 +75,30 @@ struct HudSnapshot {
     glm::vec3 pos{0.0f};             // 玩家位置
     float speed = 0.0f;
     bool grounded = true;
+
+    // ---- PT-07 / 战斗手感新增 ----
+    bool showDebugHud = false;       // F3 调试面板（正式游玩默认隐藏）
+    float flashAlpha = 0.0f;         // 全屏闪光强度 0..1
+    glm::vec3 flashColor{1.0f, 1.0f, 1.0f};
+    bool showControlsHint = true;    // 底部操作提示（开场一段时间后淡出）
+    float controlsHintAlpha = 1.0f;
+    std::vector<HudFloatText> floatTexts;
+    std::vector<HudEnemyBar> enemyBars;
+    HudBossBar bossBar;
+
+    // 暂停菜单：会话填入当前设置，drawHud 修改后由会话读回。
+    std::string pauseInfo;
+    float mouseSensitivity = 1.0f;
+    float masterVolume = 0.8f;
+    bool pauseResume = false;
+    bool pauseRespawn = false;
+    bool pauseQuit = false;
 };
 
-// 用 ImGui 绘制全部 HUD（须在 ImGui::NewFrame 之后、ImGui::Render 之前调用）。
-// 内容：
-// 1. 渐黑遮罩（fadeAlpha > 0.001 时全屏黑）
-// 2. 受击红边（hurtFlash > 0 时四边红色渐晕/半透明红框，强度随 hurtFlash/0.25）
-// 3. 生命心：左下角（或左上角）5 颗心，支持半心（hpHalf 奇数时最后一颗半红半灰），
-//    红心 #E24B4B 实心 + 深色描边，空心上灰色 #555 底 + 描边；用 ImDrawList 画（心形可用两圆+三角/多边形或 AddCircleFilled 组合）
-// 4. 元素与宝珠：三系小圆点/标签（风 #2E9C8B / 水 #3B7FC4 / 火 #D9742B 线性化前的 sRGB 色），
-//    当前元素高亮外环；未解锁宝珠的元素变暗（alpha 降低）+ 小锁/暗点提示；已解锁显示亮色
-// 5. 施法冷却环：元素指示旁一个圆环（背景灰环 + 进度弧 = 1 - cooldown/cooldownTotal；cooldownTotal<=0 时不画）
-// 6. 蓄力条（castPhase==1）：水平条，进度 = min(chargeTime/chargeThreshold, 1)，满时变亮/闪色；
-//    通道条（castPhase==2）：进度 = channelTime/channelDuration，剩余时间条
-// 7. 左上角小信息面板（保留现有文本信息，中文）：标题"三塔之村 · M2 战斗原型"、场景名、位置/着地状态、速度、检查点、notice
-// 8. 顶部居中 toast（toast 非空时，半透明黑底白字）
-// 9. 暂停遮罩（paused 时居中"已暂停 / Esc 继续 · 关闭窗口退出"）
-// 10. 底部居中操作提示一行（小字半透明）："WASD 移动 · 空格 跳跃 · Shift 翻滚 · 鼠标 左键施法 / 右键蓄力 · 1/2/3 元素 · F2 调试宝珠 · Esc 暂停"
-// 11. M3: E 交互提示（prompt）/ 右上角序列进度 / 居中纸张弹窗日记 / 演出字幕与黑边
-void drawHud(const HudSnapshot& snap);
+// 用 ImGui 绘制全部 HUD（须在 ImGui::NewFrame() 之后、ImGui::Render() 之前调用）。
+// 内容：渐黑遮罩 / 全屏闪光 / 受击红边 / 生命心 / 元素宝珠 + 冷却环 / 蓄力通道条 /
+// Boss 血条 / 敌人头顶血条 / 伤害飘字 / 交互提示 / 序列进度 / 日记弹窗 / 字幕黑边 /
+// toast / 操作提示（可淡出）/ F3 调试面板（默认隐藏）/ 暂停菜单（继续 / 回到检查点 / 设置 / 退出）。
+void drawHud(HudSnapshot& snap);
 
 } // namespace game

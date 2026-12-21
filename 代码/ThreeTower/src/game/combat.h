@@ -80,6 +80,16 @@ struct ReactionEvent {
     CastTier tier = CastTier::Basic;
 };
 
+// 基础弹体终结事件（命中世界 / 地形 / 敌人 / 反应目标，或射程耗尽）：会话据此播放命中 VFX。
+struct ProjectileImpactEvent {
+    Element element = Element::Wind;
+    CastTier tier = CastTier::Basic;
+    glm::vec3 pos{0.0f};
+    glm::vec3 dir{0.0f, 1.0f, 0.0f};
+    glm::vec3 normal{0.0f, 0.0f, 1.0f};
+    int kind = 0;   // 0 射程耗尽 / 1 世界 / 2 地形 / 3 敌人 / 4 反应目标
+};
+
 struct EnemyHitEvent {
     int actorIndex = -1;
     Element element = Element::Wind;
@@ -119,6 +129,7 @@ public:
     ActorRuntime& actors() { return actors_; }
     std::vector<ReactionEvent> drainReactionEvents();
     std::vector<EnemyHitEvent> drainEnemyHitEvents();
+    std::vector<ProjectileImpactEvent> drainProjectileImpactEvents();
 
     // M3 敌人 AI 命中入口：走玩家受击无敌 / 击退 / 死亡判定；返回是否实际造成伤害。
     // halfDamage 为半心单位（四舍五入）；dir 为击退方向（水平）；knockbackSpeed<=0 用 player.json 默认值。
@@ -187,6 +198,7 @@ private:
 
     std::vector<ReactionEvent> reactionEvents_;
     std::vector<EnemyHitEvent> enemyHitEvents_;
+    std::vector<ProjectileImpactEvent> projectileImpactEvents_;
 };
 
 } // namespace game

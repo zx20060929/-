@@ -374,6 +374,65 @@ void main()
 }
 )";
 
+// ---- world-space textured VFX billboards / beams (2D texture array) ----
+static const char* kVfxVS = R"(#version 450 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUV;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in float aLayer;
+uniform mat4 uViewProj;
+out vec2 vUV;
+out vec4 vColor;
+out float vLayer;
+void main()
+{
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+    vUV = aUV;
+    vColor = aColor;
+    vLayer = aLayer;
+}
+)";
+
+static const char* kVfxFS = R"(#version 450 core
+in vec2 vUV;
+in vec4 vColor;
+in float vLayer;
+uniform sampler2DArray uTexArray;
+out vec4 fragColor;
+void main()
+{
+    vec4 t = texture(uTexArray, vec3(vUV, floor(vLayer + 0.5)));
+    float a = t.a * vColor.a;
+    if (a < 0.002) discard;
+    vec3 c = t.rgb * vColor.rgb;
+    fragColor = vec4(c * a, a);   // premultiplied：加法 (ONE, ONE) / alpha (ONE, 1-SRC_ALPHA) 共用
+}
+)";
+
+static const int kVfxTexSize = 256;   // 资源/特效/*.png 均为 256x256
+static const char* kVfxTexFiles[game::kVfxTexCount] = {
+    "tex_fx_glow_dot.png",      // Glow
+    "tex_fx_star_burst.png",    // Star
+    "tex_fx_star_four.png",     // StarFour
+    "tex_fx_sparkle_soft.png",  // Sparkle
+    "tex_fx_ring_double.png",   // Ring
+    "tex_fx_ring_soft.png",     // RingSoft
+    "tex_fx_smoke_puff_a.png",  // Smoke
+    "tex_fx_smoke_puff_wisp.png", // SmokeWisp
+    "tex_fx_fire_burst_a.png",  // FireBurst
+    "tex_fx_flame_lick_a.png",  // Flame
+    "tex_fx_twirl.png",         // Twirl
+    "tex_fx_flash_burst.png",   // Flash
+    "tex_fx_slash_a.png",       // Slash
+    "tex_fx_flare_streak.png",  // Streak
+    "tex_fx_lightning_beam.png",// LightningBeam
+    "tex_fx_lightning_vine.png",// LightningVine
+    "tex_fx_lightning_a.png",   // LightningBall
+    "tex_fx_fire_burst_b.png",  // FireJet
+    "tex_fx_smoke_ring.png",    // SmokeRing
+    "tex_fx_star_sparkle.png",  // StarSparkle
+};
+
 // ---------------------------------------------------------------------------
 // Small GL helpers
 // ---------------------------------------------------------------------------
@@ -559,6 +618,13 @@ struct GlowVert {
     glm::vec3 pos;
     glm::vec3 color;
     float size;
+};
+
+struct VfxVert {
+    glm::vec3 pos;
+    glm::vec2 uv;
+    glm::vec4 color;
+    float layer;
 };
 
 // ---------------------------------------------------------------------------
@@ -940,7 +1006,12 @@ bool SceneRenderer::init(std::string& err)
     if (!shadow) { glDeleteProgram(main); glDeleteProgram(sky); return false; }
     GLuint glow = linkProgram(kGlowVS, kGlowFS, err);
     if (!glow) { glDeleteProgram(main); glDeleteProgram(sky); glDeleteProgram(shadow); return false; }
-    programs_ = {main, sky, shadow, glow};
+    GLuint vfx = linkProgram(kVfxVS, kVfxFS, err);
+    if (!vfx) {
+        glDeleteProgram(main); glDeleteProgram(sky); glDeleteProgram(shadow); glDeleteProgram(glow);
+        return false;
+    }
+    programs_ = {main, sky, shadow, glow, vfx};
 
     // uniform locations are resolved once; samplers are bound once via program uniforms
     auto loc = [](GLuint p, const char* n) { return glGetUniformLocation(p, n); };
@@ -973,6 +1044,8 @@ bool SceneRenderer::init(std::string& err)
     glProgramUniform1i(shadow, shadowU_.jointMat, 2);
 
     glowU_.viewProj = loc(glow, "uViewProj");       glowU_.pxPerMeter = loc(glow, "uPxPerMeter");
+    vfxU_.viewProj = loc(vfx, "uViewProj");         vfxU_.texArray = loc(vfx, "uTexArray");
+    glProgramUniform1i(vfx, vfxU_.texArray, 0);
 
     glGenVertexArrays(1, &skyVao_);
 
@@ -1012,6 +1085,22 @@ bool SceneRenderer::init(std::string& err)
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GlowVert), (void*)offsetof(GlowVert, color));
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(GlowVert), (void*)offsetof(GlowVert, size));
+    glBindVertexArray(0);
+
+    // ---- VFX billboard/beam dynamic buffer ----
+    glGenVertexArrays(1, &vfxVao_);
+    glGenBuffers(1, &vfxVbo_);
+    glBindVertexArray(vfxVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, vfxVbo_);
+    glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(VfxVert), (void*)offsetof(VfxVert, pos));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(VfxVert), (void*)offsetof(VfxVert, uv));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(VfxVert), (void*)offsetof(VfxVert, color));
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(VfxVert), (void*)offsetof(VfxVert, layer));
     glBindVertexArray(0);
 
     // ---- M4 water plane quad (unit XY quad, normal +Z) ----
@@ -1057,6 +1146,12 @@ void SceneRenderer::shutdown()
     waterVao_ = 0;
     waterVbo_ = 0;
     waterEbo_ = 0;
+    if (vfxVbo_) glDeleteBuffers(1, &vfxVbo_);
+    vfxVbo_ = 0;
+    if (vfxVao_) glDeleteVertexArrays(1, &vfxVao_);
+    vfxVao_ = 0;
+    if (vfxTexArray_) glDeleteTextures(1, &vfxTexArray_);
+    vfxTexArray_ = 0;
     if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
     shadowFbo_ = 0;
     if (shadowTex_) glDeleteTextures(1, &shadowTex_);
@@ -1833,9 +1928,55 @@ void SceneRenderer::updateCharacter(Scene& scene, int clipIndex, float time)
 // ---------------------------------------------------------------------------
 // Draw passes
 // ---------------------------------------------------------------------------
+bool SceneRenderer::loadVfxTextures(const std::string& dir, std::string& err)
+{
+    err.clear();
+    std::vector<unsigned char> pixels(static_cast<size_t>(kVfxTexSize) * kVfxTexSize * 4 * game::kVfxTexCount, 0);
+    int missing = 0;
+    for (int layer = 0; layer < game::kVfxTexCount; ++layer) {
+        unsigned char* dst = pixels.data() + static_cast<size_t>(layer) * kVfxTexSize * kVfxTexSize * 4;
+        const std::string path = dir + "/" + kVfxTexFiles[layer];
+        int w = 0, h = 0, comp = 0;
+        unsigned char* src = stbi_load(path.c_str(), &w, &h, &comp, 4);
+        if (src && w == kVfxTexSize && h == kVfxTexSize) {
+            std::memcpy(dst, src, static_cast<size_t>(kVfxTexSize) * kVfxTexSize * 4);
+            stbi_image_free(src);
+            continue;
+        }
+        if (src) stbi_image_free(src);
+        ++missing;
+        // 兜底：程序化柔边光斑（缺失纹理时仍能看到发光效果）。
+        for (int y = 0; y < kVfxTexSize; ++y) {
+            for (int x = 0; x < kVfxTexSize; ++x) {
+                const float dx = (x + 0.5f) / kVfxTexSize * 2.0f - 1.0f;
+                const float dy = (y + 0.5f) / kVfxTexSize * 2.0f - 1.0f;
+                const float r = std::sqrt(dx * dx + dy * dy);
+                const float a = std::max(0.0f, 1.0f - r);
+                unsigned char* px = dst + (static_cast<size_t>(y) * kVfxTexSize + x) * 4;
+                px[0] = px[1] = px[2] = 255;
+                px[3] = static_cast<unsigned char>(std::clamp(a * a * 255.0f, 0.0f, 255.0f));
+            }
+        }
+    }
+    if (missing > 0)
+        err = "vfx textures missing/fallback: " + std::to_string(missing) + " / " +
+              std::to_string(game::kVfxTexCount);
+
+    if (!vfxTexArray_) glGenTextures(1, &vfxTexArray_);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, vfxTexArray_);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, kVfxTexSize, kVfxTexSize, game::kVfxTexCount, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    return missing == 0;
+}
+
 void SceneRenderer::draw(Scene& scene, const FrameState& st)
 {
-    if (programs_.size() < 4) return;
+    if (programs_.size() < 5) return;
     lastDrawnTris = 0;
     lastDrawnItems = 0;
 
@@ -1843,6 +1984,7 @@ void SceneRenderer::draw(Scene& scene, const FrameState& st)
     drawSkyPass(st);
     drawScenePass(scene, st, st.shadowsEnabled);
     drawTransparentPass(scene, st, st.shadowsEnabled);
+    drawVfxPass(st);
     drawGlowPass(st);
 
     glActiveTexture(GL_TEXTURE2);
@@ -2115,6 +2257,108 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
 
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
+}
+
+void SceneRenderer::drawVfxPass(const FrameState& st)
+{
+    if (st.vfxSprites.empty() && st.vfxBeams.empty()) return;
+    if (!vfxVao_ || !vfxTexArray_ || programs_.size() < 5) return;
+
+    const glm::mat4 invVP = glm::inverse(st.viewProj);
+    const glm::vec3 camRight = glm::normalize(glm::vec3(invVP[0]));
+    const glm::vec3 camUp = glm::normalize(glm::vec3(invVP[1]));
+    const glm::vec3 camPos = glm::vec3(invVP[3]);
+
+    std::vector<VfxVert> verts;
+    verts.reserve((st.vfxSprites.size() + st.vfxBeams.size()) * 6);
+    size_t alphaEnd = 0;
+
+    auto pushQuad = [&verts](const glm::vec3& p0, const glm::vec2& uv0, const glm::vec3& p1,
+                             const glm::vec2& uv1, const glm::vec3& p2, const glm::vec2& uv2,
+                             const glm::vec3& p3, const glm::vec2& uv3, const glm::vec4& color, float layer) {
+        verts.push_back(VfxVert{p0, uv0, color, layer});
+        verts.push_back(VfxVert{p1, uv1, color, layer});
+        verts.push_back(VfxVert{p2, uv2, color, layer});
+        verts.push_back(VfxVert{p0, uv0, color, layer});
+        verts.push_back(VfxVert{p2, uv2, color, layer});
+        verts.push_back(VfxVert{p3, uv3, color, layer});
+    };
+
+    // 1) alpha 混合（烟尘）先画，2) 加法发光后画。
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool wantAdditive = (pass == 1);
+        for (const game::VfxSprite& s : st.vfxSprites) {
+            if (s.additive != wantAdditive) continue;
+            const float hw = s.size.x * 0.5f;
+            const float hh = s.size.y * 0.5f;
+            const float layer = static_cast<float>(s.tex);
+            if (s.flat) {
+                const float c = std::cos(s.rot), sn = std::sin(s.rot);
+                const glm::vec3 u(c * hw, sn * hw, 0.0f);
+                const glm::vec3 v(-sn * hh, c * hh, 0.0f);
+                pushQuad(s.pos - u - v, {0.0f, 1.0f}, s.pos + u - v, {1.0f, 1.0f}, s.pos + u + v, {1.0f, 0.0f},
+                         s.pos - u + v, {0.0f, 0.0f}, s.color, layer);
+            } else {
+                const float c = std::cos(s.rot), sn = std::sin(s.rot);
+                const glm::vec3 R = camRight * c + camUp * sn;
+                const glm::vec3 U = -camRight * sn + camUp * c;
+                pushQuad(s.pos - R * hw + U * hh, {0.0f, 0.0f}, s.pos + R * hw + U * hh, {1.0f, 0.0f},
+                         s.pos + R * hw - U * hh, {1.0f, 1.0f}, s.pos - R * hw - U * hh, {0.0f, 1.0f},
+                         s.color, layer);
+            }
+        }
+        for (const game::VfxBeam& b : st.vfxBeams) {
+            if (b.additive != wantAdditive) continue;
+            const glm::vec3 d = b.b - b.a;
+            const float len = glm::length(d);
+            if (len < 1.0e-4f) continue;
+            const glm::vec3 dir = d / len;
+            const glm::vec3 mid = (b.a + b.b) * 0.5f;
+            glm::vec3 toCam = camPos - mid;
+            const float cl = glm::length(toCam);
+            toCam = cl > 1.0e-4f ? toCam / cl : camUp;
+            glm::vec3 side = glm::cross(dir, toCam);
+            const float sl = glm::length(side);
+            side = sl > 1.0e-4f ? side / sl : camRight;
+            const glm::vec3 aL = b.a - side * (b.widthA * 0.5f);
+            const glm::vec3 aR = b.a + side * (b.widthA * 0.5f);
+            const glm::vec3 bR = b.b + side * (b.widthB * 0.5f);
+            const glm::vec3 bL = b.b - side * (b.widthB * 0.5f);
+            // u 横跨带宽、v 沿长度（a 处 v=1 = 贴图底部，b 处 v=0 = 贴图顶部）：
+            // 适配竖向贴图（火焰束 / 火舌 / 闪电藤蔓）从施法手部向末端喷射。
+            pushQuad(aL, {0.0f, 1.0f}, aR, {1.0f, 1.0f}, bR, {1.0f, 0.0f}, bL, {0.0f, 0.0f}, b.color,
+                     static_cast<float>(b.tex));
+        }
+        if (pass == 0) alphaEnd = verts.size();
+    }
+    if (verts.empty()) return;
+    const size_t total = verts.size();
+
+    const GLuint prog = programs_[4];
+    glUseProgram(prog);
+    glUniformMatrix4fv(vfxU_.viewProj, 1, GL_FALSE, &st.viewProj[0][0]);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, vfxTexArray_);
+    glBindBuffer(GL_ARRAY_BUFFER, vfxVbo_);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(VfxVert)), verts.data(),
+                 GL_DYNAMIC_DRAW);
+    glEnable(GL_BLEND);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glBindVertexArray(vfxVao_);
+    if (alphaEnd > 0) {
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(alphaEnd));
+    }
+    if (total > alphaEnd) {
+        glBlendFunc(GL_ONE, GL_ONE);
+        glDrawArrays(GL_TRIANGLES, static_cast<GLsizei>(alphaEnd), static_cast<GLsizei>(total - alphaEnd));
+    }
+    glBindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 void SceneRenderer::drawGlowPass(const FrameState& st)

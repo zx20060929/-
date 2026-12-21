@@ -1,0 +1,772 @@
+#include "game/vfx.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace game {
+
+namespace {
+
+constexpr float kTwoPi = 6.28318530718f;
+constexpr std::size_t kMaxParticles = 900;
+
+// 方块图标（HUD 伤害飘字）用：与 VFX 同一套元素主色。
+glm::vec4 withAlpha(const glm::vec4& c, float a)
+{
+    return glm::vec4(c.r, c.g, c.b, a);
+}
+
+} // namespace
+
+float VfxSystem::rand01()
+{
+    // xorshift32：确定性随机（自检结果可复现）。
+    unsigned x = static_cast<unsigned>(randState_);
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    randState_ = static_cast<float>(x & 0x007fffffu);
+    return randState_ / static_cast<float>(0x007fffff);
+}
+
+glm::vec3 VfxSystem::randDir()
+{
+    const float z = rand01() * 2.0f - 1.0f;
+    const float a = rand01() * kTwoPi;
+    const float r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+    return glm::vec3(r * std::cos(a), r * std::sin(a), z);
+}
+
+glm::vec4 VfxSystem::elementColor(Element element, float alpha)
+{
+    // 线性 HDR：保持通道有区分度，又不过曝成纯白（ACES 会把全通道 >1.5 压成白色）。
+    switch (element) {
+        case Element::Wind: return glm::vec4(0.10f, 0.95f, 0.78f, alpha);
+        case Element::Water: return glm::vec4(0.14f, 0.48f, 1.25f, alpha);
+        case Element::Fire: return glm::vec4(1.45f, 0.42f, 0.08f, alpha);
+    }
+    return glm::vec4(1.0f, 1.0f, 1.0f, alpha);
+}
+
+void VfxSystem::clear()
+{
+    particles_.clear();
+    beams_.clear();
+    texts_.clear();
+    hitStop_ = 0.0f;
+    shakeTime_ = 0.0f;
+    shakeDur_ = 0.0f;
+    shakeAmp_ = 0.0f;
+    flashTime_ = 0.0f;
+    flashDur_ = 0.0f;
+    flashAlpha_ = 0.0f;
+}
+
+void VfxSystem::update(float dt)
+{
+    if (!(dt > 0.0f)) return;
+
+    // 命中停顿：粒子随停顿减速，计时按真实 dt 消耗，保证停顿会结束。
+    float pdt = dt;
+    if (hitStop_ > 0.0f) {
+        hitStop_ = std::max(0.0f, hitStop_ - dt);
+        pdt = dt * 0.08f;
+    }
+    shakeClock_ += dt;
+    if (shakeTime_ > 0.0f) shakeTime_ = std::max(0.0f, shakeTime_ - dt);
+    if (flashTime_ > 0.0f) flashTime_ = std::max(0.0f, flashTime_ - dt);
+
+    for (Particle& p : particles_) {
+        p.life -= pdt;
+        if (p.life <= 0.0f) continue;
+        p.d.vel.z -= p.d.gravity * pdt;
+        if (p.d.drag > 0.0f) p.d.vel *= std::max(0.0f, 1.0f - p.d.drag * pdt);
+        p.d.pos += p.d.vel * pdt;
+        p.d.rot += p.d.rotVel * pdt;
+    }
+    particles_.erase(std::remove_if(particles_.begin(), particles_.end(),
+                                    [](const Particle& p) { return p.life <= 0.0f; }),
+                     particles_.end());
+
+    for (BeamFx& b : beams_) b.life = std::max(0.0f, b.life - dt);
+    beams_.erase(std::remove_if(beams_.begin(), beams_.end(),
+                                [](const BeamFx& b) { return b.life <= 0.0f; }),
+                 beams_.end());
+
+    for (VfxFloatText& t : texts_) {
+        t.life = std::max(0.0f, t.life - dt);
+        t.worldPos.z += 0.85f * dt;
+    }
+    texts_.erase(std::remove_if(texts_.begin(), texts_.end(),
+                                [](const VfxFloatText& t) { return t.life <= 0.0f; }),
+                 texts_.end());
+}
+
+void VfxSystem::spawn(const ParticleDesc& d)
+{
+    if (!enabled_) return;
+    if (particles_.size() >= kMaxParticles) {
+        // 超过上限时丢弃最早的四分之一，保持总粒子量可控。
+        particles_.erase(particles_.begin(), particles_.begin() + static_cast<long>(kMaxParticles / 4));
+    }
+    Particle p;
+    p.d = d;
+    if (d.size1.x <= 0.0f && d.size1.y <= 0.0f) {
+        p.d.size1 = d.size0;
+    }
+    p.life = std::max(0.01f, d.life);
+    p.maxLife = p.life;
+    particles_.push_back(p);
+}
+
+void VfxSystem::burst(const glm::vec3& pos, const glm::vec4& color, int count, float speed, float size,
+                      VfxTex tex, float life, float gravity, float up, float drag)
+{
+    for (int i = 0; i < count; ++i) {
+        const glm::vec3 rd = randDir();
+        ParticleDesc d;
+        d.pos = pos + rd * 0.08f;
+        d.vel = glm::vec3(rd.x, rd.y, rd.z * 0.8f) * speed * (0.55f + 0.6f * rand01());
+        d.vel.z += up * speed;
+        d.size0 = glm::vec2(size, size);
+        d.size1 = glm::vec2(size * 0.15f, size * 0.15f);
+        d.rot = rand01() * kTwoPi;
+        d.rotVel = (rand01() - 0.5f) * 4.0f;
+        d.color0 = color;
+        d.color1 = glm::vec4(color.r * 0.4f, color.g * 0.35f, color.b * 0.3f, 0.0f);
+        d.tex = tex;
+        d.gravity = gravity;
+        d.drag = drag;
+        d.life = life * (0.7f + 0.5f * rand01());
+        spawn(d);
+    }
+}
+
+void VfxSystem::ring(const glm::vec3& pos, float r0, float r1, float life, const glm::vec4& color,
+                     VfxTex tex)
+{
+    ParticleDesc d;
+    d.pos = glm::vec3(pos.x, pos.y, pos.z + 0.06f);
+    d.size0 = glm::vec2(r0 * 2.0f, r0 * 2.0f);
+    d.size1 = glm::vec2(r1 * 2.0f, r1 * 2.0f);
+    d.color0 = color;
+    d.color1 = glm::vec4(color.r * 0.7f, color.g * 0.7f, color.b * 0.7f, 0.0f);
+    d.tex = tex;
+    d.additive = true;
+    d.flat = true;
+    d.life = life;
+    spawn(d);
+}
+
+void VfxSystem::beam(const glm::vec3& a, const glm::vec3& b, float widthA, float widthB,
+                     const glm::vec4& color, float life, VfxTex tex)
+{
+    if (!enabled_ || life <= 0.0f) return;
+    BeamFx fx;
+    fx.b.a = a;
+    fx.b.b = b;
+    fx.b.widthA = widthA;
+    fx.b.widthB = widthB;
+    fx.b.color = color;
+    fx.b.tex = static_cast<unsigned char>(tex);
+    fx.b.additive = true;
+    fx.life = life;
+    fx.maxLife = life;
+    beams_.push_back(fx);
+}
+
+void VfxSystem::floatText(const glm::vec3& worldPos, const std::string& text, const glm::vec4& color,
+                          float scale, bool big, float life)
+{
+    if (!enabled_ || text.empty()) return;
+    VfxFloatText t;
+    t.worldPos = worldPos;
+    t.text = text;
+    t.color = color;
+    t.scale = scale;
+    t.big = big;
+    t.life = life;
+    t.maxLife = life;
+    // 同一位置附近的旧飘字略微错开，避免完全重叠。
+    t.worldPos.x += (rand01() - 0.5f) * 0.35f;
+    t.worldPos.y += (rand01() - 0.5f) * 0.25f;
+    texts_.push_back(std::move(t));
+}
+
+void VfxSystem::addShake(float amp, float duration)
+{
+    if (!enabled_ || amp <= 0.0f || duration <= 0.0f) return;
+    if (amp * duration >= shakeAmp_ * shakeTime_) {
+        shakeAmp_ = amp;
+        shakeDir(duration);
+    }
+}
+
+void VfxSystem::shakeDir(float duration)
+{
+    shakeDur_ = duration;
+    shakeTime_ = duration;
+}
+
+void VfxSystem::addHitstop(float seconds)
+{
+    if (!enabled_ || seconds <= 0.0f) return;
+    hitStop_ = std::max(hitStop_, seconds);
+}
+
+void VfxSystem::addFlash(float alpha, const glm::vec3& color, float duration)
+{
+    if (!enabled_ || alpha <= 0.0f || duration <= 0.0f) return;
+    const float cur = flashStrength();
+    if (alpha >= cur) {
+        flashAlpha_ = alpha;
+        flashColor_ = color;
+        flashDur_ = duration;
+        flashTime_ = duration;
+    }
+}
+
+float VfxSystem::flashStrength() const
+{
+    if (flashTime_ <= 0.0f || flashDur_ <= 0.0f) return 0.0f;
+    return flashAlpha_ * (flashTime_ / flashDur_);
+}
+
+glm::vec2 VfxSystem::shakeAngles() const
+{
+    if (shakeTime_ <= 0.0f || shakeDur_ <= 0.0f) return glm::vec2(0.0f);
+    const float k = shakeTime_ / shakeDur_;
+    const float amp = shakeAmp_ * k * k;
+    const float t = shakeClock_;
+    return glm::vec2((std::sin(t * 97.0f) + 0.5f * std::sin(t * 61.0f + 0.7f)) * amp,
+                     (std::sin(t * 131.0f + 1.3f) + 0.5f * std::sin(t * 83.0f)) * amp * 0.75f);
+}
+
+void VfxSystem::buildFrame(std::vector<VfxSprite>& sprites, std::vector<VfxBeam>& beams) const
+{
+    sprites.clear();
+    beams.clear();
+    if (!enabled_) return;
+    sprites.reserve(particles_.size());
+    for (const Particle& p : particles_) {
+        const float t = std::clamp(1.0f - p.life / p.maxLife, 0.0f, 1.0f);
+        const float e = 1.0f - (1.0f - t) * (1.0f - t);   // 尺寸缓出
+        VfxSprite s;
+        s.pos = p.d.pos;
+        s.size = glm::mix(p.d.size0, p.d.size1, e);
+        s.rot = p.d.rot;
+        s.color = glm::mix(p.d.color0, p.d.color1, t);
+        s.tex = static_cast<unsigned char>(p.d.tex);
+        s.additive = p.d.additive;
+        s.flat = p.d.flat;
+        if (s.size.x > 0.002f && s.size.y > 0.002f && s.color.a > 0.003f) sprites.push_back(s);
+    }
+    beams.reserve(beams_.size());
+    for (const BeamFx& b : beams_) {
+        const float k = std::clamp(b.life / b.maxLife, 0.0f, 1.0f);
+        VfxBeam out = b.b;
+        out.color = glm::vec4(b.b.color.r, b.b.color.g, b.b.color.b, b.b.color.a * k);
+        out.widthA = b.b.widthA * (0.4f + 0.6f * k);
+        out.widthB = b.b.widthB * (0.4f + 0.6f * k);
+        beams.push_back(out);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 元素 / 玩法预设
+// ---------------------------------------------------------------------------
+
+void VfxSystem::muzzle(Element element, const glm::vec3& origin, const glm::vec3& dir)
+{
+    if (!enabled_) return;
+    const glm::vec4 col = elementColor(element);
+    // 枪口闪光
+    {
+        ParticleDesc d;
+        d.pos = origin;
+        d.size0 = glm::vec2(0.45f, 0.45f);
+        d.size1 = glm::vec2(1.15f, 1.15f);
+        d.rot = rand01() * kTwoPi;
+        d.rotVel = element == Element::Wind ? 9.0f : 1.0f;
+        d.color0 = withAlpha(col, 0.95f);
+        d.color1 = withAlpha(col, 0.0f);
+        d.tex = element == Element::Wind ? VfxTex::Twirl : VfxTex::Flash;
+        d.life = 0.16f;
+        spawn(d);
+    }
+    // 发射方向上的扇形火花
+    burst(origin + dir * 0.25f, withAlpha(col, 0.9f), 6, 3.2f, 0.28f,
+          element == Element::Wind ? VfxTex::StarFour : (element == Element::Water ? VfxTex::Sparkle : VfxTex::Sparkle),
+          0.28f, 1.2f, 0.1f, 2.0f);
+    addShake(0.010f, 0.10f);
+}
+
+void VfxSystem::projectileTrail(Element element, const glm::vec3& pos, const glm::vec3& dir, float dt)
+{
+    if (!enabled_) return;
+    const glm::vec3 d = glm::length(dir) > 1.0e-5f ? glm::normalize(dir) : glm::vec3(0.0f, 0.0f, 1.0f);
+    const glm::vec3 side(-d.y, d.x, 0.0f);
+    const glm::vec3 up = glm::normalize(glm::cross(side, d) + glm::vec3(1.0e-4f, 0.0f, 0.0f));
+    const float jitterA = (rand01() - 0.5f) * 0.5f;
+    const float jitterB = (rand01() - 0.5f) * 0.5f;
+
+    const float rate = element == Element::Fire ? 70.0f : (element == Element::Water ? 60.0f : 55.0f);
+    if (rand01() > std::clamp(rate * dt, 0.0f, 1.0f)) return;
+
+    ParticleDesc p;
+    p.pos = pos + side * jitterA + up * jitterB;
+    const glm::vec4 col = elementColor(element, 0.85f);
+    if (element == Element::Fire) {
+        p.vel = -d * 1.2f + side * jitterA * 2.0f + glm::vec3(0.0f, 0.0f, 0.6f);
+        p.size0 = glm::vec2(0.42f, 0.42f);
+        p.size1 = glm::vec2(0.08f, 0.08f);
+        p.rot = rand01() * kTwoPi;
+        p.rotVel = (rand01() - 0.5f) * 3.0f;
+        p.color0 = col;
+        p.color1 = glm::vec4(1.2f, 0.25f, 0.05f, 0.0f);
+        p.tex = rand01() < 0.55f ? VfxTex::Flame : VfxTex::FireBurst;
+        p.additive = true;
+        p.gravity = -0.6f;   // 火星轻微上飘
+        p.life = 0.26f;
+    } else if (element == Element::Water) {
+        p.vel = -d * 0.8f + glm::vec3(jitterA * 0.8f, jitterB * 0.8f, 0.3f);
+        p.size0 = glm::vec2(0.30f, 0.30f);
+        p.size1 = glm::vec2(0.06f, 0.06f);
+        p.rot = rand01() * kTwoPi;
+        p.color0 = col;
+        p.color1 = glm::vec4(0.2f, 0.5f, 1.2f, 0.0f);
+        p.tex = rand01() < 0.6f ? VfxTex::Glow : VfxTex::Sparkle;
+        p.additive = true;
+        p.gravity = 2.6f;
+        p.life = 0.24f;
+    } else {
+        p.vel = -d * 1.6f + side * jitterA * 2.4f + up * jitterB * 2.0f;
+        p.size0 = glm::vec2(0.42f, 0.42f);
+        p.size1 = glm::vec2(0.12f, 0.12f);
+        p.rot = rand01() * kTwoPi;
+        p.rotVel = 8.0f;
+        p.color0 = col;
+        p.color1 = glm::vec4(0.1f, 0.8f, 0.7f, 0.0f);
+        p.tex = VfxTex::Twirl;
+        p.additive = true;
+        p.drag = 1.2f;
+        p.life = 0.22f;
+    }
+    spawn(p);
+}
+
+void VfxSystem::projectileImpact(Element element, const glm::vec3& pos, const glm::vec3& normal,
+                                 float scale, bool hitEnemy)
+{
+    if (!enabled_) return;
+    const float s = std::clamp(scale, 0.5f, 2.5f);
+    const glm::vec4 col = elementColor(element);
+    const float nz = std::abs(normal.z);
+    const glm::vec3 ringPos = nz > 0.45f ? pos : glm::vec3(pos.x, pos.y, pos.z - 0.05f);
+
+    // 中心闪光（三系通用）
+    {
+        ParticleDesc d;
+        d.pos = pos;
+        d.size0 = glm::vec2(0.5f, 0.5f) * s;
+        d.size1 = glm::vec2(1.4f, 1.4f) * s;
+        d.rot = rand01() * kTwoPi;
+        d.color0 = withAlpha(col, 0.95f);
+        d.color1 = withAlpha(col, 0.0f);
+        d.tex = VfxTex::Flash;
+        d.life = 0.16f;
+        spawn(d);
+    }
+
+    if (element == Element::Fire) {
+        ParticleDesc d;
+        d.pos = pos;
+        d.size0 = glm::vec2(0.55f, 0.55f) * s;
+        d.size1 = glm::vec2(1.9f, 1.9f) * s;
+        d.rot = rand01() * kTwoPi;
+        d.rotVel = 1.5f;
+        d.color0 = glm::vec4(1.9f, 0.75f, 0.2f, 0.95f);
+        d.color1 = glm::vec4(0.7f, 0.12f, 0.02f, 0.0f);
+        d.tex = VfxTex::FireBurst;
+        d.life = 0.34f;
+        spawn(d);
+        burst(pos, glm::vec4(1.7f, 0.65f, 0.18f, 0.9f), static_cast<int>(10 * s), 4.2f, 0.26f,
+              VfxTex::Sparkle, 0.42f, 2.0f, 0.6f, 1.8f);
+        // 烟尘（alpha 混合）
+        for (int i = 0; i < 3; ++i) {
+            ParticleDesc sm;
+            sm.pos = pos + glm::vec3((rand01() - 0.5f) * 0.4f, (rand01() - 0.5f) * 0.4f, 0.1f);
+            sm.vel = glm::vec3((rand01() - 0.5f) * 0.8f, (rand01() - 0.5f) * 0.8f, 1.1f + rand01());
+            sm.size0 = glm::vec2(0.5f, 0.5f) * s;
+            sm.size1 = glm::vec2(1.1f, 1.1f) * s;
+            sm.rot = rand01() * kTwoPi;
+            sm.rotVel = (rand01() - 0.5f) * 1.5f;
+            sm.color0 = glm::vec4(0.14f, 0.12f, 0.11f, 0.42f);
+            sm.color1 = glm::vec4(0.2f, 0.18f, 0.17f, 0.0f);
+            sm.tex = VfxTex::Smoke;
+            sm.additive = false;
+            sm.drag = 1.2f;
+            sm.life = 0.55f + 0.25f * rand01();
+            spawn(sm);
+        }
+        ring(ringPos, 0.35f, 1.9f * s, 0.34f, withAlpha(col, 0.7f));
+    } else if (element == Element::Water) {
+        ring(ringPos, 0.3f, 1.7f * s, 0.32f, withAlpha(col, 0.75f));
+        // 水花：受重力下落的液滴
+        for (int i = 0; i < static_cast<int>(10 * s); ++i) {
+            const glm::vec3 rd = randDir();
+            ParticleDesc d;
+            d.pos = pos;
+            d.vel = glm::vec3(rd.x, rd.y, std::abs(rd.z) + 0.35f) * 3.4f;
+            d.size0 = glm::vec2(0.26f, 0.26f);
+            d.size1 = glm::vec2(0.06f, 0.06f);
+            d.color0 = withAlpha(col, 0.9f);
+            d.color1 = glm::vec4(0.3f, 0.6f, 1.3f, 0.0f);
+            d.tex = VfxTex::Sparkle;
+            d.gravity = 9.5f;
+            d.life = 0.5f;
+            spawn(d);
+        }
+        ParticleDesc splash;
+        splash.pos = pos;
+        splash.size0 = glm::vec2(0.35f, 0.35f) * s;
+        splash.size1 = glm::vec2(1.1f, 1.1f) * s;
+        splash.rot = rand01() * kTwoPi;
+        splash.color0 = withAlpha(col, 0.85f);
+        splash.color1 = withAlpha(col, 0.0f);
+        splash.tex = VfxTex::Star;
+        splash.life = 0.22f;
+        spawn(splash);
+    } else {
+        // 风：旋转扩散 + 星屑
+        ParticleDesc d;
+        d.pos = pos;
+        d.size0 = glm::vec2(0.6f, 0.6f) * s;
+        d.size1 = glm::vec2(1.8f, 1.8f) * s;
+        d.rot = rand01() * kTwoPi;
+        d.rotVel = 7.0f;
+        d.color0 = withAlpha(col, 0.85f);
+        d.color1 = withAlpha(col, 0.0f);
+        d.tex = VfxTex::Twirl;
+        d.life = 0.3f;
+        spawn(d);
+        burst(pos, withAlpha(col, 0.9f), static_cast<int>(7 * s), 4.6f, 0.24f, VfxTex::StarFour, 0.32f,
+              0.8f, 0.3f, 2.4f);
+        ring(ringPos, 0.25f, 1.5f * s, 0.3f, withAlpha(col, 0.55f));
+    }
+
+    addShake(hitEnemy ? 0.030f : 0.016f, 0.14f);
+}
+
+void VfxSystem::channelCharge(Element element, const glm::vec3& origin, float age, float dt)
+{
+    if (!enabled_) return;
+    const glm::vec4 col = elementColor(element, 0.9f);
+    const float rate = 46.0f;
+    const int n = std::max(1, static_cast<int>(std::round(rate * dt)));
+    for (int i = 0; i < n; ++i) {
+        const float a = rand01() * kTwoPi;
+        const float r = 0.7f + rand01() * 0.9f;
+        const glm::vec3 off(std::cos(a) * r, std::sin(a) * r, (rand01() - 0.35f) * 0.9f);
+        ParticleDesc d;
+        d.pos = origin + off;
+        d.vel = -off * 3.0f;   // 向施法点汇聚
+        d.size0 = glm::vec2(0.26f, 0.26f);
+        d.size1 = glm::vec2(0.05f, 0.05f);
+        d.rot = rand01() * kTwoPi;
+        d.rotVel = (rand01() - 0.5f) * 8.0f;
+        d.color0 = col;
+        d.color1 = withAlpha(col, 0.0f);
+        d.tex = element == Element::Fire ? VfxTex::Flame
+                                         : (element == Element::Water ? VfxTex::Sparkle : VfxTex::StarFour);
+        d.drag = 0.6f;
+        d.life = 0.26f + 0.1f * std::min(age, 1.2f);
+        spawn(d);
+    }
+}
+
+void VfxSystem::channelRelease(Element element, const glm::vec3& origin, const glm::vec3& dir, float range)
+{
+    if (!enabled_) return;
+    const glm::vec4 col = elementColor(element);
+    const glm::vec3 d = glm::length(dir) > 1.0e-5f ? glm::normalize(dir) : glm::vec3(0.0f, 0.0f, 1.0f);
+    {
+        ParticleDesc f;
+        f.pos = origin + d * 0.5f;
+        f.size0 = glm::vec2(0.6f, 0.6f);
+        f.size1 = glm::vec2(1.8f, 1.8f);
+        f.rot = rand01() * kTwoPi;
+        f.color0 = withAlpha(col, 0.95f);
+        f.color1 = withAlpha(col, 0.0f);
+        f.tex = element == Element::Fire ? VfxTex::FireBurst : VfxTex::Flash;
+        f.life = 0.24f;
+        spawn(f);
+    }
+    // 沿通道方向喷出的前导粒子
+    for (int i = 0; i < 14; ++i) {
+        const glm::vec3 rd = randDir();
+        ParticleDesc p;
+        p.pos = origin + d * (0.4f + rand01() * 0.6f);
+        p.vel = d * (7.0f + rand01() * 5.0f) + glm::vec3(rd.x, rd.y, rd.z * 0.5f) * 2.2f;
+        p.size0 = glm::vec2(0.5f, 0.5f);
+        p.size1 = glm::vec2(0.12f, 0.12f);
+        p.rot = rand01() * kTwoPi;
+        p.rotVel = (rand01() - 0.5f) * 6.0f;
+        p.color0 = withAlpha(col, 0.85f);
+        p.color1 = withAlpha(col, 0.0f);
+        p.tex = element == Element::Fire ? VfxTex::Flame
+                                         : (element == Element::Water ? VfxTex::Streak : VfxTex::Twirl);
+        p.drag = 2.0f;
+        p.life = 0.3f + rand01() * 0.15f;
+        spawn(p);
+    }
+    addShake(0.045f, 0.24f);
+    addFlash(0.08f, glm::vec3(col.r, col.g, col.b), 0.14f);
+    (void)range;
+}
+
+void VfxSystem::channelStream(Element element, const glm::vec3& origin, const glm::vec3& dir,
+                              const glm::vec3& end, float age, float dt)
+{
+    if (!enabled_) return;
+    const glm::vec3 d = glm::length(dir) > 1.0e-5f ? glm::normalize(dir) : glm::vec3(0.0f, 0.0f, 1.0f);
+    const glm::vec3 side(-d.y, d.x, 0.0f);
+    const glm::vec3 up = glm::normalize(glm::cross(side, d) + glm::vec3(1.0e-4f, 0.0f, 0.0f));
+    const float length = glm::length(end - origin);
+    const glm::vec4 col = elementColor(element);
+    const float rate = element == Element::Fire ? 150.0f : (element == Element::Water ? 140.0f : 120.0f);
+    const int n = std::max(1, static_cast<int>(std::round(rate * dt)));
+    for (int i = 0; i < n; ++i) {
+        const float along = rand01() * std::max(0.2f, length);
+        const float rad = std::sqrt(rand01()) * (0.25f + along * 0.045f);
+        const float ang = rand01() * kTwoPi;
+        const glm::vec3 off = side * std::cos(ang) * rad + up * std::sin(ang) * rad;
+        ParticleDesc p;
+        p.pos = origin + d * along + off;
+        p.vel = d * (5.0f + rand01() * 4.0f) + off * 0.8f;
+        p.rot = rand01() * kTwoPi;
+        p.rotVel = (rand01() - 0.5f) * 6.0f;
+        if (element == Element::Fire) {
+            p.size0 = glm::vec2(0.7f, 0.7f) * (0.8f + 0.4f * rand01());
+            p.size1 = glm::vec2(0.22f, 0.22f);
+            p.color0 = withAlpha(glm::vec4(1.7f, 0.55f, 0.12f, 1.0f), 0.85f);
+            p.color1 = glm::vec4(1.0f, 0.22f, 0.04f, 0.0f);
+            p.tex = rand01() < 0.7f ? VfxTex::Flame : VfxTex::FireBurst;
+            p.additive = true;
+            p.gravity = -1.5f;
+            p.life = 0.22f + 0.12f * rand01();
+        } else if (element == Element::Water) {
+            p.size0 = glm::vec2(0.5f, 0.5f) * (0.8f + 0.5f * rand01());
+            p.size1 = glm::vec2(0.14f, 0.14f);
+            p.color0 = withAlpha(glm::vec4(0.16f, 0.52f, 1.4f, 1.0f), 0.85f);
+            p.color1 = glm::vec4(0.25f, 0.55f, 1.3f, 0.0f);
+            p.tex = rand01() < 0.6f ? VfxTex::Glow : VfxTex::Sparkle;
+            p.additive = true;
+            p.gravity = 3.2f;
+            p.life = 0.2f + 0.12f * rand01();
+        } else {
+            p.size0 = glm::vec2(0.75f, 0.75f) * (0.8f + 0.5f * rand01());
+            p.size1 = glm::vec2(0.2f, 0.2f);
+            p.color0 = withAlpha(glm::vec4(0.1f, 0.95f, 0.78f, 1.0f), 0.8f);
+            p.color1 = glm::vec4(0.08f, 0.7f, 0.6f, 0.0f);
+            p.tex = VfxTex::Twirl;
+            p.additive = true;
+            p.drag = 0.8f;
+            p.life = 0.22f + 0.1f * rand01();
+        }
+        spawn(p);
+    }
+    // 火焰通道的烟；水流/气流的末端冲击火花
+    if (element == Element::Fire && rand01() < 0.5f) {
+        ParticleDesc sm;
+        sm.pos = origin + d * (rand01() * std::max(0.4f, length * 0.8f));
+        sm.vel = glm::vec3(0.0f, 0.0f, 1.2f) + d * 1.0f;
+        sm.size0 = glm::vec2(0.5f, 0.5f);
+        sm.size1 = glm::vec2(1.1f, 1.1f);
+        sm.color0 = glm::vec4(0.16f, 0.13f, 0.12f, 0.26f);
+        sm.color1 = glm::vec4(0.2f, 0.18f, 0.17f, 0.0f);
+        sm.tex = VfxTex::SmokeWisp;
+        sm.additive = false;
+        sm.life = 0.5f;
+        spawn(sm);
+    }
+    if (age > 0.05f && rand01() < 0.65f) {
+        // 末端命中火花
+        const glm::vec3 back = -d * 2.4f;
+        ParticleDesc s;
+        s.pos = end;
+        s.vel = back + randDir() * 2.6f;
+        s.size0 = glm::vec2(0.34f, 0.34f);
+        s.size1 = glm::vec2(0.08f, 0.08f);
+        s.rot = rand01() * kTwoPi;
+        s.color0 = withAlpha(col, 0.95f);
+        s.color1 = withAlpha(col, 0.0f);
+        s.tex = VfxTex::Sparkle;
+        s.gravity = 1.5f;
+        s.life = 0.28f;
+        spawn(s);
+    }
+}
+
+void VfxSystem::blockSpark(const glm::vec3& pos, const glm::vec3& facing)
+{
+    if (!enabled_) return;
+    const glm::vec3 f = glm::length(facing) > 1.0e-5f ? glm::normalize(facing) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 tangent(-f.y, f.x, 0.0f);
+    burst(pos, glm::vec4(1.9f, 1.5f, 0.55f, 0.95f), 8, 4.2f, 0.24f, VfxTex::Sparkle, 0.32f, 4.5f, 0.4f, 2.0f);
+    {
+        ParticleDesc f2;
+        f2.pos = pos;
+        f2.size0 = glm::vec2(0.4f, 0.4f);
+        f2.size1 = glm::vec2(1.0f, 1.0f);
+        f2.rot = rand01() * kTwoPi;
+        f2.color0 = glm::vec4(1.8f, 1.5f, 0.7f, 0.9f);
+        f2.color1 = glm::vec4(1.2f, 0.8f, 0.2f, 0.0f);
+        f2.tex = VfxTex::Flash;
+        f2.life = 0.14f;
+        spawn(f2);
+    }
+    addShake(0.018f, 0.12f);
+    (void)tangent;
+}
+
+void VfxSystem::enemyStatusBurst(Element element, const glm::vec3& pos)
+{
+    if (!enabled_) return;
+    const glm::vec4 col = elementColor(element);
+    ring(glm::vec3(pos.x, pos.y, pos.z), 0.35f, 1.5f, 0.32f, withAlpha(col, 0.65f));
+    burst(pos + glm::vec3(0.0f, 0.0f, 0.90f), withAlpha(col, 0.8f), 6, 2.8f, 0.24f,
+          element == Element::Fire ? VfxTex::Flame : VfxTex::Sparkle, 0.4f,
+          element == Element::Water ? 3.5f : -0.4f, 0.35f, 2.2f);
+}
+
+void VfxSystem::playerHurt(const glm::vec3& pos, float yaw)
+{
+    if (!enabled_) return;
+    const glm::vec3 center = pos + glm::vec3(0.0f, 0.0f, 1.0f);
+    const glm::vec4 red(1.8f, 0.28f, 0.22f, 0.9f);
+    burst(center, red, 10, 3.6f, 0.28f, VfxTex::Sparkle, 0.38f, 3.5f, 0.3f, 2.0f);
+    ParticleDesc d;
+    d.pos = center;
+    d.size0 = glm::vec2(0.6f, 0.6f);
+    d.size1 = glm::vec2(1.5f, 1.5f);
+    d.rot = rand01() * kTwoPi;
+    d.color0 = glm::vec4(1.6f, 0.2f, 0.16f, 0.8f);
+    d.color1 = glm::vec4(1.0f, 0.1f, 0.08f, 0.0f);
+    d.tex = VfxTex::Flash;
+    d.life = 0.2f;
+    spawn(d);
+    addShake(0.16f, 0.32f);
+    addFlash(0.10f, glm::vec3(1.0f, 0.15f, 0.1f), 0.22f);
+    (void)yaw;
+}
+
+void VfxSystem::rollDust(const glm::vec3& pos, const glm::vec3& dir)
+{
+    if (!enabled_) return;
+    const glm::vec3 back = -glm::normalize(glm::vec3(dir.x, dir.y, 0.0f) + glm::vec3(1.0e-4f, 0.0f, 0.0f));
+    for (int i = 0; i < 2; ++i) {
+        ParticleDesc d;
+        d.pos = pos + back * 0.2f + glm::vec3((rand01() - 0.5f) * 0.3f, (rand01() - 0.5f) * 0.3f, 0.12f);
+        d.vel = back * 0.8f + glm::vec3((rand01() - 0.5f) * 0.6f, (rand01() - 0.5f) * 0.6f, 0.5f);
+        d.size0 = glm::vec2(0.35f, 0.35f);
+        d.size1 = glm::vec2(0.8f, 0.8f);
+        d.rot = rand01() * kTwoPi;
+        d.color0 = glm::vec4(0.55f, 0.52f, 0.48f, 0.28f);
+        d.color1 = glm::vec4(0.6f, 0.58f, 0.55f, 0.0f);
+        d.tex = VfxTex::Smoke;
+        d.additive = false;
+        d.drag = 2.0f;
+        d.life = 0.38f;
+        spawn(d);
+    }
+}
+
+void VfxSystem::landDust(const glm::vec3& pos, float fallSpeed)
+{
+    if (!enabled_) return;
+    const float scale = std::clamp(fallSpeed / 8.0f, 0.5f, 1.5f);
+    for (int i = 0; i < 4; ++i) {
+        const float a = rand01() * kTwoPi;
+        ParticleDesc d;
+        d.pos = glm::vec3(pos.x + std::cos(a) * 0.25f, pos.y + std::sin(a) * 0.25f, pos.z + 0.1f);
+        d.vel = glm::vec3(std::cos(a) * 1.4f, std::sin(a) * 1.4f, 0.5f) * scale;
+        d.size0 = glm::vec2(0.3f, 0.3f) * scale;
+        d.size1 = glm::vec2(0.75f, 0.75f) * scale;
+        d.rot = rand01() * kTwoPi;
+        d.color0 = glm::vec4(0.58f, 0.55f, 0.5f, 0.3f);
+        d.color1 = glm::vec4(0.62f, 0.6f, 0.56f, 0.0f);
+        d.tex = VfxTex::Smoke;
+        d.additive = false;
+        d.drag = 2.4f;
+        d.life = 0.4f;
+        spawn(d);
+    }
+}
+
+void VfxSystem::orbPickup(const glm::vec3& pos)
+{
+    if (!enabled_) return;
+    const glm::vec4 gold(2.0f, 1.55f, 0.55f, 0.95f);
+    ParticleDesc f;
+    f.pos = pos;
+    f.size0 = glm::vec2(0.6f, 0.6f);
+    f.size1 = glm::vec2(2.4f, 2.4f);
+    f.rot = rand01() * kTwoPi;
+    f.color0 = gold;
+    f.color1 = glm::vec4(1.5f, 1.0f, 0.3f, 0.0f);
+    f.tex = VfxTex::Flash;
+    f.life = 0.36f;
+    spawn(f);
+    ring(pos, 0.4f, 2.6f, 0.5f, withAlpha(gold, 0.8f));
+    burst(pos, gold, 18, 4.5f, 0.3f, VfxTex::Star, 0.7f, 1.2f, 0.6f, 1.4f);
+    addShake(0.030f, 0.2f);
+    addFlash(0.10f, glm::vec3(1.0f, 0.85f, 0.5f), 0.24f);
+}
+
+void VfxSystem::steamBurst(const glm::vec3& pos, float scale)
+{
+    if (!enabled_) return;
+    const float s = std::clamp(scale, 0.5f, 2.0f);
+    for (int i = 0; i < 6; ++i) {
+        ParticleDesc d;
+        d.pos = pos + randDir() * 0.3f * s;
+        d.vel = glm::vec3((rand01() - 0.5f) * 1.4f, (rand01() - 0.5f) * 1.4f, 1.4f + rand01() * 1.2f) * s;
+        d.size0 = glm::vec2(0.4f, 0.4f) * s;
+        d.size1 = glm::vec2(1.2f, 1.2f) * s;
+        d.rot = rand01() * kTwoPi;
+        d.rotVel = (rand01() - 0.5f) * 1.5f;
+        d.color0 = glm::vec4(0.78f, 0.82f, 0.86f, 0.5f);
+        d.color1 = glm::vec4(0.85f, 0.88f, 0.92f, 0.0f);
+        d.tex = VfxTex::SmokeWisp;
+        d.additive = false;
+        d.drag = 1.6f;
+        d.life = 0.65f + 0.3f * rand01();
+        spawn(d);
+    }
+    ring(pos, 0.3f, 1.5f * s, 0.36f, glm::vec4(0.7f, 0.85f, 1.0f, 0.5f));
+}
+
+void VfxSystem::splashBurst(const glm::vec3& pos, float scale)
+{
+    if (!enabled_) return;
+    const float s = std::clamp(scale, 0.5f, 2.0f);
+    const glm::vec4 col = elementColor(Element::Water, 0.9f);
+    ring(pos, 0.25f, 1.3f * s, 0.32f, withAlpha(col, 0.6f));
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 rd = randDir();
+        ParticleDesc d;
+        d.pos = pos;
+        d.vel = glm::vec3(rd.x, rd.y, std::abs(rd.z) + 0.4f) * 3.0f * s;
+        d.size0 = glm::vec2(0.22f, 0.22f);
+        d.size1 = glm::vec2(0.05f, 0.05f);
+        d.color0 = col;
+        d.color1 = glm::vec4(0.25f, 0.55f, 1.2f, 0.0f);
+        d.tex = VfxTex::Sparkle;
+        d.gravity = 9.0f;
+        d.life = 0.45f;
+        spawn(d);
+    }
+}
+
+} // namespace game

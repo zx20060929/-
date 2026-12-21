@@ -61,6 +61,20 @@ void drawFadeOverlay(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds)
                       IM_COL32(0, 0, 0, static_cast<int>(std::round(alpha * 255.0f))));
 }
 
+// 1b. 全屏闪光（命中 / 施法 / 拾取的大反馈；颜色按 sRGB 近似输出）
+void drawFlashOverlay(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds)
+{
+    const float a = std::clamp(snap.flashAlpha, 0.0f, 1.0f);
+    if (a <= 0.002f) return;
+    const float r = std::clamp(snap.flashColor.r, 0.0f, 1.0f);
+    const float g = std::clamp(snap.flashColor.g, 0.0f, 1.0f);
+    const float b = std::clamp(snap.flashColor.b, 0.0f, 1.0f);
+    const int ia = static_cast<int>(std::round(a * 255.0f));
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(static_cast<int>(r * 255.0f),
+                                                        static_cast<int>(g * 255.0f),
+                                                        static_cast<int>(b * 255.0f), ia));
+}
+
 // 2. 受击红边：四边红色渐晕，强度随 hurtFlash / 0.25 变化
 void drawHurtOverlay(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds)
 {
@@ -296,9 +310,10 @@ void drawCastBar(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* fon
     }
 }
 
-// 7. 左上角信息面板（沿用现有小窗口样式与中文文案）
+// 7. 左上角调试信息面板（PT-07：默认隐藏，F3 开关）
 void drawInfoPanel(const HudSnapshot& snap)
 {
+    if (!snap.showDebugHud) return;
     const ImGuiWindowFlags windowFlags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
@@ -312,7 +327,7 @@ void drawInfoPanel(const HudSnapshot& snap)
     const int maxHp = std::max(0, snap.maxHpHalf);
     const int hp = std::clamp(snap.hpHalf, 0, maxHp);
 
-    ImGui::TextUnformatted("三塔之村 · M2 战斗原型");
+    ImGui::TextUnformatted("三塔之村 · 调试信息（F3 隐藏）");
     ImGui::Text("场景：%s", sceneText);
     ImGui::Text("位置 (%.2f, %.2f, %.2f)  %s", static_cast<double>(snap.pos.x),
                 static_cast<double>(snap.pos.y), static_cast<double>(snap.pos.z),
@@ -343,11 +358,14 @@ void drawToast(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
     drawTextAt(dl, font, kFontSize, ImVec2(x, y), kColText, snap.toast.c_str());
 }
 
-// 10. 底部居中操作提示
-void drawControlsHint(ImDrawList* dl, ImVec2 ds, ImFont* font)
+// 10. 底部居中操作提示（PT-07：去掉调试键；开场一段时间后由会话淡出）
+void drawControlsHint(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 {
+    if (!snap.showControlsHint || snap.paused) return;
+    const float alpha = std::clamp(snap.controlsHintAlpha, 0.0f, 1.0f);
+    if (alpha <= 0.01f) return;
     static const char* const kHint =
-        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 鼠标 左键施法 / 右键蓄力 · 1/2/3 元素 · F2 调试宝珠 · Esc 暂停";
+        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 左键施法 · 右键蓄力 · 1/2/3 元素 · E 交互 · Esc 暂停";
 
     float fontSize = 14.0f;
     ImVec2 size = calcTextSize(font, fontSize, kHint);
@@ -357,42 +375,188 @@ void drawControlsHint(ImDrawList* dl, ImVec2 ds, ImFont* font)
         fontSize = std::max(9.0f, fontSize * maxWidth / size.x);
         size = calcTextSize(font, fontSize, kHint);
     }
-    drawTextAt(dl, font, fontSize, ImVec2((ds.x - size.x) * 0.5f, ds.y - 30.0f), kColTextDim, kHint);
+    drawTextAt(dl, font, fontSize, ImVec2((ds.x - size.x) * 0.5f, ds.y - 30.0f),
+               withAlpha(IM_COL32(235, 235, 235, 170), static_cast<int>(alpha * 170.0f)), kHint);
 }
 
-// 9. 暂停遮罩：画在 ForegroundDrawList，覆盖 HUD 与信息面板
-void drawPauseOverlay(const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+// 9. 暂停菜单（PT-07）：正式可交互菜单——继续 / 回到最近检查点 / 设置 / 退出。
+void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
 {
     if (!snap.paused) return;
-    ImDrawList* fg = ImGui::GetForegroundDrawList();
-    if (fg == nullptr) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    if (dl) dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(6, 8, 12, 168));
 
-    fg->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(0, 0, 0, 150));
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(0.94f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(30.0f, 24.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 9.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.055f, 0.065f, 0.085f, 0.94f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.95f, 0.95f, 0.95f, 0.16f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.22f, 0.30f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.36f, 0.48f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.30f, 0.42f, 1.0f));
 
-    static const char* const kTitle = "已暂停";
-    static const char* const kSubtitle = "Esc 继续 · 关闭窗口退出";
-    constexpr float kTitleSize = 22.0f;
-    constexpr float kSubtitleSize = 16.0f;
-    constexpr float kGap = 12.0f;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav;
+    ImGui::Begin("##pausemenu", nullptr, flags);
 
-    const ImVec2 titleSize = calcTextSize(font, kTitleSize, kTitle);
-    const ImVec2 subtitleSize = calcTextSize(font, kSubtitleSize, kSubtitle);
-    const float contentW = std::max(titleSize.x, subtitleSize.x);
-    const float contentH = titleSize.y + kGap + subtitleSize.y;
-    const float boxPadX = 40.0f;
-    const float boxPadY = 24.0f;
-    const ImVec2 boxMin(std::round((ds.x - contentW) * 0.5f - boxPadX),
-                        std::round((ds.y - contentH) * 0.5f - boxPadY));
-    const ImVec2 boxMax(std::round((ds.x + contentW) * 0.5f + boxPadX),
-                        std::round((ds.y + contentH) * 0.5f + boxPadY));
-    fg->AddRectFilled(boxMin, boxMax, IM_COL32(10, 12, 16, 205), 10.0f);
-    fg->AddRect(boxMin, boxMax, IM_COL32(240, 240, 240, 48), 10.0f, 0, 1.0f);
+    const float width = 380.0f;
+    ImGui::SetCursorPosX((width - ImGui::CalcTextSize("已暂停").x * 1.5f) * 0.5f + 6.0f);
+    ImGui::SetWindowFontScale(1.5f);
+    ImGui::TextUnformatted("已暂停");
+    ImGui::SetWindowFontScale(1.0f);
+    if (!snap.pauseInfo.empty()) {
+        const float tw = ImGui::CalcTextSize(snap.pauseInfo.c_str()).x;
+        if (tw < width) ImGui::SetCursorPosX((width - tw) * 0.5f);
+        ImGui::TextDisabled("%s", snap.pauseInfo.c_str());
+    }
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
-    const float textTop = (ds.y - contentH) * 0.5f;
-    drawTextAt(fg, font, kTitleSize, ImVec2((ds.x - titleSize.x) * 0.5f, textTop), kColText, kTitle);
-    drawTextAt(fg, font, kSubtitleSize,
-               ImVec2((ds.x - subtitleSize.x) * 0.5f, textTop + titleSize.y + kGap),
-               IM_COL32(222, 224, 230, 225), kSubtitle);
+    if (ImGui::Button("继续游戏", ImVec2(-1.0f, 40.0f))) snap.pauseResume = true;
+    if (ImGui::Button("回到最近检查点", ImVec2(-1.0f, 36.0f))) snap.pauseRespawn = true;
+    if (ImGui::Button("退出游戏", ImVec2(-1.0f, 36.0f))) snap.pauseQuit = true;
+
+    ImGui::Spacing();
+    ImGui::SeparatorText("设置");
+    ImGui::SetNextItemWidth(210.0f);
+    ImGui::SliderFloat("鼠标灵敏度", &snap.mouseSensitivity, 0.3f, 2.5f, "%.2f");
+    ImGui::SetNextItemWidth(210.0f);
+    ImGui::SliderFloat("音效音量", &snap.masterVolume, 0.0f, 1.0f, "%.2f");
+
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader("按键说明")) {
+        ImGui::BulletText("W A S D：移动");
+        ImGui::BulletText("空格：跳跃");
+        ImGui::BulletText("Shift：翻滚（带无敌帧）");
+        ImGui::BulletText("鼠标左键：基础魔法（风 / 水 / 火）");
+        ImGui::BulletText("按住鼠标右键：蓄力；蓄满松开进入强化通道");
+        ImGui::BulletText("1 / 2 / 3：切换风 / 水 / 火元素");
+        ImGui::BulletText("E：调查 / 拾取 / 关闭手记");
+        ImGui::BulletText("滚轮：调整镜头距离；F3：调试信息");
+    }
+
+    ImGui::Spacing();
+    const char* footer = "Esc 继续游戏";
+    const float fw = ImGui::CalcTextSize(footer).x;
+    ImGui::SetCursorPosX((width - fw) * 0.5f);
+    ImGui::TextDisabled("%s", footer);
+
+    ImGui::End();
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(4);
+}
+
+// 12. 伤害数字 / 状态飘字
+void drawFloatTexts(ImDrawList* dl, const HudSnapshot& snap, ImFont* font)
+{
+    if (snap.floatTexts.empty()) return;
+    for (const HudFloatText& t : snap.floatTexts) {
+        const float alpha = std::clamp(t.alpha, 0.0f, 1.0f);
+        if (alpha <= 0.01f || t.text.empty()) continue;
+        const float size = (t.big ? 34.0f : 23.0f) * std::clamp(t.scale, 0.5f, 2.0f);
+        const ImVec2 sz = calcTextSize(font, size, t.text.c_str());
+        const float x = t.pos.x - sz.x * 0.5f;
+        const float y = t.pos.y - sz.y * 0.5f;
+        const int a = static_cast<int>(alpha * 255.0f);
+        const ImU32 col = IM_COL32(static_cast<int>(std::clamp(t.color.r, 0.0f, 1.0f) * 255.0f),
+                                   static_cast<int>(std::clamp(t.color.g, 0.0f, 1.0f) * 255.0f),
+                                   static_cast<int>(std::clamp(t.color.b, 0.0f, 1.0f) * 255.0f), a);
+        const ImU32 outline = IM_COL32(10, 8, 8, static_cast<int>(alpha * 220.0f));
+        // 描边（四向偏移）+ 主体
+        drawTextAt(dl, font, size, ImVec2(x - 1.5f, y), outline, t.text.c_str());
+        drawTextAt(dl, font, size, ImVec2(x + 1.5f, y), outline, t.text.c_str());
+        drawTextAt(dl, font, size, ImVec2(x, y - 1.5f), outline, t.text.c_str());
+        drawTextAt(dl, font, size, ImVec2(x, y + 1.5f), outline, t.text.c_str());
+        drawTextAt(dl, font, size, ImVec2(x, y), col, t.text.c_str());
+    }
+}
+
+// 13. 敌人头顶血条（杂兵 / 队长）
+void drawEnemyBars(ImDrawList* dl, const HudSnapshot& snap, ImFont* font)
+{
+    for (const HudEnemyBar& b : snap.enemyBars) {
+        const float alpha = std::clamp(b.alpha, 0.0f, 1.0f);
+        if (alpha <= 0.02f) continue;
+        const float w = 62.0f;
+        const float h = 7.0f;
+        const ImVec2 p(std::round(b.pos.x - w * 0.5f), std::round(b.pos.y));
+        if (!b.name.empty()) {
+            constexpr float kNameSize = 12.0f;
+            const ImVec2 ns = calcTextSize(font, kNameSize, b.name.c_str());
+            drawTextAt(dl, font, kNameSize, ImVec2(std::round(b.pos.x - ns.x * 0.5f), p.y - ns.y - 2.0f),
+                       IM_COL32(240, 240, 240, static_cast<int>(alpha * 220.0f)), b.name.c_str());
+        }
+        dl->AddRectFilled(ImVec2(p.x - 1.0f, p.y - 1.0f), ImVec2(p.x + w + 1.0f, p.y + h + 1.0f),
+                          IM_COL32(8, 8, 10, static_cast<int>(alpha * 200.0f)), 3.0f);
+        dl->AddRectFilled(ImVec2(p.x, p.y), ImVec2(p.x + w, p.y + h),
+                          IM_COL32(42, 42, 48, static_cast<int>(alpha * 210.0f)), 2.0f);
+        const float frac = b.hitsMode
+                               ? (b.hitsMax > 0 ? std::clamp(1.0f - static_cast<float>(b.hitsCur) /
+                                                                               static_cast<float>(b.hitsMax),
+                                                             0.0f, 1.0f)
+                                                : 0.0f)
+                               : std::clamp(b.frac, 0.0f, 1.0f);
+        if (frac > 0.01f) {
+            const ImU32 fill = b.staggered ? IM_COL32(255, 205, 90, static_cast<int>(alpha * 245.0f))
+                                           : IM_COL32(230, 86, 62, static_cast<int>(alpha * 245.0f));
+            dl->AddRectFilled(ImVec2(p.x, p.y), ImVec2(p.x + w * frac, p.y + h), fill, 2.0f);
+        }
+        // 状态点（破盾硬直 / 水湿 / 灼烧）
+        float dotX = p.x;
+        auto dot = [&](ImU32 c) {
+            dl->AddCircleFilled(ImVec2(dotX + 3.5f, p.y + h + 6.0f), 3.0f, c, 10);
+            dotX += 10.0f;
+        };
+        if (b.staggered) dot(IM_COL32(255, 210, 90, static_cast<int>(alpha * 245.0f)));
+        if (b.wet) dot(IM_COL32(90, 165, 245, static_cast<int>(alpha * 245.0f)));
+        if (b.burning) dot(IM_COL32(245, 130, 45, static_cast<int>(alpha * 245.0f)));
+    }
+}
+
+// 14. Boss / 队长顶部血条
+void drawBossBar(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    const HudBossBar& b = snap.bossBar;
+    if (!b.visible) return;
+    const float w = std::min(460.0f, ds.x - 120.0f);
+    const float h = 12.0f;
+    const float x = (ds.x - w) * 0.5f;
+    const float y = 26.0f;
+    if (!b.name.empty()) {
+        constexpr float kNameSize = 17.0f;
+        const ImVec2 ns = calcTextSize(font, kNameSize, b.name.c_str());
+        drawTextAt(dl, font, kNameSize, ImVec2((ds.x - ns.x) * 0.5f, y - ns.y - 4.0f),
+                   IM_COL32(245, 240, 228, 245), b.name.c_str());
+    }
+    dl->AddRectFilled(ImVec2(x - 2.0f, y - 2.0f), ImVec2(x + w + 2.0f, y + h + 2.0f),
+                      IM_COL32(6, 6, 8, 215), 5.0f);
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(46, 34, 34, 225), 3.0f);
+    const float frac = std::clamp(b.frac, 0.0f, 1.0f);
+    if (frac > 0.005f) {
+        const ImU32 fill = b.shieldPhase ? IM_COL32(120, 150, 200, 240) : IM_COL32(222, 78, 56, 245);
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w * frac, y + h), fill, 3.0f);
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w * frac, y + h * 0.42f),
+                          IM_COL32(255, 255, 255, 38), 3.0f);
+    }
+    dl->AddRect(ImVec2(x - 1.0f, y - 1.0f), ImVec2(x + w + 1.0f, y + h + 1.0f),
+                IM_COL32(240, 230, 210, 80), 4.0f, 0, 1.2f);
+    if (!b.phaseText.empty()) {
+        constexpr float kPhaseSize = 13.0f;
+        const ImVec2 ps = calcTextSize(font, kPhaseSize, b.phaseText.c_str());
+        drawTextAt(dl, font, kPhaseSize, ImVec2((ds.x - ps.x) * 0.5f, y + h + 5.0f),
+                   IM_COL32(238, 224, 190, 225), b.phaseText.c_str());
+    }
+    float dotX = x + w - 8.0f;
+    auto dot = [&](ImU32 c) {
+        dl->AddCircleFilled(ImVec2(dotX, y - 10.0f), 4.0f, c, 12);
+        dotX -= 13.0f;
+    };
+    if (b.burning) dot(IM_COL32(245, 130, 45, 245));
+    if (b.wet) dot(IM_COL32(90, 165, 245, 245));
+    if (b.staggered) dot(IM_COL32(255, 210, 90, 245));
 }
 
 // 11a. M3 E 交互提示（底部居中，操作提示上方）
@@ -496,7 +660,7 @@ void drawLetterbox(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* f
 
 } // namespace
 
-void drawHud(const HudSnapshot& snap)
+void drawHud(HudSnapshot& snap)
 {
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
     if (ds.x <= 0.0f || ds.y <= 0.0f) return;
@@ -509,18 +673,22 @@ void drawHud(const HudSnapshot& snap)
     const ImU32 currentElementColor = kElementColors[currentIdx];
 
     drawFadeOverlay(dl, snap, ds);                                  // 1
+    drawFlashOverlay(dl, snap, ds);                                 // 1b 全屏闪光
     drawHurtOverlay(dl, snap, ds);                                  // 2
+    drawBossBar(dl, snap, ds, font);                                // 14 Boss 血条
+    drawEnemyBars(dl, snap, font);                                  // 13 敌人头顶血条
     drawHearts(dl, snap, ds);                                       // 3
     drawElementCluster(dl, snap, ds, font, currentIdx);             // 4 + 5
     drawCastBar(dl, snap, ds, font, currentElementColor);           // 6
-    drawInfoPanel(snap);                                            // 7
+    drawInfoPanel(snap);                                            // 7（F3 调试信息，默认隐藏）
     drawSequenceProgress(dl, snap, ds, font);                       // 11b
     drawToast(dl, snap, ds, font);                                  // 8
+    drawFloatTexts(dl, snap, font);                                 // 12 伤害/状态飘字
     drawInteractPrompt(dl, snap, ds, font);                         // 11a
     drawLetterbox(dl, snap, ds, font);                              // 11d
     drawDiaryPopup(dl, snap, ds, font);                             // 11c
-    drawPauseOverlay(snap, ds, font);                               // 9（前景层）
-    drawControlsHint(dl, ds, font);                                 // 10（背景层，仍位于前景暂停遮罩之下）
+    drawControlsHint(dl, snap, ds, font);                           // 10
+    drawPauseMenu(snap, ds, font);                                  // 9 暂停菜单（可交互）
 }
 
 } // namespace game

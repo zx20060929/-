@@ -4748,6 +4748,149 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
     }
 
+    // =====================================================================
+    // PT-06 / 战斗手感 回归（VFX 运行时、弹体终结事件、资源完整性）
+    // =====================================================================
+    {
+        // 1) VfxSystem 基础生命周期：发射 → 更新 → 帧输出 → 衰减清零。
+        VfxSystem vfx;
+        vfx.muzzle(Element::Fire, glm::vec3(0.0f, 0.0f, 1.2f), glm::vec3(0.0f, 1.0f, 0.0f));
+        const int afterMuzzle = vfx.particleCount();
+        vfx.projectileImpact(Element::Water, glm::vec3(0.0f, 3.0f, 0.5f), glm::vec3(0.0f, 0.0f, 1.0f), 1.0f,
+                             true);
+        const int afterImpact = vfx.particleCount();
+        vfx.ring(glm::vec3(0.0f, 3.0f, 0.0f), 0.3f, 1.8f, 0.4f, glm::vec4(1.0f, 0.8f, 0.4f, 0.8f));
+        vfx.beam(glm::vec3(0.0f, 0.0f, 1.2f), glm::vec3(0.0f, 6.0f, 1.0f), 1.5f, 0.5f,
+                 glm::vec4(1.0f, 0.5f, 0.2f, 0.9f), 0.2f);
+        vfx.floatText(glm::vec3(0.0f, 3.0f, 2.0f), "-1.0", glm::vec4(1.0f, 1.0f, 1.0f, 1.0f), 1.0f, false,
+                      0.8f);
+        vfx.addShake(0.1f, 0.3f);
+        vfx.addHitstop(0.05f);
+        vfx.addFlash(0.3f, glm::vec3(1.0f, 0.5f, 0.2f), 0.2f);
+        std::vector<VfxSprite> sprites;
+        std::vector<VfxBeam> beams;
+        vfx.buildFrame(sprites, beams);
+        bool hasFlat = false, hasAdd = false, hasBeam = false;
+        for (const VfxSprite& s : sprites) {
+            if (s.flat) hasFlat = true;
+            if (s.additive) hasAdd = true;
+        }
+        for (const VfxBeam& b : beams)
+            if (b.additive && b.widthA > 1.0f && glm::length(b.b - b.a) > 5.0f) hasBeam = true;
+        const float textZ0 = vfx.floatTexts().empty() ? 0.0f : vfx.floatTexts()[0].worldPos.z;
+        vfx.update(0.1f);
+        const float textZ1 = vfx.floatTexts().empty() ? 0.0f : vfx.floatTexts()[0].worldPos.z;
+        const glm::vec2 sh = vfx.shakeAngles();
+        const bool shakeOk = (sh.x != 0.0f || sh.y != 0.0f) && vfx.flashStrength() > 0.0f &&
+                             vfx.hitstopRemaining() < 0.05f;
+        for (int i = 0; i < 60; ++i) vfx.update(0.05f);
+        vfx.buildFrame(sprites, beams);
+        const bool decayOk = vfx.particleCount() == 0 && vfx.beamCount() == 0 && vfx.textCount() == 0 &&
+                             !vfx.shaking() && !vfx.hitstopActive() && vfx.flashStrength() == 0.0f &&
+                             sprites.empty() && beams.empty();
+        ch.check(afterMuzzle > 0 && afterImpact > afterMuzzle && hasFlat && hasAdd && hasBeam && textZ1 > textZ0 &&
+                     shakeOk && decayOk,
+                 "PT-06: VfxSystem emits/animates/decays particles, flat rings, beams, texts, shake/flash/hitstop",
+                 fmtv("muzzle=%d impact=%d flat=%.0f add=%.0f beam=%.0f", afterMuzzle, afterImpact,
+                      hasFlat ? 1.0 : 0.0, hasAdd ? 1.0 : 0.0, hasBeam ? 1.0 : 0.0));
+
+        // 2) 预设：蓄力/通道/受击产生粒子且确定性可复现。
+        VfxSystem a, b;
+        a.channelCharge(Element::Wind, glm::vec3(0.0f, 0.0f, 1.2f), 0.5f, 1.0f / 60.0f);
+        a.channelStream(Element::Fire, glm::vec3(0.0f, 0.0f, 1.2f), glm::vec3(0.0f, 1.0f, 0.0f),
+                        glm::vec3(0.0f, 6.0f, 1.0f), 0.2f, 1.0f / 60.0f);
+        b.channelCharge(Element::Wind, glm::vec3(0.0f, 0.0f, 1.2f), 0.5f, 1.0f / 60.0f);
+        b.channelStream(Element::Fire, glm::vec3(0.0f, 0.0f, 1.2f), glm::vec3(0.0f, 1.0f, 0.0f),
+                        glm::vec3(0.0f, 6.0f, 1.0f), 0.2f, 1.0f / 60.0f);
+        std::vector<VfxSprite> sa, sb;
+        std::vector<VfxBeam> ba, bb;
+        a.buildFrame(sa, ba);
+        b.buildFrame(sb, bb);
+        const bool deterministic = sa.size() == sb.size() && sa.size() > 3 && a.particleCount() == b.particleCount();
+        VfxSystem w;
+        w.playerHurt(glm::vec3(0.0f, 0.0f, 1.0f), 0.0f);
+        const bool hurtOk = w.particleCount() > 5 && w.shaking();
+        ch.check(a.particleCount() >= 3 && deterministic && hurtOk,
+                 "PT-06: element presets produce visible world sprites deterministically; playerHurt adds particles + shake");
+    }
+    {
+        // 3) 基础弹体终结事件：命中敌人 / 命中世界（带法线）/ 射程耗尽 各发一次且字段完整。
+        const float ks = 1.0f / 60.0f;
+        CombatTickInput cin;
+        cin.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+        CombatQuery cq;
+        CombatRuntime combat;
+        std::vector<ActorSpawn> spawns;
+        spawns.push_back(ActorSpawn{"ev_knight", "Knight", "wind", glm::vec3(0.0f, 6.0f, 0.0f), 3.14159265f});
+        combat.loadScene({}, spawns, combatData, magic);
+        combat.debugCastBasic(Element::Wind, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        std::vector<ProjectileImpactEvent> events;
+        for (int i = 0; i < 90; ++i) {
+            combat.tick(ks, cin, cq);
+            for (const ProjectileImpactEvent& ev : combat.drainProjectileImpactEvents()) events.push_back(ev);
+        }
+        bool enemyEv = false;
+        for (const ProjectileImpactEvent& ev : events) {
+            if (ev.kind == 3 && ev.element == Element::Wind && ev.normal.y < -0.9f &&
+                glm::length(ev.pos - glm::vec3(0.0f, 6.0f, 0.9f)) < 0.05f)
+                enemyEv = true;
+        }
+        CombatRuntime combat2;
+        combat2.loadScene({}, {}, combatData, magic);
+        combat2.debugCastBasic(Element::Water, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        std::vector<ProjectileImpactEvent> events2;
+        for (int i = 0; i < 150; ++i) {
+            combat2.tick(ks, cin, cq);
+            for (const ProjectileImpactEvent& ev : combat2.drainProjectileImpactEvents()) events2.push_back(ev);
+        }
+        bool expireEv = false;
+        for (const ProjectileImpactEvent& ev : events2)
+            if (ev.kind == 0 && ev.element == Element::Water && ev.pos.y > 5.0f) expireEv = true;
+        CombatRuntime combat3;
+        combat3.loadScene({}, {}, combatData, magic);
+        CombatQuery cqWall;
+        cqWall.worldSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+            if (b.y < 3.0f) return std::nullopt;
+            CombatHit h;
+            h.t = (3.0f - a.y) / std::max(1.0e-5f, b.y - a.y);
+            h.point = glm::vec3(a.x, 3.0f, a.z + (b.z - a.z) * h.t);
+            h.normal = glm::vec3(0.0f, -1.0f, 0.0f);
+            return h;
+        };
+        combat3.debugCastBasic(Element::Fire, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        std::vector<ProjectileImpactEvent> events3;
+        for (int i = 0; i < 40; ++i) {
+            combat3.tick(ks, cin, cqWall);
+            for (const ProjectileImpactEvent& ev : combat3.drainProjectileImpactEvents()) events3.push_back(ev);
+        }
+        bool wallEv = false;
+        for (const ProjectileImpactEvent& ev : events3)
+            if (ev.kind == 1 && ev.element == Element::Fire && std::fabs(ev.pos.y - 3.0f) < 0.05f &&
+                ev.normal.y < -0.9f)
+                wallEv = true;
+        ch.check(enemyEv && expireEv && wallEv,
+                 "combat: ProjectileImpactEvent fires once for enemy / world / range-expire with element, pos, normal",
+                 fmtv("enemy=%d expire=%d wall=%d evs=%d/%d/%d", enemyEv ? 1 : 0, expireEv ? 1 : 0, wallEv ? 1 : 0,
+                      static_cast<int>(events.size()), static_cast<int>(events2.size()),
+                      static_cast<int>(events3.size())));
+    }
+    {
+        // 4) 资源完整性：资源/特效/*.png（20 张）与 资源/音效/*.wav（22 个）齐全且非空；音频未初始化时安全 no-op。
+        int texCount = 0, wavCount = 0;
+        std::error_code ec;
+        for (const auto& p : std::filesystem::directory_iterator(assetRoot / L"资源" / L"特效", ec))
+            if (p.path().extension() == L".png" && std::filesystem::file_size(p.path(), ec) > 500) ++texCount;
+        for (const auto& p : std::filesystem::directory_iterator(assetRoot / L"资源" / L"音效", ec))
+            if (p.path().extension() == L".wav" && std::filesystem::file_size(p.path(), ec) > 1000) ++wavCount;
+        AudioSystem audio;
+        const bool noDeviceNoop = !audio.ready() && !audio.hasSound(Sfx::CastFire);
+        audio.play(Sfx::CastFire);
+        audio.setMasterVolume(0.5f);
+        ch.check(texCount == kVfxTexCount && wavCount == kSfxCount && noDeviceNoop,
+                 "PT-06: 20 VFX textures + 22 WAV sfx present; audio no-op before init",
+                 fmtv("tex=%d wav=%d", texCount, wavCount));
+    }
+
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
     return ch.failures;
 }

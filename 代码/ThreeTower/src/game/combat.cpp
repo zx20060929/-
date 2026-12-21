@@ -59,6 +59,7 @@ struct ResolvedSweep {
     bool hit = false;
     float dist = 0.0f;
     glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f, 0.0f, 1.0f};
 };
 
 // 统一 worldSweep / terrainSweep 返回值：优先采用 point；若 point 明显不在线段附近
@@ -83,6 +84,8 @@ ResolvedSweep resolveSweep(const std::optional<CombatHit>& opt, const glm::vec3&
     out.hit = true;
     out.point = p;
     out.dist = std::clamp(glm::dot(p - a, segDir), 0.0f, segLen);
+    const float nlen = glm::length(opt->normal);
+    out.normal = nlen > 1.0e-5f ? (opt->normal / nlen) : glm::vec3(0.0f, 0.0f, 1.0f);
     return out;
 }
 
@@ -151,6 +154,7 @@ void CombatRuntime::loadScene(const std::vector<ReactionTarget>& targets,
     cancelCasting();   // 清蓄力 / 通道状态与通道已触发记录
     reactionEvents_.clear();
     enemyHitEvents_.clear();
+    projectileImpactEvents_.clear();
     damageGateRemaining_ = -1.0f;
 
     // 保留玩家状态（血 / 冷却 / 元素 / 宝珠 / 无敌与翻滚计时），仅按新数据校正上限。
@@ -594,15 +598,17 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
             int kind = 0;   // 1 world, 2 terrain, 3 enemy, 4 reaction target
             float dist = 0.0f;
             glm::vec3 point{0.0f};
+            glm::vec3 normal{0.0f, 0.0f, 1.0f};
             int target = -1;
         } best;
 
-        auto consider = [&best](int kind, float dist, const glm::vec3& point, int target) {
+        auto consider = [&best](int kind, float dist, const glm::vec3& point, const glm::vec3& normal, int target) {
             if (!best.valid || dist < best.dist) {
                 best.valid = true;
                 best.kind = kind;
                 best.dist = dist;
                 best.point = point;
+                best.normal = normal;
                 best.target = target;
             }
         };
@@ -610,12 +616,12 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
         // 1) 世界碰撞
         if (query.worldSweep) {
             const ResolvedSweep r = resolveSweep(query.worldSweep(a, b), a, b, dir, step);
-            if (r.hit) consider(1, r.dist, r.point, -1);
+            if (r.hit) consider(1, r.dist, r.point, r.normal, -1);
         }
         // 2) 地形碰撞
         if (query.terrainSweep) {
             const ResolvedSweep r = resolveSweep(query.terrainSweep(a, b), a, b, dir, step);
-            if (r.hit) consider(2, r.dist, r.point, -1);
+            if (r.hit) consider(2, r.dist, r.point, r.normal, -1);
         }
         // 3) 敌人球体（球心 = spawn.pos + (0,0,0.9)，半径 = def->radius + 弹体半径）
         const int actorCount = actors_.count();
@@ -626,7 +632,7 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
             const glm::vec3 center = actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
             float t = 0.0f;
             if (!sweepSphere(a, b, center, def->radius + p.radius, t)) continue;
-            consider(3, t * step, center, -1);   // 敌人命中点 = 敌人球心
+            consider(3, t * step, center, -dir, -1);   // 敌人命中点 = 敌人球心
         }
         // 4) 反应目标 AABB（slab 求交）
         for (int k = 0; k < static_cast<int>(targets_.size()); ++k) {
@@ -636,19 +642,40 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
             float t = 0.0f;
             if (!sweepAabb(a, b, mn, mx, t)) continue;
             const glm::vec3 point = a + (b - a) * t;
-            consider(4, t * step, point, k);
+            consider(4, t * step, point, -dir, k);
         }
 
         p.traveled += step;
         if (!best.valid) {
             p.pos = b;
-            if (p.traveled >= p.maxRange - 1.0e-5f) continue;   // 射程耗尽，移除
+            if (p.traveled >= p.maxRange - 1.0e-5f) {
+                // 射程耗尽：仍发出终结事件（用于末端消散特效）。
+                ProjectileImpactEvent ev;
+                ev.element = p.element;
+                ev.tier = CastTier::Basic;
+                ev.pos = p.pos;
+                ev.dir = dir;
+                ev.normal = -dir;
+                ev.kind = 0;
+                projectileImpactEvents_.push_back(std::move(ev));
+                continue;   // 射程耗尽，移除
+            }
             kept.push_back(std::move(p));
             continue;
         }
 
         // 命中处理（最近命中）：命中即移除弹体
         p.pos = best.point;
+        {
+            ProjectileImpactEvent ev;
+            ev.element = p.element;
+            ev.tier = CastTier::Basic;
+            ev.pos = best.point;
+            ev.dir = dir;
+            ev.normal = best.normal;
+            ev.kind = best.kind;
+            projectileImpactEvents_.push_back(std::move(ev));
+        }
         if (best.kind == 4 && best.target >= 0 && best.target < static_cast<int>(targets_.size())) {
             emitReaction(targets_[static_cast<std::size_t>(best.target)], p.element, CastTier::Basic);
         }
@@ -842,6 +869,13 @@ std::vector<EnemyHitEvent> CombatRuntime::drainEnemyHitEvents()
 {
     std::vector<EnemyHitEvent> out;
     out.swap(enemyHitEvents_);
+    return out;
+}
+
+std::vector<ProjectileImpactEvent> CombatRuntime::drainProjectileImpactEvents()
+{
+    std::vector<ProjectileImpactEvent> out;
+    out.swap(projectileImpactEvents_);
     return out;
 }
 

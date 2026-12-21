@@ -595,6 +595,13 @@ int main(int argc, char** argv)
         return 1;
     }
     fs::path exportDir = root / L"资源" / L"模型" / L"ThreeTowers" / L"export";
+    // 世界空间特效贴图（CC0，资源/特效/ 下的 14 张 256x256 PNG；缺失时渲染器用程序化光斑兜底）。
+    if (gameMode && !selftest) {
+        std::string vfxErr;
+        const std::string vfxDir = game::narrowPathAcp(root / L"资源" / L"特效");
+        if (!renderer.loadVfxTextures(vfxDir, vfxErr) && !vfxErr.empty())
+            std::printf("[vfx] %s\n", vfxErr.c_str());
+    }
 
     Scene scene;
     std::string loadErr;
@@ -1259,6 +1266,7 @@ int main(int argc, char** argv)
         if (gameMode) {
             gameSession.update(window, renderer, dt);
             gameSession.drawHud();
+            if (gameSession.quitRequested()) glfwSetWindowShouldClose(window, GLFW_TRUE);
         } else {
             // camera input (ignored while interacting with ImGui)
             if (!io.WantCaptureMouse) {

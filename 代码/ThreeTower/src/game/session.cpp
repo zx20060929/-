@@ -28,6 +28,8 @@ constexpr float kYawNorth = kPi;   // PlayerState yaw: 0 = facing -Y (south), pi
 constexpr float kYawSouth = 0.0f;
 constexpr float kKillPlaneZ = -25.0f;
 constexpr float kCheckpointRadius = 1.5f;
+constexpr float kShoulderOffset = 1.15f;          // 越肩相机：室外目标点向右肩侧偏移（米）
+constexpr float kShoulderOffsetIndoor = 0.65f;    // 室内收窄，避免相机贴墙
 
 glm::vec2 horizontal2(const glm::vec3& a, const glm::vec3& b)
 {
@@ -55,6 +57,36 @@ glm::vec3 linearFireColor()
 glm::vec3 warmLampColor()
 {
     return glm::vec3(1.0f, 0.72f, 0.32f);
+}
+
+Sfx elementCastSfx(Element e)
+{
+    switch (e) {
+        case Element::Wind: return Sfx::CastWind;
+        case Element::Water: return Sfx::CastWater;
+        case Element::Fire: return Sfx::CastFire;
+    }
+    return Sfx::CastFire;
+}
+
+Sfx elementHitSfx(Element e)
+{
+    switch (e) {
+        case Element::Wind: return Sfx::HitWind;
+        case Element::Water: return Sfx::HitWater;
+        case Element::Fire: return Sfx::HitFire;
+    }
+    return Sfx::HitBody;
+}
+
+const char* elementNameZh(Element e)
+{
+    switch (e) {
+        case Element::Wind: return "风";
+        case Element::Water: return "水";
+        case Element::Fire: return "火";
+    }
+    return "";
 }
 
 } // namespace
@@ -225,6 +257,12 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
     fade_.reset();
     transitionCooldown_ = 0.8f;
     combat_.debugSetHp(hpHalf_);   // 读档血量同步到战斗运行时
+    // 轻量音效（资源缺失 / 无音频设备时自动降级静音，不影响游戏）。
+    audio_.init(assetRoot_ / L"资源" / L"音效");
+    audio_.setMasterVolume(0.8f);
+    std::printf("[audio] sfx loaded %d/%d, ready=%d\n", audio_.loadedCount(), kSfxCount,
+                audio_.ready() ? 1 : 0);
+    std::fflush(stdout);
     return true;
 }
 
@@ -456,7 +494,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     // B2 修复：首次进入外景也按出生朝向初始化相机，不再由 hadSceneSwitch_ 门控，
     // 否则初始相机在角色正面、而切场景返回后在背面，行为不一致。
     camYaw_ = std::atan2(std::cos(request.yaw), -std::sin(request.yaw));
-    camPitch_ = 0.28f;
+    camPitch_ = 0.22f;
     cameraInit_ = false;
     accumulator_ = 0.0f;
 
@@ -477,9 +515,9 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     ps.yaw = player_.state().yaw;
     renderer_->poseSkinned(ps);
     resetPartPulses();
-    vfxParticles_.clear();
     actorHitFlash_.clear();
     clearNodeStyles();
+    resetCombatFeedbackState();
     syncCombatScene(*def);
     // M3 谜题：载入已解集合 + 幂等重放已解谜题效果（门保持开启 / OVERLAY 保持隐藏）。
     // counter 谜题（S5 水位）以存档 tideLevel 作为计数初值恢复。
@@ -528,9 +566,9 @@ void GameSession::triggerRespawn(const std::string& toastText)
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
     resetPartPulses();
-    vfxParticles_.clear();
     actorHitFlash_.clear();
     clearNodeStyles();
+    resetCombatFeedbackState();
         combat_.resetAfterRespawn(combatData_, magicData_);
         ai_.resetAfterRespawn();
         boss_.resetAfterRespawn();
@@ -921,19 +959,22 @@ void GameSession::applyBossEvents()
             case BossEvent::Type::ActivateSummon:
                 break;   // 已由 BossRuntime 激活 actors；AI 下一 tick 接管
             case BossEvent::Type::ChargeTelegraph: {
-                // 地面光带预警：沿冲刺方向铺一串静止暖色光点（0.9s，无重力）。
+                // 地面光带预警：沿冲刺方向铺一串贴地暖色光点（0.9s）。
                 const int count = 8;
                 for (int k = 0; k < count; ++k) {
-                    VfxParticle p;
                     const float t = ev.value * (static_cast<float>(k) + 0.5f) / static_cast<float>(count);
-                    p.pos = ev.pos + ev.dir * t + glm::vec3(0.0f, 0.0f, 0.08f);
-                    p.vel = glm::vec3(0.0f);
-                    p.gravity = 0.0f;
-                    p.life = 0.9f;
-                    p.maxLife = 0.9f;
-                    p.color = glm::vec3(1.0f, 0.35f, 0.15f) * 1.6f;
-                    p.size = 0.5f;
-                    vfxParticles_.push_back(p);
+                    VfxSystem::ParticleDesc d;
+                    d.pos = ev.pos + ev.dir * t + glm::vec3(0.0f, 0.0f, 0.07f);
+                    d.size0 = glm::vec2(0.8f, 0.8f);
+                    d.size1 = glm::vec2(1.4f, 1.4f);
+                    d.color0 = glm::vec4(1.7f, 0.45f, 0.15f, 0.85f);
+                    d.color1 = glm::vec4(1.2f, 0.2f, 0.05f, 0.0f);
+                    d.tex = VfxTex::RingSoft;
+                    d.additive = true;
+                    d.flat = true;
+                    d.rot = k * 0.7f;
+                    d.life = 0.9f;
+                    vfx_.spawn(d);
                 }
                 break;
             }
@@ -952,20 +993,15 @@ void GameSession::applyBossEvents()
                     boss_.actorIndex() < combat_.actors().count()) {
                     parseElement(combat_.actors().spawn(boss_.actorIndex()).element, bossEl);
                 }
-                const glm::vec3 col = roots ? glm::vec3(0.55f, 0.25f, 0.85f) * 1.8f
-                                            : elementGlowColor(bossEl);
+                const glm::vec4 col = roots ? glm::vec4(0.7f, 0.32f, 1.1f, 0.95f)
+                                            : VfxSystem::elementColor(bossEl, 0.95f);
                 visualChanged = true;
-                for (int k = 0; k < 10; ++k) {
-                    const float ang = static_cast<float>(k) * (6.2831853f / 10.0f);
-                    VfxParticle p;
-                    p.pos = c + glm::vec3(std::cos(ang) * 0.8f, std::sin(ang) * 0.8f, 0.4f);
-                    p.vel = glm::vec3(std::cos(ang) * 2.0f, std::sin(ang) * 2.0f, 1.6f);
-                    p.life = 0.5f;
-                    p.maxLife = 0.5f;
-                    p.color = col;
-                    p.size = 0.35f;
-                    vfxParticles_.push_back(p);
-                }
+                vfx_.burst(c + glm::vec3(0.0f, 0.0f, 0.4f), col, 12, 3.0f, 0.36f,
+                           roots ? VfxTex::Sparkle : VfxTex::Star, 0.55f, 1.8f, 0.5f, 1.8f);
+                vfx_.ring(c, 0.4f, 2.2f, 0.4f, col);
+                vfx_.addShake(0.07f, 0.25f);
+                vfx_.addHitstop(0.05f);
+                audio_.play(Sfx::ExplosionSmall, 0.75f, 1.25f);
                 break;
             }
             case BossEvent::Type::RootReset:
@@ -987,34 +1023,50 @@ void GameSession::applyBossEvents()
                 const glm::vec3 ringCol = ringEl == Element::Fire
                                               ? linearFireColor() * 4.0f
                                               : elementGlowColor(Element::Water);
-                const int count = 14;
-                for (int k = 0; k < count; ++k) {
-                    const float ang = static_cast<float>(k) * (6.2831853f / static_cast<float>(count));
-                    VfxParticle p;
-                    p.pos = ev.pos + glm::vec3(std::cos(ang) * ev.value, std::sin(ang) * ev.value, 0.15f);
-                    p.vel = glm::vec3(std::cos(ang) * 1.2f, std::sin(ang) * 1.2f,
-                                      ringEl == Element::Fire ? 2.6f : 1.8f);
-                    p.life = 0.45f;
-                    p.maxLife = 0.45f;
-                    p.color = ringCol;
-                    p.size = 0.3f;
-                    vfxParticles_.push_back(p);
+                // 环身 AoE：扩张火/水环 + 沿环火星 + 屏幕震动。
+                vfx_.ring(ev.pos, std::max(0.5f, ev.value - 0.6f), ev.value + 0.4f, 0.42f,
+                          glm::vec4(ringCol.x, ringCol.y, ringCol.z, 0.9f),
+                          ringEl == Element::Fire ? VfxTex::Ring : VfxTex::RingSoft);
+                for (int k = 0; k < 14; ++k) {
+                    const float ang = static_cast<float>(k) * (6.2831853f / 14.0f);
+                    VfxSystem::ParticleDesc d;
+                    d.pos = ev.pos + glm::vec3(std::cos(ang) * ev.value, std::sin(ang) * ev.value, 0.15f);
+                    d.vel = glm::vec3(std::cos(ang) * 1.2f, std::sin(ang) * 1.2f, ringEl == Element::Fire ? 2.8f : 1.9f);
+                    d.size0 = glm::vec2(0.5f, 0.5f);
+                    d.size1 = glm::vec2(0.12f, 0.12f);
+                    d.rot = ang;
+                    d.rotVel = 3.0f;
+                    d.color0 = glm::vec4(ringCol.x, ringCol.y, ringCol.z, 0.9f);
+                    d.color1 = glm::vec4(ringCol.x * 0.5f, ringCol.y * 0.5f, ringCol.z * 0.5f, 0.0f);
+                    d.tex = ringEl == Element::Fire ? VfxTex::Flame : VfxTex::Sparkle;
+                    d.gravity = ringEl == Element::Fire ? -1.0f : 4.0f;
+                    d.life = 0.5f;
+                    vfx_.spawn(d);
                 }
+                vfx_.addShake(0.10f, 0.3f);
+                audio_.play(ringEl == Element::Fire ? Sfx::ExplosionSmall : Sfx::HitWater, 0.8f, 1.0f);
                 break;
             }
             case BossEvent::Type::LeapSplash: {
-                // 守护者跃砸落点淤泥池：深棕泥点飞溅。
-                for (int k = 0; k < 12; ++k) {
-                    const float ang = static_cast<float>(k) * (6.2831853f / 12.0f);
-                    VfxParticle p;
-                    p.pos = ev.pos + glm::vec3(std::cos(ang) * 0.6f, std::sin(ang) * 0.6f, 0.15f);
-                    p.vel = glm::vec3(std::cos(ang) * 2.6f, std::sin(ang) * 2.6f, 2.2f);
-                    p.life = 0.55f;
-                    p.maxLife = 0.55f;
-                    p.color = glm::vec3(0.32f, 0.22f, 0.12f) * 1.6f;
-                    p.size = 0.38f;
-                    vfxParticles_.push_back(p);
+                // 守护者跃砸落点淤泥池：深棕泥点飞溅 + 冲击环 + 震屏。
+                vfx_.ring(ev.pos, 0.6f, 3.4f, 0.45f, glm::vec4(0.55f, 0.42f, 0.25f, 0.75f));
+                for (int k = 0; k < 14; ++k) {
+                    const float ang = static_cast<float>(k) * (6.2831853f / 14.0f);
+                    VfxSystem::ParticleDesc d;
+                    d.pos = ev.pos + glm::vec3(std::cos(ang) * 0.6f, std::sin(ang) * 0.6f, 0.15f);
+                    d.vel = glm::vec3(std::cos(ang) * 2.8f, std::sin(ang) * 2.8f, 2.4f);
+                    d.size0 = glm::vec2(0.55f, 0.55f);
+                    d.size1 = glm::vec2(0.12f, 0.12f);
+                    d.color0 = glm::vec4(0.56f, 0.38f, 0.2f, 0.95f);
+                    d.color1 = glm::vec4(0.3f, 0.2f, 0.1f, 0.0f);
+                    d.tex = VfxTex::Smoke;
+                    d.additive = false;
+                    d.gravity = 9.0f;
+                    d.life = 0.6f;
+                    vfx_.spawn(d);
                 }
+                vfx_.addShake(0.13f, 0.32f);
+                audio_.play(Sfx::HitHeavy, 0.9f, 0.8f);
                 break;
             }
             case BossEvent::Type::ExtinguishLamp: {
@@ -1027,14 +1079,18 @@ void GameSession::applyBossEvents()
                                                : (boss_.configured() ? boss_.home() : glm::vec3(0.0f)));
                 for (int k = 0; k < 10; ++k) {
                     const float ang = static_cast<float>(k) * (6.2831853f / 10.0f);
-                    VfxParticle p;
-                    p.pos = c + glm::vec3(std::cos(ang) * 0.45f, std::sin(ang) * 0.45f, 0.2f);
-                    p.vel = glm::vec3(std::cos(ang) * 1.2f, std::sin(ang) * 1.2f, 1.2f);
-                    p.life = 0.5f;
-                    p.maxLife = 0.5f;
-                    p.color = glm::vec3(0.18f, 0.12f, 0.24f) * 1.4f;
-                    p.size = 0.3f;
-                    vfxParticles_.push_back(p);
+                    VfxSystem::ParticleDesc d;
+                    d.pos = c + glm::vec3(std::cos(ang) * 0.45f, std::sin(ang) * 0.45f, 0.2f);
+                    d.vel = glm::vec3(std::cos(ang) * 1.2f, std::sin(ang) * 1.2f, 1.2f);
+                    d.size0 = glm::vec2(0.55f, 0.55f);
+                    d.size1 = glm::vec2(0.85f, 0.85f);
+                    d.rot = ang;
+                    d.color0 = glm::vec4(0.16f, 0.12f, 0.2f, 0.6f);
+                    d.color1 = glm::vec4(0.1f, 0.08f, 0.14f, 0.0f);
+                    d.tex = VfxTex::SmokeWisp;
+                    d.additive = false;
+                    d.life = 0.55f;
+                    vfx_.spawn(d);
                 }
                 if (ev.index >= 0 && ev.index < 4) ashLampToastShown_[ev.index] = false;
                 visualChanged = true;
@@ -1134,43 +1190,86 @@ void GameSession::syncCombatScene(const SceneDef& def)
 
 void GameSession::handleCombatEvents()
 {
+    const int actorCount = combat_.actors().count();
     for (const EnemyHitEvent& e : combat_.drainEnemyHitEvents()) {
-        if (!scene_ || e.actorIndex < 0 || e.actorIndex >= combat_.actors().count()) continue;
+        if (!scene_ || e.actorIndex < 0 || e.actorIndex >= actorCount) continue;
         const ActorSpawn& sp = combat_.actors().spawn(e.actorIndex);
         const std::string& aid = sp.id;
+        const glm::vec3 head = sp.pos + glm::vec3(0.0f, 0.0f, 2.0f);
+        const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, 0.9f);
         if (e.blocked) {
-            // M3 Knight 盾挡：在盾面/命中处逆入射方向溅火花（无受击闪白、无 Hurt 动画）。
+            // M3 Knight 盾挡：在盾面逆入射方向溅火花 +「格挡」飘字（无受击闪白 / Hurt 动画）。
             glm::vec3 facing(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
-            const glm::vec3 tangent(-facing.y, facing.x, 0.0f);
-            const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, 1.0f) + facing * 0.5f;
-            for (int k = 0; k < 7; ++k) {
-                const float spread = (static_cast<float>(k) - 3.0f) * 0.55f;
-                VfxParticle p;
-                p.pos = center;
-                p.vel = -facing * (2.0f + 0.4f * float(k % 2)) + tangent * spread +
-                        glm::vec3(0.0f, 0.0f, 1.0f + 0.4f * float(k % 3));
-                p.life = 0.28f;
-                p.maxLife = 0.28f;
-                p.color = glm::vec3(1.0f, 0.82f, 0.42f) * 1.9f;
-                p.size = 0.22f;
-                vfxParticles_.push_back(p);
-            }
+            const glm::vec3 shieldPos = sp.pos + glm::vec3(0.0f, 0.0f, 1.05f) + facing * 0.55f;
+            vfx_.blockSpark(shieldPos, facing);
+            vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.15f), "格挡",
+                           glm::vec4(0.78f, 0.82f, 0.88f, 1.0f), 0.85f, false, 0.6f);
+            audio_.play(Sfx::HitHeavy, 0.55f, 1.25f);
             continue;
         }
-        // 受击闪白 + 命中粒子（最小 VFX；对 Shade 与蒙皮敌人生效）。
-        actorHitFlash_[aid] = 0.15f;
-        const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, 0.9f);
-        const glm::vec3 pcol = elementGlowColor(e.element);
-        for (int k = 0; k < 6; ++k) {
-            const float ang = (float(k) + 0.5f) * (6.2831853f / 6.0f);
-            VfxParticle p;
-            p.pos = center;
-            p.vel = glm::vec3(std::cos(ang) * 2.2f, std::sin(ang) * 2.2f, 1.2f + 0.3f * float(k % 2));
-            p.life = 0.35f;
-            p.maxLife = 0.35f;
-            p.color = pcol;
-            p.size = 0.28f;
-            vfxParticles_.push_back(p);
+        // 受击闪白 + 命中反馈（飘字 / 顿帧 / 震屏 / 音效 / 元素状态）。
+        actorHitFlash_[aid] = 0.16f;
+        const bool charged = e.tier == CastTier::Charged;
+        if (charged) {
+            // 通道每 0.1s tick 命中：轻量火花，不打断节奏。
+            vfx_.burst(center, VfxSystem::elementColor(e.element, 0.8f), 2, 2.4f, 0.2f, VfxTex::Sparkle,
+                       0.24f, 1.0f, 0.3f, 2.0f);
+        }
+        // 元素状态首次触发时弹状态字 + 状态粒子（按位掩码去重，避免通道每 tick 刷屏）。
+        int mask = 0;
+        if (e.staggered) mask |= 1;
+        if (e.wet) mask |= 2;
+        if (e.burning) mask |= 4;
+        const int prevMask = actorStatusMask_[e.actorIndex];
+        const int added = mask & ~prevMask;
+        actorStatusMask_[e.actorIndex] = mask;
+        if (added & 1) {
+            vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.55f), "破盾", glm::vec4(1.0f, 0.86f, 0.38f, 1.0f),
+                           1.0f, false, 0.8f);
+            vfx_.enemyStatusBurst(Element::Wind, sp.pos);
+        }
+        if (added & 2) {
+            vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.50f), "水湿", glm::vec4(0.48f, 0.78f, 1.0f, 1.0f),
+                           0.95f, false, 0.8f);
+            vfx_.enemyStatusBurst(Element::Water, sp.pos);
+        }
+        if (added & 4) {
+            vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.50f), "灼烧", glm::vec4(1.0f, 0.62f, 0.28f, 1.0f),
+                           0.95f, false, 0.8f);
+            vfx_.enemyStatusBurst(Element::Fire, sp.pos);
+        }
+        if (e.died) {
+            vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.35f), "击破！",
+                           glm::vec4(1.0f, 0.88f, 0.45f, 1.0f), 1.35f, true, 1.15f);
+            vfx_.projectileImpact(e.element, center, glm::vec3(0.0f, 0.0f, 1.0f), 1.25f, true);
+            vfx_.ring(sp.pos, 0.4f, 2.6f, 0.45f, VfxSystem::elementColor(e.element, 0.8f));
+            vfx_.addHitstop(0.075f);
+            vfx_.addShake(0.08f, 0.26f);
+            audio_.play(Sfx::EnemyHurt, 0.85f, 0.95f);
+            audio_.play(Sfx::ExplosionSmall, 0.55f, 1.15f);
+        } else if (e.damage > 0.0f) {
+            char buf[32];
+            if (std::fabs(e.damage - std::round(e.damage)) < 0.01f)
+                std::snprintf(buf, sizeof(buf), "-%.0f", static_cast<double>(e.damage));
+            else
+                std::snprintf(buf, sizeof(buf), "-%.1f", static_cast<double>(e.damage));
+            const bool big = e.damage >= 1.0f;
+            const glm::vec4 col = e.element == Element::Fire ? glm::vec4(1.0f, 0.74f, 0.4f, 1.0f)
+                                  : e.element == Element::Water ? glm::vec4(0.62f, 0.85f, 1.0f, 1.0f)
+                                                                : glm::vec4(0.72f, 1.0f, 0.92f, 1.0f);
+            vfx_.floatText(head, buf, col, big ? 1.15f : 0.95f, big, 0.85f);
+            if (!charged) {
+                const float heavy = big ? 1.0f : 0.6f;
+                vfx_.addHitstop(0.028f + 0.022f * heavy);
+                vfx_.addShake(0.018f + 0.022f * heavy, 0.16f);
+                audio_.play(elementHitSfx(e.element), 0.55f, 0.95f + 0.1f * heavy);
+                audio_.play(Sfx::HitBody, 0.42f, 1.05f);
+            } else {
+                vfx_.addShake(0.008f, 0.1f);
+            }
+        } else if (!charged) {
+            vfx_.floatText(head, "命中", glm::vec4(0.92f, 0.92f, 0.88f, 1.0f), 0.85f, false, 0.6f);
+            audio_.play(elementHitSfx(e.element), 0.5f, 1.0f);
         }
         auto it = actorSkins_.find(aid);
         if (e.died) {
@@ -1226,6 +1325,7 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
     if (e.action == "ring") {
         if (hasPart) partPulses_[e.part] = PartPulse{0.35f, 0.35f};   // 摆动脉冲 0->1->0
         showToast(texts_.get("toast.bell_hit"), 1.2f, 0);
+        audio_.play(Sfx::Chime, 0.8f, 1.0f);
     } else if (e.action == "turn") {
         // 由进度谜题 linkedParts 驱动的部件（如风轮）不再走 M2 演示写入，
         // 否则每 tick 被 syncLinkedParts 按 progress 覆盖，造成单帧抖动。
@@ -1239,8 +1339,10 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
             styleOverride = true;
         }
         showToast(texts_.get("toast.hay_burn"), 1.2f, 0);
+        audio_.play(Sfx::HitFire, 0.5f, 1.0f);
     } else if (e.action == "ignite_spread" || e.action == "ignite_downwind") {
         // S3 四层组合：火先点燃干草带；风再使火顺风沿干草绳蔓延到远端火盆。
+        audio_.play(Sfx::HitFire, 0.5f, 1.0f);
         if (activeScene_ == "scene_beacon") {
             const PuzzleDef* step = findSceneProgressPuzzleByAction(e.action);
             if (step && puzzles_.isSolved(step->id))
@@ -1342,17 +1444,8 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
             }
         }
         if (found) {
-            for (int k = 0; k < 5; ++k) {
-                const float ang = (float(k) + 0.5f) * (6.2831853f / 5.0f);
-                VfxParticle p;
-                p.pos = center;
-                p.vel = glm::vec3(std::cos(ang) * 1.6f, std::sin(ang) * 1.6f, 1.4f);
-                p.life = 0.3f;
-                p.maxLife = 0.3f;
-                p.color = elementGlowColor(Element::Water);
-                p.size = 0.24f;
-                vfxParticles_.push_back(p);
-            }
+            vfx_.splashBurst(center, 0.9f);
+            audio_.play(Sfx::HitWater, 0.55f, 1.1f);
         }
     }
     // 反应后的通用着色 / 提示不得覆盖谜题驱动的火盆 / 灯座 / AshGuard 状态；
@@ -1402,12 +1495,18 @@ float cameraDistanceBeforeHit(float hitT)
 void GameSession::updateCamera(float dt)
 {
     const glm::vec3 head = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.35f);
+    // PT-06：越肩视角——目标点向屏幕右侧偏移，角色落在画面左侧，准星与弹道清晰可见。
+    // 相机前向 f = -(cos yaw, sin yaw)，屏幕右向 right = (f.y, -f.x) = (-sin yaw, cos yaw)。
+    // 室外偏移大（弹体/光束与角色在屏幕上拉开距离），室内收窄避免贴墙。
+    const glm::vec3 right(-std::sin(camYaw_), std::cos(camYaw_), 0.0f);
+    const float shoulder = (activeSceneGroup_ == 0) ? kShoulderOffset : kShoulderOffsetIndoor;
+    const glm::vec3 goal = head + right * shoulder;
     if (!cameraInit_) {
-        camTarget_ = head;
+        camTarget_ = goal;
         cameraInit_ = true;
     } else {
         const float k = 1.0f - std::exp(-dt * 12.0f);
-        camTarget_ = glm::mix(camTarget_, head, k);
+        camTarget_ = glm::mix(camTarget_, goal, k);
     }
 
     const glm::vec3 dir(std::cos(camPitch_) * std::cos(camYaw_),
@@ -1438,6 +1537,161 @@ void GameSession::updateCamera(float dt)
     camEffDist_ = indoorHit ? d : std::clamp(d, 0.8f, camDist_);
 }
 
+void GameSession::resetCombatFeedbackState()
+{
+    vfx_.clear();
+    channelActive_ = false;
+    actorStatusMask_.clear();
+    prevCastPhase_ = CastPhase::Idle;
+    prevCooldown_ = 0.0f;
+    prevHpHalf_ = hpHalf_;
+    prevRolling_ = false;
+    prevGrounded_ = true;
+    fallSpeed_ = 0.0f;
+    rollDustTimer_ = 0.0f;
+    hitStopFrozen_ = false;
+}
+
+glm::vec3 GameSession::castOrigin(const glm::vec3& aimDir) const
+{
+    const glm::vec3 p = player_.state().pos;
+    glm::vec3 f(aimDir.x, aimDir.y, 0.0f);
+    const float fl = glm::length(f);
+    f = fl > 1.0e-4f ? f / fl : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 r(f.y, -f.x, 0.0f);   // 角色右手侧
+    return p + glm::vec3(0.0f, 0.0f, 1.25f) + r * 0.42f + f * 0.45f;
+}
+
+glm::vec3 GameSession::channelEndPoint(const glm::vec3& origin, const glm::vec3& dir, float range) const
+{
+    glm::vec3 end = origin + dir * range;
+    RayHit h;
+    if (collision_.segmentHit(origin, end, h)) {
+        // RayHit.t 为沿射线的米数（不是比例）。
+        end = origin + dir * std::max(0.4f, h.t - 0.05f);
+    }
+    if (activeSceneGroup_ == 0) {
+        float t = 0.0f;
+        const float len = glm::length(end - origin);
+        if (len > 0.5f && terrain_.raycast(origin, dir, len, t))
+            end = origin + dir * std::max(0.4f, t - 0.05f);
+    }
+    return end;
+}
+
+void GameSession::handleProjectileImpactEvents()
+{
+    for (const ProjectileImpactEvent& ev : combat_.drainProjectileImpactEvents()) {
+        const float scale = ev.kind == 0 ? 0.55f : 1.0f;
+        vfx_.projectileImpact(ev.element, ev.pos, ev.normal, scale, ev.kind == 3);
+        if (ev.kind == 1 || ev.kind == 2 || ev.kind == 4)
+            audio_.play(elementHitSfx(ev.element), 0.32f, 1.1f);
+    }
+}
+
+void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const glm::vec3& aimDir, float step)
+{
+    const glm::vec3 origin = castOrigin(aimDir);
+    float range = 12.0f;
+    if (const SpellDef* sp = magicData_.findSpell(elementName(pcs.element)))
+        range = sp->charged.range > 0.0f ? sp->charged.range : sp->basic.range;
+
+    const bool wasCharging = prevCastPhase_ == CastPhase::Charging;
+    const bool wasChanneling = prevCastPhase_ == CastPhase::Channeling;
+    if (!wasCharging && pcs.castPhase == CastPhase::Charging) {
+        audio_.play(Sfx::Charge, 0.75f, 1.0f);
+        vfx_.ring(player_.state().pos, 0.4f, 1.1f, 0.3f, VfxSystem::elementColor(pcs.element, 0.5f));
+    }
+    if (!wasChanneling && pcs.castPhase == CastPhase::Channeling) {
+        vfx_.channelRelease(pcs.element, origin, aimDir, range);
+        audio_.play(elementCastSfx(pcs.element), 0.95f, 0.9f);
+    }
+    if (pcs.castPhase == CastPhase::Charging) {
+        vfx_.channelCharge(pcs.element, origin, pcs.chargeTime, step);
+    }
+    if (pcs.castPhase == CastPhase::Channeling) {
+        const glm::vec3 end = channelEndPoint(origin, aimDir, range);
+        channelActive_ = true;
+        channelOrigin_ = origin;
+        channelDir_ = aimDir;
+        channelEnd_ = end;
+        vfx_.channelStream(pcs.element, origin, aimDir, end, pcs.channelTime, step);
+    } else {
+        channelActive_ = false;
+    }
+    // 基础施法：冷却从 0 变为 >0 且不在通道结束帧 → 枪口闪光 + 音效
+    if (pcs.castPhase == CastPhase::Idle && prevCastPhase_ == CastPhase::Idle &&
+        prevCooldown_ <= 1.0e-3f && pcs.cooldown > 1.0e-3f) {
+        vfx_.muzzle(pcs.element, origin, aimDir);
+        audio_.play(elementCastSfx(pcs.element), 0.8f, 1.02f);
+        vfx_.addShake(0.012f, 0.1f);
+    }
+    // 玩家受击：扣血边沿 → 粒子 / 震动 / 音效 / 顿帧
+    if (pcs.hpHalf < prevHpHalf_) {
+        const glm::vec3 pp = player_.state().pos + glm::vec3(0.0f, 0.0f, 0.9f);
+        vfx_.playerHurt(pp, player_.state().yaw);
+        audio_.play(Sfx::PlayerHurt, 0.95f, 1.0f);
+        vfx_.addHitstop(0.05f);
+    }
+    // 翻滚：起步扬尘 + 风声；翻滚期间每 0.12s 补一次尘土
+    if (pcs.rolling && !prevRolling_) {
+        vfx_.rollDust(player_.state().pos, pcs.rollDir);
+        rollDustTimer_ = 0.0f;
+        audio_.play(Sfx::CastWind, 0.5f, 0.8f);
+    } else if (pcs.rolling) {
+        rollDustTimer_ -= step;
+        if (rollDustTimer_ <= 0.0f) {
+            vfx_.rollDust(player_.state().pos, pcs.rollDir);
+            rollDustTimer_ = 0.12f;
+        }
+    }
+    // 落地尘土 + 音效
+    const PlayerState& psNow = player_.state();
+    if (!psNow.grounded) {
+        fallSpeed_ = std::max(fallSpeed_, std::max(0.0f, -psNow.vel.z));
+    } else if (!prevGrounded_ && fallSpeed_ > 2.5f) {
+        vfx_.landDust(psNow.pos, fallSpeed_);
+        audio_.play(Sfx::Land, std::min(0.85f, 0.35f + fallSpeed_ * 0.03f), 1.0f);
+        fallSpeed_ = 0.0f;
+    } else if (psNow.grounded) {
+        fallSpeed_ = 0.0f;
+    }
+    prevCastPhase_ = pcs.castPhase;
+    prevCooldown_ = pcs.cooldown;
+    prevHpHalf_ = pcs.hpHalf;
+    prevRolling_ = pcs.rolling;
+    prevGrounded_ = psNow.grounded;
+}
+
+glm::mat4 GameSession::hudViewProj(const glm::vec2& displaySize) const
+{
+    const float aspect = displaySize.y > 0.0f ? displaySize.x / displaySize.y : 16.0f / 9.0f;
+    glm::vec3 target = camTarget_;
+    float yaw = camYaw_;
+    float pitch = camPitch_;
+    float dist = camEffDist_;
+    if (cinematic_.active()) {
+        const CinematicFrame f = cinematic_.frame();
+        const glm::vec3 d = f.camPos - f.lookAt;
+        const float len = glm::length(d);
+        target = f.lookAt;
+        if (len > 1.0e-4f) {
+            yaw = std::atan2(d.y, d.x);
+            pitch = std::asin(std::clamp(d.z / len, -1.0f, 1.0f));
+            dist = len;
+        }
+    } else {
+        const glm::vec2 sh = vfx_.shakeAngles();
+        yaw += sh.x;
+        pitch += sh.y;
+    }
+    const float cp = std::cos(pitch);
+    const glm::vec3 eye = target + dist * glm::vec3(cp * std::cos(yaw), cp * std::sin(yaw), std::sin(pitch));
+    const glm::mat4 v = glm::lookAt(eye, target, glm::vec3(0.0f, 0.0f, 1.0f));
+    const glm::mat4 p = glm::perspective(glm::radians(45.0f), aspect, 0.4f, 2000.0f);
+    return p * v;
+}
+
 void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float dt)
 {
     // dt 钳制在 main.cpp 单一处完成（≤ 0.1s）；会话内不再二次钳制。
@@ -1452,11 +1706,29 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     simTime_ += dt;
     input_.poll(window, true);
 
+    // ---- 暂停菜单交互（drawHud 在上一帧写入 pendingPauseAction_）----
+    if (!diaryOpen_ && pendingPauseAction_ != 0) {
+        const int action = pendingPauseAction_;
+        pendingPauseAction_ = 0;
+        if (action == 1 || action == 2) {
+            audio_.play(Sfx::UiConfirm, 0.8f);
+            paused_ = false;
+            setCursorCaptured(window, true);
+            input_.consumeEdges();
+            if (action == 2) triggerRespawn();
+        } else if (action == 3) {
+            audio_.play(Sfx::UiCancel, 0.8f);
+            quitRequested_ = true;
+            return;
+        }
+    }
+
     // ---- pause toggle (Esc) ----
     if (input_.pressed(Action::Pause)) {
         paused_ = !paused_;
         setCursorCaptured(window, !paused_);
         input_.consumeEdges();
+        audio_.play(paused_ ? Sfx::UiOpen : Sfx::UiClose, 0.7f);
     }
 
     if (diaryOpen_) {
@@ -1468,11 +1740,20 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         }
         input_.consumeEdges();
     } else if (!paused_) {
-        // F2 调试：获得全部宝珠（M2 尚无宝珠发放流程，验收强化通道用）。
+        // F2 调试：获得全部宝珠（F3 切换调试信息面板，默认隐藏）。
         if (input_.pressed(Action::DebugOrbs)) {
             debugGrantAllOrbs();
             input_.consumeEdges();
         }
+        if (input_.pressed(Action::DebugHud)) {
+            debugHudVisible_ = !debugHudVisible_;
+            input_.consumeEdges();
+        }
+        playTime_ += dt;
+        // 命中停顿：先按真实 dt 推进 VFX 计时（内部粒子减速）；若上一帧处于停顿则本帧冻结固定步长。
+        const bool hitStopNow = vfx_.hitstopActive();
+        vfx_.update(dt);
+        hitStopFrozen_ = hitStopNow;
         // M3 外景建筑可动件角度（解放后持续转动）。
         if (clean_[0]) angleWindmill_ += dt * 0.65f;
         if (clean_[1]) angleWatermill_ += dt * 0.55f;
@@ -1506,8 +1787,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             } else {
                 const float dx = static_cast<float>(mx - cx);
                 const float dy = static_cast<float>(my - cy);
-                camYaw_ -= dx * 0.0022f;
-                camPitch_ += dy * 0.0022f;
+                camYaw_ -= dx * 0.0022f * mouseSensitivity_;
+                camPitch_ += dy * 0.0022f * mouseSensitivity_;
                 camPitch_ = std::clamp(camPitch_, -0.20f, 1.15f);
             }
             if (ww > 0 && wh > 0) glfwSetCursorPos(window, cx, cy);
@@ -1561,6 +1842,19 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             // 瞄准方向 = 相机前向（相机位置在 target + dir*d，前向即 -dir）。
             const glm::vec3 aimDir(-std::cos(camPitch_) * std::cos(camYaw_),
                                    -std::cos(camPitch_) * std::sin(camYaw_), -std::sin(camPitch_));
+            // PT-06：施法/弹体/通道从角色右手前方（castOrigin）发出，并收敛到**屏幕准星**的世界瞄准点
+            // （从相机眼位置沿相机前向求交，保证越肩视角下弹道落在准星上）。
+            const glm::vec3 handOrigin = castOrigin(aimDir);
+            const float cpAim = std::cos(camPitch_);
+            const glm::vec3 camEye = camTarget_ + camEffDist_ * glm::vec3(cpAim * std::cos(camYaw_),
+                                                                          cpAim * std::sin(camYaw_),
+                                                                          std::sin(camPitch_));
+            glm::vec3 aimPoint = channelEndPoint(camEye, aimDir, 40.0f);
+            // 贴脸瞄准时 aimPoint 可能落在手后：至少沿前向 1.5m，避免弹道反转。
+            if (glm::dot(aimPoint - handOrigin, aimDir) < 1.5f) aimPoint = handOrigin + aimDir * 1.5f;
+            const glm::vec3 castDir = glm::length(aimPoint - handOrigin) > 0.3f
+                                          ? glm::normalize(aimPoint - handOrigin)
+                                          : aimDir;
             CombatQuery cquery;
             cquery.worldSweep = [this](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
                 RayHit h;
@@ -1578,6 +1872,11 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 const glm::vec3 p = a + (d / len) * t;
                 return CombatHit{t, p, terrain_.normalAt(p.x, p.y)};
             };
+            if (hitStopFrozen_) {
+                // 命中停顿：冻结固定步长（输入边沿保持锁存，恢复后不丢操作），相机继续跟随。
+                updateCamera(dt);
+                updateActiveActors(0.0f);
+            } else {
             accumulator_ += dt;
             const float kStep = 1.0f / 60.0f;
             int steps = 0;
@@ -1585,12 +1884,19 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 CombatTickInput cin;
                 cin.playerPos = player_.state().pos;
                 cin.playerYaw = player_.state().yaw;
-                cin.aimOrigin = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.2f);
-                cin.aimDir = aimDir;
+                cin.aimOrigin = handOrigin;
+                cin.aimDir = castDir;
                 cin.moveDir = move;
                 cin.input = &input_;
                 cin.orbMask = orbMask;
                 combat_.tick(kStep, cin, cquery);
+                // ---- VFX：弹体拖尾 + 基础弹体命中/消散事件 ----
+                {
+                    const CombatSnapshot& csNow = combat_.snapshot();
+                    for (const Projectile& pr : csNow.projectiles)
+                        vfx_.projectileTrail(pr.element, pr.pos, pr.dir, kStep);
+                }
+                handleProjectileImpactEvents();
                 // ---- M3 谜题：推进 + 应用效果 + 部件补间 ----
                 puzzles_.tick(kStep);
                 applyPuzzleEffects(false);
@@ -1620,18 +1926,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     if (pit->second.remaining <= 0.0f) pit = partPulses_.erase(pit);
                     else ++pit;
                 }
-                // 受击闪白计时 + 命中粒子（固定步长）。
+                // 受击闪白计时（固定步长）；粒子由 VfxSystem 每帧推进。
                 for (auto& kv : actorHitFlash_) kv.second = std::max(0.0f, kv.second - kStep);
-                for (auto vit = vfxParticles_.begin(); vit != vfxParticles_.end();) {
-                    vit->life -= kStep;
-                    if (vit->life <= 0.0f) {
-                        vit = vfxParticles_.erase(vit);
-                        continue;
-                    }
-                    vit->pos += vit->vel * kStep;
-                    vit->vel.z -= vit->gravity * kStep;
-                    ++vit;
-                }
                 const PlayerCombatState& pcs = combat_.snapshot().player;
 
                 PlayerInput in;
@@ -1647,6 +1943,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 player_.step(kStep, in);
                 hpHalf_ = pcs.hpHalf;
                 handleCombatEvents();
+                processCombatTransitions(pcs, castDir, kStep);
                 // M3 E 交互边沿：取最近可用交互点并执行。
                 if (input_.pressed(Action::Interact)) {
                     const glm::vec3& pp = player_.state().pos;
@@ -1685,6 +1982,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
             // ---- actors idle animation (active scene only) ----
             updateActiveActors(dt);
+            }
         }
     } else {
         input_.consumeEdges();   // 暂停期间丢弃输入边沿，恢复时不会误触发
@@ -1705,7 +2003,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     }
     player.playing = true;
     player.finished = false;
-    const bool animFrozen = paused_ || fade_.active();
+    const bool animFrozen = paused_ || fade_.active() || hitStopFrozen_;
     renderer_->updateSkinned(player, animFrozen ? 0.0f : dt);
     if (!animFrozen && player.curClip >= 0 &&
         player.curClip < static_cast<int>(player.animationClips().size()) &&
@@ -1790,26 +2088,148 @@ void GameSession::applyFrameState(FrameState& st) const
     st.nodeTints = nodeTints_;
     if (scene_) overlays_.apply(scene_->overlayNodes, st.overlayAlpha);
 
-    // M2 最小 VFX：弹体 + 拖尾 / 通道前端 / 命中粒子 → 独立 glow 点精灵（不占 16 灯槽）。
+    // ---- 世界空间 VFX（PT-06）：VfxSystem 粒子/光束 + 即时绘制的弹体核心 / 蓄力环 / 通道光束 ----
     st.glowSprites.clear();
+    st.vfxSprites.clear();
+    st.vfxBeams.clear();
+    vfx_.buildFrame(st.vfxSprites, st.vfxBeams);
+
     const CombatSnapshot& cs = combat_.snapshot();
+    const float tNow = simTime_;
+    auto hash01 = [](unsigned x) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        return static_cast<float>(x & 0xffffu) / 65535.0f;
+    };
+
+    // 基础弹体：三系可辨识的发光核心（加法混合 + Bloom 泛光），不再是几乎看不见的小光点。
     for (const Projectile& p : cs.projectiles) {
-        const glm::vec3 col = elementGlowColor(p.element);
-        st.glowSprites.push_back(GlowSprite{p.pos, col, 0.55f});
-        st.glowSprites.push_back(GlowSprite{p.pos - p.dir * 0.45f, col * 0.5f, 0.32f});
-        st.glowSprites.push_back(GlowSprite{p.pos - p.dir * 0.9f, col * 0.25f, 0.2f});
+        const float spin = p.traveled * 6.0f;
+        if (p.element == Element::Fire) {
+            // 非加色底衬：在明亮草地/天空前也能保持橙红色饱和度。
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.15f, 1.15f), spin * 0.2f,
+                                              glm::vec4(0.95f, 0.3f, 0.06f, 0.85f),
+                                              static_cast<unsigned char>(VfxTex::FireBurst), false, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.35f, 1.35f), spin * 0.4f,
+                                              glm::vec4(1.75f, 0.6f, 0.12f, 0.95f),
+                                              static_cast<unsigned char>(VfxTex::FireBurst), true, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos + glm::vec3(0.0f, 0.0f, 0.1f), glm::vec2(0.9f, 0.9f),
+                                              -spin * 0.7f, glm::vec4(1.9f, 0.75f, 0.2f, 0.9f),
+                                              static_cast<unsigned char>(VfxTex::Flame), true, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(0.7f, 0.7f), 0.0f,
+                                              glm::vec4(1.5f, 0.55f, 0.12f, 0.95f),
+                                              static_cast<unsigned char>(VfxTex::Glow), true, false});
+        } else if (p.element == Element::Water) {
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.1f, 1.1f), spin * 0.15f,
+                                              glm::vec4(0.12f, 0.34f, 0.85f, 0.8f),
+                                              static_cast<unsigned char>(VfxTex::Glow), false, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.15f, 1.15f), spin * 0.3f,
+                                              glm::vec4(0.2f, 0.55f, 1.5f, 0.92f),
+                                              static_cast<unsigned char>(VfxTex::Glow), true, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.05f, 1.05f), spin * 0.8f,
+                                              glm::vec4(0.25f, 0.65f, 1.7f, 0.85f),
+                                              static_cast<unsigned char>(VfxTex::RingSoft), true, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(0.6f, 0.6f), spin * 1.5f,
+                                              glm::vec4(0.42f, 0.8f, 1.9f, 0.9f),
+                                              static_cast<unsigned char>(VfxTex::Sparkle), true, false});
+        } else {
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.35f, 1.35f), spin * 0.8f,
+                                              glm::vec4(0.08f, 0.5f, 0.44f, 0.75f),
+                                              static_cast<unsigned char>(VfxTex::Twirl), false, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.45f, 1.45f), spin,
+                                              glm::vec4(0.16f, 1.05f, 0.88f, 0.9f),
+                                              static_cast<unsigned char>(VfxTex::Twirl), true, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(0.85f, 0.85f), -spin * 1.4f,
+                                              glm::vec4(0.3f, 1.25f, 1.05f, 0.9f),
+                                              static_cast<unsigned char>(VfxTex::StarFour), true, false});
+            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(0.55f, 0.55f), 0.0f,
+                                              glm::vec4(0.25f, 1.15f, 0.95f, 0.9f),
+                                              static_cast<unsigned char>(VfxTex::Glow), true, false});
+        }
+        st.glowSprites.push_back(GlowSprite{p.pos, elementGlowColor(p.element) * 0.45f, 0.75f});
     }
-    if (cs.player.castPhase == CastPhase::Channeling) {
-        const glm::vec3 col = elementGlowColor(cs.player.element);
-        const glm::vec3 aim(-std::cos(camPitch_) * std::cos(camYaw_),
-                            -std::cos(camPitch_) * std::sin(camYaw_), -std::sin(camPitch_));
-        const glm::vec3 origin = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.2f);
-        st.glowSprites.push_back(GlowSprite{origin + aim * 1.6f, col, 0.9f});
-        st.glowSprites.push_back(GlowSprite{origin + aim * 3.0f, col * 0.6f, 0.6f});
+
+    const glm::vec3 feet = player_.state().pos;
+    // 蓄力：脚下扩张/呼吸光环 + 身前聚能光球（满蓄力变金白并加快脉动）
+    if (cs.player.castPhase == CastPhase::Charging) {
+        const Element el = cs.player.element;
+        float thresh = 1.2f;
+        if (const SpellDef* sp = magicData_.findSpell(elementName(el)))
+            thresh = sp->charged.chargeTime > 0.0f ? sp->charged.chargeTime : thresh;
+        const float ratio = std::clamp(cs.player.chargeTime / thresh, 0.0f, 1.0f);
+        const bool full = ratio >= 0.999f;
+        const glm::vec4 ec = VfxSystem::elementColor(el, 1.0f);
+        const glm::vec4 ringCol = full ? glm::vec4(1.0f, 0.88f, 0.5f, 0.85f) : glm::vec4(ec.r, ec.g, ec.b, 0.6f);
+        const float pulse = 0.5f + 0.5f * std::sin(tNow * (full ? 18.0f : 9.0f));
+        st.vfxSprites.push_back(VfxSprite{glm::vec3(feet.x, feet.y, feet.z + 0.06f),
+                                          glm::vec2(1.6f + 1.4f * ratio, 1.6f + 1.4f * ratio), tNow * 1.5f,
+                                          ringCol, static_cast<unsigned char>(VfxTex::RingSoft), true, true});
+        st.vfxSprites.push_back(VfxSprite{glm::vec3(feet.x, feet.y, feet.z + 0.08f),
+                                          glm::vec2(2.4f + 1.0f * ratio + 0.3f * pulse,
+                                                    2.4f + 1.0f * ratio + 0.3f * pulse),
+                                          -tNow, glm::vec4(ringCol.r, ringCol.g, ringCol.b, ringCol.a * 0.6f),
+                                          static_cast<unsigned char>(VfxTex::Ring), true, true});
+        const float size = 0.35f + 0.55f * ratio + 0.08f * pulse;
+        st.vfxSprites.push_back(VfxSprite{feet + glm::vec3(0.0f, 0.0f, 1.3f), glm::vec2(size, size),
+                                          tNow * 3.0f, ringCol,
+                                          static_cast<unsigned char>(full ? VfxTex::Star : VfxTex::Glow), true,
+                                          false});
     }
-    for (const VfxParticle& p : vfxParticles_) {
-        const float k = std::max(0.0f, p.life / p.maxLife);
-        st.glowSprites.push_back(GlowSprite{p.pos, p.color * k, p.size * (0.4f + 0.6f * k)});
+
+    // 强化通道：手前到命中点的带状光束 + 沿束元素精灵 + 末端闪光 + 脚下光环
+    if (cs.player.castPhase == CastPhase::Channeling && channelActive_) {
+        const Element el = cs.player.element;
+        const glm::vec3 a = channelOrigin_;
+        const glm::vec3 b = channelEnd_;
+        const float len = glm::length(b - a);
+        const float pulse = 0.85f + 0.15f * std::sin(tNow * 26.0f);
+        unsigned char tex = static_cast<unsigned char>(VfxTex::FireJet);
+        glm::vec4 cOuter, cCore;
+        if (el == Element::Fire) {
+            tex = static_cast<unsigned char>(VfxTex::FireJet);
+            cOuter = glm::vec4(1.65f, 0.48f, 0.1f, 0.85f);
+            cCore = glm::vec4(2.0f, 0.95f, 0.3f, 0.95f);
+        } else if (el == Element::Water) {
+            tex = static_cast<unsigned char>(VfxTex::Flame);
+            cOuter = glm::vec4(0.12f, 0.5f, 1.35f, 0.8f);
+            cCore = glm::vec4(0.55f, 1.05f, 1.85f, 0.9f);
+        } else {
+            tex = static_cast<unsigned char>(VfxTex::LightningVine);
+            cOuter = glm::vec4(0.08f, 0.75f, 0.62f, 0.8f);
+            cCore = glm::vec4(0.45f, 1.35f, 1.15f, 0.9f);
+        }
+        st.vfxBeams.push_back(VfxBeam{a, b, 2.0f * pulse, 0.9f * pulse, cOuter, tex, true});
+        st.vfxBeams.push_back(VfxBeam{a, b, 0.9f * pulse, 0.34f * pulse, cCore, tex, true});
+        const unsigned tick = static_cast<unsigned>(tNow * 30.0f);
+        const glm::vec3 sideVec = glm::normalize(glm::cross(channelDir_, glm::vec3(0.0f, 0.0f, 1.0f)) +
+                                                 glm::vec3(1.0e-4f, 0.0f, 0.0f));
+        const glm::vec3 upVec = glm::cross(sideVec, channelDir_);
+        for (int k = 0; k < 10; ++k) {
+            const float along = hash01(tick * 17u + static_cast<unsigned>(k) * 131u) * len;
+            const float ang = hash01(tick * 29u + static_cast<unsigned>(k) * 53u) * 6.2831853f;
+            const float rad = 0.15f + along * 0.05f;
+            const glm::vec3 p = a + channelDir_ * along + sideVec * (std::cos(ang) * rad) +
+                                upVec * (std::sin(ang) * rad);
+            const float sz = 0.55f + 0.35f * hash01(tick * 7u + static_cast<unsigned>(k) * 11u);
+            const unsigned char stex = static_cast<unsigned char>(
+                el == Element::Fire ? VfxTex::Flame : (el == Element::Water ? VfxTex::Sparkle : VfxTex::Twirl));
+            glm::vec4 c = (k % 3 == 0) ? cCore : cOuter;
+            c.a = 0.72f;
+            st.vfxSprites.push_back(VfxSprite{p, glm::vec2(sz, sz), ang + tNow * 5.0f, c, stex, true, false});
+        }
+        st.vfxSprites.push_back(VfxSprite{a, glm::vec2(0.95f, 0.95f), tNow * 8.0f, cCore,
+                                          static_cast<unsigned char>(VfxTex::Glow), true, false});
+        st.vfxSprites.push_back(VfxSprite{b, glm::vec2(0.85f + 0.2f * pulse, 0.85f + 0.2f * pulse),
+                                          tNow * 4.0f, glm::vec4(cCore.r, cCore.g, cCore.b, 0.9f),
+                                          static_cast<unsigned char>(VfxTex::Flash), true, false});
+        st.vfxSprites.push_back(VfxSprite{glm::vec3(b.x, b.y, b.z - 0.35f), glm::vec2(1.4f, 1.4f),
+                                          tNow * 2.0f, glm::vec4(cOuter.r, cOuter.g, cOuter.b, 0.5f),
+                                          static_cast<unsigned char>(VfxTex::RingSoft), true, true});
+        st.vfxSprites.push_back(VfxSprite{glm::vec3(feet.x, feet.y, feet.z + 0.06f), glm::vec2(2.5f, 2.5f),
+                                          tNow * 2.5f, glm::vec4(cOuter.r, cOuter.g, cOuter.b, 0.55f),
+                                          static_cast<unsigned char>(VfxTex::RingSoft), true, true});
+        st.glowSprites.push_back(GlowSprite{a + channelDir_ * 1.2f, elementGlowColor(el) * 0.8f, 1.15f});
     }
     // Shade 静态变体显隐：三变体节点只显示当前堡垒元素对应者，死亡 / 休眠后全部隐藏；
     // M3：位置随 ActorRuntime::spawn.pos 移动（ItemVisual::usePlace），飘动为 z 正弦（仅视觉）。
@@ -2014,6 +2434,11 @@ bool GameSession::grantOrb(const std::string& orb)
     applyOrbCleanState();
     const std::string key = "toast.orb_" + orb;
     showToast(texts_.has(key) ? texts_.get(key) : ("获得宝珠：" + orb), 2.4f, 1);
+    // 宝珠拾取反馈：金色光环 / 星屑 / 音效 / 轻微闪光（仅真实会话中播放）。
+    if (scene_) {
+        vfx_.orbPickup(player_.state().pos + glm::vec3(0.0f, 0.0f, 1.2f));
+        audio_.play(Sfx::Orb, 1.0f);
+    }
     return true;
 }
 
@@ -2641,9 +3066,11 @@ void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float&
         }
         return;
     }
+    // 屏幕震动：在相机 yaw / pitch 上叠加衰减抖动（HUD 投影用同一偏移）。
+    const glm::vec2 sh = vfx_.shakeAngles();
     target = camTarget_;
-    yaw = camYaw_;
-    pitch = camPitch_;
+    yaw = camYaw_ + sh.x;
+    pitch = camPitch_ + sh.y;
     dist = camEffDist_;
 }
 
@@ -2661,7 +3088,7 @@ void GameSession::debugSetPosition(glm::vec3 pos)
     cameraInit_ = false;
 }
 
-void GameSession::drawHud() const
+void GameSession::drawHud()
 {
     const PlayerCombatState& pcs = combat_.snapshot().player;
     HudSnapshot snap;
@@ -2712,7 +3139,135 @@ void GameSession::drawHud() const
     snap.pos = player_.state().pos;
     snap.speed = player_.state().speed;
     snap.grounded = player_.state().grounded;
+
+    // ---- PT-07 / 战斗手感：调试面板默认隐藏、屏幕闪光、飘字与血条 ----
+    snap.showDebugHud = debugHudVisible_;
+    snap.flashAlpha = vfx_.flashStrength();
+    snap.flashColor = vfx_.flashColor();
+    snap.showControlsHint = true;
+    snap.controlsHintAlpha = playTime_ < 26.0f ? 1.0f : std::clamp((34.0f - playTime_) / 8.0f, 0.0f, 1.0f);
+    snap.mouseSensitivity = mouseSensitivity_;
+    snap.masterVolume = audio_.masterVolume();
+    if (paused_) {
+        const int secs = static_cast<int>(playTime_);
+        char tbuf[48];
+        std::snprintf(tbuf, sizeof(tbuf), "已探索 %d:%02d", secs / 60, secs % 60);
+        snap.pauseInfo = snap.sceneName + " · " + tbuf;
+    }
+
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    if (ds.x > 1.0f && ds.y > 1.0f && !paused_ && !cinematic_.active()) {
+        const glm::mat4 vp = hudViewProj(glm::vec2(ds.x, ds.y));
+        auto project = [&](const glm::vec3& w, glm::vec2& out) -> bool {
+            const glm::vec4 clip = vp * glm::vec4(w, 1.0f);
+            if (clip.w <= 0.05f) return false;
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            if (ndc.x < -1.25f || ndc.x > 1.25f || ndc.y < -1.25f || ndc.y > 1.25f || ndc.z < -1.0f ||
+                ndc.z > 1.0f)
+                return false;
+            out.x = (ndc.x * 0.5f + 0.5f) * ds.x;
+            out.y = (1.0f - (ndc.y * 0.5f + 0.5f)) * ds.y;
+            return true;
+        };
+
+        // 伤害 / 状态飘字（VfxSystem 世界坐标 → 屏幕坐标）
+        for (const VfxFloatText& t : vfx_.floatTexts()) {
+            glm::vec2 sp;
+            if (!project(t.worldPos, sp)) continue;
+            HudFloatText ft;
+            ft.pos = sp;
+            ft.text = t.text;
+            ft.color = t.color;
+            ft.alpha = std::clamp(t.life / std::max(0.05f, t.maxLife * 0.35f), 0.0f, 1.0f);
+            const float k = std::clamp(t.life / std::max(0.01f, t.maxLife), 0.0f, 1.0f);
+            ft.scale = t.scale * (0.9f + 0.35f * k);
+            ft.big = t.big;
+            snap.floatTexts.push_back(std::move(ft));
+        }
+
+        // 敌人头顶血条（跳过 Boss —— 由顶部 Boss 血条统一显示）
+        const ActorRuntime& actors = combat_.actors();
+        const glm::vec3 pp = player_.state().pos;
+        for (int i = 0; i < actors.count(); ++i) {
+            if (!actors.alive(i) || actors.dormant(i)) continue;
+            const ActorSpawn& sp = actors.spawn(i);
+            if (boss_.configured() && boss_.managesActor(sp.id)) continue;
+            const float dist = glm::distance(sp.pos, pp);
+            if (dist > 22.0f) continue;
+            glm::vec2 hpPos;
+            if (!project(sp.pos + glm::vec3(0.0f, 0.0f, 2.05f), hpPos)) continue;
+            const EnemyDef* edef = actors.def(i);
+            if (!edef) continue;
+            HudEnemyBar bar;
+            bar.pos = hpPos;
+            if (def) {
+                for (const SceneActorDef& ad : def->actors)
+                    if (ad.id == sp.id) { bar.name = ad.display; break; }
+            }
+            bar.hitsMode = edef->hitsMode;
+            bar.hitsCur = std::max(actors.sameHitsTaken(i), actors.otherHitsTaken(i));
+            bar.hitsMax = std::max(edef->sameElementHits, edef->otherElementHits);
+            bar.frac = edef->hp > 0.0f ? std::clamp(actors.hp(i) / edef->hp, 0.0f, 1.0f) : 0.0f;
+            bar.staggered = actors.staggered(i);
+            bar.wet = actors.wet(i);
+            bar.burning = actors.burning(i);
+            bar.alpha = std::clamp((22.0f - dist) / 6.0f, 0.0f, 1.0f);
+            snap.enemyBars.push_back(std::move(bar));
+        }
+
+        // Boss / 队长顶部血条 + 阶段提示
+        if (boss_.configured() && boss_.phase() != BossPhase::Dormant &&
+            boss_.phase() != BossPhase::Defeated && boss_.phase() != BossPhase::Outro &&
+            boss_.phase() != BossPhase::Done) {
+            const int idx = boss_.actorIndex();
+            if (idx >= 0 && idx < actors.count() && actors.alive(idx) && !actors.dormant(idx)) {
+                HudBossBar bb;
+                bb.visible = true;
+                if (def) {
+                    for (const SceneActorDef& ad : def->actors)
+                        if (ad.id == boss_.actorId()) { bb.name = ad.display; break; }
+                }
+                if (bb.name.empty()) bb.name = boss_.actorId();
+                bb.frac = boss_.hpFraction(combat_);
+                bb.staggered = actors.staggered(idx);
+                bb.wet = actors.wet(idx);
+                bb.burning = actors.burning(idx);
+                if (boss_.guardian()) {
+                    if (boss_.windowOpen()) {
+                        bb.phaseText = "破绽 · 全力输出！";
+                    } else if (boss_.enraged()) {
+                        bb.phaseText = "狂怒 · 击败它！";
+                        bb.shieldPhase = true;
+                    } else {
+                        int remaining = 0;
+                        for (int r = 0; r < boss_.shieldCount(); ++r)
+                            if (!boss_.rootHidden(r)) ++remaining;
+                        const std::string& tt = boss_.def().templateType;
+                        const char* verb = tt == "millstone" ? "用强化风吹断根须"
+                                         : tt == "sludge"    ? "用强化水冲刷泥壳"
+                                                             : "用强化火点亮灯座";
+                        bb.phaseText = std::string("护盾 · ") + verb + "（剩余 " +
+                                       std::to_string(remaining) + "）";
+                        bb.shieldPhase = true;
+                    }
+                } else if (boss_.phase2()) {
+                    bb.phaseText = "二阶段 · 攻势加剧！";
+                }
+                snap.bossBar = std::move(bb);
+            }
+        }
+    }
+
     game::drawHud(snap);
+
+    // 暂停菜单交互结果 & 设置回写（下一帧 update 统一处理）。
+    if (snap.pauseResume) pendingPauseAction_ = 1;
+    else if (snap.pauseRespawn) pendingPauseAction_ = 2;
+    else if (snap.pauseQuit) pendingPauseAction_ = 3;
+    const float sens = std::clamp(snap.mouseSensitivity, 0.3f, 2.5f);
+    if (std::fabs(sens - mouseSensitivity_) > 1.0e-4f) mouseSensitivity_ = sens;
+    if (std::fabs(snap.masterVolume - audio_.masterVolume()) > 1.0e-3f)
+        audio_.setMasterVolume(snap.masterVolume);
 }
 
 } // namespace game
