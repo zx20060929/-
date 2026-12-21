@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 
 #include "game/collision.h"
+#include "game/combat.h"
 #include "game/combat_data.h"
 #include "game/input.h"
 #include "game/magic.h"
@@ -95,6 +96,10 @@ private:
     void collectPartPivots(int group);
     void refreshPartPoses();
     void updateActiveActors(float dt);
+    // 构建当前场景的战斗场景（ActorSpawn + targets.json 反应目标）并重置敌人动画。
+    void syncCombatScene(const SceneDef& def);
+    // 消费战斗事件：敌人受击/死亡动画。
+    void handleCombatEvents();
     void handleWorldTriggers();
     void beginTransition(const std::string& sceneId, const std::string& anchorName, glm::vec3 spawn,
                          float yaw, bool indoor);
@@ -110,6 +115,7 @@ private:
     World world_;
     MagicData magicData_;
     CombatData combatData_;
+    CombatRuntime combat_;
     InputState input_;
     PartStates parts_;
     PlayerController player_;
@@ -142,6 +148,7 @@ private:
     std::unordered_map<std::string, bool> loadedScenes_;
     std::unordered_map<std::string, float> sceneLoadFailures_;   // sceneId -> 重试冷却秒数（防重复加载）
     std::unordered_map<std::string, int> actorSkins_;
+    std::unordered_map<std::string, int> actorAnimMode_;          // actorId -> 0 idle / 1 hurt / 2 death
     std::unordered_map<std::string, glm::vec3> partPivots_;
     std::vector<PartPose> partPoses_;
     OverlayState overlays_;

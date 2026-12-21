@@ -85,13 +85,14 @@ void PlayerController::step(float dt, const PlayerInput& input)
     else stepTerrain(dt, input, dir, inLen);
 }
 
-void PlayerController::stepTerrain(float dt, const PlayerInput& /*input*/, const glm::vec2& dir, float inLen)
+void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm::vec2& dir, float inLen)
 {
     const float g = config_.gravity;
+    const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
 
     // ---- horizontal movement ----
-    float nx = state_.pos.x + dir.x * config_.moveSpeed * dt;
-    float ny = state_.pos.y + dir.y * config_.moveSpeed * dt;
+    float nx = state_.pos.x + dir.x * speed * dt;
+    float ny = state_.pos.y + dir.y * speed * dt;
     const float margin = config_.boundsMargin;
     nx = std::clamp(nx, terrain_->xMin() + margin, terrain_->xMax() - margin);
     ny = std::clamp(ny, terrain_->yMin() + margin, terrain_->yMax() - margin);
@@ -127,7 +128,7 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& /*input*/, const
         movedHorizontally = moveDist > 1.0e-6f;
     }
     if (inLen > 1.0e-5f) state_.yaw = std::atan2(dir.x, -dir.y);
-    state_.speed = (inLen > 1.0e-5f && (state_.grounded ? movedHorizontally : true)) ? config_.moveSpeed : 0.0f;
+    state_.speed = (inLen > 1.0e-5f && (state_.grounded ? movedHorizontally : true)) ? speed : 0.0f;
 
     // ---- vertical movement ----
     if (state_.grounded) {
@@ -176,14 +177,15 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& /*input*/, const
     }
 }
 
-void PlayerController::stepMesh(float dt, const PlayerInput& /*input*/, const glm::vec2& dir, float inLen)
+void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::vec2& dir, float inLen)
 {
     const float g = config_.gravity;
+    const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
     const bool hasWorld = collision_ && !collision_->empty();
 
     // ---- horizontal movement on mesh ground ----
-    const float nx = state_.pos.x + dir.x * config_.moveSpeed * dt;
-    const float ny = state_.pos.y + dir.y * config_.moveSpeed * dt;
+    const float nx = state_.pos.x + dir.x * speed * dt;
+    const float ny = state_.pos.y + dir.y * speed * dt;
     bool movedHorizontally = false;
     if (state_.grounded) {
         const float oldZ = state_.pos.z;
@@ -214,7 +216,7 @@ void PlayerController::stepMesh(float dt, const PlayerInput& /*input*/, const gl
         movedHorizontally = true;
     }
     if (inLen > 1.0e-5f) state_.yaw = std::atan2(dir.x, -dir.y);
-    state_.speed = (inLen > 1.0e-5f && (state_.grounded ? movedHorizontally : true)) ? config_.moveSpeed : 0.0f;
+    state_.speed = (inLen > 1.0e-5f && (state_.grounded ? movedHorizontally : true)) ? speed : 0.0f;
 
     // ---- wall / ceiling push-out ----
     if (hasWorld) {

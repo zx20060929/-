@@ -16,6 +16,7 @@ class Terrain;
 struct PlayerInput {
     glm::vec2 move{0.0f, 0.0f};   // desired world-XY direction; normalized by the controller
     bool jump = false;            // pressed-edge this step (buffered internally)
+    float speedOverride = 0.0f;   // >0: overrides moveSpeed this step (roll / special movement)
 };
 
 struct PlayerConfig {

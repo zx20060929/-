@@ -193,6 +193,7 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
     }
     fade_.reset();
     transitionCooldown_ = 0.8f;
+    combat_.debugSetHp(hpHalf_);   // 读档血量同步到战斗运行时
     return true;
 }
 
@@ -400,6 +401,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     ps.place = player_.state().pos;
     ps.yaw = player_.state().yaw;
     renderer_->poseSkinned(ps);
+    syncCombatScene(*def);
     updateActiveActors(0.0f);
     return true;
 }
@@ -421,6 +423,19 @@ void GameSession::triggerRespawn()
 {
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
+    combat_.resetAfterRespawn(combatData_, magicData_);
+    // 当前场景敌人动画复位为待机（逻辑侧敌人已由 resetAfterRespawn 恢复）。
+    const SceneDef* cur = world_.findScene(activeScene_);
+    if (cur && scene_) {
+        for (const SceneActorDef& actor : cur->actors) {
+            auto it = actorSkins_.find(actor.id);
+            if (it == actorSkins_.end()) continue;
+            SkinnedInstance& in = scene_->skins[it->second];
+            in.visible = true;
+            SceneRenderer::play(in, "Idle_loop", true);
+            actorAnimMode_[actor.id] = 0;
+        }
+    }
     const SceneDef* def = world_.findScene(activeScene_);
     if (def && !def->isOutdoor()) {
         std::string anchor = checkpointId_.empty() ? def->entryAnchor : checkpointId_;
@@ -514,10 +529,78 @@ void GameSession::updateActiveActors(float dt)
         if (it == actorSkins_.end()) continue;
         SkinnedInstance& in = scene_->skins[it->second];
         in.sceneGroup = def->sceneGroup;
-        in.visible = true;
         in.overlayVisible = world_.actorOverlay(actor.id);
+        int mode = 0;
+        auto mit = actorAnimMode_.find(actor.id);
+        if (mit != actorAnimMode_.end()) mode = mit->second;
+        if (mode == 2 && in.findClip("Death") < 0) {
+            in.visible = false;   // 无死亡动画的模型直接隐藏
+            continue;
+        }
+        in.visible = true;
+        if (mode == 1 && in.finished) {
+            SceneRenderer::play(in, "Idle_loop", true);   // Hurt 播完回待机
+            actorAnimMode_[actor.id] = 0;
+        }
         renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
     }
+}
+
+void GameSession::syncCombatScene(const SceneDef& def)
+{
+    std::vector<ActorSpawn> spawns;
+    for (const SceneActorDef& actor : def.actors) {
+        const Anchor* a = scene_ ? scene_->findAnchor(def.sceneGroup, actor.anchor) : nullptr;
+        if (!a) continue;
+        spawns.push_back(ActorSpawn{actor.id, actor.kind, def.element, a->world, 0.0f});
+    }
+    std::vector<ReactionTarget> targets;
+    for (const TargetDef& t : combatData_.targets()) {
+        if (t.scene != def.id) continue;
+        const Anchor* a = scene_ ? scene_->findAnchor(def.sceneGroup, t.anchor) : nullptr;
+        if (!a) continue;
+        ReactionTarget rt;
+        rt.id = t.id;
+        rt.reaction = t.reaction;
+        rt.part = t.part;
+        rt.center = a->world;
+        rt.halfExtents = a->hasSize ? glm::max(a->extrasSize * 0.5f, glm::vec3(0.2f)) : glm::vec3(0.5f);
+        targets.push_back(rt);
+    }
+    combat_.loadScene(targets, spawns, combatData_, magicData_);
+    // 重置当前场景敌人动画为待机（重进场景 / 重生后）。
+    for (const SceneActorDef& actor : def.actors) {
+        auto it = actorSkins_.find(actor.id);
+        if (it == actorSkins_.end()) continue;
+        SkinnedInstance& in = scene_->skins[it->second];
+        in.visible = true;
+        SceneRenderer::play(in, "Idle_loop", true);
+        actorAnimMode_[actor.id] = 0;
+    }
+}
+
+void GameSession::handleCombatEvents()
+{
+    for (const EnemyHitEvent& e : combat_.drainEnemyHitEvents()) {
+        if (!scene_ || e.actorIndex < 0 || e.actorIndex >= combat_.actors().count()) continue;
+        const std::string& aid = combat_.actors().spawn(e.actorIndex).id;
+        auto it = actorSkins_.find(aid);
+        if (it == actorSkins_.end()) continue;
+        SkinnedInstance& in = scene_->skins[it->second];
+        if (e.died) {
+            if (in.findClip("Death") >= 0) {
+                SceneRenderer::play(in, "Death", true);
+                actorAnimMode_[aid] = 2;
+            } else {
+                in.visible = false;
+                actorAnimMode_[aid] = 2;
+            }
+        } else if (in.findClip("Hurt") >= 0) {
+            SceneRenderer::play(in, "Hurt", true);
+            actorAnimMode_[aid] = 1;
+        }
+    }
+    combat_.drainReactionEvents();   // 反应事件在步骤 7 接部件 / 覆盖层驱动
 }
 
 void GameSession::setSaveNotice(const std::string& text)
@@ -682,15 +765,57 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             const glm::vec2 move = right * axis.x + fwd * axis.y;
 
             // ---- fixed-step simulation (60 Hz): 玩家 / 战斗运行时统一在此推进 ----
+            const unsigned orbMask = (hasOrb("wind") ? 1u : 0u) | (hasOrb("water") ? 2u : 0u) |
+                                     (hasOrb("fire") ? 4u : 0u);
+            // 瞄准方向 = 相机前向（相机位置在 target + dir*d，前向即 -dir）。
+            const glm::vec3 aimDir(-std::cos(camPitch_) * std::cos(camYaw_),
+                                   -std::cos(camPitch_) * std::sin(camYaw_), -std::sin(camPitch_));
+            CombatQuery cquery;
+            cquery.worldSweep = [this](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                RayHit h;
+                if (!collision_.segmentHit(a, b, h)) return std::nullopt;
+                return CombatHit{h.t, h.point, h.normal};
+            };
+            cquery.terrainSweep = [this, outdoor = (activeSceneGroup_ == 0)](
+                                      const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (!outdoor) return std::nullopt;
+                const glm::vec3 d = b - a;
+                const float len = glm::length(d);
+                if (len < 1.0e-5f) return std::nullopt;
+                float t = 0.0f;
+                if (!terrain_.raycast(a, d / len, len, t)) return std::nullopt;
+                const glm::vec3 p = a + (d / len) * t;
+                return CombatHit{t, p, terrain_.normalAt(p.x, p.y)};
+            };
             accumulator_ += dt;
             const float kStep = 1.0f / 60.0f;
             int steps = 0;
             while (accumulator_ >= kStep && steps < 6) {
+                CombatTickInput cin;
+                cin.playerPos = player_.state().pos;
+                cin.playerYaw = player_.state().yaw;
+                cin.aimOrigin = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.2f);
+                cin.aimDir = aimDir;
+                cin.moveDir = move;
+                cin.input = &input_;
+                cin.orbMask = orbMask;
+                combat_.tick(kStep, cin, cquery);
+                const PlayerCombatState& pcs = combat_.snapshot().player;
+
                 PlayerInput in;
                 in.move = move;
                 in.jump = input_.pressed(Action::Jump);
+                if (pcs.rolling) {
+                    in.move = glm::vec2(pcs.rollDir.x, pcs.rollDir.y);
+                    in.speedOverride = pcs.rollSpeed;   // 翻滚 4m / 0.4s = 10 m/s
+                }
                 player_.step(kStep, in);
-                // 后续步骤：CombatRuntime::tick(kStep, ...) 在此推进（与玩家同一固定步长）。
+                if (glm::length(pcs.knockbackVel) > 1.0e-4f) {
+                    player_.state().pos.x += pcs.knockbackVel.x * kStep;
+                    player_.state().pos.y += pcs.knockbackVel.y * kStep;
+                }
+                hpHalf_ = pcs.hpHalf;
+                handleCombatEvents();
                 input_.consumeEdges();   // 边沿只被第一个固定 tick 消费
                 accumulator_ -= kStep;
                 ++steps;
@@ -700,7 +825,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             updateCamera(dt);
 
             // ---- world triggers: doors / exit / checkpoint / death ----
-            if (player_.state().pos.z < kKillPlaneZ) {
+            if (combat_.snapshot().player.dead || player_.state().pos.z < kKillPlaneZ) {
                 triggerRespawn();
             } else {
                 handleWorldTriggers();

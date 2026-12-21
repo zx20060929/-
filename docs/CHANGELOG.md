@@ -3,6 +3,12 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 战斗运行时接入游戏会话
+
+- `player.h/.cpp`：`PlayerInput.speedOverride` 支持翻滚等速度覆盖（翻滚 10 m/s = 4m / 0.4s）。
+- `session.h/.cpp`：接入 `CombatRuntime`——每固定 tick 构建 `CombatTickInput`（相机前向瞄准、移动意图、宝珠掩码）与 `CombatQuery`（室内 COL 线段命中 / 室外地形射线）；翻滚覆盖玩家移动与速度、击退叠加水平位移；`hpHalf_` 与战斗状态同步；玩家死亡与坠落统一走 `triggerRespawn`（重置敌人与动画）；`applySceneSwitch` 构建当前场景 `ActorSpawn` 与 `targets.json` 反应目标（锚点位置 + extrasSize 半尺寸）并重置敌人动画；敌人受击播放 `Hurt`、死亡播放 `Death`（无死亡动画则隐藏），`Hurt` 播完回 `Idle_loop`。
+- 验证：Release|x64 构建通过；`--game-selftest` 104 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`；`--game` 外景与 S4 室内各 5s 冒烟存活、stderr 空。
+
 ## 2026-12-21 · feat: 纯逻辑战斗核心（ActorRuntime + CombatRuntime）
 
 - 新增 `actor.h/.cpp`：`ActorRuntime` 管理敌人 HP、Shade 按命中次数（本系 1 次 / 非本系 2 次，三变体节点名）、元素状态（硬直 / 水湿减速 0.7x / 灼烧 DoT 3×0.5 心）、wet 阻断与熄灭灼烧、接触伤害冷却、`resetAfterRespawn`。
