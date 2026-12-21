@@ -166,6 +166,51 @@ struct SkinnedInstance {
     const BoundAnchor* findAnchor(const std::string& anchorName) const;
 };
 
+// ---- cached skinned glb parse results (M2: actors sharing one glb reuse parse data + texture) ----
+// Immutable CPU-side data parsed from one skinned glb; each SkinnedInstance still owns its own
+// GPU mesh buffers and joint palette, so instances animate independently.
+struct SkinnedAssetItem {
+    std::string nodeName;
+    Kind kind = Kind::Lit;
+    glm::mat4 localModel{1.0f};     // non-skinned: C * Mg (without place); skinned: C
+    bool isOverlay = false, isPart = false, isSeal = false, isProp = false;
+    bool hasVColor = false;
+    AlphaMode alphaMode = AlphaMode::Opaque;
+    bool blendHasAlpha = false;
+    bool skinned = false;
+    std::vector<Vertex> verts;
+    std::vector<uint32_t> indices;
+    std::vector<SkinVertex> skin;
+};
+struct SkinnedAssetAnchor {
+    std::string name;
+    int node = -1;
+    glm::vec3 extrasSize{0.0f};
+    bool hasSize = false;
+    glm::vec3 extrasColor{0.0f};
+    bool hasColor = false;
+    float extrasIntensity = 0.0f;
+    float extrasRadius = 0.0f;
+};
+struct SkinnedAsset {
+    int nodeCount = 0;
+    std::vector<int> parent, topoOrder;
+    std::vector<glm::vec3> defT;
+    std::vector<glm::quat> defR;
+    std::vector<glm::vec3> defS;
+    std::vector<int> joints;
+    std::vector<glm::mat4> ibm;
+    int jointCount = 0;
+    std::vector<AnimClip> clips;
+    std::vector<SkinnedAssetAnchor> anchors;
+    std::vector<SkinnedAssetItem> items;
+    int vertCount = 0, triCount = 0, colTris = 0, morphTargets = 0, skinnedItems = 0;
+    int nodesStatic = 0, nodesOverlay = 0, nodesPart = 0, nodesSeal = 0, nodesProp = 0, nodesCol = 0;
+    int nodesAnchor = 0;
+    glm::vec3 boundsMin{0.0f}, boundsMax{0.0f};
+    GLuint texture = 0;             // shared embedded texture (owned by SceneRenderer::cachedTextures_)
+};
+
 struct Anchor {
     std::string name;
     std::string assetId;
@@ -300,11 +345,16 @@ class SceneRenderer {
 public:
     bool init(std::string& err);
     void shutdown();
+    // Deletes GPU objects owned by the Scene (item VAOs, textures, joint textures).
+    // Call before shutdown() while the GL context is still alive.
+    void releaseScene(Scene& scene);
 
     // Loads a static .glb, creates GPU buffers for its renderable nodes, appends to scene.
-    // place is the landmark position in Blender world coords.
+    // place is the landmark position in Blender world coords; sceneGroup comes from scenes.json
+    // (0 = outdoor, 1..6 = indoor scenes).
     bool loadGlb(Scene& scene, const std::string& assetId, const std::string& displayName,
-                 const std::string& path, glm::vec3 place, glm::vec3 sealColor, std::string& err);
+                 const std::string& path, glm::vec3 place, glm::vec3 sealColor, int sceneGroup,
+                 std::string& err);
 
     // Loads a skinned, animated glb (one or more skinned mesh nodes sharing one skin, clips,
     // optional embedded texture) as a new SkinnedInstance placed at `place`.
@@ -347,6 +397,7 @@ private:
     void drawScenePass(Scene& scene, const FrameState& st, bool shadowOn);
     void drawTransparentPass(Scene& scene, const FrameState& st, bool shadowOn);
     void drawGlowPass(const FrameState& st);
+    const SkinnedAsset* getSkinnedAsset(const std::string& path, std::string& err);
 
     std::vector<GLuint> programs_;   // 0 main, 1 sky, 2 shadow, 3 glow
     MainUniforms mainU_;
@@ -355,6 +406,8 @@ private:
     GlowUniforms glowU_;
     std::vector<GLuint> buffers_;
     GLuint skyVao_ = 0;
+    std::unordered_map<std::string, SkinnedAsset> skinnedAssets_;   // path -> cached parse result
+    std::vector<GLuint> cachedTextures_;                            // textures owned by skinnedAssets_
 
     // shadow map
     GLuint shadowFbo_ = 0, shadowTex_ = 0;

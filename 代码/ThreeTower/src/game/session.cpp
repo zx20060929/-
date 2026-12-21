@@ -289,7 +289,8 @@ bool GameSession::ensureSceneLoaded(const std::string& sceneId, std::string& err
     }
 
     std::string lerr;
-    if (!renderer_->loadGlb(*scene_, def->id, def->name, glb.string(), glm::vec3(0.0f), glm::vec3(0.0f), lerr)) {
+    if (!renderer_->loadGlb(*scene_, def->id, def->name, glb.string(), glm::vec3(0.0f), glm::vec3(0.0f),
+                            def->sceneGroup, lerr)) {
         sceneLoadFailures_[sceneId] = 5.0f;
         error = "load " + def->file + " failed: " + lerr;
         return false;

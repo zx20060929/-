@@ -472,18 +472,6 @@ static bool endsWith(const std::string& s, const char* suffix)
     return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
 }
 
-// Scene groups: 0 = outdoor, 1..6 = indoor scenes (matches scenes.json sceneGroup).
-static int sceneGroupForAssetId(const std::string& assetId)
-{
-    if (assetId == "scene_windmill") return 1;
-    if (assetId == "scene_watermill") return 2;
-    if (assetId == "scene_beacon") return 3;
-    if (assetId == "scene_wind_outpost") return 4;
-    if (assetId == "scene_tide_fort") return 5;
-    if (assetId == "scene_cinder_ridge") return 6;
-    return 0;
-}
-
 static float srgbChannelToLinear(float c)
 {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
@@ -1020,10 +1008,39 @@ void SceneRenderer::shutdown()
     shadowFbo_ = 0;
     if (shadowTex_) glDeleteTextures(1, &shadowTex_);
     shadowTex_ = 0;
+    for (GLuint t : cachedTextures_) if (t) glDeleteTextures(1, &t);
+    cachedTextures_.clear();
+    skinnedAssets_.clear();
+}
+
+void SceneRenderer::releaseScene(Scene& scene)
+{
+    // VAO 不随 buffers_ 释放，纹理与 jointTex 也不在 buffers_ 中，需要显式删除。
+    // vbo / ebo / jointTbo 记录在 buffers_ 中，由 shutdown() 统一删除。
+    for (DrawItem& it : scene.items) {
+        if (it.vao) {
+            glDeleteVertexArrays(1, &it.vao);
+            it.vao = 0;
+        }
+        it.vbo = 0;
+        it.ebo = 0;
+    }
+    for (GLuint t : scene.ownedTextures) {
+        if (t) glDeleteTextures(1, &t);
+    }
+    scene.ownedTextures.clear();
+    for (SkinnedInstance& in : scene.skins) {
+        if (in.jointTex) {
+            glDeleteTextures(1, &in.jointTex);
+            in.jointTex = 0;
+        }
+        in.jointTbo = 0;
+    }
 }
 
 bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std::string& displayName,
-                            const std::string& path, glm::vec3 place, glm::vec3 sealColor, std::string& err)
+                            const std::string& path, glm::vec3 place, glm::vec3 sealColor,
+                            int sceneGroup, std::string& err)
 {
     cgltf_options options = {};
     cgltf_data* data = nullptr;
@@ -1049,7 +1066,7 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
 
     const glm::mat4 C = gltfToWorldMatrix();
     const glm::mat4 Tplace = glm::translate(glm::mat4(1.0f), place);
-    const int group = sceneGroupForAssetId(assetId);
+    const int group = sceneGroup;
 
     GLuint embeddedTex = createTextureFromEmbedded(data);
     if (embeddedTex) scene.ownedTextures.push_back(embeddedTex);
@@ -1256,68 +1273,60 @@ bool SceneRenderer::loadCharacter(Scene& scene, const std::string& path, std::st
     return loadSkinned(scene, "character", path, glm::vec3(0.0f, 0.0f, 10.0f), true, err) >= 0;
 }
 
-int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::string& path,
-                               glm::vec3 place, bool isCharacter, std::string& err)
+const SkinnedAsset* SceneRenderer::getSkinnedAsset(const std::string& path, std::string& err)
 {
+    auto cached = skinnedAssets_.find(path);
+    if (cached != skinnedAssets_.end()) return &cached->second;
+
     cgltf_options options = {};
     cgltf_data* data = nullptr;
     if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success || !data) {
         err = "skinned glb parse failed: " + path;
-        return -1;
+        return nullptr;
     }
     if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success) {
         cgltf_free(data);
         err = "skinned glb buffer load failed: " + path;
-        return -1;
+        return nullptr;
     }
 
-    SkinnedInstance in;
-    in.id = id;
-    in.sourceFile = path;
-    in.place = place;
-    in.isCharacter = isCharacter;
-    in.sceneGroup = isCharacter ? -1 : 0;   // player always visible; preview enemies outdoor (0)
-    in.visible = true;
-    in.overlayVisible = true;
-    in.nodeCount = (int)data->nodes_count;
-    int enemyIndex = 0;
-    for (const SkinnedInstance& s : scene.skins) if (!s.isCharacter) ++enemyIndex;
-    in.enemyIndex = isCharacter ? -1 : enemyIndex;
+    SkinnedAsset out;
+    out.nodeCount = (int)data->nodes_count;
 
     // ---- node hierarchy + default local TRS ----
-    in.parent.assign(in.nodeCount, -1);
-    in.defT.assign(in.nodeCount, glm::vec3(0.0f));
-    in.defR.assign(in.nodeCount, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-    in.defS.assign(in.nodeCount, glm::vec3(1.0f));
-    for (int i = 0; i < in.nodeCount; ++i) {
+    out.parent.assign(out.nodeCount, -1);
+    out.defT.assign(out.nodeCount, glm::vec3(0.0f));
+    out.defR.assign(out.nodeCount, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    out.defS.assign(out.nodeCount, glm::vec3(1.0f));
+    for (int i = 0; i < out.nodeCount; ++i) {
         const cgltf_node* n = &data->nodes[i];
         for (cgltf_size c = 0; c < n->children_count; ++c) {
             int ci = (int)(n->children[c] - data->nodes);
-            if (ci >= 0 && ci < in.nodeCount) in.parent[ci] = i;
+            if (ci >= 0 && ci < out.nodeCount) out.parent[ci] = i;
         }
         if (n->has_matrix) {
             glm::mat4 m = glm::make_mat4(n->matrix);
             glm::vec3 skew; glm::vec4 persp;
-            glm::decompose(m, in.defS[i], in.defR[i], in.defT[i], skew, persp);
+            glm::decompose(m, out.defS[i], out.defR[i], out.defT[i], skew, persp);
         } else {
-            if (n->has_translation) in.defT[i] = glm::vec3(n->translation[0], n->translation[1], n->translation[2]);
-            if (n->has_rotation) in.defR[i] = glm::quat(n->rotation[3], n->rotation[0], n->rotation[1], n->rotation[2]);
-            if (n->has_scale) in.defS[i] = glm::vec3(n->scale[0], n->scale[1], n->scale[2]);
+            if (n->has_translation) out.defT[i] = glm::vec3(n->translation[0], n->translation[1], n->translation[2]);
+            if (n->has_rotation) out.defR[i] = glm::quat(n->rotation[3], n->rotation[0], n->rotation[1], n->rotation[2]);
+            if (n->has_scale) out.defS[i] = glm::vec3(n->scale[0], n->scale[1], n->scale[2]);
         }
     }
     // parent-first traversal order
-    in.topoOrder.clear();
-    in.topoOrder.reserve(in.nodeCount);
+    out.topoOrder.clear();
+    out.topoOrder.reserve(out.nodeCount);
     {
-        std::vector<std::vector<int>> children(in.nodeCount);
-        for (int i = 0; i < in.nodeCount; ++i)
-            if (in.parent[i] >= 0) children[in.parent[i]].push_back(i);
+        std::vector<std::vector<int>> children(out.nodeCount);
+        for (int i = 0; i < out.nodeCount; ++i)
+            if (out.parent[i] >= 0) children[out.parent[i]].push_back(i);
         std::vector<int> stack;
-        for (int i = in.nodeCount - 1; i >= 0; --i)
-            if (in.parent[i] < 0) stack.push_back(i);
+        for (int i = out.nodeCount - 1; i >= 0; --i)
+            if (out.parent[i] < 0) stack.push_back(i);
         while (!stack.empty()) {
             int n = stack.back(); stack.pop_back();
-            in.topoOrder.push_back(n);
+            out.topoOrder.push_back(n);
             for (int c : children[n]) stack.push_back(c);
         }
     }
@@ -1330,52 +1339,43 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
         if (skin && skin != n->skin) {
             cgltf_free(data);
             err = "skinned glb has more than one skin: " + path;
-            return -1;
+            return nullptr;
         }
         skin = n->skin;
     }
     if (!skin) {
         cgltf_free(data);
         err = "skinned glb has no skinned mesh: " + path;
-        return -1;
+        return nullptr;
     }
-    in.joints.resize(skin->joints_count);
+    out.joints.resize(skin->joints_count);
     for (cgltf_size j = 0; j < skin->joints_count; ++j)
-        in.joints[j] = (int)(skin->joints[j] - data->nodes);
-    in.jointCount = (int)skin->joints_count;
-    in.ibm.assign(in.jointCount, glm::mat4(1.0f));
+        out.joints[j] = (int)(skin->joints[j] - data->nodes);
+    out.jointCount = (int)skin->joints_count;
+    out.ibm.assign(out.jointCount, glm::mat4(1.0f));
     if (skin->inverse_bind_matrices) {
         for (cgltf_size j = 0; j < skin->joints_count && j < skin->inverse_bind_matrices->count; ++j) {
             float m[16];
             cgltf_accessor_read_float(skin->inverse_bind_matrices, j, m, 16);
-            in.ibm[j] = glm::make_mat4(m);
+            out.ibm[j] = glm::make_mat4(m);
         }
     }
 
-    GLuint tex = createTextureFromEmbedded(data);
-    if (tex) scene.ownedTextures.push_back(tex);
+    // 共享纹理由 renderer 持有（cachedTextures_），实例只引用不重复创建。
+    out.texture = createTextureFromEmbedded(data);
+    if (out.texture) cachedTextures_.push_back(out.texture);
 
     // ---- mesh nodes ----
-    AssetSummary sum;
-    sum.id = id;
-    sum.displayName = id;
-    sum.file = path;
-    sum.place = place;
-    sum.nodesTotal = in.nodeCount;
-
     const glm::mat4 C = gltfToWorldMatrix();
-    const int skinIndex = (int)scene.skins.size();
-    int skinnedItems = 0;
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
         const cgltf_node* node = &data->nodes[ni];
         std::string name = node->name ? node->name : "";
 
         if (startsWith(name, "ANCHOR_")) {
-            sum.nodesAnchor++;
-            BoundAnchor ba;
+            out.nodesAnchor++;
+            SkinnedAssetAnchor ba;
             ba.name = name;
             ba.node = (int)ni;
-            ba.world = place;
             const ParsedExtras px = parseNodeExtras(node);
             ba.extrasSize = px.size;
             ba.hasSize = px.hasSize;
@@ -1383,28 +1383,28 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
             ba.hasColor = px.hasColor;
             ba.extrasIntensity = px.intensity;
             ba.extrasRadius = px.radius;
-            in.anchors.push_back(std::move(ba));
+            out.anchors.push_back(std::move(ba));
             continue;
         }
         const bool isOverlay = startsWith(name, "OVERLAY_");
         const bool isPart = startsWith(name, "PART_");
         const bool isSeal = startsWith(name, "SEAL_");
         const bool isProp = startsWith(name, "PROP_");
-        if (isOverlay) sum.nodesOverlay++;
-        else if (isPart) sum.nodesPart++;
-        else if (isSeal) sum.nodesSeal++;
-        else if (isProp) sum.nodesProp++;
-        else sum.nodesStatic++;
+        if (isOverlay) out.nodesOverlay++;
+        else if (isPart) out.nodesPart++;
+        else if (isSeal) out.nodesSeal++;
+        else if (isProp) out.nodesProp++;
+        else out.nodesStatic++;
 
         if (!node->mesh) continue;
         if (!node->skin) {
             if (startsWith(name, "COL_")) {
-                sum.nodesCol++; sum.nodesStatic--;
+                out.nodesCol++; out.nodesStatic--;
                 for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
                     const cgltf_primitive* prim = &node->mesh->primitives[pi];
                     const cgltf_accessor* aPos = findAttr(prim, cgltf_attribute_type_position, 0);
                     cgltf_size n = prim->indices ? prim->indices->count : (aPos ? aPos->count : 0);
-                    in.colTris += (int)(n / 3);
+                    out.colTris += (int)(n / 3);
                 }
                 continue;   // collision proxies: never rendered
             }
@@ -1412,33 +1412,22 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
             cgltf_node_transform_world(node, gm);
             glm::mat4 Mg = glm::make_mat4(gm);
             for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
-                std::vector<Vertex> verts;
-                std::vector<uint32_t> indices;
+                SkinnedAssetItem ci;
                 bool hasColor = false;
-                if (!extractPrimitive(&node->mesh->primitives[pi], verts, indices, hasColor)) continue;
-                DrawItem item;
-                item.nodeName = name;
-                item.assetId = id;
-                item.baseModel = glm::translate(glm::mat4(1.0f), place) * C * Mg;
-                item.pivot = glm::vec3(item.baseModel * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
-                item.tag = isCharacter ? ItemTag::Character : ItemTag::Enemy;
-                item.overlayOf = isOverlay ? (isCharacter ? OverlayOf::None : OverlayOf::Enemy) : OverlayOf::None;
-                item.overlayOwner = enemyIndex;
-                item.isOverlay = isOverlay;
-                item.isPart = isPart;
-                item.isSeal = isSeal;
-                item.isProp = isProp;
-                item.hasVColor = hasColor;
-                item.alphaMode = alphaModeFromMaterial(node->mesh->primitives[pi].material);
-                item.blendHasAlpha = hasTranslucentAlpha(verts);
-                item.texture = tex;
-                item.rough = roughFor(item);
-                buildInterleavedMesh(verts, indices, item, buffers_);
-                in.vertCount += (int)verts.size();
-                in.triCount += (int)(indices.size() / 3);
-                sum.drawItems++;
-                sum.tris += (int)(indices.size() / 3);
-                scene.items.push_back(std::move(item));
+                if (!extractPrimitive(&node->mesh->primitives[pi], ci.verts, ci.indices, hasColor)) continue;
+                ci.nodeName = name;
+                ci.localModel = C * Mg;
+                ci.isOverlay = isOverlay;
+                ci.isPart = isPart;
+                ci.isSeal = isSeal;
+                ci.isProp = isProp;
+                ci.hasVColor = hasColor;
+                ci.alphaMode = alphaModeFromMaterial(node->mesh->primitives[pi].material);
+                ci.blendHasAlpha = hasTranslucentAlpha(ci.verts);
+                ci.skinned = false;
+                out.vertCount += (int)ci.verts.size();
+                out.triCount += (int)(ci.indices.size() / 3);
+                out.items.push_back(std::move(ci));
             }
             continue;
         }
@@ -1449,70 +1438,51 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
             const cgltf_accessor* aPos = findAttr(prim, cgltf_attribute_type_position, 0);
             if (!aPos) continue;
 
-            std::vector<Vertex> verts;
-            std::vector<uint32_t> indices;
+            SkinnedAssetItem ci;
             bool hasColor = false;
-            if (!extractPrimitive(prim, verts, indices, hasColor)) continue;
+            if (!extractPrimitive(prim, ci.verts, ci.indices, hasColor)) continue;
 
             const cgltf_accessor* aJoints = findAttr(prim, cgltf_attribute_type_joints, 0);
             const cgltf_accessor* aWeights = findAttr(prim, cgltf_attribute_type_weights, 0);
-            std::vector<SkinVertex> skin(verts.size());
-            for (cgltf_size vi = 0; vi < verts.size(); ++vi) {
-                if (aJoints) cgltf_accessor_read_float(aJoints, vi, &skin[vi].joints.x, 4);
+            ci.skin.resize(ci.verts.size());
+            for (cgltf_size vi = 0; vi < ci.verts.size(); ++vi) {
+                if (aJoints) cgltf_accessor_read_float(aJoints, vi, &ci.skin[vi].joints.x, 4);
                 if (aWeights) {
                     float w[4] = {1, 0, 0, 0};
                     cgltf_accessor_read_float(aWeights, vi, w, 4);
-                    skin[vi].weights = glm::vec4(w[0], w[1], w[2], w[3]);
+                    ci.skin[vi].weights = glm::vec4(w[0], w[1], w[2], w[3]);
                 }
             }
 
             if (aPos->has_min && aPos->has_max) {
                 for (int k = 0; k < 3; ++k) {
-                    in.boundsMin[k] = std::min(in.boundsMin[k], aPos->min[k]);
-                    in.boundsMax[k] = std::max(in.boundsMax[k], aPos->max[k]);
+                    out.boundsMin[k] = std::min(out.boundsMin[k], aPos->min[k]);
+                    out.boundsMax[k] = std::max(out.boundsMax[k], aPos->max[k]);
                 }
             }
-            in.vertCount += (int)verts.size();
-            in.triCount += (int)(indices.size() / 3);
-            in.morphTargets += (int)prim->targets_count;
+            out.vertCount += (int)ci.verts.size();
+            out.triCount += (int)(ci.indices.size() / 3);
+            out.morphTargets += (int)prim->targets_count;
 
             const char* matName = (prim->material && prim->material->name) ? prim->material->name : "";
             Kind kind = kindFromMaterial(matName);
             if (isSeal) kind = Kind::Seal;
 
-            DrawItem item;
-            item.kind = kind;
-            item.nodeName = name;
-            item.assetId = id;
-            item.baseModel = C;
-            item.pivot = place;
-            item.tag = isCharacter ? ItemTag::Character : ItemTag::Enemy;
-            item.overlayOf = isOverlay ? (isCharacter ? OverlayOf::None : OverlayOf::Enemy) : OverlayOf::None;
-            item.overlayOwner = enemyIndex;
-            item.isOverlay = isOverlay;
-            item.isPart = isPart;
-            item.isSeal = isSeal || kind == Kind::Seal;
-            item.isProp = isProp;
-            item.skinIndex = skinIndex;
-            item.hasVColor = hasColor;
-            item.enemyIndex = isCharacter ? -1 : enemyIndex;
-            item.sealColor = glm::vec3(1.0f);
-            item.alphaMode = alphaModeFromMaterial(prim->material);
-            item.blendHasAlpha = hasTranslucentAlpha(verts);
-            item.texture = tex;
-            item.rough = roughFor(item);
-
-            buildInterleavedMesh(verts, indices, item, buffers_);
-            addSkinBuffer(item.vao, skin, buffers_);
-            skinnedItems++;
-
-            in.itemIndices.push_back((int)scene.items.size());
-            sum.drawItems++;
-            sum.tris += (int)(indices.size() / 3);
-            scene.items.push_back(std::move(item));
+            ci.nodeName = name;
+            ci.kind = kind;
+            ci.localModel = C;
+            ci.isOverlay = isOverlay;
+            ci.isPart = isPart;
+            ci.isSeal = isSeal;
+            ci.isProp = isProp;
+            ci.hasVColor = hasColor;
+            ci.alphaMode = alphaModeFromMaterial(prim->material);
+            ci.blendHasAlpha = hasTranslucentAlpha(ci.verts);
+            ci.skinned = true;
+            out.skinnedItems++;
+            out.items.push_back(std::move(ci));
         }
     }
-    sum.colTris = in.colTris;
 
     // ---- animation clips (kept in file order; loop flag from the *_loop name) ----
     for (cgltf_size ai = 0; ai < data->animations_count; ++ai) {
@@ -1552,10 +1522,98 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
                 clip.duration = std::max(clip.duration, chn.times.back());
             clip.channels.push_back(std::move(chn));
         }
-        in.clips.push_back(std::move(clip));
+        out.clips.push_back(std::move(clip));
     }
 
-    // Nexo: normalize clip order to Idle, Walk, Run (clip index 0/1/2 stays stable across file versions)
+    cgltf_free(data);
+    auto inserted = skinnedAssets_.emplace(path, std::move(out));
+    return &inserted.first->second;
+}
+
+int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::string& path,
+                               glm::vec3 place, bool isCharacter, std::string& err)
+{
+    const SkinnedAsset* asset = getSkinnedAsset(path, err);
+    if (!asset) return -1;
+
+    SkinnedInstance in;
+    in.id = id;
+    in.sourceFile = path;
+    in.place = place;
+    in.isCharacter = isCharacter;
+    in.sceneGroup = isCharacter ? -1 : 0;   // player always visible; preview enemies outdoor (0)
+    in.visible = true;
+    in.overlayVisible = true;
+    in.nodeCount = asset->nodeCount;
+    int enemyIndex = 0;
+    for (const SkinnedInstance& s : scene.skins) if (!s.isCharacter) ++enemyIndex;
+    in.enemyIndex = isCharacter ? -1 : enemyIndex;
+
+    in.parent = asset->parent;
+    in.topoOrder = asset->topoOrder;
+    in.defT = asset->defT;
+    in.defR = asset->defR;
+    in.defS = asset->defS;
+    in.joints = asset->joints;
+    in.ibm = asset->ibm;
+    in.jointCount = asset->jointCount;
+    in.anchors.reserve(asset->anchors.size());
+    for (const SkinnedAssetAnchor& ba : asset->anchors) {
+        BoundAnchor b;
+        b.name = ba.name;
+        b.node = ba.node;
+        b.world = place;
+        b.extrasSize = ba.extrasSize;
+        b.hasSize = ba.hasSize;
+        b.extrasColor = ba.extrasColor;
+        b.hasColor = ba.hasColor;
+        b.extrasIntensity = ba.extrasIntensity;
+        b.extrasRadius = ba.extrasRadius;
+        in.anchors.push_back(std::move(b));
+    }
+    in.vertCount = asset->vertCount;
+    in.triCount = asset->triCount;
+    in.colTris = asset->colTris;
+    in.morphTargets = asset->morphTargets;
+    in.boundsMin = asset->boundsMin;
+    in.boundsMax = asset->boundsMax;
+
+    // ---- GPU buffers for this instance (parse data + texture are shared via the cache) ----
+    const glm::mat4 Tplace = glm::translate(glm::mat4(1.0f), place);
+    const GLuint tex = asset->texture;
+    const int skinIndex = (int)scene.skins.size();
+    for (const SkinnedAssetItem& ci : asset->items) {
+        DrawItem item;
+        item.nodeName = ci.nodeName;
+        item.assetId = id;
+        item.kind = ci.kind;
+        item.baseModel = ci.skinned ? ci.localModel : Tplace * ci.localModel;
+        item.pivot = ci.skinned ? place : glm::vec3(item.baseModel * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        item.tag = isCharacter ? ItemTag::Character : ItemTag::Enemy;
+        item.overlayOf = ci.isOverlay ? (isCharacter ? OverlayOf::None : OverlayOf::Enemy) : OverlayOf::None;
+        item.overlayOwner = enemyIndex;
+        item.isOverlay = ci.isOverlay;
+        item.isPart = ci.isPart;
+        item.isSeal = ci.isSeal || ci.kind == Kind::Seal;
+        item.isProp = ci.isProp;
+        item.skinIndex = ci.skinned ? skinIndex : -1;
+        item.hasVColor = ci.hasVColor;
+        if (ci.skinned) item.enemyIndex = isCharacter ? -1 : enemyIndex;
+        item.sealColor = glm::vec3(1.0f);
+        item.alphaMode = ci.alphaMode;
+        item.blendHasAlpha = ci.blendHasAlpha;
+        item.texture = tex;
+        item.rough = roughFor(item);
+        buildInterleavedMesh(ci.verts, ci.indices, item, buffers_);
+        if (ci.skinned) {
+            addSkinBuffer(item.vao, ci.skin, buffers_);
+            in.itemIndices.push_back((int)scene.items.size());
+        }
+        scene.items.push_back(std::move(item));
+    }
+
+    // ---- animation clips: copy cached file order; Nexo normalizes to Idle/Walk/Run ----
+    in.clips = asset->clips;
     if (isCharacter) {
         const char* want[3] = {"Idle", "Walk", "Run"};
         std::vector<AnimClip> ordered;
@@ -1596,6 +1654,23 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
     in.curS = in.defS;
     in.global.assign(in.nodeCount, glm::mat4(1.0f));
 
+    AssetSummary sum;
+    sum.id = id;
+    sum.displayName = id;
+    sum.file = path;
+    sum.place = place;
+    sum.nodesTotal = in.nodeCount;
+    sum.nodesStatic = asset->nodesStatic;
+    sum.nodesOverlay = asset->nodesOverlay;
+    sum.nodesPart = asset->nodesPart;
+    sum.nodesSeal = asset->nodesSeal;
+    sum.nodesProp = asset->nodesProp;
+    sum.nodesCol = asset->nodesCol;
+    sum.nodesAnchor = asset->nodesAnchor;
+    sum.drawItems = (int)asset->items.size();
+    sum.tris = asset->triCount;
+    sum.colTris = asset->colTris;
+
     scene.skins.push_back(std::move(in));
     scene.skinById[id] = skinIndex;
     scene.assets.push_back(std::move(sum));
@@ -1607,11 +1682,9 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
     SkinnedInstance& inst = scene.skins[skinIndex];
     poseSkinned(inst);
 
-    cgltf_free(data);
-
     std::printf("skinned model loaded: %s\n", path.c_str());
     std::printf("  id=%s nodes=%d joints=%d skinnedItems=%d verts=%d tris=%d colTris=%d morphTargets=%d clips=%zu texture=%s\n",
-                inst.id.c_str(), inst.nodeCount, inst.jointCount, skinnedItems, inst.vertCount, inst.triCount,
+                inst.id.c_str(), inst.nodeCount, inst.jointCount, asset->skinnedItems, inst.vertCount, inst.triCount,
                 inst.colTris, inst.morphTargets, inst.clips.size(), tex ? "yes" : "no");
     std::printf("  bounds (mesh bind space, Y-up): min(%.3f, %.3f, %.3f) max(%.3f, %.3f, %.3f)\n",
                 inst.boundsMin.x, inst.boundsMin.y, inst.boundsMin.z, inst.boundsMax.x, inst.boundsMax.y, inst.boundsMax.z);

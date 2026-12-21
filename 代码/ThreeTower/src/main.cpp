@@ -532,7 +532,7 @@ int main(int argc, char** argv)
     for (const AssetDef& def : kAssets) {
         fs::path p = exportDir / def.file;   // def.file is plain ASCII, no u8path needed
         std::printf("loading %-10s ...\n", def.id);
-        if (!renderer.loadGlb(scene, def.id, def.display, p.string(), def.place, def.sealColor, loadErr)) {
+        if (!renderer.loadGlb(scene, def.id, def.display, p.string(), def.place, def.sealColor, 0, loadErr)) {
             std::fprintf(stderr, "  FAILED: %s\n", loadErr.c_str());
             ++g_failures;
         }
@@ -996,6 +996,7 @@ int main(int argc, char** argv)
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
+        renderer.releaseScene(scene);
         renderer.shutdown();
         post.shutdown();
         glfwDestroyWindow(window);
@@ -1008,6 +1009,7 @@ int main(int argc, char** argv)
         std::string berr;
         if (!gameSession.bind(scene, renderer, scene.charSkin, berr)) {
             std::fprintf(stderr, "game bind failed: %s\n", berr.c_str());
+            renderer.releaseScene(scene);
             renderer.shutdown();
             post.shutdown();
             ImGui_ImplOpenGL3_Shutdown();
@@ -1151,6 +1153,7 @@ int main(int argc, char** argv)
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
+    renderer.releaseScene(scene);
     renderer.shutdown();
     post.shutdown();
     glfwDestroyWindow(window);

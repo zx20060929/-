@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · 修复：渲染资源释放、蒙皮解析缓存与 sceneGroup 数据驱动
+
+- `scene.cpp/.h`：`loadGlb` 增加显式 `sceneGroup` 参数，删除按 6 个固定资产名硬编码映射（改由 `scenes.json` 驱动，B13）。
+- `scene.cpp/.h`：新增 `SceneRenderer::releaseScene(Scene&)` 释放 item VAO / 纹理 / jointTex；`shutdown()` 释放蒙皮缓存纹理（B7）。
+- `scene.cpp/.h`：`loadSkinned` 拆为按路径缓存的解析（`getSkinnedAsset`：骨架 / clips / 网格 CPU 数据 / 共享纹理）与实例化（实例仍独占 GPU 缓冲与 joint palette）；同 glb 多 actor 不再重复解析（B7）。
+- `main.cpp` / `session.cpp`：接线新签名与退出前 `releaseScene`。
+- 验证：Release|x64 构建通过；`--game-selftest` 77 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`，22/23 与基线逐字节一致（`view_ui` 仅帧率文字）；S4 室内冒烟 6s 存活、stderr 空、共享 glb 只解析一次。
+
 ## 2026-12-21 · 修复：玩法基线 bug 一批（存档/相机/提示/懒加载/数值安全/地形）
 
 - `session.cpp`：`--new` / `--spawn` 启动立即原子覆盖旧存档（B1）；首次进入外景也按出生朝向初始化相机，去掉 `hadSceneSwitch_` 门控（B2）；`saveNotice_` 改为 6s 超时且成功写档即清空，toast 按优先级显示使死亡提示不被自动存档覆盖（B3）；室内场景加载推迟到渐黑中点，加载前用 `glbscan` 预校验锚点、失败进入 5s 重试冷却，杜绝重复 `loadGlb` 追加资源（B4）。
