@@ -571,7 +571,11 @@ bool MagicData::loadInternal(const std::filesystem::path& dataDir, std::string& 
         if (!parseOptionalNonNegative(value, "burnDuration", combo.hasBurnDuration, combo.burnDuration,
                                       error, ctx + "[" + combo.id + "]") ||
             !parseOptionalNonNegative(value, "spreadInterval", combo.hasSpreadInterval, combo.spreadInterval,
-                                      error, ctx + "[" + combo.id + "]")) {
+                                      error, ctx + "[" + combo.id + "]") ||
+            !parseOptionalNonNegative(value, "bonusDamage", combo.hasBonusDamage, combo.bonusDamage, error,
+                                      ctx + "[" + combo.id + "]") ||
+            !parseOptionalNonNegative(value, "spreadRadius", combo.hasSpreadRadius, combo.spreadRadius, error,
+                                      ctx + "[" + combo.id + "]")) {
             return false;
         }
         if (!readString(value, "direction", combo.direction, false, error, ctx + "[" + combo.id + "]") ||

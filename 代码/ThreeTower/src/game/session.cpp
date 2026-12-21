@@ -1238,6 +1238,25 @@ void GameSession::handleCombatEvents()
                            0.95f, false, 0.8f);
             vfx_.enemyStatusBurst(Element::Fire, sp.pos);
         }
+        if (e.combo == 1) {
+            // 水火蒸发：蒸汽爆发 + 「蒸发！」飘字（e.damage 已含 bonusDamage）。
+            vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.85f), "蒸发！",
+                           glm::vec4(0.72f, 0.92f, 1.0f, 1.0f), 1.15f, true, 0.95f);
+            vfx_.steamBurst(center, 1.25f);
+            vfx_.ring(sp.pos, 0.5f, 2.4f, 0.4f, glm::vec4(0.8f, 0.92f, 1.0f, 0.75f));
+            vfx_.addFlash(0.05f, glm::vec3(0.75f, 0.9f, 1.0f), 0.16f);
+            vfx_.addShake(0.045f, 0.2f);
+            audio_.play(Sfx::Steam, 0.9f, 1.0f);
+        } else if (e.combo == 2) {
+            // 风助火势：灼烧刷新并蔓延到附近敌人。
+            vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.85f), "扩散！",
+                           glm::vec4(1.0f, 0.72f, 0.35f, 1.0f), 1.05f, true, 0.9f);
+            vfx_.ring(sp.pos, 0.4f, 4.0f, 0.45f, glm::vec4(1.5f, 0.55f, 0.12f, 0.75f));
+            vfx_.burst(center, VfxSystem::elementColor(Element::Fire, 0.9f), 8, 3.4f, 0.3f, VfxTex::Flame,
+                       0.45f, 1.0f, 0.4f, 1.8f);
+            vfx_.addShake(0.03f, 0.18f);
+            audio_.play(Sfx::HitFire, 0.7f, 0.9f);
+        }
         if (e.died) {
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.35f), "击破！",
                            glm::vec4(1.0f, 0.88f, 0.45f, 1.0f), 1.35f, true, 1.15f);
@@ -1542,6 +1561,7 @@ void GameSession::resetCombatFeedbackState()
     vfx_.clear();
     channelActive_ = false;
     actorStatusMask_.clear();
+    aiPrevState_.clear();
     prevCastPhase_ = CastPhase::Idle;
     prevCooldown_ = 0.0f;
     prevHpHalf_ = hpHalf_;
@@ -1910,6 +1930,26 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                              !combat_.snapshot().player.dead, aq);
                     for (const AiAttackEvent& aev : ai_.drainAttackEvents()) {
                         combat_.tryEnemyHitPlayer(aev.damageHalf, aev.dir, 0.0f);
+                    }
+                    // 普通敌人近战前摇预警：进入 Attack 状态的那一帧在脚下生成收缩红环（命中帧收拢）。
+                    for (int i = 0; i < combat_.actors().count(); ++i) {
+                        if (!ai_.managed(i)) continue;
+                        const AiState stNow = ai_.state(i);
+                        const auto itPrev = aiPrevState_.find(i);
+                        const int stPrev = itPrev == aiPrevState_.end() ? static_cast<int>(AiState::Idle)
+                                                                       : itPrev->second;
+                        if (stNow == AiState::Attack && stPrev != static_cast<int>(AiState::Attack) &&
+                            combat_.actors().alive(i)) {
+                            const EnemyDef* edef = combat_.actors().def(i);
+                            const ActorSpawn& sp = combat_.actors().spawn(i);
+                            if (edef && edef->ai.attackDamageHalf > 0.0f && edef->ai.attackWindup > 0.05f) {
+                                vfx_.ring(sp.pos, edef->ai.attackRange + 0.4f, 0.25f,
+                                          std::min(0.85f, edef->ai.attackWindup),
+                                          glm::vec4(1.6f, 0.28f, 0.14f, 0.55f), VfxTex::Ring);
+                                audio_.play(Sfx::Charge, 0.28f, 0.8f);
+                            }
+                        }
+                        aiPrevState_[i] = static_cast<int>(stNow);
                     }
                     // ---- M3 Boss / 队长战 ----
                     boss_.tick(kStep, combat_, player_.state().pos,

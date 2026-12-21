@@ -735,11 +735,30 @@ void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier,
         }
     }
 
+    // M6 元素连携（reactions.json combos，参考魔女之旅的元素反应）：
+    // - 水火蒸发（water_fire_douse.bonusDamage）：水命中灼烧 / 火命中水湿 → 清除状态 + 追加蒸发伤害；
+    // - 风助火势（wind_fire_downwind.spreadRadius）：风命中灼烧 → 刷新灼烧并蔓延到附近敌人。
+    const bool wasWet = actors_.wet(index);
+    const bool wasBurning = actors_.burning(index);
+    int combo = 0;
+    if (element == Element::Water && wasBurning) combo = 1;
+    else if (element == Element::Fire && wasWet) combo = 1;
+    else if (element == Element::Wind && wasBurning) combo = 2;
+    float bonusDamage = 0.0f;
+    float spreadRadius = 0.0f;
+    if (magic_) {
+        for (const ComboDef& c : magic_->combos()) {
+            if (combo == 1 && c.id == "water_fire_douse" && c.hasBonusDamage) bonusDamage = c.bonusDamage;
+            if (combo == 2 && c.id == "wind_fire_downwind" && c.hasSpreadRadius) spreadRadius = c.spreadRadius;
+        }
+    }
+    const bool hitsMode = def && def->hitsMode;
+
     ActorDamageResult res;
     // M3 伤害门：窗口内对普通 HP 敌人限制伤害总量；hitsMode（Shade）不受限。
-    float damageToApply = hasDamage ? damage : 0.0f;
-    bool applyDamage = hasDamage && damage > 0.0f;
-    const bool gated = damageGateRemaining_ >= 0.0f && !(def && def->hitsMode);
+    float damageToApply = hasDamage ? (damage + (hitsMode ? 0.0f : bonusDamage)) : 0.0f;
+    bool applyDamage = hasDamage && damageToApply > 0.0f;
+    const bool gated = damageGateRemaining_ >= 0.0f && !hitsMode;
     if (applyDamage && gated) {
         damageToApply = std::min(damageToApply, std::max(0.0f, damageGateRemaining_));
         if (damageToApply <= 1.0e-5f) {
@@ -754,16 +773,40 @@ void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier,
     if (!statusId.empty() && magic_) {
         if (const ElementStatusDef* status = magic_->findStatus(statusId)) actors_.applyStatus(index, *status);
     }
+    int spreadTargets = 0;
+    if (combo == 1) {
+        // 蒸发：吸收掉水湿与灼烧两种状态（水汽散尽，目标恢复干燥）。
+        actors_.clearWet(index);
+        actors_.clearBurn(index);
+    } else if (combo == 2 && magic_) {
+        if (const ElementStatusDef* burn = magic_->findStatus("burn")) {
+            actors_.applyStatus(index, *burn);   // 风助火势：刷新主目标灼烧
+            if (spreadRadius > 0.0f) {
+                const glm::vec3 origin = actors_.spawn(index).pos;
+                const int count = actors_.count();
+                for (int j = 0; j < count; ++j) {
+                    if (j == index || !actors_.alive(j) || actors_.invulnerable(j)) continue;
+                    const glm::vec3 d = actors_.spawn(j).pos - origin;
+                    if (d.x * d.x + d.y * d.y > spreadRadius * spreadRadius) continue;
+                    if (actors_.wet(j)) continue;   // 水湿目标不可燃
+                    actors_.applyStatus(j, *burn);
+                    ++spreadTargets;
+                }
+            }
+        }
+    }
 
     EnemyHitEvent ev;
     ev.actorIndex = index;
     ev.element = element;
     ev.tier = tier;
-    ev.damage = applyDamage ? damageToApply : 0.0f;
+    ev.damage = (applyDamage && !hitsMode) ? damageToApply : 0.0f;
     ev.died = res.died;
     ev.staggered = actors_.staggered(index);
     ev.wet = actors_.wet(index);
     ev.burning = actors_.burning(index);
+    ev.combo = combo;
+    ev.spreadTargets = spreadTargets;
     ev.pos = actors_.spawn(index).pos;
     enemyHitEvents_.push_back(std::move(ev));
 }

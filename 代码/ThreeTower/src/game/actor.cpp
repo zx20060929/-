@@ -352,6 +352,20 @@ bool ActorRuntime::burning(int index) const
     return actors_[index].status.burnTime > 0.0f;
 }
 
+void ActorRuntime::clearWet(int index)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    actors_[index].status.wetTime = 0.0f;
+    actors_[index].status.wetSlowMul = 1.0f;
+}
+
+void ActorRuntime::clearBurn(int index)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    actors_[index].status.burnTime = 0.0f;
+    actors_[index].status.burnTickAccum = 0.0f;
+}
+
 const ActorSpawn& ActorRuntime::spawn(int index) const
 {
     static const ActorSpawn kEmpty;

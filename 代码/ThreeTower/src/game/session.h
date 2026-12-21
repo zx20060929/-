@@ -287,6 +287,7 @@ private:
     glm::vec3 channelDir_{0.0f, 1.0f, 0.0f};
     glm::vec3 channelEnd_{0.0f};
     std::unordered_map<int, int> actorStatusMask_;   // actorIndex -> 已弹字的状态位掩码（1 硬直 / 2 湿 / 4 灼烧）
+    std::unordered_map<int, int> aiPrevState_;       // actorIndex -> 上一帧 AI 状态（攻击前摇预警用）
     struct ShadeVisual {
         std::string assetId;
         std::string variant;   // 目标变体节点名（Shade_Body / _Tide / _Cinder）

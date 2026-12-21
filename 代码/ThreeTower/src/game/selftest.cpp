@@ -457,13 +457,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     {
         const ReactionDef* barrier = magic.findReaction("flammable_barrier");
         const ComboDef* downwind = nullptr;
-        for (const ComboDef& c : magic.combos())
+        const ComboDef* douse = nullptr;
+        for (const ComboDef& c : magic.combos()) {
             if (c.id == "wind_fire_downwind") downwind = &c;
+            if (c.id == "water_fire_douse") douse = &c;
+        }
         const bool ok = barrier && barrier->hasConstraints && barrier->constraints.wetBlocksIgnite &&
                         barrier->constraints.thickVariantRequiresChargedFire && downwind &&
                         downwind->direction == "downwind" && !downwind->effects.empty() &&
+                        downwind->hasSpreadRadius && std::fabs(downwind->spreadRadius - 4.0f) < 1.0e-5f &&
+                        douse && douse->hasBonusDamage && std::fabs(douse->bonusDamage - 0.5f) < 1.0e-5f &&
                         !magic.actionVocabulary().empty();
-        ch.check(ok, "magic: reaction constraints and combo direction/effects parsed");
+        ch.check(ok, "magic: reaction constraints, combo direction/effects and bonusDamage/spreadRadius parsed");
     }
     {
         // 词表校验负向：把 spell effects 改成词表外词应拒绝
@@ -825,15 +830,23 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 std::fabs(combat.actors().speedMultiplier(0) - 0.7f) < 1.0e-3f;
                 ch.check(t2, "combat: water bolt deals 1.0 damage and applies wet (0.7x speed)");
 
-                // T3 wet 期间火弹命中：扣血但灼烧被拒绝
+                // T3 wet 期间火弹命中：触发「蒸发」连携——1.0 命中 + 0.5 蒸发伤害、蒸干水湿、灼烧仍被拒绝
                 combat.debugCastBasic(Element::Fire, in.aimOrigin, in.aimDir);
+                bool t3Combo = false;
+                float t3Damage = 0.0f;
                 for (int i = 0; i < 50; ++i) {
                     combat.tick(kStep, in, query);
-                    combat.drainEnemyHitEvents();
+                    for (const EnemyHitEvent& e : combat.drainEnemyHitEvents()) {
+                        if (e.actorIndex == 0 && !e.blocked) {
+                            t3Combo = t3Combo || e.combo == 1;
+                            t3Damage = e.damage;
+                        }
+                    }
                 }
-                const bool t3 = std::fabs(combat.actors().hp(0) - 2.0f) < 1.0e-3f &&
-                                !combat.actors().burning(0);
-                ch.check(t3, "combat: fire bolt under wet deals damage but burn is blocked");
+                const bool t3 = std::fabs(combat.actors().hp(0) - 1.5f) < 1.0e-3f &&
+                                !combat.actors().burning(0) && !combat.actors().wet(0) && t3Combo &&
+                                std::fabs(t3Damage - 1.5f) < 1.0e-3f;
+                ch.check(t3, "combat: fire bolt under wet triggers evaporation (1.0 + 0.5 bonus), clears wet, burn blocked");
             }
             {
                 // 场景 B：单独 Knight 点燃 → 灼烧 3 次 DoT（4 - 1 - 1.5 = 1.5 存活）
@@ -860,6 +873,77 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 !combat.actors().burning(0) && combat.actors().alive(0);
                 ch.check(t4, "combat: burn DoT ticks 3 times for 0.5 hearts each after ignition",
                          fmt("hp=%.2f", static_cast<double>(combat.actors().hp(0))));
+            }
+            {
+                // 场景 B2：元素连携（参考魔女之旅的元素反应）
+                //  (a) 水命中灼烧敌人 → 蒸发：熄灭灼烧 + 0.5 额外伤害（Knight 4 -> 3 -> 1.5）
+                //  (b) 风命中灼烧敌人 → 扩散：刷新主目标灼烧，点燃 4m 内干燥敌人，水湿目标不燃，范围外不燃
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"combo_knight", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 3.14159265f});
+                CombatRuntime combat;
+                combat.loadScene({}, spawns, combatData, magic);
+                CombatTickInput in;
+                in.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                in.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                combat.debugCastBasic(Element::Fire, in.aimOrigin, in.aimDir);
+                for (int i = 0; i < 55; ++i) {
+                    combat.tick(kStep, in, query);
+                    combat.drainEnemyHitEvents();
+                }
+                const bool ignited = combat.actors().burning(0) && std::fabs(combat.actors().hp(0) - 3.0f) < 1.0e-3f;
+                combat.debugCastBasic(Element::Water, in.aimOrigin, in.aimDir);
+                bool waterCombo = false;
+                float waterDamage = 0.0f;
+                for (int i = 0; i < 55; ++i) {
+                    combat.tick(kStep, in, query);
+                    for (const EnemyHitEvent& e : combat.drainEnemyHitEvents()) {
+                        if (e.actorIndex == 0 && !e.blocked) {
+                            waterCombo = waterCombo || e.combo == 1;
+                            waterDamage = e.damage;
+                        }
+                    }
+                }
+                const bool evapOk = ignited && waterCombo && std::fabs(waterDamage - 1.5f) < 1.0e-3f &&
+                                    std::fabs(combat.actors().hp(0) - 1.5f) < 1.0e-3f &&
+                                    !combat.actors().burning(0) && !combat.actors().wet(0) &&
+                                    combat.actors().alive(0);
+                ch.check(evapOk, "combo: water on burning Knight evaporates (1.0 + 0.5 bonus), clears burn/wet",
+                         fmt("hp=%.2f dmg=%.2f", static_cast<double>(combat.actors().hp(0)),
+                             static_cast<double>(waterDamage)));
+
+                std::vector<ActorSpawn> shades;
+                shades.push_back(ActorSpawn{"s_main", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 3.14159265f});
+                shades.push_back(ActorSpawn{"s_near", "Knight", "", glm::vec3(3.0f, 10.0f, 0.0f), 3.14159265f});
+                shades.push_back(ActorSpawn{"s_wet", "Knight", "", glm::vec3(-3.0f, 10.0f, 0.0f), 3.14159265f});
+                shades.push_back(ActorSpawn{"s_far", "Knight", "", glm::vec3(0.0f, 15.5f, 0.0f), 3.14159265f});
+                CombatRuntime c2;
+                c2.loadScene({}, shades, combatData, magic);
+                const ElementStatusDef* wetDef = magic.findStatus("wet");
+                if (wetDef) c2.actors().applyStatus(2, *wetDef);
+                c2.debugCastBasic(Element::Fire, in.aimOrigin, in.aimDir);
+                for (int i = 0; i < 55; ++i) {
+                    c2.tick(kStep, in, query);
+                    c2.drainEnemyHitEvents();
+                }
+                const bool preSpread = c2.actors().burning(0) && c2.actors().wet(2) &&
+                                       !c2.actors().burning(1) && !c2.actors().burning(3);
+                c2.debugCastBasic(Element::Wind, in.aimOrigin, in.aimDir);
+                bool spreadCombo = false;
+                int spreadTargets = -1;
+                for (int i = 0; i < 60; ++i) {
+                    c2.tick(kStep, in, query);
+                    for (const EnemyHitEvent& e : c2.drainEnemyHitEvents()) {
+                        if (e.actorIndex == 0 && !e.blocked && e.combo == 2) {
+                            spreadCombo = true;
+                            spreadTargets = e.spreadTargets;
+                        }
+                    }
+                }
+                const bool spreadOk = preSpread && spreadCombo && spreadTargets == 1 && c2.actors().burning(0) &&
+                                      c2.actors().burning(1) && !c2.actors().burning(2) && c2.actors().wet(2) &&
+                                      !c2.actors().burning(3);
+                ch.check(spreadOk, "combo: wind on burning enemy spreads burn to dry enemies within 4m (skips wet/far)",
+                         fmt("targets=%.0f", static_cast<double>(spreadTargets)));
             }
             {
                 // 场景 C：强化通道（风）——宝珠门控 / 蓄力 1.2s / 25 tick / 3s 冷却 / 早松取消 / 目标去重

@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: 元素连携（蒸发 / 扩散）与敌人攻击前摇预警
+
+- **数据**：`reactions.json` 为已有 combos 追加可选参数（不新增 combo 数量）：`water_fire_douse.bonusDamage = 0.5`（水火蒸发）、`wind_fire_downwind.spreadRadius = 4.0`（风助火势扩散）；`magic.h/.cpp` 的 `ComboDef` 解析并校验 `bonusDamage` / `spreadRadius`。
+- **战斗**：`combat.h/.cpp` 的 `EnemyHitEvent` 新增 `combo`（0 无 / 1 蒸发 / 2 扩散）与 `spreadTargets`；`hitActorWithSpell` 在命中时检测：水命中灼烧 / 火命中水湿 → 蒸发（清除 wet 与 burn，追加 `bonusDamage` 并受 Boss 伤害门限制；hitsMode 不折算额外伤害）；风命中灼烧 → 刷新主目标灼烧并把灼烧施加到 `spreadRadius` 内其他未水湿、非无敌敌人。`actor.h/.cpp` 新增 `clearWet` / `clearBurn`。
+- **会话/VFX/音效**：`session.cpp` 对 `combo==1` 弹「蒸发！」+ 蒸汽爆发 + 光环 + 蒸汽音效 + 轻微闪光/震屏；`combo==2` 弹「扩散！」+ 4m 火环 + 火焰粒子 + 火焰音效；普通敌人（`ai_.managed` 且 `attackDamageHalf>0`）进入 `Attack` 前摇时生成收缩红色预警环（`attackRange+0.4 → 0.25`，时长 `attackWindup`）并播放低音提示；`session.h` 新增 `aiPrevState_`（切场景/重生清空）。
+- **自检**：`--game-selftest` 182 → **184 项**：T3 改为验证火命中水湿触发蒸发（1.0+0.5、蒸干水湿、灼烧仍被拒）；新增「水命中灼烧 Knight → 蒸发 1.5 伤害并清灼烧/水湿」「风命中灼烧 → 刷新灼烧 + 4m 内仅干燥邻近敌人被点燃、水湿与范围外不燃」；combo 资源解析断言扩展 `bonusDamage/spreadRadius`。`--selftest` 23 图 / 109 项不变。
+- **验证**：MinGW g++ 构建通过；`--game-selftest` 184 PASS / `0 failure(s)`；`--selftest` 23 图 / 109 PASS / `0 failure(s)`；真实键鼠注入截图确认 S4 对「蚀影」水弹→火弹出现「水湿」→「蒸发！」+ 蒸汽云 +「击破！」。
+
 ## 2026-12-22 · feat: 世界空间 VFX、音效与正式 HUD/暂停菜单（PT-06 / PT-07）
 
 - **VFX 运行时**：新增 `src/game/vfx.h/.cpp`（纯逻辑 VfxSystem：带纹理粒子、贴地冲击环、带状光束、伤害飘字、屏幕震动 / 命中停顿 / 全屏闪光；三系施法/命中/蓄力/通道/受击/翻滚/落地/拾取/蒸汽/水花预设，确定性随机）。`FrameState` 新增 `vfxSprites` / `vfxBeams`；`scene.cpp` 新增 `loadVfxTextures`（20 张 256×256 CC0 贴图 → `GL_TEXTURE_2D_ARRAY`）与 `drawVfxPass`（公告板 / 贴地环 / 相机朝向带状光束，alpha→加法两批绘制，空数据时零开销、不影响 `--selftest` 截图）。

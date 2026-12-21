@@ -100,6 +100,9 @@ struct EnemyHitEvent {
     bool wet = false;
     bool burning = false;
     bool blocked = false;   // M3: 被 Knight 正面盾挡下（免伤免状态，供火花 VFX）
+    // M6 元素连携：0 无 / 1 蒸发（水火，附带 bonusDamage）/ 2 扩散（风助火势，灼烧蔓延）
+    int combo = 0;
+    int spreadTargets = 0;  // combo==2 时被蔓延点燃的邻近敌人数
     glm::vec3 pos{0.0f};
 };
 

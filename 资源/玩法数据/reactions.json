@@ -198,15 +198,17 @@
       "effects": ["ignite_downwind", "accelerate_spread"],
       "burnDuration": null,
       "spreadInterval": null,
-      "notes": "设计 §3.2：风加火，火顺风向蔓延更快。简化实现为干草带沿风向推进；燃烧时长与推进间隔文档未给值，待 M3 谜题实现时定值（null）。"
+      "spreadRadius": 4.0,
+      "notes": "设计 §3.2：风加火，火顺风向蔓延更快。简化实现为干草带沿风向推进；燃烧时长与推进间隔文档未给值，待 M3 谜题实现时定值（null）。敌人身上：风系命中「灼烧中」敌人时刷新其灼烧，并把灼烧蔓延到 4m 内其他敌人（水湿目标不燃）。"
     },
     {
       "id": "water_fire_douse",
-      "name": "水灭火 / 湿阻燃",
+      "name": "水灭火 / 湿阻燃（蒸发）",
       "elements": ["water", "fire"],
       "rule": "wet_blocks_ignite_and_extinguishes_burn",
       "effects": ["prevent_ignite", "extinguish_burning"],
-      "notes": "设计 §3.2：湿的目标不会被点燃，已燃烧的会被熄灭。"
+      "bonusDamage": 0.5,
+      "notes": "设计 §3.2：湿的目标不会被点燃，已燃烧的会被熄灭。敌人身上：水命中「灼烧中」敌人 / 火命中「水湿」敌人时触发蒸发——熄灭（或蒸干）对应状态并追加 0.5 心蒸发伤害（受伤害门限制）。"
     }
   ],
   "pendingImplementation": [

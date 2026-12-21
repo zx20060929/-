@@ -95,6 +95,9 @@ public:
     bool staggered(int index) const;
     bool wet(int index) const;
     bool burning(int index) const;
+    // 元素连携消耗：蒸干水湿（火蒸发）/ 熄灭灼烧（水蒸发）。
+    void clearWet(int index);
+    void clearBurn(int index);
     const ActorSpawn& spawn(int index) const;
     const EnemyDef* def(int index) const;
     // 变体节点名：hitsMode（Shade）按 spawn.element 返回 def->variantWind/Water/Fire 之一，非 Shade 返回空串。

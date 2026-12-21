@@ -87,6 +87,11 @@ struct ComboDef {
     float burnDuration = 0.0f;
     bool hasSpreadInterval = false;
     float spreadInterval = 0.0f;
+    // 敌人身上的元素连携（M6 手感增强）：水火蒸发额外伤害 / 风助火势灼烧扩散半径。
+    bool hasBonusDamage = false;
+    float bonusDamage = 0.0f;
+    bool hasSpreadRadius = false;
+    float spreadRadius = 0.0f;
 };
 
 // Parses and validates spells.json + reactions.json. Runtime casting is added in a later M2 step.
