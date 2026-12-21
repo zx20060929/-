@@ -3,6 +3,12 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 元素反应事件驱动部件与着色
+
+- `session.h/.cpp`：`handleReactionEvent` 分派——`ring` 对风铃部件施加 0.35s 摆动脉冲（`partPulses_` 固定 tick 衰减并 `setPartValue` 同步渲染与碰撞）、`turn` 对风轮累进旋转（+0.25 封顶 1）、`burn` 给干草部件加橙红 tint/emissive、`light`/`fan_flame` 给火盆加暖色高亮、`extinguish` 清除（新增 `clearNodeStyle(key)`）；场景切换与重生清空脉冲。M2 仅幂等演示，不解门、不记谜题序列。
+- `--game-selftest` 新增 1 项（ring/turn 目标部件须为 rotate 运动），总计 105 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 105 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`；`--game` S4 冒烟 5s 存活、stderr 空。
+
 ## 2026-12-21 · feat: 战斗运行时接入游戏会话
 
 - `player.h/.cpp`：`PlayerInput.speedOverride` 支持翻滚等速度覆盖（翻滚 10 m/s = 4m / 0.4s）。

@@ -555,6 +555,29 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
         }
         ch.check(targetsValid, "targets: anchors and parts exist in scanned glb and parts.json", detail);
+
+        // 步骤 7：ring / turn 反应驱动的部件必须是 rotate 运动（part 值 0..1 驱动角度）。
+        bool motionOk = true;
+        std::string motionDetail;
+        for (const TargetDef& t : combatData.targets()) {
+            if (t.part.empty()) continue;
+            const PartDef* pd = world.findPart(t.part);
+            const ReactionDef* rd = magic.findReaction(t.reaction);
+            if (!pd || !rd) {
+                motionOk = false;
+                motionDetail = "missing part/reaction for " + t.id;
+                continue;
+            }
+            const bool hasRing = rd->action(Element::Wind, CastTier::Basic) == "ring" ||
+                                 rd->action(Element::Wind, CastTier::Charged) == "ring";
+            const bool hasTurn = rd->action(Element::Wind, CastTier::Basic) == "turn" ||
+                                 rd->action(Element::Wind, CastTier::Charged) == "turn";
+            if ((hasRing || hasTurn) && pd->motion != "rotate") {
+                motionOk = false;
+                motionDetail = t.part + " motion " + pd->motion + " is not rotate";
+            }
+        }
+        ch.check(motionOk, "targets: ring/turn parts use rotate motion (driven by part value)", motionDetail);
     }
 
     // ---- 3d. input edge semantics (headless via update) ----

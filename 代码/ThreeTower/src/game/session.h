@@ -65,6 +65,7 @@ public:
     const OverlayState& overlays() const { return overlays_; }
     // Per-item / per-actor tint + additive emissive (key: node name, asset id or actor skin id).
     void setNodeStyle(const std::string& key, glm::vec3 tint, glm::vec3 emissive);
+    void clearNodeStyle(const std::string& key);
     void clearNodeStyles();
 
     // ---- M2 progress / runtime hooks ----
@@ -98,8 +99,10 @@ private:
     void updateActiveActors(float dt);
     // 构建当前场景的战斗场景（ActorSpawn + targets.json 反应目标）并重置敌人动画。
     void syncCombatScene(const SceneDef& def);
-    // 消费战斗事件：敌人受击/死亡动画。
+    // 消费战斗事件：敌人受击/死亡动画、反应事件驱动部件 / 着色。
     void handleCombatEvents();
+    // 反应事件分派（M2 幂等演示：风铃摆动 / 风轮转动 / 干草燃烧 / 火盆明灭）。
+    void handleReactionEvent(const ReactionEvent& e);
     void handleWorldTriggers();
     void beginTransition(const std::string& sceneId, const std::string& anchorName, glm::vec3 spawn,
                          float yaw, bool indoor);
@@ -149,6 +152,8 @@ private:
     std::unordered_map<std::string, float> sceneLoadFailures_;   // sceneId -> 重试冷却秒数（防重复加载）
     std::unordered_map<std::string, int> actorSkins_;
     std::unordered_map<std::string, int> actorAnimMode_;          // actorId -> 0 idle / 1 hurt / 2 death
+    struct PartPulse { float remaining = 0.0f; float duration = 0.0f; };
+    std::unordered_map<std::string, PartPulse> partPulses_;       // 部件摆动脉冲（风铃 ring）
     std::unordered_map<std::string, glm::vec3> partPivots_;
     std::vector<PartPose> partPoses_;
     OverlayState overlays_;

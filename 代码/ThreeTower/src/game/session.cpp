@@ -401,6 +401,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     ps.place = player_.state().pos;
     ps.yaw = player_.state().yaw;
     renderer_->poseSkinned(ps);
+    partPulses_.clear();
     syncCombatScene(*def);
     updateActiveActors(0.0f);
     return true;
@@ -423,6 +424,7 @@ void GameSession::triggerRespawn()
 {
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
+    partPulses_.clear();
     combat_.resetAfterRespawn(combatData_, magicData_);
     // 当前场景敌人动画复位为待机（逻辑侧敌人已由 resetAfterRespawn 恢复）。
     const SceneDef* cur = world_.findScene(activeScene_);
@@ -600,7 +602,32 @@ void GameSession::handleCombatEvents()
             actorAnimMode_[aid] = 1;
         }
     }
-    combat_.drainReactionEvents();   // 反应事件在步骤 7 接部件 / 覆盖层驱动
+    for (const ReactionEvent& e : combat_.drainReactionEvents()) handleReactionEvent(e);
+}
+
+void GameSession::handleReactionEvent(const ReactionEvent& e)
+{
+    // M2 幂等演示：只驱动部件 / 着色，不解门、不记谜题序列（序列与开门归 M3 puzzles.json）。
+    const bool hasPart = !e.part.empty() && world_.findPart(e.part) != nullptr;
+    if (e.action == "ring") {
+        if (hasPart) partPulses_[e.part] = PartPulse{0.35f, 0.35f};   // 摆动脉冲 0->1->0
+        showToast("风铃响了", 1.2f, 0);
+    } else if (e.action == "turn") {
+        if (hasPart) setPartValue(e.part, std::min(1.0f, parts_.value(e.part) + 0.25f));
+        showToast("风轮转动", 1.2f, 0);
+    } else if (e.action == "burn") {
+        if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.6f, 0.3f), glm::vec3(0.5f, 0.15f, 0.05f));
+        showToast("干草燃烧", 1.2f, 0);
+    } else if (e.action == "light") {
+        if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.8f, 0.5f), glm::vec3(0.6f, 0.25f, 0.05f));
+        showToast("火盆点燃", 1.2f, 0);
+    } else if (e.action == "extinguish") {
+        if (hasPart) clearNodeStyle(e.part);
+        showToast("火盆熄灭", 1.2f, 0);
+    } else if (e.action == "fan_flame") {
+        if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.7f, 0.4f), glm::vec3(0.4f, 0.15f, 0.03f));
+        showToast("火势被吹动", 1.2f, 0);
+    }
 }
 
 void GameSession::setSaveNotice(const std::string& text)
@@ -800,6 +827,16 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 cin.input = &input_;
                 cin.orbMask = orbMask;
                 combat_.tick(kStep, cin, cquery);
+                // 部件摆动脉冲（风铃 ring）：值随剩余时间线性衰减回 0。
+                for (auto pit = partPulses_.begin(); pit != partPulses_.end();) {
+                    pit->second.remaining = std::max(0.0f, pit->second.remaining - kStep);
+                    const float pv = pit->second.duration > 1.0e-5f
+                                         ? pit->second.remaining / pit->second.duration
+                                         : 0.0f;
+                    setPartValue(pit->first, pv);
+                    if (pit->second.remaining <= 0.0f) pit = partPulses_.erase(pit);
+                    else ++pit;
+                }
                 const PlayerCombatState& pcs = combat_.snapshot().player;
 
                 PlayerInput in;
@@ -918,6 +955,14 @@ void GameSession::setNodeStyle(const std::string& key, glm::vec3 tint, glm::vec3
         }
     }
     nodeTints_.push_back(NodeTint{key, tint, emissive});
+}
+
+void GameSession::clearNodeStyle(const std::string& key)
+{
+    for (auto it = nodeTints_.begin(); it != nodeTints_.end();) {
+        if (it->key == key) it = nodeTints_.erase(it);
+        else ++it;
+    }
 }
 
 void GameSession::clearNodeStyles()
