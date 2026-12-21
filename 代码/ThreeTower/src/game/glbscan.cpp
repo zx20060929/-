@@ -110,10 +110,28 @@ bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId
 
     const glm::mat4 C = gltfToWorldMatrix();
     const glm::mat4 Tplace = glm::translate(glm::mat4(1.0f), place);
+    std::vector<int> matAlpha(data->materials_count, 0);
+    for (cgltf_size mi = 0; mi < data->materials_count; ++mi) {
+        const cgltf_alpha_mode am = data->materials[mi].alpha_mode;
+        matAlpha[static_cast<size_t>(mi)] = am == cgltf_alpha_mode_blend ? 2 : (am == cgltf_alpha_mode_mask ? 1 : 0);
+    }
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
         const cgltf_node* node = &data->nodes[ni];
         const std::string name = node->name ? node->name : "";
         if (name.empty()) continue;
+        if (node->mesh) {
+            bool hasBlend = false;
+            for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
+                const cgltf_material* mat = node->mesh->primitives[pi].material;
+                if (!mat) continue;
+                const cgltf_size mi = static_cast<cgltf_size>(mat - data->materials);
+                if (mi < matAlpha.size() && matAlpha[mi] == 2) hasBlend = true;
+            }
+            if (hasBlend) {
+                ++out.blendNodes;
+                if (startsWith(name, "OVERLAY_")) ++out.blendOverlayNodes;
+            }
+        }
         if (startsWith(name, "ANCHOR_")) {
             float gm[16];
             cgltf_node_transform_world(node, gm);

@@ -183,6 +183,35 @@ bool CollisionWorld::raycastDown(float x, float y, float zMax, float zMin, float
     return groundAt(x, y, zMin, zMax, outZ, n);
 }
 
+bool CollisionWorld::raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, float& outT) const
+{
+    bool hit = false;
+    float best = maxDist;
+    for (const Tri& t : tris_) {
+        glm::vec3 a, b, c;
+        worldTri(t, a, b, c);
+        const glm::vec3 e1 = b - a;
+        const glm::vec3 e2 = c - a;
+        const glm::vec3 p = glm::cross(dir, e2);
+        const float det = glm::dot(e1, p);
+        if (std::fabs(det) < 1.0e-8f) continue;
+        const float invDet = 1.0f / det;
+        const glm::vec3 tv = origin - a;
+        const float u = glm::dot(tv, p) * invDet;
+        if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) continue;
+        const glm::vec3 q = glm::cross(tv, e1);
+        const float v = glm::dot(dir, q) * invDet;
+        if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) continue;
+        const float tt = glm::dot(e2, q) * invDet;
+        if (tt > 0.05f && tt < best) {
+            best = tt;
+            hit = true;
+        }
+    }
+    if (hit) outT = best;
+    return hit;
+}
+
 bool CollisionWorld::resolveCapsule(glm::vec3& pos, float radius, float height, glm::vec3& vel,
                                     bool grounded, bool& hitCeiling) const
 {

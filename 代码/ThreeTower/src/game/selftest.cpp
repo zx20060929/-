@@ -6,6 +6,7 @@
 #include "game/save.h"
 #include "game/terrain.h"
 #include "game/world.h"
+#include "scene.h"
 
 #include <algorithm>
 #include <cmath>
@@ -480,6 +481,102 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
     ch.check(extrasOk, "glbscan: anchor extras preserved (size / color(linear) / intensity / radius)");
 
+    // ---- M1c: overlay nodes / transparent blend / anchor lights / lighting presets / light cap ----
+    {
+        int overlayTotal = 0;
+        int blendOverlayTotal = 0;
+        bool blendOk = true;
+        std::vector<std::string> allOverlays;
+        std::unordered_set<std::string> seenOverlays;
+        bool lightsOk = true;
+        int lightTotal = 0;
+        std::string lightIssue;
+        bool envOk = true;
+        std::string envIssue;
+        for (const SceneDef& def : world.scenes()) {
+            if (def.isOutdoor()) continue;
+            const GlbStaticInfo& info = scans.at(def.id);
+            overlayTotal += static_cast<int>(info.overlayNodes.size());
+            blendOverlayTotal += info.blendOverlayNodes;
+            if (info.blendOverlayNodes != static_cast<int>(info.overlayNodes.size())) {
+                blendOk = false;
+                lightIssue = def.id + ": overlay not BLEND";
+            }
+            for (const std::string& name : info.overlayNodes)
+                if (seenOverlays.insert(name).second) allOverlays.push_back(name);
+
+            int sceneLights = 0;
+            for (const GlbAnchorInfo& a : info.anchors) {
+                if (a.name.rfind("ANCHOR_light_", 0) != 0) continue;
+                ++sceneLights;
+                ++lightTotal;
+                if (!a.hasColor || a.intensity <= 0.0f || a.radius <= 0.0f) lightsOk = false;
+            }
+            if (sceneLights != 7) {
+                lightsOk = false;
+                lightIssue = def.id + ": light anchors = " + std::to_string(sceneLights);
+            }
+
+            const EnvironmentPreset& env = def.env;
+            if (!(env.sunScale < 0.95f && env.skyScale < 1.0f && env.groundScale < 1.0f &&
+                  env.fogScale < 0.95f)) {
+                envOk = false;
+                envIssue = def.id + ": lighting scales not lowered";
+            }
+            if (def.sceneGroup <= 3 && env.shadows) {
+                envOk = false;
+                envIssue = def.id + ": fully indoor scene should disable sun shadows";
+            }
+            if (def.sceneGroup >= 4 && !env.shadows) {
+                envOk = false;
+                envIssue = def.id + ": semi-open scene should keep sun shadows";
+            }
+        }
+        ch.check(overlayTotal == 53 && blendOverlayTotal == 53 && blendOk && allOverlays.size() == 53,
+                 "render: 53 indoor OVERLAY_* nodes all alphaMode=BLEND (transparent pass input)",
+                 fmt("overlays=%.0f blend=%.0f unique=%.0f", static_cast<double>(overlayTotal),
+                     static_cast<double>(blendOverlayTotal), static_cast<double>(allOverlays.size())));
+        ch.check(lightsOk && lightTotal == 42,
+                 "render: 7 ANCHOR_light_* per indoor scene (42) with color/intensity/radius extras",
+                 lightIssue.empty() ? fmt("lights=%.0f valid", static_cast<double>(lightTotal)) : lightIssue);
+        ch.check(envOk,
+                 "render: per-scene lighting presets (sun/sky/ground/fog lowered; S1-S3 shadows off)",
+                 envIssue);
+
+        // OverlayState: per-node / per-prefix hide + alpha overrides, exact beats prefix, apply()
+        OverlayState ov;
+        const bool defaultVisible = ov.alphaFor("OVERLAY_Roots_Boss_01") == 1.0f;
+        ov.setGroupHidden("OVERLAY_Roots_Boss_", true);
+        const bool groupHidden = ov.alphaFor("OVERLAY_Roots_Boss_01") == 0.0f &&
+                                 ov.alphaFor("OVERLAY_Roots_Boss_03") == 0.0f &&
+                                 ov.alphaFor("OVERLAY_Roots_Gear_01") == 1.0f;
+        ov.setAlpha("OVERLAY_Roots_Boss_02", 0.5f);
+        const bool exactAlpha = std::fabs(ov.alphaFor("OVERLAY_Roots_Boss_02") - 0.5f) < 1.0e-4f &&
+                                ov.alphaFor("OVERLAY_Roots_Boss_01") == 0.0f;
+        ov.setHidden("OVERLAY_Roots_Boss_03", false);
+        const bool individualUnhide = ov.alphaFor("OVERLAY_Roots_Boss_03") == 1.0f &&
+                                      ov.alphaFor("OVERLAY_Roots_Boss_01") == 0.0f;
+        ov.setAlpha("OVERLAY_Haze_Floor", 0.35f);
+        const bool hazeAlpha = std::fabs(ov.alphaFor("OVERLAY_Haze_Floor") - 0.35f) < 1.0e-4f;
+        std::vector<float> alphaOut;
+        ov.apply(allOverlays, alphaOut);
+        bool applyOk = alphaOut.size() == allOverlays.size();
+        for (size_t i = 0; i < alphaOut.size() && applyOk; ++i)
+            if (std::fabs(alphaOut[i] - ov.alphaFor(allOverlays[i])) > 1.0e-5f) applyOk = false;
+        ov.clear();
+        const bool clearOk = ov.alphaFor("OVERLAY_Roots_Boss_01") == 1.0f &&
+                             ov.alphaFor("OVERLAY_Roots_Boss_03") == 1.0f &&
+                             ov.alphaFor("OVERLAY_Haze_Floor") == 1.0f;
+        ch.check(defaultVisible && groupHidden && exactAlpha && individualUnhide && hazeAlpha && clearOk,
+                 "render: OverlayState per-node / per-prefix hide + alpha overrides (exact > prefix)",
+                 groupHidden && exactAlpha ? "" : "override rule failed");
+        ch.check(applyOk && allOverlays.size() == 53,
+                 "render: OverlayState::apply fills FrameState overlayAlpha for all 53 indoor nodes",
+                 fmt("entries=%.0f", static_cast<double>(alphaOut.size())));
+        ch.check(kMaxPointLights == 16, "render: point light cap raised 8 -> 16 (shader uLightPos[16])",
+                 fmt("kMaxPointLights=%.0f", static_cast<double>(kMaxPointLights)));
+    }
+
     // ---- parts computeDelta ----
     PartStates partStates;
     partStates.init(world);
@@ -587,7 +684,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
     const float xBlocked = wallPc.state().pos.x;
     const bool blockedOk = wallPc.state().grounded && xBlocked > 1.45f && xBlocked < 1.7f;
+    float camHitT = 0.0f;
+    const bool camRayBefore = wallWorld.raycast(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f), 5.0f, camHitT);
     const bool deltaSet = wallWorld.setPartDelta("PART_TestGate", glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 4.0f)));
+    float camMissT = 0.0f;
+    const bool camRayAfter = wallWorld.raycast(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f), 5.0f, camMissT);
     wallPc.resetAt(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f);
     for (int i = 0; i < 40; ++i) {
         PlayerInput in;
@@ -598,6 +699,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     const bool passedOk = deltaSet && wallPc.state().grounded && xPassed > 3.6f && xPassed < 4.4f;
     ch.check(blockedOk && passedOk, "collision: capsule wall blocks, dynamic COL_PART_* lifts with PART_* delta",
              fmt("x closed=%.2f -> lifted=%.2f", static_cast<double>(xBlocked), static_cast<double>(xPassed)));
+    {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "hit t=%.2f before, after=%s", static_cast<double>(camHitT),
+                      camRayAfter ? "hit" : "miss");
+        ch.check(camRayBefore && std::fabs(camHitT - 2.0f) < 0.02f && !camRayAfter,
+                 "collision: indoor camera raycast hits wall t=2.0 and misses lifted dynamic gate", buf);
+    }
 
     // real S1 COL: concatenated triangle count + spawn floor
     {

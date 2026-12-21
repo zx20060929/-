@@ -1,7 +1,8 @@
-// Gameplay session (M1a + M1b):
+// Gameplay session (M1a + M1b + M1c rendering controls):
 // - terrain + player controller (outdoor heightfield / indoor COL_* triangle ground)
 // - scene framework: lazy indoor scene loading, 0.35s fade transitions, checkpoint autosave,
 //   actor spawning per scene, indoor part poses / dynamic collision sync
+// - per-node OVERLAY_* opacity / node tint + emissive / per-scene lighting preset (M1c)
 // - third-person follow camera, Nexo animation, HUD + fade overlay.
 // Keeps main.cpp free of gameplay logic; rendering goes through FrameState / SceneRenderer.
 #pragma once
@@ -53,6 +54,11 @@ public:
 
     // Debug / self-test hooks.
     void debugSetPosition(glm::vec3 pos);
+    OverlayState& overlays() { return overlays_; }
+    const OverlayState& overlays() const { return overlays_; }
+    // Per-item / per-actor tint + additive emissive (key: node name, asset id or actor skin id).
+    void setNodeStyle(const std::string& key, glm::vec3 tint, glm::vec3 emissive);
+    void clearNodeStyles();
 
 private:
     bool ensureSceneLoaded(const std::string& sceneId, std::string& error);
@@ -102,6 +108,8 @@ private:
     std::unordered_map<std::string, int> actorSkins_;
     std::unordered_map<std::string, glm::vec3> partPivots_;
     std::vector<PartPose> partPoses_;
+    OverlayState overlays_;
+    std::vector<NodeTint> nodeTints_;
     bool hadSceneSwitch_ = false;
 
     FadeController fade_;

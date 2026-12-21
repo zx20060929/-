@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · M1c：渲染补齐（透明 / 逐节点覆盖层 / 室内光照 / 灯上限 16）
+
+- 透明：`scene` 读取 glTF `alphaMode`（OPAQUE / MASK / BLEND）并保存顶点 alpha；新增 `drawTransparentPass`（按距离相机由远到近排序、不写深度、`GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA`，不投影阴影）；仅当顶点 alpha < 0.999 或覆盖层透明度被调低时走透明 pass，alpha=1 的 BLEND（敌人 `M_Corrupt` 等）仍走不透明 pass，避免排序/阴影回归。
+- 逐节点覆盖层：`Scene::overlayNodes` + `DrawItem::overlayNode` + `FrameState.overlayAlpha`；新增 `OverlayState`（精确节点优先于最长前缀；`setHidden` / `setAlpha` / `setGroupHidden` / `setGroupAlpha` / `apply`），`GameSession` 每帧写入 `FrameState`（`OVERLAY_Haze_Floor` 可单独调 alpha，室内 53 个 `OVERLAY_*` 可逐组或逐根须隐藏）。
+- 光照与材质：`kMaxPointLights` 8 → 16（shader `uLightPos[16]`）；`scenes.json` 新增每场景 `lighting` preset（`sunScale/skyScale/groundScale/fogScale/fogDensity/shadows`），`GameSession::applyFrameState` 应用室内预设与 7 盏 `ANCHOR_light_*` 点光（S1–S3 关太阳阴影，S4–S6 半露天保留）；shader 新增 `uFogDensity`、`uAlphaMode`、`uOverlayAlpha`、`uTint`、`uEmissive`（`FrameState.nodeTints` + `GameSession::setNodeStyle` 支持按节点名 / 资产 id / Actor id 设 tint 与自发光）；`BoundAnchor` 也保存 extras。
+- 室内相机：`CollisionWorld::raycast`（Möller–Trumbore）供室内跟随相机防穿墙（解决 S2 入口等相机落在墙外的问题）。
+- 验证：MSBuild `Release|x64` 通过无警告；`--game-selftest` 60 PASS / `0 failure(s)`（新增 7 项：53 室内 `OVERLAY_*` 全为 BLEND、6 场景×7 灯锚点 42 个 extras 有效、光照预设、`OverlayState` 精确/前缀覆盖与 `apply`、灯上限 16、室内相机射线命中/抬升后穿透）；`--selftest selftest_shots` 23 张 / `0 failure(s)`，与 M1b 旧图逐像素对比 22/23 完全一致（`view_ui` 仅帧率文字差异）；`--game` 截图验证 S1–S6 室内与室外（存档恢复至各场景 checkpoint）：S1 齿轮/风轮可见、S2 室内可见、S3 螺旋坡与暖光可见、S4–S6 外院/卫兵/火盆与 7 灯正常、stderr 为空。
+
 ## 2026-12-21 · M1b：COL 碰撞 / 场景框架 / 存档骨架
 
 - 新增 `代码/ThreeTower/src/game/`：`collision`（`COL_*` 三角网格保留、XY 投影地面查询识别楼梯/坡道而非节点 AABB、3 球近似胶囊 vs 三角推离、`COL_PART_*` 随 `PART_*` 变换同步）、`world`（`scenes.json` / `parts.json` 数据加载与启动校验、Actor 列表与按稳定 id 的覆盖层开关、`PartStates` 位姿计算、`FadeController` 0.35s×2 渐黑）、`save`（版本化 JSON、临时文件+rename 原子写、坏档/版本不符回退）、`glbscan`（无 GL 的 glb 元数据/锚点 extras/COL 扫描，供自检）。

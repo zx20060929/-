@@ -1,6 +1,7 @@
-// Data-driven scene registry / part library / fade controller (M1b).
+// Data-driven scene registry / part library / fade + overlay controller (M1b + M1c).
 // - scenes.json : scene ids, indoor glb files, entry/exit/checkpoint anchors, actor spawns,
-//                 outdoor door / fortress gate mappings. All references validated against glb anchors.
+//                 outdoor door / fortress gate mappings, per-scene lighting presets.
+//                 All references validated against glb anchors.
 // - parts.json  : all 55 indoor PART_* definitions (rotate / translate / arc / static) + COL sync.
 #pragma once
 
@@ -34,6 +35,17 @@ struct SceneActorDef {
     std::string role = "minion"; // minion | captain | boss
 };
 
+// Per-scene lighting preset (M1c): outdoor keeps the daylight/dusk model; indoor lowers sun /
+// ambient / fog and optionally disables sun shadows (7 anchor lights carry the lit interior).
+struct EnvironmentPreset {
+    float sunScale = 1.0f;
+    float skyScale = 1.0f;
+    float groundScale = 1.0f;
+    float fogScale = 1.0f;
+    float fogDensity = 0.00048f;
+    bool shadows = true;
+};
+
 struct SceneDef {
     std::string id;              // "outdoor", "scene_windmill", ...
     std::string name;
@@ -47,6 +59,7 @@ struct SceneDef {
     std::vector<std::string> diaries;
     std::vector<SceneActorDef> actors;
     std::vector<DoorDef> doors;  // outdoor only
+    EnvironmentPreset env;       // lighting preset (scenes.json "lighting")
 
     bool isOutdoor() const { return kind == "outdoor"; }
 };
@@ -146,6 +159,24 @@ private:
     float timer_ = 0.0f;
     float alpha_ = 0.0f;
     TransitionRequest request_;
+};
+
+// Per-node / per-prefix opacity control for OVERLAY_* nodes (M1c).
+// Alpha 0 hides the node, 1 is fully visible; values in between scale vertex alpha in the blend pass.
+// Exact node rules take priority over the longest matching prefix rule.
+class OverlayState {
+public:
+    void clear();
+    void setHidden(const std::string& node, bool hidden);
+    void setAlpha(const std::string& node, float alpha);
+    void setGroupHidden(const std::string& prefix, bool hidden);
+    void setGroupAlpha(const std::string& prefix, float alpha);
+    float alphaFor(const std::string& node) const;
+    void apply(const std::vector<std::string>& overlayNodes, std::vector<float>& out) const;
+
+private:
+    std::unordered_map<std::string, float> exact_;
+    std::unordered_map<std::string, float> prefixes_;
 };
 
 } // namespace game

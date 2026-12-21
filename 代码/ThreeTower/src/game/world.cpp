@@ -203,6 +203,37 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
             }
         }
 
+        // Optional per-scene lighting preset (M1c): indoor scenes lower sun/ambient/fog.
+        const json::Value* lighting = sv.find("lighting");
+        if (lighting) {
+            if (!lighting->isObject()) {
+                error = ctx + ": lighting must be an object";
+                return false;
+            }
+            double num = 1.0;
+            if (!readNumber(*lighting, "sunScale", num, false, error, ctx + ".lighting")) return false;
+            def.env.sunScale = static_cast<float>(num);
+            num = 1.0;
+            if (!readNumber(*lighting, "skyScale", num, false, error, ctx + ".lighting")) return false;
+            def.env.skyScale = static_cast<float>(num);
+            num = 1.0;
+            if (!readNumber(*lighting, "groundScale", num, false, error, ctx + ".lighting")) return false;
+            def.env.groundScale = static_cast<float>(num);
+            num = 1.0;
+            if (!readNumber(*lighting, "fogScale", num, false, error, ctx + ".lighting")) return false;
+            def.env.fogScale = static_cast<float>(num);
+            num = 0.00048;
+            if (!readNumber(*lighting, "fogDensity", num, false, error, ctx + ".lighting")) return false;
+            def.env.fogDensity = static_cast<float>(num);
+            if (const json::Value* sh = lighting->find("shadows")) {
+                if (!sh->isBool()) {
+                    error = ctx + ".lighting: shadows must be a bool";
+                    return false;
+                }
+                def.env.shadows = sh->boolean;
+            }
+        }
+
         if (sceneIndex_.count(def.id)) {
             error = "scenes.json: duplicate scene id: " + def.id;
             return false;
@@ -506,6 +537,57 @@ bool FadeController::advance(float dt)
         }
     }
     return switched;
+}
+
+// ---------------------------------------------------------------------------
+// OverlayState (M1c per-node / per-prefix OVERLAY_* opacity)
+// ---------------------------------------------------------------------------
+void OverlayState::clear()
+{
+    exact_.clear();
+    prefixes_.clear();
+}
+
+void OverlayState::setHidden(const std::string& node, bool hidden)
+{
+    setAlpha(node, hidden ? 0.0f : 1.0f);
+}
+
+void OverlayState::setAlpha(const std::string& node, float alpha)
+{
+    exact_[node] = std::clamp(alpha, 0.0f, 1.0f);
+}
+
+void OverlayState::setGroupHidden(const std::string& prefix, bool hidden)
+{
+    setGroupAlpha(prefix, hidden ? 0.0f : 1.0f);
+}
+
+void OverlayState::setGroupAlpha(const std::string& prefix, float alpha)
+{
+    prefixes_[prefix] = std::clamp(alpha, 0.0f, 1.0f);
+}
+
+float OverlayState::alphaFor(const std::string& node) const
+{
+    auto exact = exact_.find(node);
+    if (exact != exact_.end()) return exact->second;
+    float best = 1.0f;
+    size_t bestLen = 0;
+    for (const auto& kv : prefixes_) {
+        if (kv.first.size() < bestLen) continue;
+        if (node.rfind(kv.first, 0) == 0 && kv.first.size() >= bestLen) {
+            bestLen = kv.first.size();
+            best = kv.second;
+        }
+    }
+    return best;
+}
+
+void OverlayState::apply(const std::vector<std::string>& overlayNodes, std::vector<float>& out) const
+{
+    out.resize(overlayNodes.size());
+    for (size_t i = 0; i < overlayNodes.size(); ++i) out[i] = alphaFor(overlayNodes[i]);
 }
 
 } // namespace game

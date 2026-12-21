@@ -28,6 +28,8 @@ struct GlbStaticInfo {
     std::vector<ColMesh> colMeshes;
     std::vector<std::string> partNodes;
     std::vector<std::string> overlayNodes;
+    int blendNodes = 0;         // mesh nodes with an alphaMode=BLEND primitive
+    int blendOverlayNodes = 0;  // OVERLAY_* mesh nodes with alphaMode=BLEND (M1c transparent pass)
 };
 
 bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId, int sceneGroup,

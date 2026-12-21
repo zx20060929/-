@@ -15,6 +15,8 @@
 #include "game/collision.h"
 
 enum class Kind : int { Lit = 0, Grass = 1, Water = 2, Seal = 3 };
+// glTF material alphaMode (M1c): opaque pass / alpha-test discard / blended transparent pass.
+enum class AlphaMode : unsigned char { Opaque = 0, Mask = 1, Blend = 2 };
 
 // Visibility driver of an item, resolved once at load time from the node / asset name.
 enum class ItemTag : unsigned char { Static, Terrain, Grass, River, Character, Enemy };
@@ -70,6 +72,9 @@ struct DrawItem {
     int enemyIndex = -1;        // 0..N-1 for enemy skins, -1 otherwise (viewer preview / legacy)
     glm::vec3 sealColor{1.0f};  // linear RGB, only for SEAL_* items
     int sceneGroup = 0;         // 0 = outdoor, 1..6 = indoor scenes (see scenes.json)
+    AlphaMode alphaMode = AlphaMode::Opaque; // opaque / mask (discard) / blend (transparent pass)
+    bool blendHasAlpha = false; // any vertex alpha < 0.999: true translucent BLEND (else visually opaque)
+    int overlayNode = -1;       // index into Scene::overlayNodes for OVERLAY_* items (per-node control)
 };
 
 // ---- skinned mesh (glTF skin + animations) ----
@@ -94,6 +99,12 @@ struct BoundAnchor {
     std::string name;
     int node = -1;
     glm::vec3 world{0.0f};
+    glm::vec3 extrasSize{0.0f};   // extras.size (Blender axes, metres)
+    bool hasSize = false;
+    glm::vec3 extrasColor{0.0f};  // extras.color converted sRGB hex -> linear RGB
+    bool hasColor = false;
+    float extrasIntensity = 0.0f;
+    float extrasRadius = 0.0f;
 };
 
 // One skinned model instance (skeleton + clips + joint palette + placement + playback).
@@ -190,6 +201,8 @@ struct Scene {
     std::vector<DrawItem> items;
     std::vector<Anchor> anchors;            // static glb anchors (fixed world positions)
     std::vector<game::ColMesh> colMeshes;   // COL_* collision proxies (world space)
+    std::vector<std::string> overlayNodes;  // unique OVERLAY_* node names (static glb assets)
+    std::unordered_map<std::string, int> overlayNodeIndex;
     std::vector<AssetSummary> assets;
     std::unordered_map<std::string, int> assetById;
     std::vector<GLuint> ownedTextures;
@@ -209,7 +222,15 @@ struct PartPose {
     glm::mat4 delta{1.0f};
 };
 
-static const int kMaxPointLights = 8;
+static const int kMaxPointLights = 16;
+static_assert(kMaxPointLights >= 16, "M1c: point light cap must be at least 16");
+
+// Per-item / per-actor tint + emissive override (M1c; matched by node name, asset id or skin id).
+struct NodeTint {
+    std::string key;
+    glm::vec3 tint{1.0f, 1.0f, 1.0f};
+    glm::vec3 emissive{0.0f, 0.0f, 0.0f};
+};
 
 // Per-frame state driving visibility, lighting, shadows and part animation.
 struct FrameState {
@@ -223,6 +244,7 @@ struct FrameState {
     glm::vec3 skyColor{0.34f, 0.42f, 0.55f};     // hemisphere ambient (up)
     glm::vec3 groundColor{0.16f, 0.15f, 0.14f};  // hemisphere ambient (down)
     glm::vec3 fogColor{0.58f, 0.62f, 0.68f};     // distance fog (linear HDR)
+    float fogDensity = 0.00048f;                 // distance fog density (M1c: per-scene preset)
     glm::vec3 skyTop{0.20f, 0.36f, 0.62f};
     glm::vec3 skyHorizon{0.72f, 0.80f, 0.88f};
 
@@ -258,6 +280,10 @@ struct FrameState {
     // scene framework (M1b): only items of this scene group are drawn (player = always visible).
     int activeSceneGroup = 0;
     std::vector<PartPose> partPoses;   // indoor PART_* pose deltas for the active scene
+
+    // M1c rendering controls:
+    std::vector<float> overlayAlpha;   // opacity factor per Scene::overlayNodes entry (0 = hidden; empty = 1)
+    std::vector<NodeTint> nodeTints;   // per-item / per-actor tint + emissive overrides
 
     int tideLevel = 1;          // 0..4, bridge rises at level == 2
 
@@ -305,6 +331,7 @@ private:
     struct MainUniforms {
         GLint viewProj = -1, model = -1, mode = -1, time = -1, skinned = -1, useVColor = -1, jointMat = -1;
         GLint tex = -1, useTex = -1, sealColor = -1, sealIntensity = -1, camPos = -1, fogColor = -1, rough = -1;
+        GLint fogDensity = -1, alphaMode = -1, overlayAlpha = -1, tint = -1, emissive = -1;
         GLint sunDir = -1, sunColor = -1, skyColor = -1, groundColor = -1;
         GLint shadowMap = -1, shadowVP = -1, shadowOn = -1;
         GLint lightCount = -1, lightPos = -1, lightColor = -1, lightRadius = -1;
@@ -317,6 +344,7 @@ private:
     void drawShadowPass(Scene& scene, const FrameState& st);
     void drawSkyPass(const FrameState& st);
     void drawScenePass(Scene& scene, const FrameState& st, bool shadowOn);
+    void drawTransparentPass(Scene& scene, const FrameState& st, bool shadowOn);
     void drawGlowPass(const FrameState& st);
 
     std::vector<GLuint> programs_;   // 0 main, 1 sky, 2 shadow, 3 glow

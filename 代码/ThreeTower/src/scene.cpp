@@ -129,7 +129,12 @@ uniform vec3 uSealColor;
 uniform float uSealIntensity;
 uniform vec3 uCamPos;
 uniform vec3 uFogColor;
+uniform float uFogDensity;
 uniform float uRough;
+uniform int uAlphaMode;       // 0 opaque, 1 mask (discard), 2 blend (transparent pass)
+uniform float uOverlayAlpha;  // per-overlay-node opacity factor (M1c)
+uniform vec3 uTint;           // per-item / per-actor tint (M1c)
+uniform vec3 uEmissive;       // per-item / per-actor additive emission (M1c)
 
 // lighting
 uniform vec3 uSunDir;        // toward the sun
@@ -142,11 +147,11 @@ uniform sampler2D uShadowMap;
 uniform mat4 uShadowVP;
 uniform int uShadowOn;
 
-// fire point lights
+// fire / indoor point lights (M1c: up to 16)
 uniform int uLightCount;
-uniform vec3 uLightPos[8];
-uniform vec3 uLightColor[8];
-uniform float uLightRadius[8];
+uniform vec3 uLightPos[16];
+uniform vec3 uLightColor[16];
+uniform float uLightRadius[16];
 
 out vec4 fragColor;   // linear HDR (tone-mapped later in PostFX)
 
@@ -251,12 +256,21 @@ void main()
         color = shade(albedo, N, vWorld, uRough);
     }
 
-    // gentle distance fog (HDR, tonemapped later)
+    // per-item / per-actor tint + additive emission (M1c)
+    color = color * uTint + uEmissive;
+
+    // gentle distance fog (HDR, tonemapped later; density is a per-scene preset)
     float dist = length(uCamPos - vWorld);
-    float fog = 1.0 - exp(-dist * 0.00048);
+    float fog = 1.0 - exp(-dist * uFogDensity);
     color = mix(color, uFogColor, clamp(fog, 0.0, 0.55));
 
-    fragColor = vec4(color, 1.0);
+    float outAlpha = 1.0;
+    if (uAlphaMode == 1) {
+        if (vColor.a * uOverlayAlpha < 0.5) discard;
+    } else if (uAlphaMode == 2) {
+        outAlpha = clamp(vColor.a * uOverlayAlpha, 0.0, 1.0);
+    }
+    fragColor = vec4(color, outAlpha);
 }
 )";
 
@@ -495,30 +509,56 @@ static bool parseHexColorLinear(const std::string& hex, glm::vec3& out)
     return true;
 }
 
-static void parseAnchorExtras(const cgltf_node* node, Anchor& a)
+struct ParsedExtras {
+    glm::vec3 size{0.0f};
+    bool hasSize = false;
+    glm::vec3 color{0.0f};
+    bool hasColor = false;
+    float intensity = 0.0f;
+    float radius = 0.0f;
+};
+
+static ParsedExtras parseNodeExtras(const cgltf_node* node)
 {
-    if (!node->extras.data || node->extras.data[0] == '\0') return;
+    ParsedExtras out;
+    if (!node || !node->extras.data || node->extras.data[0] == '\0') return out;
     game::json::Value ex;
     std::string jerr;
-    if (!game::json::parse(node->extras.data, ex, jerr) || !ex.isObject()) return;
+    if (!game::json::parse(node->extras.data, ex, jerr) || !ex.isObject()) return out;
     if (const game::json::Value* size = ex.find("size")) {
         if (size->isArray() && size->array.size() == 3 && size->array[0].isNumber() &&
             size->array[1].isNumber() && size->array[2].isNumber()) {
-            a.extrasSize = glm::vec3(static_cast<float>(size->array[0].number),
-                                     static_cast<float>(size->array[1].number),
-                                     static_cast<float>(size->array[2].number));
-            a.hasSize = true;
+            out.size = glm::vec3(static_cast<float>(size->array[0].number),
+                                 static_cast<float>(size->array[1].number),
+                                 static_cast<float>(size->array[2].number));
+            out.hasSize = true;
         }
     }
     if (const game::json::Value* color = ex.find("color")) {
-        if (color->isString() && parseHexColorLinear(color->string, a.extrasColor)) a.hasColor = true;
+        if (color->isString() && parseHexColorLinear(color->string, out.color)) out.hasColor = true;
     }
     if (const game::json::Value* intensity = ex.find("intensity")) {
-        if (intensity->isNumber()) a.extrasIntensity = static_cast<float>(intensity->number);
+        if (intensity->isNumber()) out.intensity = static_cast<float>(intensity->number);
     }
     if (const game::json::Value* radius = ex.find("radius")) {
-        if (radius->isNumber()) a.extrasRadius = static_cast<float>(radius->number);
+        if (radius->isNumber()) out.radius = static_cast<float>(radius->number);
     }
+    return out;
+}
+
+static AlphaMode alphaModeFromMaterial(const cgltf_material* mat)
+{
+    if (!mat) return AlphaMode::Opaque;
+    if (mat->alpha_mode == cgltf_alpha_mode_blend) return AlphaMode::Blend;
+    if (mat->alpha_mode == cgltf_alpha_mode_mask) return AlphaMode::Mask;
+    return AlphaMode::Opaque;
+}
+
+static bool hasTranslucentAlpha(const std::vector<Vertex>& verts)
+{
+    for (const Vertex& v : verts)
+        if (v.color.a < 0.999f) return true;
+    return false;
 }
 
 static glm::mat4 pivotRotation(glm::vec3 pivot, const glm::mat4& rot)
@@ -661,9 +701,12 @@ static float roughFor(const DrawItem& it)
     return 0.88f;
 }
 
-// Visibility + model matrix for one item (shared by the shadow and the lit pass).
-static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState& st, glm::mat4& model)
+// Visibility + model matrix for one item (shared by the shadow, lit and transparent passes).
+// overlayAlpha receives the per-node OVERLAY_* opacity factor (1 by default).
+static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState& st, glm::mat4& model,
+                        float& overlayAlpha)
 {
+    overlayAlpha = 1.0f;
     // ---- scene group filter (outdoor = 0, indoor 1..6; player skin = -1 always) ----
     if (it.skinIndex < 0) {
         if (it.sceneGroup != st.activeSceneGroup) return false;
@@ -671,6 +714,13 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
         const SkinnedInstance& in = scene.skins[it.skinIndex];
         if (in.sceneGroup >= 0 && in.sceneGroup != st.activeSceneGroup) return false;
         if (!in.visible) return false;
+    }
+
+    // ---- per-overlay-node opacity control (M1c: hide / fade modern OVERLAY_* nodes) ----
+    if (it.overlayNode >= 0 && static_cast<size_t>(it.overlayNode) < st.overlayAlpha.size()) {
+        const float a = std::clamp(st.overlayAlpha[static_cast<size_t>(it.overlayNode)], 0.0f, 1.0f);
+        if (a <= 0.0005f) return false;
+        overlayAlpha = a;
     }
 
     bool visible;
@@ -743,6 +793,23 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
             break;
     }
     return true;
+}
+
+// Per-item / per-actor tint + emissive overrides (matched by node name, asset id or skin id).
+static void resolveNodeStyle(const Scene& scene, const DrawItem& it, const FrameState& st, glm::vec3& tint,
+                             glm::vec3& emissive)
+{
+    tint = glm::vec3(1.0f);
+    emissive = glm::vec3(0.0f);
+    for (const NodeTint& nt : st.nodeTints) {
+        bool match = (nt.key == it.nodeName || nt.key == it.assetId);
+        if (!match && it.skinIndex >= 0 && static_cast<size_t>(it.skinIndex) < scene.skins.size())
+            match = (nt.key == scene.skins[static_cast<size_t>(it.skinIndex)].id);
+        if (match) {
+            tint = nt.tint;
+            emissive = nt.emissive;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -858,6 +925,9 @@ bool SceneRenderer::init(std::string& err)
     mainU_.useTex = loc(main, "uUseTex");           mainU_.sealColor = loc(main, "uSealColor");
     mainU_.sealIntensity = loc(main, "uSealIntensity"); mainU_.camPos = loc(main, "uCamPos");
     mainU_.fogColor = loc(main, "uFogColor");       mainU_.rough = loc(main, "uRough");
+    mainU_.fogDensity = loc(main, "uFogDensity");   mainU_.alphaMode = loc(main, "uAlphaMode");
+    mainU_.overlayAlpha = loc(main, "uOverlayAlpha"); mainU_.tint = loc(main, "uTint");
+    mainU_.emissive = loc(main, "uEmissive");
     mainU_.sunDir = loc(main, "uSunDir");           mainU_.sunColor = loc(main, "uSunColor");
     mainU_.skyColor = loc(main, "uSkyColor");       mainU_.groundColor = loc(main, "uGroundColor");
     mainU_.shadowMap = loc(main, "uShadowMap");     mainU_.shadowVP = loc(main, "uShadowVP");
@@ -1044,7 +1114,13 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
             anchor.assetId = assetId;
             anchor.world = w;
             anchor.sceneGroup = group;
-            parseAnchorExtras(node, anchor);
+            const ParsedExtras px = parseNodeExtras(node);
+            anchor.extrasSize = px.size;
+            anchor.hasSize = px.hasSize;
+            anchor.extrasColor = px.color;
+            anchor.hasColor = px.hasColor;
+            anchor.extrasIntensity = px.intensity;
+            anchor.extrasRadius = px.radius;
             scene.anchors.push_back(std::move(anchor));
             continue;
         }
@@ -1063,6 +1139,17 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
 
         const glm::mat4 model = Tplace * C * Mg;
         const glm::vec3 pivot = glm::vec3(model * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        int overlayNode = -1;
+        if (isOverlay) {
+            auto oit = scene.overlayNodeIndex.find(name);
+            if (oit == scene.overlayNodeIndex.end()) {
+                overlayNode = static_cast<int>(scene.overlayNodes.size());
+                scene.overlayNodes.push_back(name);
+                scene.overlayNodeIndex[name] = overlayNode;
+            } else {
+                overlayNode = oit->second;
+            }
+        }
 
         for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
             const cgltf_primitive* prim = &node->mesh->primitives[pi];
@@ -1094,6 +1181,9 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
             item.hasVColor = hasColor;
             item.sealColor = sealColor;
             item.sceneGroup = group;
+            item.alphaMode = alphaModeFromMaterial(prim->material);
+            item.blendHasAlpha = hasTranslucentAlpha(verts);
+            item.overlayNode = overlayNode;
             item.rough = roughFor(item);
             if ((kind == Kind::Grass || kind == Kind::Water) && embeddedTex)
                 item.texture = embeddedTex;
@@ -1272,7 +1362,18 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
 
         if (startsWith(name, "ANCHOR_")) {
             sum.nodesAnchor++;
-            in.anchors.push_back({name, (int)ni, place});
+            BoundAnchor ba;
+            ba.name = name;
+            ba.node = (int)ni;
+            ba.world = place;
+            const ParsedExtras px = parseNodeExtras(node);
+            ba.extrasSize = px.size;
+            ba.hasSize = px.hasSize;
+            ba.extrasColor = px.color;
+            ba.hasColor = px.hasColor;
+            ba.extrasIntensity = px.intensity;
+            ba.extrasRadius = px.radius;
+            in.anchors.push_back(std::move(ba));
             continue;
         }
         const bool isOverlay = startsWith(name, "OVERLAY_");
@@ -1318,6 +1419,8 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
                 item.isSeal = isSeal;
                 item.isProp = isProp;
                 item.hasVColor = hasColor;
+                item.alphaMode = alphaModeFromMaterial(node->mesh->primitives[pi].material);
+                item.blendHasAlpha = hasTranslucentAlpha(verts);
                 item.texture = tex;
                 item.rough = roughFor(item);
                 buildInterleavedMesh(verts, indices, item, buffers_);
@@ -1384,6 +1487,8 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
             item.hasVColor = hasColor;
             item.enemyIndex = isCharacter ? -1 : enemyIndex;
             item.sealColor = glm::vec3(1.0f);
+            item.alphaMode = alphaModeFromMaterial(prim->material);
+            item.blendHasAlpha = hasTranslucentAlpha(verts);
             item.texture = tex;
             item.rough = roughFor(item);
 
@@ -1586,6 +1691,7 @@ void SceneRenderer::draw(Scene& scene, const FrameState& st)
     drawShadowPass(scene, st);
     drawSkyPass(st);
     drawScenePass(scene, st, st.shadowsEnabled);
+    drawTransparentPass(scene, st, st.shadowsEnabled);
     drawGlowPass(st);
 
     glActiveTexture(GL_TEXTURE2);
@@ -1619,8 +1725,10 @@ void SceneRenderer::drawShadowPass(Scene& scene, const FrameState& st)
     int boundSkin = -2;
     for (const DrawItem& it : scene.items) {
         if (it.kind == Kind::Grass || it.kind == Kind::Water) continue; // no grass/water shadows
+        if (it.alphaMode == AlphaMode::Blend && it.blendHasAlpha) continue; // no translucent shadows
         glm::mat4 model;
-        if (!resolveItem(scene, it, st, model)) continue;
+        float overlayAlpha = 1.0f;
+        if (!resolveItem(scene, it, st, model, overlayAlpha)) continue;
         glUniformMatrix4fv(shadowU_.model, 1, GL_FALSE, &model[0][0]);
         glUniform1i(shadowU_.skinned, it.skinIndex >= 0 ? 1 : 0);
         if (it.skinIndex != boundSkin) {
@@ -1668,6 +1776,7 @@ void SceneRenderer::drawScenePass(Scene& scene, const FrameState& st, bool shado
     glUniform3fv(mainU_.skyColor, 1, &st.skyColor.x);
     glUniform3fv(mainU_.groundColor, 1, &st.groundColor.x);
     glUniform3fv(mainU_.fogColor, 1, &st.fogColor.x);
+    glUniform1f(mainU_.fogDensity, st.fogDensity);
     glUniform1f(mainU_.time, st.time);
     glUniformMatrix4fv(mainU_.shadowVP, 1, GL_FALSE, &st.shadowVP[0][0]);
     glUniform1i(mainU_.shadowOn, shadowOn ? 1 : 0);
@@ -1687,7 +1796,13 @@ void SceneRenderer::drawScenePass(Scene& scene, const FrameState& st, bool shado
     int boundTex = -1;
     for (const DrawItem& it : scene.items) {
         glm::mat4 model;
-        if (!resolveItem(scene, it, st, model)) continue;
+        float overlayAlpha = 1.0f;
+        if (!resolveItem(scene, it, st, model, overlayAlpha)) continue;
+        // True translucent BLEND items (vertex alpha < 1, or overlay faded below 1) go to the
+        // transparent pass; BLEND materials with alpha = 1 stay in the opaque pass (depth + shadows).
+        if (it.alphaMode == AlphaMode::Blend && (it.blendHasAlpha || overlayAlpha < 0.999f)) continue;
+        glm::vec3 tint(1.0f), emissive(0.0f);
+        resolveNodeStyle(scene, it, st, tint, emissive);
 
         glUniformMatrix4fv(mainU_.model, 1, GL_FALSE, &model[0][0]);
         glUniform1i(mainU_.mode, (int)it.kind);
@@ -1695,6 +1810,10 @@ void SceneRenderer::drawScenePass(Scene& scene, const FrameState& st, bool shado
         glUniform1i(mainU_.useVColor, it.hasVColor ? 1 : 0);
         glUniform1i(mainU_.useTex, it.texture != 0 ? 1 : 0);
         glUniform1f(mainU_.rough, it.rough);
+        glUniform1i(mainU_.alphaMode, (int)it.alphaMode);
+        glUniform1f(mainU_.overlayAlpha, overlayAlpha);
+        glUniform3fv(mainU_.tint, 1, &tint.x);
+        glUniform3fv(mainU_.emissive, 1, &emissive.x);
 
         if (it.skinIndex != boundSkin) {
             glActiveTexture(GL_TEXTURE2);
@@ -1718,6 +1837,103 @@ void SceneRenderer::drawScenePass(Scene& scene, const FrameState& st, bool shado
         lastDrawnItems++;
         lastDrawnTris += it.indexCount / 3;
     }
+}
+
+// Transparent pass (M1c): blend items (M_Corrupt haze/roots, Shade, etc.) sorted back-to-front,
+// depth-tested against the opaque scene, no depth writes, standard alpha blending.
+void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool shadowOn)
+{
+    struct TransparentDraw {
+        const DrawItem* item = nullptr;
+        glm::mat4 model{1.0f};
+        float overlayAlpha = 1.0f;
+        float dist2 = 0.0f;
+    };
+    std::vector<TransparentDraw> draws;
+    for (const DrawItem& it : scene.items) {
+        if (it.alphaMode != AlphaMode::Blend) continue;
+        glm::mat4 model;
+        float overlayAlpha = 1.0f;
+        if (!resolveItem(scene, it, st, model, overlayAlpha)) continue;
+        if (!(it.blendHasAlpha || overlayAlpha < 0.999f)) continue;   // visually opaque -> opaque pass
+        const glm::vec3 center = glm::vec3(model * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        TransparentDraw d;
+        d.item = &it;
+        d.model = model;
+        d.overlayAlpha = overlayAlpha;
+        d.dist2 = glm::length2(st.camPos - center);
+        draws.push_back(d);
+    }
+    if (draws.empty()) return;
+    std::sort(draws.begin(), draws.end(), [](const TransparentDraw& a, const TransparentDraw& b) {
+        return a.dist2 > b.dist2;   // farthest first
+    });
+
+    const GLuint prog = programs_[0];
+    glUseProgram(prog);
+    glUniformMatrix4fv(mainU_.viewProj, 1, GL_FALSE, &st.viewProj[0][0]);
+    glUniform3fv(mainU_.camPos, 1, &st.camPos.x);
+    glUniform3fv(mainU_.sunDir, 1, &st.sunDir.x);
+    glUniform3fv(mainU_.sunColor, 1, &st.sunColor.x);
+    glUniform3fv(mainU_.skyColor, 1, &st.skyColor.x);
+    glUniform3fv(mainU_.groundColor, 1, &st.groundColor.x);
+    glUniform3fv(mainU_.fogColor, 1, &st.fogColor.x);
+    glUniform1f(mainU_.fogDensity, st.fogDensity);
+    glUniform1f(mainU_.time, st.time);
+    glUniformMatrix4fv(mainU_.shadowVP, 1, GL_FALSE, &st.shadowVP[0][0]);
+    glUniform1i(mainU_.shadowOn, shadowOn ? 1 : 0);
+    const int lc = glm::clamp(st.lightCount, 0, kMaxPointLights);
+    glUniform1i(mainU_.lightCount, lc);
+    if (lc > 0) {
+        glUniform3fv(mainU_.lightPos, lc, &st.lightPos[0].x);
+        glUniform3fv(mainU_.lightColor, lc, &st.lightColor[0].x);
+        glUniform1fv(mainU_.lightRadius, lc, &st.lightRadius[0]);
+    }
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, shadowTex_);
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+
+    int boundSkin = -2;
+    int boundTex = -1;
+    for (const TransparentDraw& d : draws) {
+        const DrawItem& it = *d.item;
+        glm::vec3 tint(1.0f), emissive(0.0f);
+        resolveNodeStyle(scene, it, st, tint, emissive);
+        glUniformMatrix4fv(mainU_.model, 1, GL_FALSE, &d.model[0][0]);
+        glUniform1i(mainU_.mode, (int)it.kind);
+        glUniform1i(mainU_.skinned, it.skinIndex >= 0 ? 1 : 0);
+        glUniform1i(mainU_.useVColor, it.hasVColor ? 1 : 0);
+        glUniform1i(mainU_.useTex, it.texture != 0 ? 1 : 0);
+        glUniform1f(mainU_.rough, it.rough);
+        glUniform1i(mainU_.alphaMode, (int)AlphaMode::Blend);
+        glUniform1f(mainU_.overlayAlpha, d.overlayAlpha);
+        glUniform3fv(mainU_.tint, 1, &tint.x);
+        glUniform3fv(mainU_.emissive, 1, &emissive.x);
+        if (it.kind == Kind::Seal || it.isSeal) {
+            glUniform3fv(mainU_.sealColor, 1, &it.sealColor.x);
+            glUniform1f(mainU_.sealIntensity, (it.sealOwner >= 0 && st.clean[it.sealOwner]) ? 2.8f : 0.10f);
+        }
+        if (it.skinIndex != boundSkin) {
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_BUFFER, it.skinIndex >= 0 ? scene.skins[it.skinIndex].jointTex : 0);
+            boundSkin = it.skinIndex;
+        }
+        if ((int)it.texture != boundTex) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, it.texture);
+            boundTex = (int)it.texture;
+        }
+        glBindVertexArray(it.vao);
+        glDrawElements(GL_TRIANGLES, it.indexCount, GL_UNSIGNED_INT, nullptr);
+        lastDrawnItems++;
+        lastDrawnTris += it.indexCount / 3;
+    }
+
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
 }
 
 void SceneRenderer::drawGlowPass(const FrameState& st)

@@ -48,6 +48,10 @@ public:
     // Vertical downward ray from zMax to zMin (used for spawns).
     bool raycastDown(float x, float y, float zMax, float zMin, float& outZ) const;
 
+    // Generic ray vs active triangles (double-sided Moeller-Trumbore); returns nearest hit in (0, maxDist).
+    // Used by the indoor follow camera to stay inside rooms/walls (M1c).
+    bool raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, float& outT) const;
+
     // Pushes a vertical capsule out of active triangles. `pos` is the feet position.
     // With `grounded == true`, bottom-sphere floor contacts (normal.z > 0.55) are ignored because
     // the ground snap already handles them. Returns true when any contact was resolved.

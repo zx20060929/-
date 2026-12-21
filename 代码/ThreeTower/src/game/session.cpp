@@ -526,6 +526,10 @@ void GameSession::updateCamera(float dt)
                 break;
             }
         }
+    } else if (!collision_.empty()) {
+        // Indoor follow camera: pull in before hitting walls / floors (COL_* triangles).
+        float hitT = 0.0f;
+        if (collision_.raycast(camTarget_, dir, camDist_, hitT)) d = std::max(hitT - 0.25f, 0.8f);
     }
     camEffDist_ = std::clamp(d, 0.8f, camDist_);
 }
@@ -668,12 +672,20 @@ void GameSession::applyFrameState(FrameState& st) const
     st.partPoses = partPoses_;
     st.showEnemies = true;
     st.showCharacter = true;
+    st.nodeTints = nodeTints_;
+    if (scene_) overlays_.apply(scene_->overlayNodes, st.overlayAlpha);
 
-    if (activeSceneGroup_ > 0) {
-        // Minimal indoor framing for M1b (M1c refines presets, transparency and 16-light ceiling).
-        st.sunColor *= 0.55f;
-        st.skyColor *= 0.85f;
-        st.fogColor *= 0.40f;
+    const SceneDef* def = world_.findScene(activeScene_);
+    if (def && !def->isOutdoor()) {
+        // Per-scene lighting preset (M1c): indoor scenes lower sun / ambient / fog and may
+        // disable sun shadows; 7 ANCHOR_light_* point lights carry the lit interior.
+        const EnvironmentPreset& env = def->env;
+        st.sunColor *= env.sunScale;
+        st.skyColor *= env.skyScale;
+        st.groundColor *= env.groundScale;
+        st.fogColor *= env.fogScale;
+        st.fogDensity = env.fogDensity;
+        st.shadowsEnabled = env.shadows;
         if (scene_) {
             for (const Anchor& a : scene_->anchors) {
                 if (a.sceneGroup != activeSceneGroup_) continue;
@@ -687,6 +699,23 @@ void GameSession::applyFrameState(FrameState& st) const
             }
         }
     }
+}
+
+void GameSession::setNodeStyle(const std::string& key, glm::vec3 tint, glm::vec3 emissive)
+{
+    for (NodeTint& nt : nodeTints_) {
+        if (nt.key == key) {
+            nt.tint = tint;
+            nt.emissive = emissive;
+            return;
+        }
+    }
+    nodeTints_.push_back(NodeTint{key, tint, emissive});
+}
+
+void GameSession::clearNodeStyles()
+{
+    nodeTints_.clear();
 }
 
 void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float& dist) const
@@ -728,7 +757,7 @@ void GameSession::drawHud() const
     ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.55f);
     ImGui::Begin("##gamehud", nullptr, flags);
-    ImGui::Text("三塔之村 · M1b 碰撞 / 场景 / 存档");
+    ImGui::Text("三塔之村 · M1c 碰撞 / 场景 / 渲染");
     ImGui::Text("场景：%s", def ? def->name.c_str() : activeScene_.c_str());
     ImGui::Text("位置 (%.2f, %.2f, %.2f)  %s", static_cast<double>(ps.pos.x), static_cast<double>(ps.pos.y),
                 static_cast<double>(ps.pos.z), ps.grounded ? "着地" : "空中");
