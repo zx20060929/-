@@ -3,6 +3,12 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · 修复：显式户外出生点越界
+
+- `代码/ThreeTower/src/game/player.cpp`：`PlayerController::resetAt` 在室外模式将 X/Y 夹取到地形安全边界并重采样高度；室内网格地面模式仍保留锚点位置。
+- `--game-selftest` 新增 `resetAt` 越界回归，验证坐标 / 地形高度 / 朝向；玩法自检总计 67 项。
+- 验证：MSBuild `Release|x64` 通过、0 警告 / 0 错误；`--game-selftest` 67 PASS / `0 failure(s)`；`--selftest selftest_shots` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · 修复：Windows 存档覆盖原子替换
 
 - `代码/ThreeTower/src/game/save.cpp`：Windows 改用同目录临时文件 + `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` 替换现有存档；移除「先删除旧档再重命名」的回退，替换失败时保留旧档。

@@ -213,6 +213,19 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     ch.check(pc.state().pos.x <= maxAllowedX + 0.001f, "player: cannot walk past terrain bounds",
              fmt("x=%.3f (limit %.2f)", static_cast<double>(pc.state().pos.x), static_cast<double>(maxAllowedX)));
 
+    PlayerController explicitSpawnPc;
+    const bool explicitSpawnInit = explicitSpawnPc.init(terrain, spawn, err);
+    const glm::vec3 outOfBoundsSpawn(terrain.xMax() + 50.0f, terrain.yMin() - 50.0f, 123.0f);
+    explicitSpawnPc.resetAt(outOfBoundsSpawn, outOfBoundsSpawn.z, 0.75f);
+    const float maxAllowedY = terrain.yMax() - explicitSpawnPc.config().boundsMargin;
+    const float minAllowedY = terrain.yMin() + explicitSpawnPc.config().boundsMargin;
+    const bool explicitSpawnClamped = explicitSpawnInit &&
+                                      std::fabs(explicitSpawnPc.state().pos.x - maxAllowedX) < 0.001f &&
+                                      std::fabs(explicitSpawnPc.state().pos.y - minAllowedY) < 0.001f &&
+                                      std::fabs(explicitSpawnPc.state().pos.z - terrain.heightAt(maxAllowedX, minAllowedY)) < 0.001f &&
+                                      std::fabs(explicitSpawnPc.state().yaw - 0.75f) < 0.001f;
+    ch.check(explicitSpawnClamped, "player: resetAt clamps outdoor spawn and samples terrain height");
+
     // =====================================================================
     // M1b: world data / glb reference validation
     // =====================================================================

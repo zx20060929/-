@@ -39,8 +39,19 @@ void PlayerController::reset(glm::vec3 spawn)
 
 void PlayerController::resetAt(glm::vec3 spawn, float groundZ, float yaw)
 {
+    if (!terrain_) return;
+
+    float x = spawn.x;
+    float y = spawn.y;
+    if (!meshGround_) {
+        const float margin = config_.boundsMargin;
+        x = std::clamp(x, terrain_->xMin() + margin, terrain_->xMax() - margin);
+        y = std::clamp(y, terrain_->yMin() + margin, terrain_->yMax() - margin);
+        groundZ = terrain_->heightAt(x, y);
+    }
+
     state_ = PlayerState{};
-    state_.pos = glm::vec3(spawn.x, spawn.y, groundZ);
+    state_.pos = glm::vec3(x, y, groundZ);
     state_.yaw = yaw;
     state_.grounded = true;
     coyote_ = config_.coyoteTime;
