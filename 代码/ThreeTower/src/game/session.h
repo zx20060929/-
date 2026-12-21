@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -94,6 +95,12 @@ public:
     void setTideLevel(int level);
     // ---- M3 puzzle / interaction debug + selftest hooks ----
     void debugApplyPuzzleEffect(const PuzzleEffect& e, bool restore = false);
+    void debugHandleReaction(const ReactionEvent& e);
+    void debugSetActiveScene(const std::string& sceneId);
+    void debugRestoreActiveScene();
+    bool debugPuzzleSolved(const std::string& id) const { return puzzles_.isSolved(id); }
+    int debugSequenceIndex(const std::string& id) const { return puzzles_.sequenceIndex(id); }
+    bool debugPartHidden(const std::string& node) const { return hiddenParts_.count(node) > 0; }
     bool overlayHidden(const std::string& node) const;
     float partValue(const std::string& node) const { return parts_.value(node); }
     bool debugRunInteraction(const std::string& id);
@@ -142,6 +149,11 @@ private:
     // 部件摆动脉冲清零：先复位部件值再清表，避免部件卡在半途角度。
     void resetPartPulses();
     void advancePartTweens(float dt);
+    // M5 场景可视化同步：S6 火盆点亮状态 / S3 谜题火焰与藤蔓 / AshGuard 灯座。
+    void syncSceneVisualState();
+    void syncCinderBraziers();
+    void syncBeaconPuzzleVisuals();
+    void syncAshGuardLamps();
     // 进度谜题 linkedParts → 部件值联动（含反向齿轮）；counter 谜题（S5 水位浮桥）同样联动。
     void syncLinkedParts();
     // drivesTide 的 counter 谜题（S5 水位）：计数同步到 tideLevel_ / 存档，≥3 淹桥提示。
@@ -241,6 +253,7 @@ private:
     std::vector<glm::vec3> cfgShieldPoints_;                      // 当前守护者护盾点世界坐标（applyFrameState 光点用）
     std::unordered_map<std::string, glm::vec3> partPivots_;
     std::vector<PartPose> partPoses_;
+    std::unordered_set<std::string> hiddenParts_;   // M5 hidePart / showPart（烧毁藤蔓/干草绳等）
     OverlayState overlays_;
     std::vector<NodeTint> nodeTints_;
 

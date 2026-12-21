@@ -243,6 +243,15 @@ bool CollisionWorld::setPartEnabled(const std::string& partName, bool enabled)
     return true;
 }
 
+bool CollisionWorld::isPartEnabled(const std::string& partName) const
+{
+    auto it = partSlotByName_.find(partName);
+    if (it == partSlotByName_.end()) return false;
+    const size_t slot = static_cast<size_t>(it->second);
+    if (slot >= partEnabled_.size()) return false;
+    return partEnabled_[slot];
+}
+
 bool CollisionWorld::isTriEnabled(const Tri& t) const
 {
     if (t.partSlot < 0) return true;

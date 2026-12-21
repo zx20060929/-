@@ -239,7 +239,7 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                                SceneScan* scan, const std::string& ctx) -> bool {
         static const std::unordered_set<std::string> kOps = {
             "partMove", "hideOverlay", "showOverlay", "disableCol", "enableCol",
-            "grantOrb", "diary", "toast", "cinematic", "flag"};
+            "hidePart", "showPart", "grantOrb", "diary", "toast", "cinematic", "flag"};
         for (std::size_t i = 0; i < effects.size(); ++i) {
             const PuzzleEffectDef& e = effects[i];
             const std::string ectx = ctx + "[" + std::to_string(i) + "](" + e.op + ":" + e.target + ")";
@@ -247,7 +247,8 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                 error = ectx + ": unknown effect op '" + e.op + "'";
                 return false;
             }
-            if (e.op == "partMove" || e.op == "disableCol" || e.op == "enableCol") {
+            if (e.op == "partMove" || e.op == "disableCol" || e.op == "enableCol" ||
+                e.op == "hidePart" || e.op == "showPart") {
                 const PartDef* pd = world.findPart(e.target);
                 if (!pd || pd->scene != sceneId) {
                     error = ectx + ": unknown PART in scene '" + sceneId + "'";
@@ -257,7 +258,7 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                     error = ectx + ": partMove value must be in [0,1]";
                     return false;
                 }
-                if (e.op != "partMove") {
+                if (e.op == "disableCol" || e.op == "enableCol") {
                     if (pd->col.empty()) {
                         error = ectx + ": PART has no COL_PART_* collider";
                         return false;

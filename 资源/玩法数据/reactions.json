@@ -158,6 +158,26 @@
       "notes": "强化风持续吹散（S1 Boss 每团根须约需 2 秒，节奏参数归 M3 谜题/Boss 配置）；S4 内院根须门由风铃序列解除，不走本反应。"
     },
     {
+      "id": "sealed_lamp",
+      "name": "受庇护灯座",
+      "actions": {
+        "wind": {"basic": "none", "charged": "none"},
+        "water": {"basic": "none", "charged": "none"},
+        "fire": {"basic": "none", "charged": "light"}
+      },
+      "notes": "灰烬守卫塔顶灯座：仅强化火通道可点亮；依次点亮四座灯座破除黑暗庇护。"
+    },
+    {
+      "id": "hay_windfire",
+      "name": "干草带（风助火势）",
+      "actions": {
+        "wind": {"basic": "ignite_downwind", "charged": "ignite_downwind"},
+        "water": {"basic": "wet", "charged": "wet"},
+        "fire": {"basic": "ignite_spread", "charged": "ignite_spread"}
+      },
+      "notes": "S3 四层组合：火先点燃干草带，风使火顺风沿干草绳蔓延并点燃远端火盆。"
+    },
+    {
       "id": "grass",
       "name": "草地",
       "actions": {

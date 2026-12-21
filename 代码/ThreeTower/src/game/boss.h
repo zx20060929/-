@@ -45,8 +45,9 @@ struct BossEvent {
         RootBroken,       // index = 护盾点序号 0..N-1, pos = 护盾点坐标（守护者通用）
         RootReset,        // 二轮护盾点重置（全部恢复显示）
         WindowStart,      // value = 窗口时长 s
-        RingBurst,        // pos = 中心, value = 半径（队长水环）
-        LeapSplash        // pos = 落点（守护者 leap 落地淤泥池）
+        RingBurst,        // pos = 中心, value = 半径（队长水环 / 守夜长火环）
+        LeapSplash,       // pos = 落点（守护者 leap 落地淤泥池）
+        ExtinguishLamp    // index = 被吹灭的灯座序号, pos = 灯座位置（AshGuard 二阶段）
     };
     Type type = Type::Toast;
     std::string text;
@@ -76,12 +77,15 @@ public:
     float hpFraction(const CombatRuntime& combat) const;
     // 守护者模板（millstone / sludge 共用破 N 点 → 窗口 → 二轮 → Liberate 流程）。
     bool guardian() const { return configured() && (cfg_.def.templateType == "millstone" ||
-                                                    cfg_.def.templateType == "sludge"); }
+                                                    cfg_.def.templateType == "sludge" ||
+                                                    cfg_.def.templateType == "ashguard"); }
 
     // ---- 守护者护盾点（原 Millstone 根须，M4 泛化）----
     // 连续强化反应事件（每次通道 tick 调用）：仅当前顺序护盾点累积 exposure，满则破点。
     void onRootReaction(int rootIndex, float dt);
     bool rootHidden(int index) const;
+    // 所有护盾点是否已破（击败后视为全破；供壳/整体护盾覆盖层显隐，避免依赖 rootIndex 被狂怒清零）。
+    bool allRootsBroken() const;
     int shieldCount() const { return shieldCount_; }
     int rootIndex() const { return rootIndex_; }
     float rootExposure() const { return rootExposure_; }
@@ -102,7 +106,7 @@ public:
 private:
     enum class Action {
         None, AttackWindup, AttackRecover, ChargeWindup, ChargeDash, ChargeRecover,
-        SummonWindup, SlamWindup
+        SummonWindup, SlamWindup, ExtinguishWindup, ExtinguishRecover
     };
 
     void enterDefeated();
@@ -141,6 +145,7 @@ private:
     float chargeCooldown_ = 0.0f;
     float summonCooldown_ = 0.0f;
     float slamCooldown_ = 0.0f;
+    float extinguishCooldown_ = 0.0f;
 
     // 守护者护盾点 / 窗口 / Liberate（点数由 BossDef.rootsCount 数据驱动，上限 4）
     static constexpr int kMaxShieldPoints = 4;

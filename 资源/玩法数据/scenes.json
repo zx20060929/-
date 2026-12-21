@@ -462,6 +462,24 @@
           "role": "minion"
         },
         {
+          "id": "S6_summon_01",
+          "kind": "Shade",
+          "display": "守夜长召唤残影 1",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_captain_CinderRidge_01",
+          "patrol": [],
+          "role": "summon"
+        },
+        {
+          "id": "S6_summon_02",
+          "kind": "Shade",
+          "display": "守夜长召唤残影 2",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_captain_CinderRidge_01",
+          "patrol": [],
+          "role": "summon"
+        },
+        {
           "id": "S6_captain_01",
           "kind": "CaptainNightwatch",
           "display": "空甲守夜长",

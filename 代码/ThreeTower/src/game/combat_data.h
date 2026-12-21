@@ -78,6 +78,7 @@ struct BossDef {
     float rootExposureDecay = 1.5f;
     float windowDuration = 10.0f;
     float windowDamageCap = 10.0f;
+    bool slamEnabled = false;                 // "slam" 块存在时启用（AshGuard 无砸地）
     float slamRadius = 3.5f;
     float slamWindup = 1.0f;
     float slamDamageHalf = 2.0f;
@@ -99,7 +100,13 @@ struct BossDef {
     // 磨盘 break_roots（强化风）/ 泥沼怪 flush_mud（强化水）；空 = 不接受任何命中。
     std::string shieldAction;
     std::string shellOverlay;                                  // 护盾整体覆盖层（泥沼怪 OVERLAY_SludgeShell）
-    float liberateDuration = 4.5f;            // Liberate 演出时长（磨盘 4.5s / 泥沼怪 4.0s）
+    float liberateDuration = 4.5f;            // Liberate 演出时长（磨盘 4.5s / 泥沼怪 4.0s / 灰烬守卫 4.0s）
+    // M5：AshGuard 二阶段吹灭已点亮灯座（Attack_Extinguish，可重新点亮）
+    bool extinguishEnabled = false;
+    float extinguishCooldown = 5.0f;
+    float extinguishWindup = 0.6f;
+    float extinguishRecover = 0.4f;
+    std::string extinguishClip = "Attack_Extinguish";
 };
 
 struct EnemyDef {

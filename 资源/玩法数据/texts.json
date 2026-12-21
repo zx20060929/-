@@ -26,8 +26,16 @@
     "toast.captain_armor_off": "空甲队长的护甲崩裂了",
     "toast.tide_high": "水位过高，桥头被淹了",
     "toast.tide_bridge_ready": "水位正好，浮桥浮起，内门开启",
+    "toast.brazier_wrong": "顺序不对，火盆全灭了——从最近的 1 号火盆重新点起",
+    "toast.cinder_gate_open": "传信火盆全部点亮，石门升起",
+    "toast.mural_hint": "壁画：四团火由小到大，圆点 1、2、3、4——先近后远点燃火盆",
+    "toast.hay_spread": "风助火势，干草绳烧到对岸，远端火盆点亮",
+    "toast.lamp_lit": "灯座亮起",
+    "toast.ash_lamp_out": "灰烬守卫吹灭了一盏灯座",
     "prompt.orb_wind": "按 E 取走风之宝珠",
     "prompt.orb_water": "按 E 取走水之宝珠",
+    "prompt.orb_fire": "按 E 取走火之宝珠",
+    "prompt.mural": "按 E 查看壁画",
     "prompt.diary": "按 E 阅读日记",
     "prompt.lift": "按 E 启动升降台",
     "prompt.door_core": "按 E 开启核心门",
@@ -44,6 +52,9 @@
     "diary.Watermill_02": "磨坊工笔记：二层两只石槽由水管联动。往左槽灌水，水车把水推向右槽，木箱浮起就能跳上高台按下石盘，核心门自会打开。",
     "diary.TideFort_01": "守闸人手记：左岸注水阀加水，右岸排水阀放水。沟里的浮桥只在水位到第二条金线时浮起，再多一格就会漫过桥头。水放低了，隔着深沟也能把水注回去。",
     "diary.TideFort_02": "治水官值守记录：内门只认准确的水位——把水注到第二条金线（两格）；水若漫过桥头，就放掉一格。空甲听得见水声，却分不清多与少。",
+    "diary.CinderRidge_01": "外院守卫手记：壁画上的火团由小到大排列，圆点标着 1 到 4。守夜长说过，传信火盆要先点近处，再点远处，顺序错了整圈都会灭。",
+    "diary.CinderRidge_02": "守夜长手记：传信火盆按 1→2→3→4 依次点亮，石门才会升起。空甲听得见火，却分不清先后。",
+    "diary.Beacon_01": "守塔人手记：每层火盆点亮后藤蔓自会烧尽；四层干草带要先点着，再借风把火送上对岸；塔顶四座灯座是灰烬守卫的命门——用强化火依次点亮它们，黑暗庇护才会散去。",
     "subtitle.tidefort_intro_1": "治水官在水中低语：潮汐听从我们，入侵者只会被淹没。",
     "subtitle.tidefort_end_1": "治水官的权杖散落，水之宝珠在台座上亮起。",
     "subtitle.outpost_intro_1": "空甲在厅中低语：风会替我们记住入侵者。",
@@ -52,6 +63,10 @@
     "subtitle.millstone_end_1": "根须尽数断落，老磨盘重新缓缓转动。",
     "subtitle.sludge_intro_1": "泥沼怪从泥池里隆起，淤泥壳上三处光点微微发亮。",
     "subtitle.sludge_end_1": "淤泥壳退去，泥沼怪缩成一团温和的水光，水车磨坊的水重新清澈起来。",
+    "subtitle.cinder_intro_1": "空甲守夜长在火盆间低语：火会替我们守住黑夜。",
+    "subtitle.cinder_end_1": "守夜长的长枪坠地，火之宝珠在台座上燃起。",
+    "subtitle.beacon_intro_1": "灰烬守卫被黑雾裹挟：灯若不亮，塔将永远沉入夜色。",
+    "subtitle.beacon_end_1": "黑雾散尽，灰烬守卫缩成一盏暖黄灯火，烽火重新照亮山巅。",
     "prompt.skip": "按 E / 空格 跳过",
     "ui.diary_title": "手记",
     "ui.bell_gate": "风铃之门",
@@ -145,6 +160,52 @@
         {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Haze_Floor"},
         {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Boss_Pool"},
         {"op": "flag", "target": "boss:S2_sludge"}
+      ]
+    },
+    {
+      "id": "S6_captain_intro",
+      "scene": "scene_cinder_ridge",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_CinderRidge_boss_intro", "lookAtAnchor": "ANCHOR_enemy_captain_CinderRidge_01", "moveIn": 1.2, "hold": 2.6, "textKey": "subtitle.cinder_intro_1", "textDelay": 0.4}
+      ]
+    },
+    {
+      "id": "S6_captain_end",
+      "scene": "scene_cinder_ridge",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_CinderRidge_boss_end", "lookAtAnchor": "ANCHOR_orb_CinderRidge", "moveIn": 0.8, "hold": 3.0, "textKey": "subtitle.cinder_end_1", "textDelay": 0.4}
+      ],
+      "endEffects": [
+        {"op": "hideOverlay", "target": "OVERLAY_CinderRidgeInt_Crystals_Orb"},
+        {"op": "flag", "target": "boss:S6_captain"}
+      ]
+    },
+    {
+      "id": "S3_ashguard_intro",
+      "scene": "scene_beacon",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_Beacon_boss_intro", "lookAtAnchor": "ANCHOR_enemy_guardian_Beacon_01", "moveIn": 1.0, "hold": 3.0, "textKey": "subtitle.beacon_intro_1", "textDelay": 0.4}
+      ]
+    },
+    {
+      "id": "S3_ashguard_end",
+      "scene": "scene_beacon",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_Beacon_boss_end", "lookAtAnchor": "ANCHOR_enemy_guardian_Beacon_01", "moveIn": 1.0, "hold": 3.4, "textKey": "subtitle.beacon_end_1", "textDelay": 0.4}
+      ],
+      "endEffects": [
+        {"op": "hideOverlay", "target": "OVERLAY_AshShield"},
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Fog_Shaft"},
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Haze_Floor"},
+        {"op": "flag", "target": "boss:S3_ashguard"}
       ]
     }
   ]

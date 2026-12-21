@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: M5 火线（S6 余烬岗 / 守夜长 / 火之宝珠 / 烽火塔解放 / S3 谜题 / 灰烬守卫）
+
+- `enemies.json` + `combat_data.h/.cpp` + `boss.h/.cpp`：`CaptainNightwatch` 复用队长模板（HP20 / 50% 二阶段 / `Attack_Thrust` / `Skill_FireRing` 环身火圈 / `Skill_Summon` 2 Shade / 触发 `ANCHOR_checkpoint_CinderRidge_03` / 演出 `S6_captain_intro`·`end`）；`AshGuard` 新增 `ashguard` 守护者模板（4 灯座 `S3_lamp_01..04` 强化火 `sealed_lamp` 顺序破盾、`roots` 0.3s/点、伤害门 + DoT 门控、二阶段 `Attack_Extinguish` 熄灭编号最大已亮灯座并保留其余已亮灯、可重新点亮、`Liberate` 4.0s、`boss:S3_ashguard`）；`BossRuntime` 新增 `allRootsBroken()` 防止窗口超时狂怒后护盾状态误判，`slamEnabled` 数据化，守护者阶段切换 tick 内立即关闭伤害门，`boss.cpp` 新增 `ExtinguishLamp` 事件。
+- `scenes.json`：S6 增加 2 个 `role=summon` 预备 Shade；`texts.json`：S6 / S3 队长与守护者 intro·end 演出（endEffects 隐藏晶簇/雾并写 `boss:S6_captain` / `boss:S3_ashguard` flag）、字幕、S6 壁画/宝珠/日记文本、S3 日记与火盆/风助燃/灯座提示；`reactions.json`：新增 `sealed_lamp`（仅强化火 `light`）与 `hay_windfire`（火 `ignite_spread` / 风 `ignite_downwind`）。
+- `targets.json` + `puzzles.json` + `puzzle_data.h/.cpp`：S6 四火盆 `S6_brazier_01..04` 序列（错序全灭 + showOverlay 灰烬复位，正确后隐藏门根须 / `PART_CinderRidgeInt_Gate_Inner` 1.2s 升起 + `disableCol`）、壁画/toast 与火之宝珠交互（`requiresFlag boss:S6_captain`、`grantOrb fire`、日记）；S3 三层火盆（requires 顺序、隐藏晶簇/沿墙藤蔓 + 新增 `hidePart`/`showPart` 原语隐藏 `PART_BeaconInt_Vine_*` + `disableCol`）、干草带点火 + 风助燃（隐藏干草绳/远端晶簇与藤蔓、`PART_BeaconInt_Bridge_Beam` 2s 升 3.0m）、`S3_path_open` chain；塔顶 4 灯座 `S3_lamp_01..04`（`sealed_lamp` + continuous）；S3 日记交互。`PuzzleData` 校验 `hidePart/showPart` 同场景 PART 引用。
+- `session.h/.cpp` + `collision.h/.cpp`：`hiddenParts_`（hidePart/showPart → `ItemVisual` 隐藏，与动态 COL 同步，进场景只重放已解效果）、`syncSceneVisualState()`（S6 火盆 lit/灰烬/自发光/点光；S3 火盆/远端火盆/干草/灯座样式）、外景 `clean[2]` 在 `ANCHOR_flame` 添加线性 `#D9742B` 点光/光晕；反应处理先按谜题同步再着色并避免误亮错序/未解锁目标；`Attack_Extinguish` 黑雾粒子 + toast；炭/火环 VFX 颜色按场景元素；`flag boss:S3_ashguard` 置 `clean[2]` 并隐藏塔顶雾/薄雾，与 `applyOrbCleanState` 读档恢复一致；新增 `CollisionWorld::isPartEnabled` 与 headless 调试钩子（`debugHandleReaction/debugSetActiveScene/debugRestoreActiveScene/debugPuzzleSolved/debugSequenceIndex/debugPartHidden`）。
+- `代码/ThreeTower/src/game/selftest.cpp`：`--game-selftest` 156 → **171 项**，新增 M5 回归 15 项：S6/S3 Boss 与反应数据、S6 火盆错序/正确解谜与门三效果、会话火盆视觉/恢复与错序不误亮、火之宝珠仅发一次 + 日记/壁画 + 外景 `clean[2]` 存档恢复、S3 逐层藤蔓隐藏/COL 禁用、干草火+风助燃与桥升 3m chain、会话视觉恢复、S6 真实 `COL_PART_Gate_Inner` 阻挡/抬升禁碰撞通行、S3 真实 `COL_PART_BeaconInt_Vine_*` 移除与桥 COL 升起承重行走、S3 灯座强化火通道连续事件、CaptainNightwatch 火环/二阶段召唤/重生重触发/击败演出、AshGuard 四灯破盾/伤害门/DoT 门控/二阶段熄灯重燃/Window2/狂怒保留已破灯/Liberate 4.0s/重生复位。
+- 文档：`docs/项目现状.md`、`docs/玩法开发说明.md` §9、`docs/下一步开发计划.md` M5、`README.md`、`代码/ThreeTower/README.md` 同步 M5 完成与自检 171 项。
+- 验证：MinGW g++ 16.1.0 C++20 Release 构建通过；`ThreeTower.exe --game-selftest` 171 PASS / `0 failure(s)`；`ThreeTower.exe --selftest` 23 张截图 / 109 PASS / `0 failure(s)`；`--game` 载入 S6 与 S3 存档场景各 7s 冒烟存活、stderr 空（仅冒烟，未做人工全程走图验收；MSVC Release|x64 未在本环境执行）。
+
 ## 2026-12-21 · docs: 校准玩法待办与里程碑状态
 
 - `docs/玩法开发说明.md`：将 §9 已完成的 M1–M4 工作移出待办，明确 M5–M7 剩余范围，并将玩法自检数同步为 156 项。

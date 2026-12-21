@@ -105,7 +105,24 @@
       "radius": 0.7,
       "contactDamageHalf": 2,
       "contactCooldown": 1.0,
-      "knockback": 3.0
+      "knockback": 3.0,
+      "boss": {
+        "template": "captain",
+        "triggerAnchor": "ANCHOR_checkpoint_CinderRidge_03",
+        "triggerRadius": 5.5,
+        "introCinematic": "S6_captain_intro",
+        "endCinematic": "S6_captain_end",
+        "phaseThreshold": 0.5,
+        "defeatCaptain": "CaptainNightwatch",
+        "moveSpeed": 2.6,
+        "meleeClip": "Attack_Thrust",
+        "chargeStyle": "ring",
+        "chargeClip": "Skill_FireRing",
+        "ringRadius": 4.0,
+        "attack": {"range": 2.9, "arcDeg": 130, "windup": 0.6, "recover": 0.4, "cooldown": 1.6, "damageHalf": 2},
+        "charge": {"enabled": true, "windup": 0.7, "speed": 12.0, "duration": 0.4, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.5},
+        "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
+      }
     },
     {
       "kind": "Millstone",
@@ -171,7 +188,25 @@
       "radius": 1.0,
       "contactDamageHalf": 2,
       "contactCooldown": 1.0,
-      "knockback": 3.0
+      "knockback": 3.0,
+      "boss": {
+        "template": "ashguard",
+        "triggerAnchor": "ANCHOR_checkpoint_Beacon_04",
+        "triggerRadius": 5.6,
+        "introCinematic": "S3_ashguard_intro",
+        "endCinematic": "S3_ashguard_end",
+        "phaseThreshold": 0.5,
+        "defeatFlag": "boss:S3_ashguard",
+        "moveSpeed": 1.8,
+        "meleeClip": "Attack_Swipe",
+        "shieldAction": "light",
+        "shieldTargetPrefix": "S3_lamp_0",
+        "shellOverlay": "OVERLAY_AshShield",
+        "liberateDuration": 4.0,
+        "attack": {"range": 3.2, "arcDeg": 120, "windup": 0.7, "recover": 0.5, "cooldown": 1.8, "damageHalf": 2},
+        "roots": {"count": 4, "exposureNeeded": 0.3, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 10.0},
+        "extinguish": {"enabled": true, "cooldown": 5.0, "windup": 0.6, "recover": 0.4, "clip": "Attack_Extinguish"}
+      }
     }
   ],
   "notes": [

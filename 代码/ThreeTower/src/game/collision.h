@@ -88,6 +88,7 @@ public:
     // 按 part 名禁用/启用该部件对应的全部动态三角碰撞（用于藤蔓烧毁/门打开后移除碰撞）。
     // 未找到该 part 返回 false。禁用后 groundAt/raycast/raycastHit/resolveCapsule 等全部忽略这些三角。
     bool setPartEnabled(const std::string& partName, bool enabled);
+    bool isPartEnabled(const std::string& partName) const;
 
     // Pushes a vertical capsule out of active triangles. `pos` is the feet position.
     // With `grounded == true`, bottom-sphere floor contacts (normal.z > 0.55) are ignored because

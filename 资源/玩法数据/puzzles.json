@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "puzzles",
   "notes": [
-    "谜题 / 交互 / 效果原语数据表（M3 起）。效果 op：partMove | hideOverlay | showOverlay | disableCol | enableCol | grantOrb | diary | toast | cinematic | flag。",
+    "谜题 / 交互 / 效果原语数据表（M3 起）。效果 op：partMove | hideOverlay | showOverlay | disableCol | enableCol | hidePart | showPart | grantOrb | diary | toast | cinematic | flag。",
     "引用校验：场景与 PART/COL 经 World，steps 经 targets.json，锚点与 OVERLAY 节点经 glbscan 扫描场景 glb，文本 key 经 texts.json。"
   ],
   "puzzles": [
@@ -185,6 +185,124 @@
         {"op": "partMove", "target": "PART_TideFortInt_Gate_Inner", "value": 1.0, "duration": 1.5},
         {"op": "disableCol", "target": "PART_TideFortInt_Gate_Inner"}
       ]
+    },
+    {
+      "id": "S6_brazier_gate",
+      "scene": "scene_cinder_ridge",
+      "type": "sequence",
+      "stepAction": "light",
+      "steps": ["S6_brazier_01", "S6_brazier_02", "S6_brazier_03", "S6_brazier_04"],
+      "resetOnWrong": true,
+      "resetTextKey": "toast.brazier_wrong",
+      "completeTextKey": "toast.cinder_gate_open",
+      "resetEffects": [
+        {"op": "showOverlay", "target": "OVERLAY_CinderRidgeInt_Ash_Brazier_01"},
+        {"op": "showOverlay", "target": "OVERLAY_CinderRidgeInt_Ash_Brazier_02"},
+        {"op": "showOverlay", "target": "OVERLAY_CinderRidgeInt_Ash_Brazier_03"},
+        {"op": "showOverlay", "target": "OVERLAY_CinderRidgeInt_Ash_Brazier_04"}
+      ],
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_CinderRidgeInt_Roots_Gate"},
+        {"op": "partMove", "target": "PART_CinderRidgeInt_Gate_Inner", "value": 1.0, "duration": 1.2},
+        {"op": "disableCol", "target": "PART_CinderRidgeInt_Gate_Inner"}
+      ]
+    },
+    {
+      "id": "S3_brazier_01",
+      "scene": "scene_beacon",
+      "type": "progress",
+      "stepAction": "light",
+      "steps": ["S3_brazier_01"],
+      "stepDelta": 1.0,
+      "channelDelta": 1.0,
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_01"},
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Wall_01"},
+        {"op": "hidePart", "target": "PART_BeaconInt_Vine_01"},
+        {"op": "disableCol", "target": "PART_BeaconInt_Vine_01"}
+      ],
+      "resetEffects": [
+        {"op": "showPart", "target": "PART_BeaconInt_Vine_01"},
+        {"op": "enableCol", "target": "PART_BeaconInt_Vine_01"}
+      ]
+    },
+    {
+      "id": "S3_brazier_02",
+      "scene": "scene_beacon",
+      "type": "progress",
+      "stepAction": "light",
+      "steps": ["S3_brazier_02"],
+      "requires": ["S3_brazier_01"],
+      "stepDelta": 1.0,
+      "channelDelta": 1.0,
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_02"},
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Wall_02"},
+        {"op": "hidePart", "target": "PART_BeaconInt_Vine_02"},
+        {"op": "disableCol", "target": "PART_BeaconInt_Vine_02"}
+      ],
+      "resetEffects": [
+        {"op": "showPart", "target": "PART_BeaconInt_Vine_02"},
+        {"op": "enableCol", "target": "PART_BeaconInt_Vine_02"}
+      ]
+    },
+    {
+      "id": "S3_brazier_03",
+      "scene": "scene_beacon",
+      "type": "progress",
+      "stepAction": "light",
+      "steps": ["S3_brazier_03"],
+      "requires": ["S3_brazier_02"],
+      "stepDelta": 1.0,
+      "channelDelta": 1.0,
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_03"},
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Wall_03"},
+        {"op": "hidePart", "target": "PART_BeaconInt_Vine_03"},
+        {"op": "disableCol", "target": "PART_BeaconInt_Vine_03"}
+      ],
+      "resetEffects": [
+        {"op": "showPart", "target": "PART_BeaconInt_Vine_03"},
+        {"op": "enableCol", "target": "PART_BeaconInt_Vine_03"}
+      ]
+    },
+    {
+      "id": "S3_hay_ignite",
+      "scene": "scene_beacon",
+      "type": "progress",
+      "stepAction": "ignite_spread",
+      "steps": ["S3_hay"],
+      "stepDelta": 1.0,
+      "channelDelta": 1.0,
+      "effects": []
+    },
+    {
+      "id": "S3_hay_spread",
+      "scene": "scene_beacon",
+      "type": "progress",
+      "stepAction": "ignite_downwind",
+      "steps": ["S3_hay"],
+      "requires": ["S3_hay_ignite"],
+      "stepDelta": 1.0,
+      "channelDelta": 1.0,
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Far"},
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Far"},
+        {"op": "hidePart", "target": "PART_BeaconInt_HayRope"},
+        {"op": "partMove", "target": "PART_BeaconInt_Bridge_Beam", "value": 1.0, "duration": 2.0}
+      ],
+      "resetEffects": [
+        {"op": "showPart", "target": "PART_BeaconInt_HayRope"}
+      ]
+    },
+    {
+      "id": "S3_path_open",
+      "scene": "scene_beacon",
+      "type": "chain",
+      "requires": ["S3_brazier_01", "S3_brazier_02", "S3_brazier_03", "S3_hay_ignite", "S3_hay_spread"],
+      "effects": [
+        {"op": "flag", "target": "S3:bridge_open"}
+      ]
     }
   ],
   "interactions": [
@@ -334,6 +452,42 @@
       "radius": 2.2,
       "promptKey": "prompt.diary",
       "diaryKey": "diary.TideFort_02"
+    },
+    {
+      "id": "S6_orb_fire",
+      "scene": "scene_cinder_ridge",
+      "anchor": "ANCHOR_orb_CinderRidge",
+      "radius": 2.6,
+      "promptKey": "prompt.orb_fire",
+      "requiresFlag": "boss:S6_captain",
+      "grantOrb": "fire",
+      "diaryKey": "diary.CinderRidge_02"
+    },
+    {
+      "id": "S6_diary_01",
+      "scene": "scene_cinder_ridge",
+      "anchor": "ANCHOR_diary_CinderRidge_01",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.CinderRidge_01"
+    },
+    {
+      "id": "S6_mural",
+      "scene": "scene_cinder_ridge",
+      "anchor": "ANCHOR_trigger_mural_CinderRidge",
+      "radius": 2.4,
+      "promptKey": "prompt.mural",
+      "effects": [
+        {"op": "toast", "target": "toast.mural_hint"}
+      ]
+    },
+    {
+      "id": "S3_diary_01",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_diary_Beacon_01",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Beacon_01"
     }
   ]
 }

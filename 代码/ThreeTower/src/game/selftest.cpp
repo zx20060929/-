@@ -2664,6 +2664,817 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
     }
 
+
+    // ---- 3p. M5: 火线数据 / S6 火盆序列与守夜长 / 火之宝珠 / 烽火塔外景解放 ----
+    {
+        const EnemyDef* capDef = combatData.findEnemy("CaptainNightwatch");
+        const EnemyDef* ashDef = combatData.findEnemy("AshGuard");
+        const SceneDef* s6Scene = world.findScene("scene_cinder_ridge");
+        int s6Summons = 0;
+        if (s6Scene) {
+            for (const SceneActorDef& a : s6Scene->actors)
+                if (a.role == "summon") ++s6Summons;
+        }
+        TextData tdM5;
+        std::string terrM5;
+        const bool tdM5Ok = tdM5.load(dataDir, terrM5);
+        PuzzleData pdM5;
+        std::string perrM5;
+        const bool pdM5Ok = tdM5Ok && pdM5.load(dataDir, exportDir, world, combatData, magic, &tdM5, perrM5);
+        const CinematicDef* s6End = tdM5Ok ? tdM5.findCinematic("S6_captain_end") : nullptr;
+        const CinematicDef* s3End = tdM5Ok ? tdM5.findCinematic("S3_ashguard_end") : nullptr;
+        auto hasEndFlag = [](const CinematicDef* c, const std::string& flag) {
+            if (!c) return false;
+            for (const PuzzleEffectDef& fx : c->endEffects)
+                if (fx.op == "flag" && fx.target == flag) return true;
+            return false;
+        };
+        const bool capDataOk = capDef && capDef->boss.defined &&
+                               capDef->boss.templateType == "captain" &&
+                               capDef->boss.meleeClip == "Attack_Thrust" &&
+                               capDef->boss.chargeStyle == "ring" &&
+                               capDef->boss.chargeClip == "Skill_FireRing" &&
+                               capDef->boss.ringRadius > 3.0f && capDef->boss.summonEnabled &&
+                               capDef->boss.triggerAnchor == "ANCHOR_checkpoint_CinderRidge_03" &&
+                               capDef->boss.introCinematic == "S6_captain_intro" &&
+                               capDef->boss.endCinematic == "S6_captain_end" &&
+                               capDef->boss.defeatCaptain == "CaptainNightwatch";
+        const bool ashDataOk = ashDef && ashDef->boss.defined &&
+                               ashDef->boss.templateType == "ashguard" &&
+                               ashDef->boss.meleeClip == "Attack_Swipe" &&
+                               ashDef->boss.shieldAction == "light" &&
+                               ashDef->boss.shieldTargetPrefix == "S3_lamp_0" &&
+                               ashDef->boss.shellOverlay == "OVERLAY_AshShield" &&
+                               ashDef->boss.defeatFlag == "boss:S3_ashguard" &&
+                               ashDef->boss.rootsCount == 4 &&
+                               std::fabs(ashDef->boss.rootExposureNeeded - 0.3f) < 1.0e-4f &&
+                               ashDef->boss.extinguishEnabled &&
+                               ashDef->boss.extinguishClip == "Attack_Extinguish" &&
+                               std::fabs(ashDef->boss.liberateDuration - 4.0f) < 1.0e-4f &&
+                               ashDef->boss.triggerAnchor == "ANCHOR_checkpoint_Beacon_04" &&
+                               ashDef->boss.introCinematic == "S3_ashguard_intro" &&
+                               ashDef->boss.endCinematic == "S3_ashguard_end";
+        const ReactionDef* sealed = magic.findReaction("sealed_lamp");
+        const ReactionDef* hayReaction = magic.findReaction("hay_windfire");
+        const bool reactionM5Ok = sealed && hayReaction &&
+                                  sealed->action(Element::Fire, CastTier::Basic) == "none" &&
+                                  sealed->action(Element::Fire, CastTier::Charged) == "light" &&
+                                  hayReaction->action(Element::Fire, CastTier::Basic) == "ignite_spread" &&
+                                  hayReaction->action(Element::Wind, CastTier::Basic) == "ignite_downwind";
+        const bool dataM5Ok = capDataOk && ashDataOk && reactionM5Ok && s6Summons == 2 &&
+                              pdM5Ok && hasEndFlag(s6End, "boss:S6_captain") &&
+                              hasEndFlag(s3End, "boss:S3_ashguard") &&
+                              tdM5.has("prompt.orb_fire") && tdM5.has("toast.brazier_wrong") &&
+                              tdM5.has("diary.CinderRidge_01") && tdM5.has("diary.CinderRidge_02") &&
+                              tdM5.has("diary.Beacon_01");
+        ch.check(dataM5Ok, "data: M5 S6/S3 boss blocks, reactions, targets, cinematics and texts load",
+                 pdM5Ok ? "" : perrM5);
+
+        if (pdM5Ok) {
+            // A. S6 火盆序列（headless PuzzleRuntime）：错序全灭 + 正确顺序开门三效果
+            const PuzzleDef* seq = pdM5.findPuzzle("S6_brazier_gate");
+            const bool seqDataOk = seq && seq->type == "sequence" && seq->steps.size() == 4 &&
+                                   seq->steps[0] == "S6_brazier_01" && seq->steps[3] == "S6_brazier_04" &&
+                                   seq->resetOnWrong && seq->resetEffects.size() == 4;
+            bool wrongResetOk = false, solveSeqOk = false;
+            if (seqDataOk) {
+                PuzzleRuntime pr;
+                const std::set<std::string> none;
+                pr.load(pdM5, none);
+                pr.onReaction("S6_brazier_02", "light", "scene_cinder_ridge", false);
+                const std::vector<PuzzleEffect> evWrong = pr.drainEffects();
+                int ashShow = 0;
+                bool wrongToast = false;
+                for (const PuzzleEffect& e : evWrong) {
+                    if (e.op == "showOverlay" &&
+                        e.target.rfind("OVERLAY_CinderRidgeInt_Ash_Brazier_0", 0) == 0)
+                        ++ashShow;
+                    if (e.op == "toast" && e.target == "toast.brazier_wrong") wrongToast = true;
+                }
+                wrongResetOk = pr.sequenceIndex(seq->id) == 0 && !pr.isSolved(seq->id) &&
+                               ashShow == 4 && wrongToast;
+                pr.onReaction("S6_brazier_01", "light", "scene_cinder_ridge", false);
+                pr.onReaction("S6_brazier_02", "light", "scene_cinder_ridge", false);
+                pr.onReaction("S6_brazier_03", "light", "scene_cinder_ridge", false);
+                pr.onReaction("S6_brazier_04", "light", "scene_cinder_ridge", false);
+                const std::vector<PuzzleEffect> evSolve = pr.drainEffects();
+                bool rootsHidden = false, gateMove = false, gateCol = false, openToast = false;
+                for (const PuzzleEffect& e : evSolve) {
+                    if (e.op == "hideOverlay" && e.target == "OVERLAY_CinderRidgeInt_Roots_Gate")
+                        rootsHidden = true;
+                    if (e.op == "partMove" && e.target == "PART_CinderRidgeInt_Gate_Inner" &&
+                        e.value == 1.0f && std::fabs(e.duration - 1.2f) < 1.0e-4f)
+                        gateMove = true;
+                    if (e.op == "disableCol" && e.target == "PART_CinderRidgeInt_Gate_Inner")
+                        gateCol = true;
+                    if (e.op == "toast" && e.target == "toast.cinder_gate_open") openToast = true;
+                }
+                solveSeqOk = pr.isSolved(seq->id) && rootsHidden && gateMove && gateCol && openToast;
+            }
+            ch.check(seqDataOk && wrongResetOk && solveSeqOk,
+                     "puzzle: S6 fire bowls 01->04 solve gate effects; wrong order extinguishes/resets");
+
+            // B. S6 会话：反应同步灰烬覆盖层 / 发光 / 恢复幂等 + 火之宝珠只发一次 + 外景 clean[2]
+            const std::filesystem::path m5Dir = std::filesystem::temp_directory_path() / "threetower_m5_selftest";
+            std::error_code mec;
+            std::filesystem::remove_all(m5Dir, mec);
+            std::filesystem::create_directories(m5Dir, mec);
+            const std::filesystem::path s6Path = m5Dir / "s6.json";
+            SaveData fresh = defaultSave();
+            std::string werr;
+            writeSaveAtomic(s6Path, fresh, werr);
+            GameSession s6;
+            std::string gerr;
+            const bool s6Init = s6.init(assetRoot, s6Path, true, false, 0.0f, 0.0f, gerr);
+            s6.debugSetActiveScene("scene_cinder_ridge");
+            s6.debugRestoreActiveScene();
+            auto makeBrazierReaction = [](int i) {
+                ReactionEvent e;
+                e.targetId = "S6_brazier_0" + std::to_string(i);
+                e.reactionId = "brazier_lamp";
+                e.action = "light";
+                e.part = "PART_CinderRidgeInt_Brazier_0" + std::to_string(i);
+                e.element = Element::Fire;
+                e.tier = CastTier::Basic;
+                return e;
+            };
+            s6.debugHandleReaction(makeBrazierReaction(2));
+            FrameState fsWrong;
+            s6.applyFrameState(fsWrong);
+            bool wrongStyle = false;
+            for (const NodeTint& nt : fsWrong.nodeTints)
+                if (nt.key == "PART_CinderRidgeInt_Brazier_02") wrongStyle = true;
+            const bool wrongSync = !s6.debugPuzzleSolved("S6_brazier_gate") && !wrongStyle &&
+                                   !s6.overlayHidden("OVERLAY_CinderRidgeInt_Ash_Brazier_01") &&
+                                   !s6.overlayHidden("OVERLAY_CinderRidgeInt_Ash_Brazier_02") &&
+                                   !s6.overlayHidden("OVERLAY_CinderRidgeInt_Ash_Brazier_04");
+            for (int i = 1; i <= 4; ++i) s6.debugHandleReaction(makeBrazierReaction(i));
+            const bool solvedSync = s6.debugPuzzleSolved("S6_brazier_gate") &&
+                                    s6.overlayHidden("OVERLAY_CinderRidgeInt_Roots_Gate") &&
+                                    s6.overlayHidden("OVERLAY_CinderRidgeInt_Ash_Brazier_01") &&
+                                    s6.overlayHidden("OVERLAY_CinderRidgeInt_Ash_Brazier_04");
+            GameSession s6reload;
+            std::string gerr2;
+            const bool s6ReloadInit = s6reload.init(assetRoot, s6Path, false, false, 0.0f, 0.0f, gerr2);
+            s6reload.debugSetActiveScene("scene_cinder_ridge");
+            s6reload.debugRestoreActiveScene();
+            FrameState fsReload;
+            s6reload.applyFrameState(fsReload);
+            int brazierStyles = 0;
+            for (const NodeTint& nt : fsReload.nodeTints) {
+                if (nt.key.rfind("PART_CinderRidgeInt_Brazier_0", 0) == 0 && nt.emissive.r > 0.5f)
+                    ++brazierStyles;
+            }
+            const bool restoreSync = s6ReloadInit && s6reload.debugPuzzleSolved("S6_brazier_gate") &&
+                                     s6reload.overlayHidden("OVERLAY_CinderRidgeInt_Roots_Gate") &&
+                                     s6reload.overlayHidden("OVERLAY_CinderRidgeInt_Ash_Brazier_01") &&
+                                     std::fabs(s6reload.partValue("PART_CinderRidgeInt_Gate_Inner") - 1.0f) < 1.0e-4f &&
+                                     brazierStyles == 4;
+            ch.check(s6Init && wrongSync && solvedSync && restoreSync,
+                     "session: S6 brazier reactions sync ash/flame, wrong hit resets; gate/overlays/styles restore",
+                     fmt("wrong=%.0f solved=%.0f restore=%.0f", wrongSync ? 1.0 : 0.0,
+                         solvedSync ? 1.0 : 0.0, restoreSync ? 1.0 : 0.0));
+
+            const bool orbGated = !s6reload.debugRunInteraction("S6_orb_fire") &&
+                                  !s6reload.hasOrb("fire") && !s6reload.buildingClean(2);
+            s6reload.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S6_captain", 1.0f, 0.0f});
+            const bool orbFirst = s6reload.debugRunInteraction("S6_orb_fire") &&
+                                  s6reload.hasOrb("fire") && s6reload.buildingClean(2) &&
+                                  s6reload.hasDiary("diary.CinderRidge_02") && s6reload.diaryOpen();
+            const bool orbTwice = !s6reload.debugRunInteraction("S6_orb_fire");
+            const bool diaryFirst = s6reload.debugRunInteraction("S6_diary_01") &&
+                                    s6reload.hasDiary("diary.CinderRidge_01");
+            const bool muralOk = s6reload.debugRunInteraction("S6_mural");
+            SaveData disk6;
+            std::string derr6;
+            const bool persisted6 = loadSave(s6Path, disk6, derr6) == SaveLoadResult::Ok &&
+                                    disk6.orbs.count("fire") == 1 &&
+                                    disk6.diaries.count("diary.CinderRidge_02") == 1 &&
+                                    disk6.diaries.count("diary.CinderRidge_01") == 1 &&
+                                    disk6.flags.count("boss:S6_captain") == 1;
+            GameSession s6out;
+            std::string gerr3;
+            const bool s6OutLoad = s6out.init(assetRoot, s6Path, false, false, 0.0f, 0.0f, gerr3);
+            FrameState fsOut;
+            s6out.applyFrameState(fsOut);
+            const bool cleanPersist = s6OutLoad && s6out.hasOrb("fire") &&
+                                      s6out.buildingClean(2) && fsOut.clean[2] &&
+                                      s6out.hasDiary("diary.CinderRidge_02");
+            ch.check(s6Init && orbGated && orbFirst && orbTwice && diaryFirst && muralOk && persisted6 &&
+                         cleanPersist,
+                     "session: S6 boss flag -> fire orb once, diary/mural, beacon clean[2] persists across reload",
+                     fmt("orb=%.0f idem=%.0f clean=%.0f", orbFirst ? 1.0 : 0.0,
+                         orbTwice ? 1.0 : 0.0, cleanPersist ? 1.0 : 0.0));
+
+            // C. S3 谜题链（headless）：逐层火盆 + requires 解锁 + 藤蔓隐藏/碰撞禁用；风助火 + 桥升 3m
+            bool s3BraziersOk = false, s3HayOk = false;
+            {
+                PuzzleRuntime pr;
+                const std::set<std::string> none;
+                pr.load(pdM5, none);
+                pr.onReaction("S3_brazier_02", "light", "scene_beacon", false);
+                const std::vector<PuzzleEffect> evIgnored = pr.drainEffects();
+                const bool orderGate = evIgnored.empty() && !pr.isSolved("S3_brazier_02") &&
+                                       !pr.isSolved("S3_brazier_01");
+                pr.onReaction("S3_brazier_01", "light", "scene_beacon", false);
+                const std::vector<PuzzleEffect> ev1 = pr.drainEffects();
+                bool hideC = false, hideWall = false, hideVine = false, colOff = false;
+                for (const PuzzleEffect& e : ev1) {
+                    if (e.op == "hideOverlay" && e.target == "OVERLAY_BeaconInt_Crystals_Brazier_01")
+                        hideC = true;
+                    if (e.op == "hideOverlay" && e.target == "OVERLAY_BeaconInt_Vines_Wall_01")
+                        hideWall = true;
+                    if (e.op == "hidePart" && e.target == "PART_BeaconInt_Vine_01") hideVine = true;
+                    if (e.op == "disableCol" && e.target == "PART_BeaconInt_Vine_01") colOff = true;
+                }
+                pr.onReaction("S3_brazier_02", "light", "scene_beacon", false);
+                pr.drainEffects();
+                pr.onReaction("S3_brazier_03", "light", "scene_beacon", false);
+                pr.drainEffects();
+                s3BraziersOk = orderGate && pr.isSolved("S3_brazier_01") &&
+                               pr.isSolved("S3_brazier_02") && pr.isSolved("S3_brazier_03") &&
+                               hideC && hideWall && hideVine && colOff;
+
+                pr.onReaction("S3_hay", "ignite_downwind", "scene_beacon", false);
+                const bool windBeforeFire = !pr.isSolved("S3_hay_ignite") &&
+                                            !pr.isSolved("S3_hay_spread");
+                pr.drainEffects();
+                pr.onReaction("S3_hay", "ignite_spread", "scene_beacon", false);
+                const bool igniteOk = pr.isSolved("S3_hay_ignite") && !pr.isSolved("S3_hay_spread");
+                pr.drainEffects();
+                pr.onReaction("S3_hay", "ignite_downwind", "scene_beacon", false);
+                const std::vector<PuzzleEffect> evSpread = pr.drainEffects();
+                bool farC = false, farVine = false, ropeHide = false, bridgeRaise = false, chainFlag = false;
+                for (const PuzzleEffect& e : evSpread) {
+                    if (e.op == "hideOverlay" && e.target == "OVERLAY_BeaconInt_Crystals_Far")
+                        farC = true;
+                    if (e.op == "hideOverlay" && e.target == "OVERLAY_BeaconInt_Vines_Far")
+                        farVine = true;
+                    if (e.op == "hidePart" && e.target == "PART_BeaconInt_HayRope") ropeHide = true;
+                    if (e.op == "partMove" && e.target == "PART_BeaconInt_Bridge_Beam" &&
+                        e.value == 1.0f && std::fabs(e.duration - 2.0f) < 1.0e-4f)
+                        bridgeRaise = true;
+                    if (e.op == "flag" && e.target == "S3:bridge_open") chainFlag = true;
+                }
+                s3HayOk = windBeforeFire && igniteOk && pr.isSolved("S3_hay_spread") &&
+                          pr.isSolved("S3_path_open") && farC && farVine && ropeHide && bridgeRaise &&
+                          chainFlag;
+            }
+            ch.check(s3BraziersOk, "puzzle: S3 layered braziers require order; hide crystals/vines + PART + COL");
+            ch.check(s3HayOk, "puzzle: S3 hay ignite then wind spread burns rope, lights far bowl, raises bridge + chain");
+
+            const std::filesystem::path s3Path = m5Dir / "s3.json";
+            SaveData fresh3 = defaultSave();
+            writeSaveAtomic(s3Path, fresh3, werr);
+            GameSession s3s;
+            std::string gerr4;
+            const bool s3Init = s3s.init(assetRoot, s3Path, true, false, 0.0f, 0.0f, gerr4);
+            s3s.debugSetActiveScene("scene_beacon");
+            s3s.debugRestoreActiveScene();
+            ReactionEvent hayEv;
+            hayEv.targetId = "S3_hay";
+            hayEv.reactionId = "hay_windfire";
+            hayEv.action = "ignite_downwind";
+            hayEv.part = "PART_BeaconInt_HayStrip";
+            hayEv.element = Element::Wind;
+            hayEv.tier = CastTier::Basic;
+            s3s.debugHandleReaction(hayEv);
+            const bool windGateSession = !s3s.debugPuzzleSolved("S3_hay_spread") &&
+                                         !s3s.debugPartHidden("PART_BeaconInt_HayRope");
+            hayEv.action = "ignite_spread";
+            hayEv.element = Element::Fire;
+            s3s.debugHandleReaction(hayEv);
+            hayEv.action = "ignite_downwind";
+            hayEv.element = Element::Wind;
+            s3s.debugHandleReaction(hayEv);
+            FrameState fsS3Live;
+            s3s.applyFrameState(fsS3Live);
+            bool hiddenVisual = false;
+            for (const ItemVisual& iv : fsS3Live.itemVisuals)
+                if (iv.nodeName == "PART_BeaconInt_HayRope" && !iv.visible) hiddenVisual = true;
+            const bool liveOk = s3Init && windGateSession && s3s.debugPuzzleSolved("S3_hay_ignite") &&
+                                s3s.debugPuzzleSolved("S3_hay_spread") &&
+                                s3s.debugPartHidden("PART_BeaconInt_HayRope") &&
+                                s3s.overlayHidden("OVERLAY_BeaconInt_Crystals_Far") && hiddenVisual;
+            const std::filesystem::path s3Saved = m5Dir / "s3_solved.json";
+            SaveData sd3 = defaultSave();
+            for (const char* id : {"S3_brazier_01", "S3_brazier_02", "S3_brazier_03",
+                                   "S3_hay_ignite", "S3_hay_spread", "S3_path_open"})
+                sd3.solvedPuzzles.insert(id);
+            writeSaveAtomic(s3Saved, sd3, werr);
+            GameSession s3r;
+            std::string gerr5;
+            const bool s3rInit = s3r.init(assetRoot, s3Saved, false, false, 0.0f, 0.0f, gerr5);
+            s3r.debugSetActiveScene("scene_beacon");
+            s3r.debugRestoreActiveScene();
+            FrameState fsS3Restore;
+            s3r.applyFrameState(fsS3Restore);
+            int hiddenVisuals = 0;
+            for (const ItemVisual& iv : fsS3Restore.itemVisuals) {
+                if ((iv.nodeName == "PART_BeaconInt_Vine_01" || iv.nodeName == "PART_BeaconInt_Vine_02" ||
+                     iv.nodeName == "PART_BeaconInt_Vine_03" || iv.nodeName == "PART_BeaconInt_HayRope") &&
+                    !iv.visible)
+                    ++hiddenVisuals;
+            }
+            int s3Styles = 0;
+            for (const NodeTint& nt : fsS3Restore.nodeTints) {
+                if ((nt.key == "PART_BeaconInt_Brazier_01" || nt.key == "PART_BeaconInt_Brazier_02" ||
+                     nt.key == "PART_BeaconInt_Brazier_03" || nt.key == "PART_BeaconInt_Brazier_Far" ||
+                     nt.key == "PART_BeaconInt_HayStrip") &&
+                    nt.emissive.r > 0.5f)
+                    ++s3Styles;
+            }
+            const bool restore3Ok = s3rInit &&
+                                    s3r.overlayHidden("OVERLAY_BeaconInt_Crystals_Brazier_01") &&
+                                    s3r.overlayHidden("OVERLAY_BeaconInt_Vines_Far") &&
+                                    s3r.debugPartHidden("PART_BeaconInt_Vine_01") &&
+                                    s3r.debugPartHidden("PART_BeaconInt_HayRope") &&
+                                    std::fabs(s3r.partValue("PART_BeaconInt_Bridge_Beam") - 1.0f) < 1.0e-4f &&
+                                    hiddenVisuals == 4 && s3Styles == 5;
+            ch.check(liveOk && restore3Ok,
+                     "session: S3 hay wind gated; solved restore hides PART vines/rope + overlays, bridge=1.0, flames",
+                     fmt("live=%.0f restore=%.0f", liveOk ? 1.0 : 0.0, restore3Ok ? 1.0 : 0.0));
+
+            // D. 真实动态碰撞：S6 门与 S3 藤蔓 / 石桥
+            {
+                GlbStaticInfo scanS6;
+                std::string serr6;
+                CollisionWorld s6World;
+                const bool scanOk = s6Scene &&
+                                    scanStaticGlb(exportDir / s6Scene->file, s6Scene->id,
+                                                  s6Scene->sceneGroup, glm::vec3(0.0f), scanS6, serr6);
+                float floorZ = 0.0f;
+                glm::vec3 n(0.0f);
+                if (scanOk) {
+                    s6World.build(scanS6.colMeshes, 6);
+                    s6World.groundAt(0.0f, 54.0f, 0.0f, 6.0f, floorZ, n);
+                }
+                PlayerController gatePc;
+                gatePc.init(terrain, glm::vec3(0.0f, 54.0f, floorZ), err);
+                gatePc.setCollision(&s6World, true);
+                gatePc.resetAt(glm::vec3(0.0f, 54.0f, floorZ), floorZ, 3.14159265f);
+                for (int i = 0; i < 60; ++i) {
+                    PlayerInput in;
+                    in.move = glm::vec2(0.0f, 1.0f);
+                    gatePc.step(kStep, in);
+                }
+                const float yClosed = gatePc.state().pos.y;
+                const bool closedBlocked = scanOk && gatePc.state().grounded &&
+                                           yClosed > 54.5f && yClosed < 56.0f;
+                const bool colEnabledBefore = s6World.isPartEnabled("PART_CinderRidgeInt_Gate_Inner");
+                s6World.setPartDelta("PART_CinderRidgeInt_Gate_Inner",
+                                     glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 4.5f)));
+                const bool colDisabled = s6World.setPartEnabled("PART_CinderRidgeInt_Gate_Inner", false) &&
+                                         !s6World.isPartEnabled("PART_CinderRidgeInt_Gate_Inner");
+                gatePc.resetAt(glm::vec3(0.0f, 54.0f, floorZ), floorZ, 3.14159265f);
+                for (int i = 0; i < 120; ++i) {
+                    PlayerInput in;
+                    in.move = glm::vec2(0.0f, 1.0f);
+                    gatePc.step(kStep, in);
+                }
+                const float yOpen = gatePc.state().pos.y;
+                const bool openPassed = gatePc.state().grounded && yOpen > 57.0f &&
+                                        yOpen < 70.0f && std::fabs(gatePc.state().pos.z - floorZ) < 0.15f;
+                ch.check(closedBlocked && colEnabledBefore && colDisabled && openPassed,
+                         "collision: S6 gate COL_PART blocks corridor, rises +4.5m with COL disabled then passable",
+                         fmt("closedY=%.2f openY=%.2f", static_cast<double>(yClosed), static_cast<double>(yOpen)));
+            }
+            {
+                const SceneDef* s3Scene = world.findScene("scene_beacon");
+                GlbStaticInfo scanS3;
+                std::string serr3;
+                CollisionWorld s3World;
+                const bool scanOk = s3Scene &&
+                                    scanStaticGlb(exportDir / s3Scene->file, s3Scene->id,
+                                                  s3Scene->sceneGroup, glm::vec3(0.0f), scanS3, serr3);
+                bool vinesOk = scanOk;
+                for (int i = 1; i <= 3 && vinesOk; ++i) {
+                    const std::string colNode = "COL_PART_BeaconInt_Vine_0" + std::to_string(i);
+                    const std::string partName = "PART_BeaconInt_Vine_0" + std::to_string(i);
+                    s3World.build(scanS3.colMeshes, 3);
+                    glm::vec3 centroid(0.0f);
+                    int count = 0;
+                    for (const ColMesh& cm : scanS3.colMeshes) {
+                        if (cm.nodeName != colNode) continue;
+                        for (const glm::vec3& v : cm.tris) {
+                            centroid += v;
+                            ++count;
+                        }
+                    }
+                    if (count == 0) { vinesOk = false; break; }
+                    centroid /= static_cast<float>(count);
+                    RayHit hit;
+                    const bool beforeHit = s3World.raycastHit(centroid, glm::vec3(1.0f, 0.0f, 0.0f), 5.0f, hit) &&
+                                           hit.nodeName == colNode;
+                    const bool disabled = s3World.setPartEnabled(partName, false) &&
+                                          !s3World.isPartEnabled(partName);
+                    RayHit after;
+                    const bool afterGone = !s3World.raycastHit(centroid, glm::vec3(1.0f, 0.0f, 0.0f), 5.0f, after) ||
+                                           after.nodeName != colNode;
+                    vinesOk = beforeHit && disabled && afterGone;
+                }
+                bool bridgeOk = false;
+                if (scanOk) {
+                    s3World.build(scanS3.colMeshes, 3);
+                    glm::vec3 mn(1.0e9f), mx(-1.0e9f);
+                    bool foundBridge = false;
+                    for (const ColMesh& cm : scanS3.colMeshes) {
+                        if (cm.nodeName != "COL_PART_BeaconInt_Bridge_Beam") continue;
+                        foundBridge = true;
+                        for (const glm::vec3& v : cm.tris) {
+                            mn = glm::min(mn, v);
+                            mx = glm::max(mx, v);
+                        }
+                    }
+                    if (foundBridge) {
+                        const glm::vec3 center((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f, 0.0f);
+                        const glm::vec3 rayStart(center.x, center.y, mx.z + 5.0f);
+                        RayHit hBefore, hAfter;
+                        const bool hitBefore = s3World.raycastHit(rayStart, glm::vec3(0.0f, 0.0f, -1.0f),
+                                                                  25.0f, hBefore) &&
+                                               hBefore.nodeName == "COL_PART_BeaconInt_Bridge_Beam";
+                        s3World.setPartDelta("PART_BeaconInt_Bridge_Beam",
+                                             glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 3.0f)));
+                        const bool hitAfter = s3World.raycastHit(rayStart, glm::vec3(0.0f, 0.0f, -1.0f),
+                                                                 25.0f, hAfter) &&
+                                              hAfter.nodeName == "COL_PART_BeaconInt_Bridge_Beam";
+                        if (hitBefore && hitAfter) {
+                            const float rise = hAfter.point.z - hBefore.point.z;
+                            const float dx = mx.x - mn.x, dy = mx.y - mn.y;
+                            const glm::vec2 longAxis = dx >= dy ? glm::vec2(1.0f, 0.0f) : glm::vec2(0.0f, 1.0f);
+                            const float halfLen = (dx >= dy ? dx : dy) * 0.5f;
+                            const float topZ = hAfter.point.z;
+                            const glm::vec3 start(center.x - longAxis.x * halfLen * 0.8f,
+                                                  center.y - longAxis.y * halfLen * 0.8f, topZ);
+                            PlayerController bridgePc;
+                            bridgePc.init(terrain, start, err);
+                            bridgePc.setCollision(&s3World, true);
+                            bridgePc.resetAt(start, topZ, 3.14159265f);
+                            for (int i = 0; i < 75; ++i) {
+                                PlayerInput in;
+                                in.move = longAxis;
+                                bridgePc.step(kStep, in);
+                            }
+                            const glm::vec3 moved = bridgePc.state().pos - start;
+                            const float advance = glm::dot(glm::vec2(moved.x, moved.y), longAxis);
+                            const bool crossOk = bridgePc.state().grounded &&
+                                                 std::fabs(bridgePc.state().pos.z - topZ) < 0.12f &&
+                                                 advance > 4.0f;
+                            bridgeOk = std::fabs(rise - 3.0f) < 0.05f && crossOk;
+                        }
+                    }
+                }
+                ch.check(vinesOk && bridgeOk,
+                         "collision: S3 COL_PART vines removed on burn; bridge COL rises 3m and carries player across",
+                         fmt("vines=%.0f bridge=%.0f", vinesOk ? 1.0 : 0.0, bridgeOk ? 1.0 : 0.0));
+            }
+        }
+
+        // E. 烽火塔外景解放态节点/锚点存在（clean[2] 驱动 PART_Fuel / OVERLAY / ANCHOR_flame）
+        {
+            GlbStaticInfo beacon;
+            std::string berr;
+            const bool scanOk = scanStaticGlb(exportDir / "beacon_tower.glb", "beacon", 0,
+                                              glm::vec3(20.0f, 115.0f, 60.0f), beacon, berr);
+            bool fuel = false, overlays = false, flame = false;
+            if (scanOk) {
+                for (const std::string& p : beacon.partNodes)
+                    if (p == "PART_Fuel") fuel = true;
+                int ov = 0;
+                for (const std::string& o : beacon.overlayNodes) {
+                    if (o.rfind("OVERLAY_Vines_", 0) == 0 || o.rfind("OVERLAY_Crystals_", 0) == 0 ||
+                        o.rfind("OVERLAY_Thorns_", 0) == 0)
+                        ++ov;
+                }
+                overlays = ov >= 4;
+                for (const GlbAnchorInfo& a : beacon.anchors)
+                    if (a.name == "ANCHOR_flame") flame = true;
+            }
+            ch.check(scanOk && fuel && overlays && flame,
+                     "data: beacon outdoor PART_Fuel / OVERLAY_Vines+Crystals / ANCHOR_flame present for clean[2]",
+                     scanOk ? "" : berr);
+        }
+    }
+
+    // ---- 3q. M5: CaptainNightwatch 队长战 headless ----
+    if (const EnemyDef* capDef = combatData.findEnemy("CaptainNightwatch")) {
+        if (capDef->boss.defined) {
+            const float ks = 1.0f / 60.0f;
+            AiQuery aq;
+            CombatQuery cq;
+            std::vector<ActorSpawn> spawns;
+            spawns.push_back(ActorSpawn{"S6_captain_01", "CaptainNightwatch", "fire", glm::vec3(0.0f), 0.0f});
+            ActorSpawn sh1{"S6_summon_01", "Shade", "fire", glm::vec3(0.0f), 0.0f};
+            sh1.dormant = true;
+            spawns.push_back(sh1);
+            ActorSpawn sh2{"S6_summon_02", "Shade", "fire", glm::vec3(0.0f), 0.0f};
+            sh2.dormant = true;
+            spawns.push_back(sh2);
+            CombatRuntime combat;
+            combat.loadScene({}, spawns, combatData, magic);
+            BossConfig cfg;
+            cfg.actorId = "S6_captain_01";
+            cfg.kind = "CaptainNightwatch";
+            cfg.actorIndex = 0;
+            cfg.def = capDef->boss;
+            cfg.def.introCinematic.clear();
+            cfg.home = glm::vec3(0.0f);
+            cfg.hasTrigger = true;
+            cfg.triggerPos = glm::vec3(0.0f);
+            cfg.summonIndices = {1, 2};
+            cfg.summonSpawn = {glm::vec3(-2.8f, -2.6f, 0.0f), glm::vec3(2.8f, -2.6f, 0.0f)};
+            BossRuntime boss;
+            boss.configure(cfg);
+            CombatTickInput cin;
+            cin.playerPos = glm::vec3(0.0f, 3.4f, 0.0f);
+            bool ringEv = false, sawRingClip = false, hurtOk = false;
+            for (int i = 0; i < 100; ++i) {
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::RingBurst) ringEv = true;
+                if (boss.currentClip() == "Skill_FireRing") sawRingClip = true;
+                if (combat.snapshot().player.hpHalf < 10) hurtOk = true;
+            }
+            combat.actors().applyHit(0, Element::Fire, 10.0f);
+            bool armorOff = false, sawSummonClip = false;
+            CombatTickInput farTick;
+            farTick.playerPos = glm::vec3(0.0f, 30.0f, 0.0f);
+            for (int i = 0; i < 240; ++i) {
+                combat.tick(ks, farTick, cq);
+                boss.tick(ks, combat, farTick.playerPos, true, aq);
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::ArmorOff) armorOff = true;
+                if (boss.currentClip() == "Skill_Summon") sawSummonClip = true;
+            }
+            const bool phase2Ok = armorOff && sawSummonClip && !combat.actors().dormant(1) &&
+                                  !combat.actors().dormant(2) && combat.actors().alive(1) &&
+                                  combat.actors().alive(2);
+            boss.resetAfterRespawn();
+            combat.resetAfterRespawn(combatData, magic);
+            const bool respawnOk = boss.phase() == BossPhase::Dormant && !boss.defeated() &&
+                                   std::fabs(combat.actors().hp(0) - 20.0f) < 1.0e-3f;
+            CombatTickInput nearTick;
+            nearTick.playerPos = glm::vec3(0.0f, 3.4f, 0.0f);
+            combat.tick(ks, nearTick, cq);
+            boss.tick(ks, combat, nearTick.playerPos, true, aq);
+            boss.drainEvents();
+            const bool retriggerOk = boss.phase() == BossPhase::Combat;
+            combat.actors().applyHit(0, Element::Fire, 30.0f);
+            bool defeatEv = false, endCine = false;
+            combat.tick(ks, nearTick, cq);
+            boss.tick(ks, combat, nearTick.playerPos, true, aq);
+            for (const BossEvent& e : boss.drainEvents()) {
+                if (e.type == BossEvent::Type::Defeat && e.text == "CaptainNightwatch") defeatEv = true;
+                if (e.type == BossEvent::Type::StartCinematic && e.text == "S6_captain_end") endCine = true;
+            }
+            boss.notifyCinematicFinished("S6_captain_end");
+            const bool defeatedDone = defeatEv && endCine && boss.defeated() &&
+                                      boss.phase() == BossPhase::Done;
+            boss.resetAfterRespawn();
+            const bool postDefeatStable = boss.phase() == BossPhase::Done;
+            ch.check(ringEv && sawRingClip && hurtOk && phase2Ok && respawnOk && retriggerOk &&
+                         defeatedDone && postDefeatStable,
+                     "boss: CaptainNightwatch FireRing AoE + phase2 summon; respawn retriggers; defeat cinematic Done",
+                     fmt("ring=%.0f p2=%.0f respawn=%.0f", (ringEv && hurtOk) ? 1.0 : 0.0,
+                         phase2Ok ? 1.0 : 0.0, (respawnOk && retriggerOk && defeatedDone) ? 1.0 : 0.0));
+        } else {
+            ch.check(false, "boss: enemies.json CaptainNightwatch boss block missing");
+        }
+    }
+
+    // ---- 3r. M5: AshGuard 灰烬守卫（四灯破盾 / 伤害门 / 二阶段熄灯重燃 / Liberate）----
+    if (const EnemyDef* ashDef = combatData.findEnemy("AshGuard")) {
+        if (ashDef->boss.defined) {
+            const float ks = 1.0f / 60.0f;
+            AiQuery aq;
+            CombatQuery cq;
+            std::vector<ActorSpawn> spawns;
+            spawns.push_back(ActorSpawn{"S3_ash_guard", "AshGuard", "fire", glm::vec3(0.0f), 0.0f});
+            CombatRuntime combat;
+            combat.loadScene({}, spawns, combatData, magic);
+            BossConfig cfg;
+            cfg.actorId = "S3_ash_guard";
+            cfg.kind = "AshGuard";
+            cfg.actorIndex = 0;
+            cfg.def = ashDef->boss;
+            cfg.def.introCinematic.clear();
+            cfg.home = glm::vec3(0.0f);
+            cfg.hasTrigger = true;
+            cfg.triggerPos = glm::vec3(0.0f, 0.0f, 2.0f);
+            cfg.shieldPositions = {glm::vec3(5.0f, 0.0f, 2.0f), glm::vec3(0.0f, 5.0f, 2.0f),
+                                   glm::vec3(-5.0f, 0.0f, 2.0f), glm::vec3(0.0f, -5.0f, 2.0f)};
+            BossRuntime boss;
+            boss.configure(cfg);
+            CombatTickInput cin;
+            cin.playerPos = glm::vec3(0.0f, 0.0f, 2.0f);
+            combat.tick(ks, cin, cq);
+            boss.tick(ks, combat, cin.playerPos, true, aq);
+            boss.drainEvents();
+            const bool shieldStart = boss.phase() == BossPhase::Shield &&
+                                     std::fabs(combat.damageGateRemaining()) < 1.0e-4f &&
+                                     !boss.allRootsBroken();
+            CombatTickInput castIn;
+            castIn.playerPos = glm::vec3(0.0f, 50.0f, 0.0f);
+            combat.debugCastBasic(Element::Fire, glm::vec3(0.0f, 8.0f, 1.2f), glm::vec3(0.0f, -1.0f, 0.0f));
+            for (int i = 0; i < 190; ++i) {
+                combat.tick(ks, castIn, cq);
+                boss.tick(ks, combat, castIn.playerPos, true, aq);
+                boss.drainEvents();
+            }
+            const bool gatedHp = std::fabs(combat.actors().hp(0) - 20.0f) < 1.0e-3f;
+
+            boss.onRootReaction(1, 0.1f);
+            const bool orderIgnored = boss.rootIndex() == 0 && boss.rootExposure() == 0.0f;
+            auto lightLamp = [&boss](int idx) {
+                for (int i = 0; i < 3; ++i) boss.onRootReaction(idx, 0.1f);
+                std::vector<BossEvent> evs = boss.drainEvents();
+                int broken = 0;
+                for (const BossEvent& e : evs)
+                    if (e.type == BossEvent::Type::RootBroken && e.index == idx) ++broken;
+                return broken == 1;
+            };
+            bool lampsOk = true;
+            for (int r = 0; r < 4; ++r) lampsOk = lampsOk && lightLamp(r);
+            combat.tick(ks, castIn, cq);
+            boss.tick(ks, combat, castIn.playerPos, true, aq);
+            std::vector<BossEvent> winEvs = boss.drainEvents();
+            bool winEv = false;
+            for (const BossEvent& e : winEvs)
+                if (e.type == BossEvent::Type::WindowStart && std::fabs(e.value - 10.0f) < 1.0e-4f)
+                    winEv = true;
+            const bool windowOk = shieldStart && gatedHp && orderIgnored && lampsOk && winEv &&
+                                  boss.phase() == BossPhase::Window && boss.windowOpen() &&
+                                  boss.allRootsBroken() &&
+                                  std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-3f;
+            const glm::vec3 bp = combat.actors().spawn(0).pos;
+            combat.debugCastBasic(Element::Fire, bp + glm::vec3(0.0f, 3.0f, 1.2f),
+                                  glm::vec3(0.0f, -1.0f, 0.0f));
+            for (int i = 0; i < 90; ++i) {
+                combat.tick(ks, castIn, cq);
+                boss.tick(ks, combat, castIn.playerPos, true, aq);
+                boss.drainEvents();
+            }
+            const bool weakDamageOk = combat.actors().hp(0) < 20.0f - 1.0e-3f;
+
+            for (int i = 0; i < 620; ++i) {
+                combat.tick(ks, castIn, cq);
+                boss.tick(ks, combat, castIn.playerPos, true, aq);
+                boss.drainEvents();
+            }
+            const bool phase2Reset = boss.phase2() && boss.phase() == BossPhase::Phase2 &&
+                                     !boss.rootHidden(0) && !boss.rootHidden(1) &&
+                                     !boss.rootHidden(2) && !boss.rootHidden(3) &&
+                                     std::fabs(combat.damageGateRemaining()) < 1.0e-4f;
+            lightLamp(0);
+            lightLamp(1);
+            bool extEv = false, sawExtClip = false;
+            int extIdx = -1;
+            for (int i = 0; i < 420 && !extEv; ++i) {
+                combat.tick(ks, castIn, cq);
+                boss.tick(ks, combat, castIn.playerPos, true, aq);
+                for (const BossEvent& e : boss.drainEvents()) {
+                    if (e.type == BossEvent::Type::ExtinguishLamp) {
+                        extEv = true;
+                        extIdx = e.index;
+                    }
+                }
+                if (boss.currentClip() == "Attack_Extinguish") sawExtClip = true;
+            }
+            const bool extinguishOk = extEv && sawExtClip && extIdx >= 0 && extIdx < 4 &&
+                                      !boss.rootHidden(extIdx);
+            bool otherKept = true;
+            for (int i = 0; i < 2; ++i)
+                if (i != extIdx && !boss.rootHidden(i)) otherKept = false;
+            const bool relightOne = extIdx >= 0 && lightLamp(extIdx);
+            const bool relightRest = lightLamp(2) && lightLamp(3);
+            combat.tick(ks, castIn, cq);
+            boss.tick(ks, combat, castIn.playerPos, true, aq);
+            bool win2Ev = false;
+            for (const BossEvent& e : boss.drainEvents())
+                if (e.type == BossEvent::Type::WindowStart) win2Ev = true;
+            const bool window2Ok = extinguishOk && otherKept && relightOne && relightRest &&
+                                   win2Ev && boss.phase() == BossPhase::Window2 &&
+                                   boss.allRootsBroken() &&
+                                   std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-3f;
+            ch.check(windowOk && weakDamageOk && phase2Reset && window2Ok,
+                     "boss: AshGuard 4 lamps (charged order) break shield + damage gate; phase2 extinguish -> relight -> Window2",
+                     fmt("win=%.0f weak=%.0f ext=%.0f", windowOk ? 1.0 : 0.0, weakDamageOk ? 1.0 : 0.0,
+                         (phase2Reset && window2Ok) ? 1.0 : 0.0));
+
+            // Window2 超时狂怒保留已破灯状态（不重新显示护盾 / 不丢已亮灯）+ Liberate 4.0s -> Done
+            for (int i = 0; i < 620; ++i) {
+                combat.tick(ks, castIn, cq);
+                boss.tick(ks, combat, castIn.playerPos, true, aq);
+                boss.drainEvents();
+            }
+            const bool enrageOk = boss.enraged() && combat.damageGateRemaining() < 0.0f &&
+                                  boss.allRootsBroken() && boss.rootHidden(0) && boss.rootHidden(1) &&
+                                  boss.rootHidden(2) && boss.rootHidden(3) && !boss.shieldWashing();
+            combat.actors().applyHit(0, Element::Fire, 100.0f);
+            bool defeatEv = false;
+            boss.tick(ks, combat, castIn.playerPos, true, aq);
+            for (const BossEvent& e : boss.drainEvents())
+                if (e.type == BossEvent::Type::Defeat && e.text == "boss:S3_ashguard") defeatEv = true;
+            const bool liberateStart = defeatEv && boss.defeated() && boss.phase() == BossPhase::Outro &&
+                                       boss.currentClip() == "Liberate" && boss.allRootsBroken() &&
+                                       boss.rootHidden(0) && boss.rootHidden(3);
+            bool earlyEndCine = false;
+            for (int i = 0; i < 230; ++i) {   // 3.83s < 4.0s
+                boss.tick(ks, combat, castIn.playerPos, true, aq);
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::StartCinematic && e.text == "S3_ashguard_end")
+                        earlyEndCine = true;
+            }
+            bool endCine = false;
+            for (int i = 0; i < 20; ++i) {    // 累计 4.17s > 4.0s
+                boss.tick(ks, combat, castIn.playerPos, true, aq);
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::StartCinematic && e.text == "S3_ashguard_end")
+                        endCine = true;
+            }
+            boss.notifyCinematicFinished("S3_ashguard_end");
+            const bool doneOk = boss.phase() == BossPhase::Done;
+            ch.check(enrageOk && liberateStart && !earlyEndCine && endCine && doneOk,
+                     "boss: AshGuard enrage keeps broken lamps; defeat -> Liberate 4.0s -> S3_ashguard_end -> Done",
+                     fmt("enrage=%.0f lib=%.0f end=%.0f", enrageOk ? 1.0 : 0.0,
+                         liberateStart ? 1.0 : 0.0, (endCine && doneOk && !earlyEndCine) ? 1.0 : 0.0));
+
+            // 强化火通道实际命中 S3 灯座目标：脉冲 continuous 事件全部 action=light / Charged
+            {
+                std::vector<ReactionTarget> tg;
+                ReactionTarget rt;
+                rt.id = "S3_lamp_01";
+                rt.reaction = "sealed_lamp";
+                rt.part = "PART_BeaconInt_Lamp_01";
+                rt.center = glm::vec3(0.0f, 5.0f, 1.2f);
+                rt.halfExtents = glm::vec3(0.5f);
+                rt.continuous = true;
+                tg.push_back(rt);
+                CombatRuntime chan;
+                chan.loadScene(tg, {}, combatData, magic);
+                chan.debugGrantOrbs(1u << static_cast<unsigned>(Element::Fire));
+                CombatTickInput cin2;
+                cin2.playerPos = glm::vec3(0.0f, -5.0f, 0.0f);
+                cin2.aimOrigin = glm::vec3(0.0f, 0.0f, 1.2f);
+                cin2.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                CombatQuery q;
+                chan.debugBeginCharge(Element::Fire);
+                for (int i = 0; i < 80; ++i) chan.tick(ks, cin2, q);
+                chan.debugReleaseCharge();
+                int lightEv = 0;
+                bool wrongTier = false, wrongAction = false;
+                for (int i = 0; i < 160; ++i) {
+                    chan.tick(ks, cin2, q);
+                    for (const ReactionEvent& e : chan.drainReactionEvents()) {
+                        if (e.targetId != "S3_lamp_01") continue;
+                        if (e.action != "light") wrongAction = true;
+                        if (e.tier != CastTier::Charged) wrongTier = true;
+                        else ++lightEv;
+                    }
+                }
+                ch.check(lightEv >= 20 && !wrongTier && !wrongAction,
+                         "combat: charged fire channel emits continuous sealed-lamp light reactions (Charged)",
+                         fmt("events=%.0f wrong=%.0f", static_cast<double>(lightEv),
+                             (wrongTier || wrongAction) ? 1.0 : 0.0));
+            }
+
+            // 死亡重生（未击败）复位灯座与阶段，可重新触发不软锁
+            CombatRuntime retryCombat;
+            retryCombat.loadScene({}, spawns, combatData, magic);
+            BossRuntime retryBoss;
+            retryBoss.configure(cfg);
+            retryCombat.tick(ks, cin, cq);
+            retryBoss.tick(ks, retryCombat, cin.playerPos, true, aq);
+            retryBoss.drainEvents();
+            for (int i = 0; i < 3; ++i) retryBoss.onRootReaction(0, 0.1f);
+            retryBoss.drainEvents();
+            const bool litBeforeReset = retryBoss.rootHidden(0);
+            retryBoss.resetAfterRespawn();
+            retryCombat.resetAfterRespawn(combatData, magic);
+            const bool resetOk = litBeforeReset && retryBoss.phase() == BossPhase::Dormant &&
+                                 !retryBoss.defeated() && !retryBoss.rootHidden(0) &&
+                                 !retryBoss.allRootsBroken() && !retryBoss.phase2();
+            retryCombat.tick(ks, cin, cq);
+            retryBoss.tick(ks, retryCombat, cin.playerPos, true, aq);
+            retryBoss.drainEvents();
+            const bool retriggerShield = retryBoss.phase() == BossPhase::Shield;
+            bool relightAfterReset = true;
+            for (int r = 0; r < 4; ++r) {
+                for (int i = 0; i < 3; ++i) retryBoss.onRootReaction(r, 0.1f);
+                retryBoss.drainEvents();
+                if (!retryBoss.rootHidden(r)) relightAfterReset = false;
+            }
+            retryCombat.tick(ks, cin, cq);
+            retryBoss.tick(ks, retryCombat, cin.playerPos, true, aq);
+            const bool retryOk = resetOk && retriggerShield && relightAfterReset &&
+                                 retryBoss.phase() == BossPhase::Window && retryBoss.allRootsBroken();
+            ch.check(retryOk, "boss: AshGuard respawn resets lamps/phase and can be retriggered without softlock");
+        } else {
+            ch.check(false, "boss: enemies.json AshGuard boss block missing");
+        }
+    }
+
     int indoorScenes = 0;
     bool sceneFilesOk = true;
     bool sceneGroupsOk = true;

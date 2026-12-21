@@ -46,6 +46,7 @@ void BossRuntime::configure(const BossConfig& config)
     chargeCooldown_ = 0.0f;
     summonCooldown_ = 0.0f;
     slamCooldown_ = 0.0f;
+    extinguishCooldown_ = 0.0f;
     shieldCount_ = std::clamp(config.def.rootsCount, 1, kMaxShieldPoints);
     resetShieldPoints();
     pendingWindow_ = false;
@@ -80,6 +81,7 @@ void BossRuntime::resetAfterRespawn()
     chargeCooldown_ = 0.0f;
     summonCooldown_ = 0.0f;
     slamCooldown_ = 0.0f;
+    extinguishCooldown_ = 0.0f;
     resetShieldPoints();
     pendingWindow_ = false;
     windowTime_ = 0.0f;
@@ -108,6 +110,15 @@ bool BossRuntime::rootHidden(int index) const
     if (defeated_) return true;
     if (index < 0 || index >= kMaxShieldPoints) return false;
     return rootsBroken_[index];
+}
+
+bool BossRuntime::allRootsBroken() const
+{
+    if (defeated_) return true;
+    for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i) {
+        if (!rootsBroken_[i]) return false;
+    }
+    return shieldCount_ > 0;
 }
 
 void BossRuntime::onRootReaction(int rootIndex, float dt)
@@ -271,6 +282,7 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
                     waitCinematic_ = d.introCinematic;
                 } else {
                     phase_ = guardian() ? BossPhase::Shield : BossPhase::Combat;
+                    if (guardian()) combat.setDamageGate(0.0f);
                 }
             }
             break;
@@ -305,6 +317,13 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
     // 按本 tick 结束后的阶段设置，使「触发即开战」的那一 tick 后立刻可受伤。
     actors.setInvulnerable(cfg_.actorIndex,
                            phase_ == BossPhase::Dormant || phase_ == BossPhase::Intro);
+    // 守护者未开战/演出/护盾阶段关闭伤害门（包括刚切阶段的这一 tick，避免下一 tick
+    // combat 先于 boss 执行时出现一帧可被伤害 / DoT 绕过的窗口）。输出窗口阶段不覆盖上限。
+    if (guardian() && !defeated_ &&
+        (phase_ == BossPhase::Dormant || phase_ == BossPhase::Intro ||
+         phase_ == BossPhase::Shield || (phase_ == BossPhase::Phase2 && !enrage_))) {
+        combat.setDamageGate(0.0f);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -452,6 +471,45 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
             }
             break;
         }
+        case Action::ExtinguishWindup: {
+            clip_ = d.extinguishClip;
+            clipOnce_ = true;
+            actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+            if (actionTime_ >= d.extinguishWindup) {
+                // 吹灭编号最大的已亮灯座；保留其余已亮灯，rootIndex 指向最靠前的未亮灯座，
+                // 玩家重新点亮它即可恢复（顺序 01→02→… 的已亮状态不丢失）。
+                int target = -1;
+                for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i) {
+                    if (rootsBroken_[i]) target = i;
+                }
+                if (target >= 0) {
+                    rootsBroken_[target] = false;
+                    rootIndex_ = 0;
+                    while (rootIndex_ < shieldCount_ && rootsBroken_[rootIndex_]) ++rootIndex_;
+                    rootExposure_ = 0.0f;
+                    rootEventHold_ = 0.0f;
+                    BossEvent ev;
+                    ev.type = BossEvent::Type::ExtinguishLamp;
+                    ev.index = target;
+                    if (target < static_cast<int>(cfg_.shieldPositions.size()))
+                        ev.pos = cfg_.shieldPositions[static_cast<size_t>(target)];
+                    events_.push_back(std::move(ev));
+                }
+                extinguishCooldown_ = d.extinguishCooldown;
+                action_ = Action::ExtinguishRecover;
+                actionTime_ = 0.0f;
+                clip_ = "Idle_loop";
+                clipOnce_ = false;
+                moving_ = false;
+            }
+            break;
+        }
+        case Action::ExtinguishRecover: {
+            clip_ = "Idle_loop";
+            clipOnce_ = false;
+            if (actionTime_ >= d.extinguishRecover) action_ = Action::None;
+            break;
+        }
         case Action::None:
             break;
     }
@@ -594,6 +652,7 @@ void BossRuntime::enterGuardianPhase2(CombatRuntime& combat)
     attackCooldown_ = 0.0f;
     chargeCooldown_ = 0.0f;
     slamCooldown_ = 0.0f;
+    extinguishCooldown_ = cfg_.def.extinguishEnabled ? cfg_.def.extinguishCooldown : 0.0f;
     action_ = Action::None;
     combat.setDamageGate(0.0f);
     BossEvent reset;
@@ -616,6 +675,7 @@ void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3&
     attackCooldown_ = std::max(0.0f, attackCooldown_ - dt);
     chargeCooldown_ = std::max(0.0f, chargeCooldown_ - dt);
     slamCooldown_ = std::max(0.0f, slamCooldown_ - dt);
+    extinguishCooldown_ = std::max(0.0f, extinguishCooldown_ - dt);
 
     // 护盾点 exposure 未命中衰减（rootExposureDecay / s）。
     rootEventHold_ = std::max(0.0f, rootEventHold_ - dt);
@@ -638,8 +698,23 @@ void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3&
         return;
     }
 
+    // 二阶段灯座守护者（AshGuard）：只要还有已点亮灯座且冷却结束，就优先挥黑雾熄灭一盏。
+    if (phase2_ && d.extinguishEnabled && !enrage_ && extinguishCooldown_ <= 0.0f &&
+        !pendingWindow_ && !windowOpen()) {
+        bool anyLit = false;
+        for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i)
+            if (rootsBroken_[i]) anyLit = true;
+        if (anyLit) {
+            action_ = Action::ExtinguishWindup;
+            actionTime_ = 0.0f;
+            clip_ = d.extinguishClip;
+            clipOnce_ = true;
+            actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+            return;
+        }
+    }
     // 二轮：近身砸地 AoE（磨盘 Attack_Slam；跃砸型守护者由 leap 落地 AoE 覆盖，不再触发）。
-    if (phase2_ && !d.rollAoE && slamCooldown_ <= 0.0f && dist <= d.slamRadius) {
+    if (phase2_ && d.slamEnabled && !d.rollAoE && slamCooldown_ <= 0.0f && dist <= d.slamRadius) {
         action_ = Action::SlamWindup;
         actionTime_ = 0.0f;
         clip_ = "Attack_Slam";

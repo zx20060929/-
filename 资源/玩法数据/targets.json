@@ -119,10 +119,63 @@
       "continuous": true
     },
     {
+      "id": "S3_brazier_01",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_trigger_brazier_01",
+      "reaction": "brazier_lamp",
+      "part": "PART_BeaconInt_Brazier_01"
+    },
+    {
+      "id": "S3_brazier_02",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_trigger_brazier_02",
+      "reaction": "brazier_lamp",
+      "part": "PART_BeaconInt_Brazier_02"
+    },
+    {
+      "id": "S3_brazier_03",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_trigger_brazier_03",
+      "reaction": "brazier_lamp",
+      "part": "PART_BeaconInt_Brazier_03"
+    },
+    {
+      "id": "S3_lamp_01",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_lamp_flame_01",
+      "reaction": "sealed_lamp",
+      "part": "PART_BeaconInt_Lamp_01",
+      "continuous": true
+    },
+    {
+      "id": "S3_lamp_02",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_lamp_flame_02",
+      "reaction": "sealed_lamp",
+      "part": "PART_BeaconInt_Lamp_02",
+      "continuous": true
+    },
+    {
+      "id": "S3_lamp_03",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_lamp_flame_03",
+      "reaction": "sealed_lamp",
+      "part": "PART_BeaconInt_Lamp_03",
+      "continuous": true
+    },
+    {
+      "id": "S3_lamp_04",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_lamp_flame_04",
+      "reaction": "sealed_lamp",
+      "part": "PART_BeaconInt_Lamp_04",
+      "continuous": true
+    },
+    {
       "id": "S3_hay",
       "scene": "scene_beacon",
       "anchor": "ANCHOR_trigger_hay",
-      "reaction": "flammable_barrier",
+      "reaction": "hay_windfire",
       "part": "PART_BeaconInt_HayStrip"
     },
     {
@@ -131,10 +184,31 @@
       "anchor": "ANCHOR_trigger_brazier_CinderRidge_01",
       "reaction": "brazier_lamp",
       "part": "PART_CinderRidgeInt_Brazier_01"
+    },
+    {
+      "id": "S6_brazier_02",
+      "scene": "scene_cinder_ridge",
+      "anchor": "ANCHOR_trigger_brazier_CinderRidge_02",
+      "reaction": "brazier_lamp",
+      "part": "PART_CinderRidgeInt_Brazier_02"
+    },
+    {
+      "id": "S6_brazier_03",
+      "scene": "scene_cinder_ridge",
+      "anchor": "ANCHOR_trigger_brazier_CinderRidge_03",
+      "reaction": "brazier_lamp",
+      "part": "PART_CinderRidgeInt_Brazier_03"
+    },
+    {
+      "id": "S6_brazier_04",
+      "scene": "scene_cinder_ridge",
+      "anchor": "ANCHOR_trigger_brazier_CinderRidge_04",
+      "reaction": "brazier_lamp",
+      "part": "PART_CinderRidgeInt_Brazier_04"
     }
   ],
   "notes": [
-    "反应目标注册表（M2 建表，M3 起供 puzzles.json 步骤/计数引用，M4 起含守护者护盾点）。",
+    "反应目标注册表（M2 建表，M3 起供 puzzles.json 步骤/计数引用，M4 起含守护者护盾点，M5 含 S6 火盆序列 / S3 火盆与干草 / S3 塔顶灯座）。",
     "风铃序列/开门、风车谜题、干草带蔓延、火盆顺序与 Boss 逻辑由 puzzles.json 与 BossRuntime 驱动。",
     "S5 阀门目标（water_container_valve）与 S2 淤泥/发光点目标（sludge，仅强化水）见对应条目。",
     "节点核对：PART_* 引用均见资源/玩法数据/parts.json；锚点均见 export/*_export_report.txt。"
