@@ -27,6 +27,7 @@ struct ActorSpawn {
     std::string element;   // 堡垒元素 "wind" | "water" | "fire" | ""（Shade 命中次数与变体用）
     glm::vec3 pos{0.0f};
     float yaw = 0.0f;
+    bool dormant = false;  // M3 召唤预备：初始休眠（不参与战斗，可由 Boss 激活）
 };
 
 struct ActorDamageResult {
@@ -40,8 +41,15 @@ class ActorRuntime {
 public:
     // 载入一个场景的敌人出生列表（def 指针指向 data 内数据，调用方保证 data 生命周期更长）。
     void loadScene(const std::vector<ActorSpawn>& spawns, const CombatData& data);
-    // 死亡重生：全部恢复存活、满血 / 命中计数清零、清状态与接触冷却。
+    // 死亡重生：全部恢复存活、满血 / 命中计数清零、清状态与接触冷却；
+    // dormant 回到初始值，位置 / 朝吹回到出生值（M3：AI 会写 pos）。
     void resetAfterRespawn();
+
+    // 写回位置 / 朝吹（M3 AI 唯一写入入口；战斗判定均以 spawn.pos 为准）。
+    void setPose(int index, const glm::vec3& pos, float yaw);
+    // 休眠（M3 召唤预备 actor）：休眠期间不算存活（不参与命中 / 接触 / 祭坛），可被 activate。
+    void setDormant(int index, bool dormant);
+    bool dormant(int index) const;
 
     int count() const { return static_cast<int>(actors_.size()); }
     int aliveCount() const;
@@ -96,6 +104,10 @@ private:
         int otherHitsTaken = 0;
         ActorStatus status;
         bool alive = true;
+        bool dormant = false;       // M3 召唤预备休眠
+        bool initialDormant = false;
+        glm::vec3 initialPos{0.0f};
+        float initialYaw = 0.0f;
         float contactCooldown = 0.0f;
         std::string variantNode;
     };

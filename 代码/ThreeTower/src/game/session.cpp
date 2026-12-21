@@ -452,6 +452,7 @@ void GameSession::triggerRespawn()
     actorHitFlash_.clear();
     clearNodeStyles();
     combat_.resetAfterRespawn(combatData_, magicData_);
+    ai_.resetAfterRespawn();
     // 当前场景敌人动画复位为待机（逻辑侧敌人已由 resetAfterRespawn 恢复）。
     const SceneDef* cur = world_.findScene(activeScene_);
     if (cur && scene_) {
@@ -552,26 +553,114 @@ void GameSession::updateActiveActors(float dt)
     if (!scene_ || !renderer_) return;
     const SceneDef* def = world_.findScene(activeScene_);
     if (!def) return;
-    for (const SceneActorDef& actor : def->actors) {
-        auto it = actorSkins_.find(actor.id);
+    const ActorRuntime& actors = combat_.actors();
+    for (int i = 0; i < actors.count(); ++i) {
+        const ActorSpawn& sp = actors.spawn(i);
+        const std::string& id = sp.id;
+        auto it = actorSkins_.find(id);
         if (it == actorSkins_.end()) continue;
         SkinnedInstance& in = scene_->skins[it->second];
         in.sceneGroup = def->sceneGroup;
-        in.overlayVisible = world_.actorOverlay(actor.id);
+        in.overlayVisible = world_.actorOverlay(id);
+        if (!actors.alive(i)) {
+            in.visible = false;   // 休眠 summon / 已死亡（死亡动画由 handleCombatEvents 处理）
+            if (ai_.state(i) == AiState::Dead) continue;
+        }
         int mode = 0;
-        auto mit = actorAnimMode_.find(actor.id);
+        auto mit = actorAnimMode_.find(id);
         if (mit != actorAnimMode_.end()) mode = mit->second;
         if (mode == 2 && in.findClip("Death") < 0) {
             in.visible = false;   // 无死亡动画的模型直接隐藏
             continue;
         }
         in.visible = true;
+        // M3：敌人位置 / 朝向以 ActorRuntime 为唯一位置源（AI 只写 spawn.pos）。
+        in.place = sp.pos;
+        in.yaw = sp.yaw;
         if (mode == 1 && in.finished) {
             SceneRenderer::play(in, "Idle_loop", true);   // Hurt 播完回待机
-            actorAnimMode_[actor.id] = 0;
+            actorAnimMode_[id] = 0;
+            mode = 0;
+        }
+        if (mode == 0) {
+            const AiState st = ai_.state(i);
+            bool moving = ai_.moving(i);
+            glm::vec3 toPlayer = player_.state().pos - sp.pos;
+            const float d2 = toPlayer.x * toPlayer.x + toPlayer.y * toPlayer.y;
+            if (ai_.managed(i) && (st == AiState::Patrol || st == AiState::Chase) && !moving && d2 < 36.0f)
+                moving = false;
+            const char* want = "Idle_loop";
+            bool once = false;
+            if (st == AiState::Attack) {
+                want = "Attack_Slash";
+                once = true;
+            } else if ((st == AiState::Patrol || st == AiState::Chase) && moving) {
+                want = "Move_loop";
+            }
+            int clip = in.findClip(want);
+            if (clip < 0) clip = in.findClip("Idle_loop");
+            if (clip >= 0 && in.curClip != clip) {
+                SceneRenderer::play(in, in.clips[static_cast<size_t>(clip)].name.c_str(), !once);
+            }
         }
         renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
     }
+}
+
+void GameSession::syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>& spawns)
+{
+    std::vector<AiActorInit> init;
+    for (const SceneActorDef& actor : def.actors) {
+        if (!scene_) continue;
+        const Anchor* a = scene_->findAnchor(def.sceneGroup, actor.anchor);
+        if (!a) continue;
+        int index = -1;
+        for (int i = 0; i < static_cast<int>(spawns.size()); ++i) {
+            if (spawns[static_cast<size_t>(i)].id == actor.id) {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) continue;
+        if (actor.role != "minion" && actor.role != "summon") continue;
+        AiActorInit ai;
+        ai.actorIndex = index;
+        ai.kind = actor.kind;
+        ai.home = a->world;
+        for (const std::string& pn : actor.patrol) {
+            if (const Anchor* pa = scene_->findAnchor(def.sceneGroup, pn)) ai.patrol.push_back(pa->world);
+        }
+        init.push_back(std::move(ai));
+    }
+    ai_.loadScene(init, combatData_);
+}
+
+AiQuery GameSession::makeAiQuery() const
+{
+    AiQuery q;
+    const bool outdoor = (activeSceneGroup_ == 0);
+    q.blocked = [this, outdoor](const glm::vec3& a, const glm::vec3& b) -> bool {
+        if (outdoor) return false;
+        RayHit h;
+        const glm::vec3 a2 = a + glm::vec3(0.0f, 0.0f, 0.9f);
+        const glm::vec3 b2 = b + glm::vec3(0.0f, 0.0f, 0.9f);
+        if (!collision_.segmentHit(a2, b2, h)) return false;
+        return h.t < glm::length(b2 - a2) - 1.0e-3f;
+    };
+    q.ground = [this, outdoor](float x, float y, float& outZ) -> bool {
+        if (outdoor) {
+            outZ = terrain_.heightAt(x, y);
+            return true;
+        }
+        float sup = 0.0f;
+        glm::vec3 n;
+        if (collision_.groundAt(x, y, -1.0f, 4.0f, sup, n)) {
+            outZ = sup;
+            return true;
+        }
+        return false;
+    };
+    return q;
 }
 
 void GameSession::syncCombatScene(const SceneDef& def)
@@ -580,7 +669,9 @@ void GameSession::syncCombatScene(const SceneDef& def)
     for (const SceneActorDef& actor : def.actors) {
         const Anchor* a = scene_ ? scene_->findAnchor(def.sceneGroup, actor.anchor) : nullptr;
         if (!a) continue;
-        spawns.push_back(ActorSpawn{actor.id, actor.kind, def.element, a->world, 0.0f});
+        ActorSpawn sp{actor.id, actor.kind, def.element, a->world, 0.0f};
+        sp.dormant = (actor.role == "summon");
+        spawns.push_back(sp);
     }
     std::vector<ReactionTarget> targets;
     for (const TargetDef& t : combatData_.targets()) {
@@ -596,6 +687,7 @@ void GameSession::syncCombatScene(const SceneDef& def)
         targets.push_back(rt);
     }
     combat_.loadScene(targets, spawns, combatData_, magicData_);
+    syncAiScene(def, spawns);
     // 重置当前场景敌人动画为待机（重进场景 / 重生后）。
     for (const SceneActorDef& actor : def.actors) {
         auto it = actorSkins_.find(actor.id);
@@ -644,19 +736,21 @@ void GameSession::handleCombatEvents()
             vfxParticles_.push_back(p);
         }
         auto it = actorSkins_.find(aid);
-        if (it == actorSkins_.end()) continue;
-        SkinnedInstance& in = scene_->skins[it->second];
         if (e.died) {
+            actorAnimMode_[aid] = 2;
+            if (it == actorSkins_.end()) continue;   // Shade 静态资产由 shadeVisuals_ 隐藏
+            SkinnedInstance& in = scene_->skins[it->second];
             if (in.findClip("Death") >= 0) {
                 SceneRenderer::play(in, "Death", true);
-                actorAnimMode_[aid] = 2;
             } else {
                 in.visible = false;
-                actorAnimMode_[aid] = 2;
             }
-        } else if (in.findClip("Hurt") >= 0) {
-            SceneRenderer::play(in, "Hurt", true);
-            actorAnimMode_[aid] = 1;
+        } else if (it != actorSkins_.end()) {
+            SkinnedInstance& in = scene_->skins[it->second];
+            if (in.findClip("Hurt") >= 0) {
+                SceneRenderer::play(in, "Hurt", true);
+                actorAnimMode_[aid] = 1;
+            }
         }
     }
     for (const ReactionEvent& e : combat_.drainReactionEvents()) handleReactionEvent(e);
@@ -775,7 +869,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         setCursorCaptured(window, true);
     }
 
-    // ---- 输入采样（InputState 统一轮询；边沿锁存到 consumeEdges） ----
+    // ---- input sampling ----
+    simTime_ += dt;
     input_.poll(window, true);
 
     // ---- pause toggle (Esc) ----
@@ -884,6 +979,15 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 cin.input = &input_;
                 cin.orbMask = orbMask;
                 combat_.tick(kStep, cin, cquery);
+                // ---- M3 敌人 FSM：写回 pos/yaw，命中前摇结束时发出攻击请求 ----
+                {
+                    const AiQuery aq = makeAiQuery();
+                    ai_.tick(kStep, combat_.actors(), player_.state().pos,
+                             !combat_.snapshot().player.dead, aq);
+                    for (const AiAttackEvent& aev : ai_.drainAttackEvents()) {
+                        combat_.tryEnemyHitPlayer(aev.damageHalf, aev.dir, 0.0f);
+                    }
+                }
                 // 部件摆动脉冲（风铃 ring）：值随剩余时间线性衰减回 0。
                 for (auto pit = partPulses_.begin(); pit != partPulses_.end();) {
                     pit->second.remaining = std::max(0.0f, pit->second.remaining - kStep);
@@ -1020,18 +1124,39 @@ void GameSession::applyFrameState(FrameState& st) const
         const float k = std::max(0.0f, p.life / p.maxLife);
         st.glowSprites.push_back(GlowSprite{p.pos, p.color * k, p.size * (0.4f + 0.6f * k)});
     }
-    // Shade 静态变体显隐：三变体节点只显示当前堡垒元素对应者，死亡后全部隐藏。
+    // Shade 静态变体显隐：三变体节点只显示当前堡垒元素对应者，死亡 / 休眠后全部隐藏；
+    // M3：位置随 ActorRuntime::spawn.pos 移动（ItemVisual::usePlace），飘动为 z 正弦（仅视觉）。
     st.itemVisuals.clear();
+    const ActorRuntime& shadeActors = combat_.actors();
     for (const ShadeVisual& sv : shadeVisuals_) {
         bool dead = false;
         auto mit = actorAnimMode_.find(sv.actorId);
         if (mit != actorAnimMode_.end() && mit->second == 2) dead = true;
+        bool hidden = dead;
+        glm::vec3 place(0.0f);
+        float yaw = 0.0f;
+        bool found = false;
+        for (int i = 0; i < shadeActors.count(); ++i) {
+            if (shadeActors.spawn(i).id != sv.actorId) continue;
+            const ActorSpawn& sp = shadeActors.spawn(i);
+            place = sp.pos;
+            yaw = sp.yaw;
+            if (shadeActors.dormant(i)) hidden = true;
+            found = true;
+            break;
+        }
+        if (found) place.z += 0.12f + 0.08f * std::sin(simTime_ * 2.0f + place.x * 0.7f);
         // 变体节点列表来自 enemies.json variants（不再在代码里硬编码）。
         for (const std::string& node : combatData_.variantsOf("Shade")) {
             ItemVisual iv;
             iv.assetId = sv.assetId;
             iv.nodeName = node;
-            iv.visible = !dead && sv.variant == node;
+            iv.visible = !hidden && sv.variant == node;
+            if (found) {
+                iv.usePlace = true;
+                iv.place = place;
+                iv.yaw = yaw;
+            }
             st.itemVisuals.push_back(iv);
         }
     }

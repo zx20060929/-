@@ -52,6 +52,10 @@ void ActorRuntime::loadScene(const std::vector<ActorSpawn>& spawns, const Combat
         a.def = found ? found : &fallbackEnemyDef();
         a.hp = a.def->hp;
         a.alive = true;
+        a.dormant = s.dormant;
+        a.initialDormant = s.dormant;
+        a.initialPos = s.pos;
+        a.initialYaw = s.yaw;
         a.sameHitsTaken = 0;
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
@@ -75,6 +79,9 @@ void ActorRuntime::resetAfterRespawn()
 {
     for (Actor& a : actors_) {
         a.alive = true;
+        a.dormant = a.initialDormant;
+        a.spawn.pos = a.initialPos;
+        a.spawn.yaw = a.initialYaw;
         a.hp = a.def ? a.def->hp : fallbackEnemyDef().hp;
         a.sameHitsTaken = 0;
         a.otherHitsTaken = 0;
@@ -83,11 +90,41 @@ void ActorRuntime::resetAfterRespawn()
     }
 }
 
+void ActorRuntime::setPose(int index, const glm::vec3& pos, float yaw)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    actors_[index].spawn.pos = pos;
+    actors_[index].spawn.yaw = yaw;
+}
+
+void ActorRuntime::setDormant(int index, bool dormant)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    Actor& a = actors_[index];
+    a.dormant = dormant;
+    if (dormant) {
+        a.alive = true;
+        a.hp = a.def ? a.def->hp : fallbackEnemyDef().hp;
+        a.sameHitsTaken = 0;
+        a.otherHitsTaken = 0;
+        a.status = ActorStatus{};
+        a.contactCooldown = 0.0f;
+        a.spawn.pos = a.initialPos;
+        a.spawn.yaw = a.initialYaw;
+    }
+}
+
+bool ActorRuntime::dormant(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return false;
+    return actors_[index].dormant;
+}
+
 int ActorRuntime::aliveCount() const
 {
     int n = 0;
     for (const Actor& a : actors_) {
-        if (a.alive) ++n;
+        if (a.alive && !a.dormant) ++n;
     }
     return n;
 }
@@ -97,7 +134,7 @@ ActorDamageResult ActorRuntime::applyHit(int index, Element element, float damag
     ActorDamageResult result;
     if (index < 0 || index >= static_cast<int>(actors_.size())) return result;
     Actor& a = actors_[index];
-    if (!a.alive) return result;
+    if (!a.alive || a.dormant) return result;
 
     result.hit = true;
     const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
@@ -138,7 +175,7 @@ void ActorRuntime::applyStatus(int index, const ElementStatusDef& status)
 {
     if (index < 0 || index >= static_cast<int>(actors_.size())) return;
     Actor& a = actors_[index];
-    if (!a.alive) return;
+    if (!a.alive || a.dormant) return;
 
     // 硬直（wind_stagger）
     if (status.stagger) {
@@ -230,7 +267,7 @@ bool ActorRuntime::consumeContactHit(int index)
 {
     if (index < 0 || index >= static_cast<int>(actors_.size())) return false;
     Actor& a = actors_[index];
-    if (!a.alive) return false;
+    if (!a.alive || a.dormant) return false;
     const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
     if (d.contactDamageHalf <= 0.0f) return false;
     if (a.contactCooldown > 0.0f) return false;
@@ -241,7 +278,7 @@ bool ActorRuntime::consumeContactHit(int index)
 bool ActorRuntime::alive(int index) const
 {
     if (index < 0 || index >= static_cast<int>(actors_.size())) return false;
-    return actors_[index].alive;
+    return actors_[index].alive && !actors_[index].dormant;
 }
 
 float ActorRuntime::hp(int index) const

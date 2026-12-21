@@ -293,6 +293,10 @@ struct ItemVisual {
     std::string nodeName;
     bool visible = true;
     float alpha = 1.0f;
+    // M3: 覆盖静态 item 的世界位姿（usePlace=true 时生效；如移动的 Shade 静态资产）。
+    bool usePlace = false;
+    glm::vec3 place{0.0f};
+    float yaw = 0.0f;
 };
 
 // Per-frame state driving visibility, lighting, shadows and part animation.

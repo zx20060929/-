@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 敌人 FSM 底座
+
+- 新增 `ai.h/.cpp`：纯逻辑 `AiRuntime`——Idle / Patrol / Chase / Attack / Hurt / Dead；巡逻点循环、发现半径 8m、追击速度 × `speedMultiplier`（硬直 0 / 湿 0.7）、前摇 0.8s 命中帧发出 `AiAttackEvent`、离出生点 >12m leash 回巡逻、休眠 summon 不行动；`AiQuery` 由会话绑定碰撞 / 地面查询。
+- `actor.h/.cpp`：`ActorSpawn.dormant`、`ActorRuntime::setPose/setDormant/dormant`（休眠不算存活、重生恢复初始位置 / 朝向 / 休眠）。
+- `combat.h/.cpp`：新增 `tryEnemyHitPlayer`（走玩家无敌 / 击退 / 死亡判定）。
+- `combat_data.h/.cpp` + `enemies.json`：`EnemyAiDef`（moveSpeed / patrolSpeed / detectRadius / attackRange / windup / recover / cooldown / attackDamageHalf / leashRadius），Knight / Shade 参数外置。
+- `session.h/.cpp`：固定 tick 顺序 `combat_.tick → ai_.tick → 攻击命中请求 → player_.step`；`updateActiveActors` 从 `ActorRuntime` 取 pos/yaw 写蒙皮实例并按 FSM 状态选 clip（Move_loop / Attack_Slash / Idle_loop）；Shade 静态资产经 `ItemVisual::usePlace` 跟随 pos 并 z 正弦飘动；`scene.h/.cpp` `ItemVisual` 新增 `usePlace/place/yaw`。
+- `--game-selftest` 新增 6 项（巡逻循环 / 发现追击与攻击事件 / 湿减速与硬直停止 / leash / 休眠激活与重生 / Shade 移动后接触伤害），总计 111 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 111 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · fix: M2 数据重复小修
 
 - `combat_data.h/.cpp`：新增 `CombatData::variantsOf(kind)`，从 `enemies.json` 读取 Shade 三变体节点名；`session.cpp` 的 `syncCombatScene` / `applyFrameState` 不再硬编码 `Shade_Body*` 列表。

@@ -1,6 +1,7 @@
 #include "game/selftest.h"
 
 #include "game/actor.h"
+#include "game/ai.h"
 #include "game/collision.h"
 #include "game/combat.h"
 #include "game/combat_data.h"
@@ -984,6 +985,171 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         } else {
             ch.check(false, "actor/combat: status defs and combat data required for runtime tests");
         }
+    }
+
+    // ---- 3g. M3: 敌人 FSM（headless）----
+    if (const ElementStatusDef* stStagger = magic.findStatus("wind_stagger")) {
+        const ElementStatusDef* stWet = magic.findStatus("wet");
+        AiQuery q;   // 平地无阻挡
+        const glm::vec3 farPlayer(100.0f, 100.0f, 0.0f);
+        // A：巡逻循环 / 发现追击 / 攻击前摇命中帧
+        {
+            ActorRuntime actors;
+            std::vector<ActorSpawn> spawns;
+            spawns.push_back(ActorSpawn{"ai_knight", "Knight", "", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+            actors.loadScene(spawns, combatData);
+            AiActorInit k;
+            k.actorIndex = 0;
+            k.kind = "Knight";
+            k.home = glm::vec3(0.0f, 0.0f, 0.0f);
+            k.patrol = {glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(3.0f, 3.0f, 0.0f)};
+            AiRuntime ai;
+            ai.loadScene({k}, combatData);
+            for (int i = 0; i < 60; ++i) ai.tick(kStep, actors, farPlayer, true, q);
+            const glm::vec3 p1 = actors.spawn(0).pos;
+            const bool patrolOneOk = ai.state(0) == AiState::Patrol &&
+                                     std::fabs(p1.y - 1.2f) < 0.12f && std::fabs(p1.x) < 0.05f;
+            for (int i = 0; i < 180; ++i) ai.tick(kStep, actors, farPlayer, true, q);   // 共 4s
+            const glm::vec3 p2 = actors.spawn(0).pos;
+            const bool patrolLoopOk = std::fabs(p2.y - 3.0f) < 0.25f && p2.x > 1.2f;
+            char patrolBuf[128] = {};
+            std::snprintf(patrolBuf, sizeof(patrolBuf), "p1=(%.2f,%.2f) p2=(%.2f,%.2f)",
+                          static_cast<double>(p1.x), static_cast<double>(p1.y),
+                          static_cast<double>(p2.x), static_cast<double>(p2.y));
+            ch.check(patrolOneOk && patrolLoopOk,
+                     "ai: Knight patrols to waypoint at patrolSpeed and loops to next point", patrolBuf);
+
+            // 发现追击（玩家在 (0,0)，距离 ~3.8m <= 8m）
+            const glm::vec3 player(0.0f, 0.0f, 0.0f);
+            const float d0 = glm::length(glm::vec2(p2.x, p2.y));
+            ai.tick(kStep, actors, player, true, q);
+            const bool detectOk = ai.state(0) == AiState::Chase;
+            for (int i = 0; i < 30; ++i) ai.tick(kStep, actors, player, true, q);
+            const glm::vec3 p3 = actors.spawn(0).pos;
+            const float d1 = glm::length(glm::vec2(p3.x, p3.y));
+            bool sawAttack = false;
+            float windupTime = 0.0f;
+            std::vector<AiAttackEvent> events;
+            for (int i = 0; i < 180; ++i) {
+                ai.tick(kStep, actors, player, true, q);
+                if (ai.state(0) == AiState::Attack) {
+                    if (!sawAttack) { sawAttack = true; windupTime = 0.0f; }
+                    windupTime += kStep;
+                }
+                for (const AiAttackEvent& ev : ai.drainAttackEvents()) events.push_back(ev);
+            }
+            const bool attackOk = sawAttack && events.size() >= 1 &&
+                                  std::fabs(events[0].damageHalf - 2.0f) < 1.0e-4f && events[0].actorIndex == 0 &&
+                                  events[0].dir.y < -0.5f;
+            const bool chaseOk = detectOk && d1 < d0 - 0.8f;
+            ch.check(chaseOk && attackOk && windupTime >= 0.8f,
+                     "ai: detects within 8m, chases at moveSpeed, windup 0.8s emits attack event",
+                     fmt("d0=%.2f d1=%.2f events=%.0f", d0, d1, static_cast<double>(events.size())));
+        }
+        // B：硬直停止 + 湿减速 0.7x
+        {
+            ActorRuntime actors;
+            std::vector<ActorSpawn> spawns;
+            spawns.push_back(ActorSpawn{"ai_k2", "Knight", "", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+            actors.loadScene(spawns, combatData);
+            AiActorInit k;
+            k.actorIndex = 0;
+            k.kind = "Knight";
+            k.home = glm::vec3(0.0f, 0.0f, 0.0f);
+            AiRuntime ai;
+            ai.loadScene({k}, combatData);
+            const glm::vec3 player(0.0f, 6.0f, 0.0f);   // 6m：在发现半径内，且未到攻击距离
+            const float expectWet = 2.2f * 0.7f;        // 1.54 m in 1s
+            actors.applyStatus(0, *stWet);
+            for (int i = 0; i < 60; ++i) ai.tick(kStep, actors, player, true, q);
+            const float wetMoved = actors.spawn(0).pos.y;
+            const bool wetOk = std::fabs(wetMoved - expectWet) < 0.12f;
+            actors.applyStatus(0, *stStagger);
+            const glm::vec3 beforeStun = actors.spawn(0).pos;
+            for (int i = 0; i < 45; ++i) ai.tick(kStep, actors, player, true, q);
+            const glm::vec3 afterStun = actors.spawn(0).pos;
+            const bool stunOk = ai.state(0) == AiState::Hurt &&
+                                glm::length(afterStun - beforeStun) < 1.0e-4f;
+            ch.check(wetOk && stunOk, "ai: wet slows movement 0.7x and stagger stops movement (Hurt)",
+                     fmt("wetMoved=%.3f", wetMoved));
+        }
+        // C：leash 脱战回巡逻
+        {
+            ActorRuntime actors;
+            std::vector<ActorSpawn> spawns;
+            spawns.push_back(ActorSpawn{"ai_l", "Knight", "", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+            actors.loadScene(spawns, combatData);
+            AiActorInit k;
+            k.actorIndex = 0;
+            k.kind = "Knight";
+            k.home = glm::vec3(0.0f, 0.0f, 0.0f);
+            AiRuntime ai;
+            ai.loadScene({k}, combatData);
+            actors.setPose(0, glm::vec3(20.0f, 0.0f, 0.0f), 0.0f);   // 离出生点 20m > 12m
+            const glm::vec3 player(15.0f, 0.0f, 0.0f);
+            for (int i = 0; i < 60; ++i) ai.tick(kStep, actors, player, true, q);
+            const glm::vec3 pos = actors.spawn(0).pos;
+            const bool leashOk = ai.state(0) == AiState::Patrol && pos.x < 20.0f - 0.9f;
+            ch.check(leashOk, "ai: leash (>12m from home) returns to patrol instead of chasing",
+                     fmt("x=%.2f", pos.x));
+        }
+        // D：休眠 summon 不动 / 激活后追击 / 重生恢复休眠与出生位置
+        {
+            ActorRuntime actors;
+            std::vector<ActorSpawn> spawns;
+            ActorSpawn dormantShade{"ai_s0", "Shade", "wind", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f};
+            dormantShade.dormant = true;
+            spawns.push_back(dormantShade);
+            spawns.push_back(ActorSpawn{"ai_s1", "Shade", "wind", glm::vec3(10.0f, 0.0f, 0.0f), 0.0f});
+            actors.loadScene(spawns, combatData);
+            AiActorInit s0;
+            s0.actorIndex = 0;
+            s0.kind = "Shade";
+            s0.home = glm::vec3(0.0f, 0.0f, 0.0f);
+            AiRuntime ai;
+            ai.loadScene({s0}, combatData);
+            const glm::vec3 player(0.0f, 4.0f, 0.0f);
+            for (int i = 0; i < 30; ++i) ai.tick(kStep, actors, player, true, q);
+            const bool dormantOk = actors.dormant(0) && !actors.alive(0) && actors.aliveCount() == 1 &&
+                                   ai.state(0) == AiState::Idle &&
+                                   glm::length(actors.spawn(0).pos) < 1.0e-4f;
+            actors.setDormant(0, false);
+            for (int i = 0; i < 60; ++i) ai.tick(kStep, actors, player, true, q);
+            const glm::vec3 moved = actors.spawn(0).pos;
+            const bool chaseOk = actors.alive(0) && ai.state(0) == AiState::Chase && moved.y > 1.5f &&
+                                 moved.y <= 4.0f - 0.3f;
+            actors.resetAfterRespawn();
+            ai.resetAfterRespawn();
+            const bool resetOk = actors.dormant(0) && glm::length(actors.spawn(0).pos) < 1.0e-4f;
+            ch.check(dormantOk && chaseOk && resetOk,
+                     "ai: dormant summon stays idle, activates to chase, respawn restores dormant+home",
+                     fmt("movedY=%.2f", moved.y));
+        }
+        // E：Shade 移动后接触伤害生效（AI 写 pos → CombatRuntime 接触判定自动跟随）
+        {
+            std::vector<ActorSpawn> spawns;
+            spawns.push_back(ActorSpawn{"ai_contact", "Shade", "wind", glm::vec3(0.0f, 4.0f, 0.0f), 0.0f});
+            CombatRuntime combat;
+            combat.loadScene({}, spawns, combatData, magic);
+            AiActorInit s;
+            s.actorIndex = 0;
+            s.kind = "Shade";
+            s.home = glm::vec3(0.0f, 4.0f, 0.0f);
+            AiRuntime ai;
+            ai.loadScene({s}, combatData);
+            CombatQuery cq;
+            bool damaged = false;
+            for (int i = 0; i < 240; ++i) {
+                CombatTickInput cin;
+                cin.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                combat.tick(kStep, cin, cq);
+                ai.tick(kStep, combat.actors(), cin.playerPos, true, q);
+                if (combat.snapshot().player.hpHalf < 10) { damaged = true; break; }
+            }
+            ch.check(damaged, "ai: moving Shade reaches player and contact damage follows ActorRuntime pos");
+        }
+    } else {
+        ch.check(false, "ai: wind_stagger status required for FSM tests");
     }
 
     int indoorScenes = 0;

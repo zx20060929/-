@@ -17,6 +17,18 @@ struct TargetDef {
     std::string part;      // 可选：要驱动的 PART_* 节点名，空=无
 };
 
+struct EnemyAiDef {
+    float moveSpeed = 2.5f;         // 追击速度 m/s
+    float patrolSpeed = 1.2f;       // 巡逻速度 m/s
+    float detectRadius = 8.0f;      // 发现玩家水平半径 m
+    float attackRange = 1.8f;       // 近战触发距离 m
+    float attackWindup = 0.8f;      // 攻击前摇 s（命中帧）
+    float attackRecover = 0.6f;     // 攻击后摇 s
+    float attackCooldown = 1.2f;    // 攻击冷却 s
+    float attackDamageHalf = 0.0f;  // 近战伤害（半心，0 = 无主动近战，仅接触伤害）
+    float leashRadius = 12.0f;      // 离出生点超过此水平距离则脱战回巡逻
+};
+
 struct EnemyDef {
     std::string kind;            // "Knight" | "Shade" | "CaptainMessenger" | ...
     float hp = 1.0f;             // 心单位（hitsMode=true 时忽略）
@@ -28,6 +40,7 @@ struct EnemyDef {
     float contactCooldown = 1.0f;   // 同一敌人接触伤害间隔 s
     float knockback = 2.0f;      // 击退强度
     std::string variantWind, variantWater, variantFire; // Shade 三变体节点名（其他敌人为空）
+    EnemyAiDef ai;               // 通用敌人 FSM 参数（enemies.json "ai" 块）
 };
 
 struct PlayerDef {

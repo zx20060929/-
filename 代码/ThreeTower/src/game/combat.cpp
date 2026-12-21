@@ -695,6 +695,22 @@ void CombatRuntime::debugDamagePlayerHalf(int half)
     syncSnapshot();
 }
 
+bool CombatRuntime::tryEnemyHitPlayer(float halfDamage, const glm::vec3& dir, float knockbackSpeed)
+{
+    if (player_.dead) return false;
+    const int half = static_cast<int>(std::lround(halfDamage));
+    if (half <= 0) return false;
+    if (!damagePlayer(half)) return false;
+    if (!player_.dead && data_) {
+        const PlayerDef& pd = data_->player();
+        const float speed = knockbackSpeed > 0.0f ? knockbackSpeed : pd.knockbackSpeed;
+        player_.knockbackVel = normalizeOr(glm::vec3(dir.x, dir.y, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)) * speed;
+        knockbackTime_ = pd.knockbackDuration;
+    }
+    syncSnapshot();
+    return true;
+}
+
 void CombatRuntime::debugGrantOrbs(unsigned mask)
 {
     debugOrbMask_ = mask;

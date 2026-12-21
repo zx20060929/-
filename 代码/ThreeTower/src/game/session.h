@@ -14,6 +14,7 @@
 
 #include <glm/glm.hpp>
 
+#include "game/ai.h"
 #include "game/collision.h"
 #include "game/combat.h"
 #include "game/combat_data.h"
@@ -97,6 +98,10 @@ private:
     void collectPartPivots(int group);
     void refreshPartPoses();
     void updateActiveActors(float dt);
+    // 构建当前场景的敌人 AI（杂兵 / 召唤预备 actor）。
+    void syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>& spawns);
+    // 当前场景 AI 查询（碰撞 / 地面；室内外自动选择）。
+    AiQuery makeAiQuery() const;
     // 构建当前场景的战斗场景（ActorSpawn + targets.json 反应目标）并重置敌人动画。
     void syncCombatScene(const SceneDef& def);
     // 消费战斗事件：敌人受击/死亡动画、反应事件驱动部件 / 着色。
@@ -119,6 +124,7 @@ private:
     MagicData magicData_;
     CombatData combatData_;
     CombatRuntime combat_;
+    AiRuntime ai_;
     InputState input_;
     PartStates parts_;
     PlayerController player_;
@@ -194,6 +200,7 @@ private:
     bool skipMouse_ = true;
     bool cameraInit_ = false;
     float accumulator_ = 0.0f;
+    float simTime_ = 0.0f;   // 游戏模式累计时间（Shade 飘动等程序化表现）
 
     float camYaw_ = -1.5707963f;   // camera south of player, looking north
     float camPitch_ = 0.28f;

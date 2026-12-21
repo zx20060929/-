@@ -229,6 +229,31 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 return false;
             }
         }
+
+        // 可选 ai 块：缺省用 EnemyAiDef 默认值。
+        if (const json::Value* aiValue = value.find("ai")) {
+            if (!aiValue->isObject()) {
+                error = ectx + ": 'ai' must be an object";
+                return false;
+            }
+            const std::string actx = ectx + ".ai";
+            EnemyAiDef& ai = enemy.ai;
+            if (!readPositive(*aiValue, "moveSpeed", ai.moveSpeed, false, error, actx) ||
+                !readPositive(*aiValue, "patrolSpeed", ai.patrolSpeed, false, error, actx) ||
+                !readPositive(*aiValue, "detectRadius", ai.detectRadius, false, error, actx) ||
+                !readPositive(*aiValue, "attackRange", ai.attackRange, false, error, actx) ||
+                !readPositive(*aiValue, "attackWindup", ai.attackWindup, false, error, actx) ||
+                !readNumber(*aiValue, "attackRecover", ai.attackRecover, false, error, actx) ||
+                !readPositive(*aiValue, "attackCooldown", ai.attackCooldown, false, error, actx) ||
+                !readNumber(*aiValue, "attackDamageHalf", ai.attackDamageHalf, false, error, actx) ||
+                !readPositive(*aiValue, "leashRadius", ai.leashRadius, false, error, actx)) {
+                return false;
+            }
+            if (ai.attackRecover < 0.0f || ai.attackDamageHalf < 0.0f) {
+                error = actx + ": attackRecover / attackDamageHalf must be non-negative";
+                return false;
+            }
+        }
         enemies_.push_back(std::move(enemy));
     }
     const char* requiredKinds[] = {"Knight", "Shade", "CaptainMessenger"};

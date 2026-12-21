@@ -168,6 +168,7 @@
     <ClCompile Include="src\game\combat_data.cpp" />
     <ClCompile Include="src\game\input.cpp" />
     <ClCompile Include="src\game\actor.cpp" />
+    <ClCompile Include="src\game\ai.cpp" />
     <ClCompile Include="src\game\combat.cpp" />
     <ClCompile Include="src\game\hud.cpp" />
     <ClCompile Include="src\game\glbscan.cpp" />
@@ -194,6 +195,7 @@
     <ClInclude Include="src\game\combat_data.h" />
     <ClInclude Include="src\game\input.h" />
     <ClInclude Include="src\game\actor.h" />
+    <ClInclude Include="src\game\ai.h" />
     <ClInclude Include="src\game\combat.h" />
     <ClInclude Include="src\game\hud.h" />
     <ClInclude Include="src\game\glbscan.h" />

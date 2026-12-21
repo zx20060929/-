@@ -118,6 +118,10 @@ public:
     std::vector<ReactionEvent> drainReactionEvents();
     std::vector<EnemyHitEvent> drainEnemyHitEvents();
 
+    // M3 敌人 AI 命中入口：走玩家受击无敌 / 击退 / 死亡判定；返回是否实际造成伤害。
+    // halfDamage 为半心单位（四舍五入）；dir 为击退方向（水平）；knockbackSpeed<=0 用 player.json 默认值。
+    bool tryEnemyHitPlayer(float halfDamage, const glm::vec3& dir, float knockbackSpeed = 0.0f);
+
     // 调试 / 自检入口（不经过 InputState）：
     // 走完整受击逻辑（受受击/翻滚无敌帧限制）；测试死亡请用 debugSetHp，或多次间隔调用。
     void debugDamagePlayerHalf(int half);   // 直接扣半心（走受击无敌/死亡判定，可测受击与死亡）

@@ -722,11 +722,19 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
     }
 
     // M2: per-asset / per-node visibility + opacity override (Shade variants etc.)
+    bool hasPlaceOverride = false;
+    glm::vec3 placeOverride(0.0f);
+    float yawOverride = 0.0f;
     for (const ItemVisual& iv : st.itemVisuals) {
         if (iv.assetId != it.assetId) continue;
         if (!iv.nodeName.empty() && iv.nodeName != it.nodeName) continue;
         if (!iv.visible || iv.alpha <= 0.0005f) return false;
         overlayAlpha = std::min(overlayAlpha, std::clamp(iv.alpha, 0.0f, 1.0f));
+        if (iv.usePlace) {
+            hasPlaceOverride = true;
+            placeOverride = iv.place;
+            yawOverride = iv.yaw;
+        }
     }
 
     bool visible;
@@ -761,6 +769,13 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
         model = glm::translate(glm::mat4(1.0f), in.place) *
                 glm::rotate(glm::mat4(1.0f), in.yaw, glm::vec3(0, 0, 1)) * model;
         return true;
+    }
+    // M3: 静态 item 世界位姿覆盖（移动 Shade 等；围绕原 baseModel 平移点旋转）。
+    if (hasPlaceOverride) {
+        const glm::vec3 basePos(it.baseModel[3]);
+        model = glm::translate(glm::mat4(1.0f), placeOverride) *
+                glm::rotate(glm::mat4(1.0f), yawOverride, glm::vec3(0, 0, 1)) *
+                glm::translate(glm::mat4(1.0f), -basePos) * model;
     }
     // indoor PART_* pose delta (data-driven via parts.json; collision syncs separately)
     if (it.isPart && it.sceneGroup > 0) {
