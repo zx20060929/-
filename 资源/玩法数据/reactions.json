@@ -54,7 +54,14 @@
     "flush_mud": "冲开淤泥（仅强化水）",
     "break_roots": "吹散根须（仅强化风）",
     "sway": "向风向倾斜",
-    "ignite_spread": "点燃并蔓延（简化干草带燃烧见 combos）"
+    "ignite_spread": "点燃并蔓延（简化干草带燃烧见 combos）",
+    "knockback_light": "轻击退（基础风球命中）",
+    "splash": "溅开（基础水球命中溅射）",
+    "ignite": "点燃（基础火球命中）",
+    "ignite_downwind": "顺风点燃蔓延（风助火势 combo）",
+    "accelerate_spread": "加速蔓延（风助火势 combo）",
+    "prevent_ignite": "阻止点燃（湿目标不可燃，水灭火 combo）",
+    "extinguish_burning": "熄灭已燃烧目标（水灭火 combo）"
   },
   "reactions": [
     {
@@ -183,8 +190,8 @@
     }
   ],
   "pendingImplementation": [
-    "风破盾硬直/击退距离、强化通道各 effect 的具体数值未在设计或评审中给出，相关字段仅用描述性枚举。",
+    "风破盾硬直/击退距离、强化通道各 effect 的具体数值未在设计或评审中给出，相关字段仅用 actionVocabulary 描述性枚举。",
     "combos.wind_fire_downwind 的 burnDuration / spreadInterval 为 null，待 M3 干草带谜题定值。",
-    "reactions[].actions 仅定义反应语义，具体部件/锚点绑定放在 puzzles.json（M3+）。"
+    "reactions[].actions / constraints 与 combos 仅定义反应语义，具体部件/锚点绑定放在 puzzles.json（M3+）。"
   ]
 }

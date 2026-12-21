@@ -52,6 +52,13 @@ public:
     // Slope angle in degrees (0 = flat).
     float slopeDegAt(float x, float y) const;
 
+    // 高度场射线步进：返回射线首次穿入地形表面（z <= heightAt(x,y)）的距离 t（0 <= t <= maxDist）。
+    // - origin 已在地表以下：返回 true 且 outT = 0。
+    // - dir 未归一化时内部归一化；maxDist <= 0 返回 false。
+    // - 实现：0.25m 固定步进，命中后在最后一个区间内 8 次二分细化（精度约 0.25/256 ≈ 0.001m）。
+    //   对角线端点走出地形 inBounds 范围时按未命中处理（停止步进）。
+    bool raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, float& outT) const;
+
     const std::vector<Landmark>& landmarks() const { return landmarks_; }
     const Landmark* findLandmark(const std::string& id) const;
 

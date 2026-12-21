@@ -1,7 +1,9 @@
 #include "game/selftest.h"
 
 #include "game/collision.h"
+#include "game/combat_data.h"
 #include "game/glbscan.h"
+#include "game/input.h"
 #include "game/magic.h"
 #include "game/player.h"
 #include "game/save.h"
@@ -11,6 +13,7 @@
 #include "scene.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -408,7 +411,243 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                         !badElementError.empty();
     ch.check(rejectsMismatchedStatus, "magic: rejects a status from another element",
              rejectsMismatchedStatus ? "" : badElementError);
+
+    // ---- 3b. M2 data extensions: cast params, constraints, vocabulary, combat data ----
+    {
+        bool castParamsOk = true;
+        for (int i = 0; i < 3; ++i) {
+            const SpellDef* spell = magic.findSpell(elementIds[i]);
+            if (!spell) {
+                castParamsOk = false;
+                continue;
+            }
+            castParamsOk = castParamsOk && spell->basic.projectileSpeed > 0.0f &&
+                           spell->basic.projectileRadius > 0.0f && spell->basic.impactRadius > 0.0f &&
+                           spell->charged.coneAngleDeg > 0.0f && spell->charged.coneAngleDeg <= 90.0f &&
+                           spell->charged.hasDamagePerTick && spell->charged.damagePerTick > 0.0f;
+        }
+        ch.check(castParamsOk, "magic: basic projectile params and charged cone/tick damage loaded");
+    }
+    {
+        const ReactionDef* barrier = magic.findReaction("flammable_barrier");
+        const ComboDef* downwind = nullptr;
+        for (const ComboDef& c : magic.combos())
+            if (c.id == "wind_fire_downwind") downwind = &c;
+        const bool ok = barrier && barrier->hasConstraints && barrier->constraints.wetBlocksIgnite &&
+                        barrier->constraints.thickVariantRequiresChargedFire && downwind &&
+                        downwind->direction == "downwind" && !downwind->effects.empty() &&
+                        !magic.actionVocabulary().empty();
+        ch.check(ok, "magic: reaction constraints and combo direction/effects parsed");
+    }
+    {
+        // 词表校验负向：把 spell effects 改成词表外词应拒绝
+        const std::filesystem::path vocabDir = magicTestRoot / "bad_effect_vocab";
+        const bool copied = copyMagicDataFiles(dataDir, vocabDir);
+        const bool edited = copied && replaceFileTextOnce(vocabDir / "spells.json", "\"knockback_light\"",
+                                                          "\"bogus_effect\"");
+        MagicData badVocab;
+        std::string vocabErr;
+        ch.check(edited && !badVocab.load(vocabDir, vocabErr) && !vocabErr.empty(),
+                 "magic: rejects effect word outside actionVocabulary", edited ? vocabErr : "edit failed");
+    }
+
+    CombatData combatData;
+    std::string combatErr;
+    const bool combatLoaded = combatData.load(dataDir, magic, combatErr);
+    ch.check(combatLoaded, "combat data: enemies/player/targets load and validate",
+             combatLoaded ? "" : combatErr);
+    if (combatLoaded) {
+        const EnemyDef* knight = combatData.findEnemy("Knight");
+        const EnemyDef* shade = combatData.findEnemy("Shade");
+        const EnemyDef* captain = combatData.findEnemy("CaptainMessenger");
+        const PlayerDef& pd = combatData.player();
+        bool ok = knight && shade && captain && knight->hp > 1.0f && !knight->hitsMode && shade->hitsMode &&
+                  shade->sameElementHits == 1 && shade->otherElementHits == 2 &&
+                  !shade->variantWind.empty() && !shade->variantWater.empty() &&
+                  !shade->variantFire.empty() && captain->hp > knight->hp && pd.maxHpHalf == 10 &&
+                  pd.maxHpHalf % 2 == 0 && pd.rollDistance > 0.0f && pd.rollCooldown > 0.0f &&
+                  !combatData.targets().empty();
+        for (const TargetDef& t : combatData.targets())
+            ok = ok && magic.findReaction(t.reaction) != nullptr && !t.scene.empty() && !t.anchor.empty();
+        ch.check(ok, "combat data: Knight/Shade/CaptainMessenger, player half-hearts, targets reference reactions");
+    }
+    {
+        // 负向：未知 reaction 的 target 应拒绝
+        const std::filesystem::path badTargetDir = magicTestRoot / "bad_target";
+        std::error_code bec;
+        std::filesystem::create_directories(badTargetDir, bec);
+        bool copied = !bec && std::filesystem::copy_file(dataDir / "enemies.json", badTargetDir / "enemies.json",
+                                                         std::filesystem::copy_options::overwrite_existing, bec);
+        copied = copied && std::filesystem::copy_file(dataDir / "player.json", badTargetDir / "player.json",
+                                                      std::filesystem::copy_options::overwrite_existing, bec);
+        copied = copied && std::filesystem::copy_file(dataDir / "targets.json", badTargetDir / "targets.json",
+                                                      std::filesystem::copy_options::overwrite_existing, bec);
+        const bool edited = copied && replaceFileTextOnce(badTargetDir / "targets.json", "\"wind_bell\"",
+                                                          "\"bogus_reaction\"");
+        CombatData badTargets;
+        std::string btErr;
+        ch.check(edited && !badTargets.load(badTargetDir, magic, btErr) && !btErr.empty(),
+                 "combat data: rejects target with unknown reaction id", edited ? btErr : "edit failed");
+    }
     std::filesystem::remove_all(magicTestRoot, magicTestEc);
+
+    // ---- 3c. world element fields + targets anchor/part validation against scanned glb ----
+    {
+        const SceneDef* s4 = world.findScene("scene_wind_outpost");
+        const SceneDef* s5 = world.findScene("scene_tide_fort");
+        const SceneDef* s6 = world.findScene("scene_cinder_ridge");
+        int s4Shades = 0, s4ShadeGlb = 0;
+        if (s4) {
+            for (const SceneActorDef& a : s4->actors) {
+                if (a.kind == "Shade") {
+                    ++s4Shades;
+                    if (a.glb == "Shade.glb") ++s4ShadeGlb;
+                }
+            }
+        }
+        const bool ok = s4 && s5 && s6 && s4->element == "wind" && s5->element == "water" &&
+                        s6->element == "fire" && s4Shades == 2 && s4ShadeGlb == 2;
+        ch.check(ok, "world: S4/S5/S6 elements and Shade.glb actors registered");
+    }
+    if (combatLoaded) {
+        bool targetsValid = !combatData.targets().empty();
+        std::string detail;
+        std::unordered_map<std::string, GlbStaticInfo> scans;
+        for (const TargetDef& t : combatData.targets()) {
+            const SceneDef* def = world.findScene(t.scene);
+            if (!def || def->isOutdoor()) {
+                targetsValid = false;
+                detail = "bad scene " + t.scene;
+                continue;
+            }
+            auto it = scans.find(t.scene);
+            if (it == scans.end()) {
+                GlbStaticInfo info;
+                std::string serr;
+                if (!scanStaticGlb(exportDir / def->file, def->id, def->sceneGroup, glm::vec3(0.0f), info, serr)) {
+                    targetsValid = false;
+                    detail = serr;
+                    continue;
+                }
+                it = scans.emplace(t.scene, std::move(info)).first;
+            }
+            bool hasAnchor = false;
+            for (const GlbAnchorInfo& a : it->second.anchors)
+                if (a.name == t.anchor) {
+                    hasAnchor = true;
+                    break;
+                }
+            if (!hasAnchor) {
+                targetsValid = false;
+                detail = "missing anchor " + t.anchor;
+                continue;
+            }
+            if (!t.part.empty()) {
+                const bool inParts = world.findPart(t.part) != nullptr;
+                const bool inGlb = std::find(it->second.partNodes.begin(), it->second.partNodes.end(), t.part) !=
+                                   it->second.partNodes.end();
+                if (!inParts || !inGlb) {
+                    targetsValid = false;
+                    detail = "missing part " + t.part;
+                }
+            }
+        }
+        ch.check(targetsValid, "targets: anchors and parts exist in scanned glb and parts.json", detail);
+    }
+
+    // ---- 3d. input edge semantics (headless via update) ----
+    {
+        InputState in;
+        std::array<bool, kActionCount> raw{};
+        raw[static_cast<std::size_t>(Action::Basic)] = true;
+        in.update(raw);
+        const bool pressed = in.pressed(Action::Basic) && in.held(Action::Basic);
+        in.update(raw);   // 同状态再次更新：边沿锁存不丢（高刷新率下本帧未跑 tick 也不丢点击）
+        const bool latched = in.pressed(Action::Basic);
+        in.consumeEdges();
+        const bool consumed = !in.pressed(Action::Basic) && in.held(Action::Basic);
+        raw[static_cast<std::size_t>(Action::Basic)] = false;
+        in.update(raw);
+        const bool released = in.released(Action::Basic) && !in.held(Action::Basic);
+        in.consumeEdges();
+        const bool releasedConsumed = !in.released(Action::Basic);
+        ch.check(pressed && latched && consumed && released && releasedConsumed,
+                 "input: pressed latches across updates until consumed, released on key-up");
+    }
+    {
+        InputState in;
+        std::array<bool, kActionCount> raw{};
+        raw[static_cast<std::size_t>(Action::Jump)] = true;
+        in.update(raw);
+        in.poll(nullptr, false);
+        ch.check(!in.held(Action::Jump) && !in.pressed(Action::Jump) &&
+                     glm::length(in.moveAxis()) < 1.0e-6f,
+                 "input: disabled poll clears held and edges");
+    }
+
+    // ---- 3e. collision / terrain query extensions ----
+    {
+        std::vector<ColMesh> qmeshes;
+        ColMesh wall;
+        wall.nodeName = "COL_TestWall";
+        wall.assetId = "test";
+        wall.sceneGroup = 0;
+        addQuad(wall, glm::vec3(5, -2, 0), glm::vec3(5, 2, 0), glm::vec3(5, 2, 3), glm::vec3(5, -2, 3));
+        qmeshes.push_back(wall);
+        ColMesh door;
+        door.nodeName = "COL_PART_TestDoor";
+        door.assetId = "test";
+        door.sceneGroup = 0;
+        door.isPart = true;
+        door.partName = "PART_TestDoor";
+        addQuad(door, glm::vec3(8, -2, 0), glm::vec3(8, 2, 0), glm::vec3(8, 2, 3), glm::vec3(8, -2, 3));
+        qmeshes.push_back(door);
+        CollisionWorld qw;
+        qw.build(qmeshes, 0);
+        RayHit hit;
+        const bool hitWall = qw.raycastHit(glm::vec3(0, 0, 1.5f), glm::vec3(1, 0, 0), 10.0f, hit);
+        const bool wallOk = hitWall && std::fabs(hit.t - 5.0f) < 1.0e-3f &&
+                            std::fabs(hit.point.x - 5.0f) < 1.0e-3f &&
+                            std::fabs(std::fabs(hit.normal.x) - 1.0f) < 1.0e-3f &&
+                            hit.nodeName == "COL_TestWall" && hit.partSlot < 0;
+        const bool disabled = qw.setPartEnabled("PART_TestDoor", false);
+        RayHit hit2;
+        const bool missDoor = !qw.raycastHit(glm::vec3(6, 0, 1.5f), glm::vec3(1, 0, 0), 5.0f, hit2);
+        const bool enabled = qw.setPartEnabled("PART_TestDoor", true);
+        RayHit hit3;
+        const bool hitDoor = qw.raycastHit(glm::vec3(6, 0, 1.5f), glm::vec3(1, 0, 0), 5.0f, hit3) &&
+                             hit3.partSlot >= 0 && hit3.nodeName == "COL_PART_TestDoor" &&
+                             std::fabs(hit3.t - 2.0f) < 1.0e-3f;
+        ch.check(wallOk && disabled && missDoor && enabled && hitDoor,
+                 "collision: raycastHit point/normal/nodeName and setPartEnabled toggles dynamic COL_PART");
+        RayHit seg;
+        const bool segOk = qw.segmentHit(glm::vec3(0, 0, 1.5f), glm::vec3(10, 0, 1.5f), seg) &&
+                           std::fabs(seg.t - 5.0f) < 1.0e-3f;
+        const bool sphereNear = qw.overlapSphere(glm::vec3(4.6f, 0, 1.5f), 0.5f);
+        const bool sphereFar = !qw.overlapSphere(glm::vec3(3.0f, 0, 1.5f), 0.5f);
+        ch.check(segOk && sphereNear && sphereFar, "collision: segmentHit and overlapSphere detect wall triangle");
+    }
+    {
+        const float gx = 20.0f, gy = -15.0f;
+        const float gh = terrain.heightAt(gx, gy);
+        float t = -1.0f;
+        const bool downHit = terrain.raycast(glm::vec3(gx, gy, gh + 10.0f), glm::vec3(0, 0, -1), 50.0f, t);
+        const bool downOk = downHit && std::fabs(t - 10.0f) < 0.05f;
+        float tUnder = -1.0f;
+        const bool underHit = terrain.raycast(glm::vec3(gx, gy, gh - 1.0f), glm::vec3(0, 0, -1), 5.0f, tUnder);
+        const bool underOk = underHit && tUnder == 0.0f;
+        float tUp = -1.0f;
+        const bool upMiss = !terrain.raycast(glm::vec3(gx, gy, gh + 5.0f), glm::vec3(0, 0, 1), 10.0f, tUp);
+        const glm::vec3 o2(gx, gy, gh + 5.0f);
+        const glm::vec3 target2(gx + 6.0f, gy, terrain.heightAt(gx + 6.0f, gy));
+        const glm::vec3 d2 = glm::normalize(target2 - o2);
+        float t2 = -1.0f;
+        const bool diagHit = terrain.raycast(o2, d2, 30.0f, t2);
+        const glm::vec3 p2 = o2 + d2 * std::max(t2, 0.0f);
+        const bool diagOk = diagHit && t2 > 0.0f && std::fabs(p2.z - terrain.heightAt(p2.x, p2.y)) < 0.1f;
+        ch.check(downOk && underOk && upMiss && diagOk, "terrain: raycast hits heightfield (down/under/up/slant)",
+                 fmt("down t=%.2f slant t=%.2f", static_cast<double>(t), static_cast<double>(t2)));
+    }
 
     int indoorScenes = 0;
     bool sceneFilesOk = true;

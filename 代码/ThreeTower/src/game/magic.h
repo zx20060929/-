@@ -30,6 +30,13 @@ struct SpellCastDef {
     bool continuous = false;
     std::string appliesStatus;
     std::vector<std::string> effects;
+    // M2 扩展：基础投射物参数（basic）与强化通道参数（charged）。
+    float projectileSpeed = 0.0f;   // basic 弹速 m/s
+    float projectileRadius = 0.0f;  // basic 弹体半径 m
+    float impactRadius = 0.0f;      // basic 命中溅射半径 m
+    float coneAngleDeg = 0.0f;      // charged 通道锥角（度）
+    bool hasDamagePerTick = false;
+    float damagePerTick = 0.0f;     // charged 每 0.1s tick 伤害
 };
 
 struct SpellDef {
@@ -60,6 +67,12 @@ struct ReactionDef {
     std::string name;
     // Indexed by Element (Wind, Water, Fire), then CastTier (Basic, Charged).
     std::array<std::array<std::string, 2>, 3> actions;
+    bool hasConstraints = false;
+    struct ReactionConstraints {
+        bool wetBlocksIgnite = false;
+        bool thickVariantRequiresChargedFire = false;
+    };
+    ReactionConstraints constraints;
 
     const std::string& action(Element element, CastTier tier) const;
 };
@@ -68,6 +81,8 @@ struct ComboDef {
     std::string id;
     std::array<Element, 2> elements{Element::Wind, Element::Fire};
     std::string rule;
+    std::string direction;
+    std::vector<std::string> effects;
     bool hasBurnDuration = false;
     float burnDuration = 0.0f;
     bool hasSpreadInterval = false;
@@ -83,6 +98,7 @@ public:
     const std::vector<ElementStatusDef>& statuses() const { return statuses_; }
     const std::vector<ReactionDef>& reactions() const { return reactions_; }
     const std::vector<ComboDef>& combos() const { return combos_; }
+    const std::vector<std::string>& actionVocabulary() const { return actionVocabulary_; }
 
     const SpellDef* findSpell(const std::string& id) const;
     const ElementStatusDef* findStatus(const std::string& id) const;
@@ -95,6 +111,7 @@ private:
     std::vector<ElementStatusDef> statuses_;
     std::vector<ReactionDef> reactions_;
     std::vector<ComboDef> combos_;
+    std::vector<std::string> actionVocabulary_;
 };
 
 } // namespace game

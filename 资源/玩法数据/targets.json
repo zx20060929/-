@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "targets",
+  "targets": [
+    {
+      "id": "S4_bell_01",
+      "scene": "scene_wind_outpost",
+      "anchor": "ANCHOR_trigger_bell_01",
+      "reaction": "wind_bell",
+      "part": "PART_Bell_01"
+    },
+    {
+      "id": "S4_bell_02",
+      "scene": "scene_wind_outpost",
+      "anchor": "ANCHOR_trigger_bell_02",
+      "reaction": "wind_bell",
+      "part": "PART_Bell_02"
+    },
+    {
+      "id": "S4_bell_03",
+      "scene": "scene_wind_outpost",
+      "anchor": "ANCHOR_trigger_bell_03",
+      "reaction": "wind_bell",
+      "part": "PART_Bell_03"
+    },
+    {
+      "id": "S1_vane",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_trigger_vane",
+      "reaction": "windmill_blade_gear",
+      "part": "PART_VaneWheel"
+    },
+    {
+      "id": "S3_hay",
+      "scene": "scene_beacon",
+      "anchor": "ANCHOR_trigger_hay",
+      "reaction": "flammable_barrier",
+      "part": "PART_BeaconInt_HayStrip"
+    },
+    {
+      "id": "S6_brazier_01",
+      "scene": "scene_cinder_ridge",
+      "anchor": "ANCHOR_trigger_brazier_CinderRidge_01",
+      "reaction": "brazier_lamp",
+      "part": "PART_CinderRidgeInt_Brazier_01"
+    }
+  ],
+  "notes": [
+    "M2 反应演示最小注册表：仅支持幂等触发演示（重复命中同一目标结果一致），不做风铃顺序校验、不开关门、不记录序列。",
+    "风铃序列/开门、风车谜题、干草带蔓延、火盆顺序与 Boss 逻辑归 M3 的 puzzles.json 与后续玩法代码。",
+    "节点核对：PART_Bell_01..03 / PART_VaneWheel / PART_BeaconInt_HayStrip / PART_CinderRidgeInt_Brazier_01 均见资源/玩法数据/parts.json；锚点均见 export/*_export_report.txt。"
+  ]
+}

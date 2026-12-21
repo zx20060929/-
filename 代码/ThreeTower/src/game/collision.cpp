@@ -66,8 +66,10 @@ glm::vec3 closestPointOnTriangle(const glm::vec3& p, const glm::vec3& a, const g
 void CollisionWorld::clear()
 {
     tris_.clear();
+    meshNames_.clear();
     partSlotByName_.clear();
     partDeltas_.clear();
+    partEnabled_.clear();
     sceneGroup_ = 0;
 }
 
@@ -92,10 +94,13 @@ void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup)
                 slot = static_cast<int>(partDeltas_.size());
                 partSlotByName_[mesh.partName] = slot;
                 partDeltas_.push_back(glm::mat4(1.0f));
+                partEnabled_.push_back(true);
             } else {
                 slot = it->second;
             }
         }
+        const int meshIndex = static_cast<int>(meshNames_.size());
+        meshNames_.push_back(mesh.nodeName);
         const size_t n = mesh.tris.size() / 3;
         tris_.reserve(tris_.size() + n);
         for (size_t i = 0; i < n; ++i) {
@@ -104,6 +109,7 @@ void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup)
             t.b = mesh.tris[i * 3 + 1];
             t.c = mesh.tris[i * 3 + 2];
             t.partSlot = slot;
+            t.meshIndex = meshIndex;
             tris_.push_back(t);
         }
     }
@@ -120,6 +126,24 @@ bool CollisionWorld::setPartDelta(const std::string& partName, const glm::mat4& 
 void CollisionWorld::clearPartDeltas()
 {
     for (glm::mat4& m : partDeltas_) m = glm::mat4(1.0f);
+}
+
+bool CollisionWorld::setPartEnabled(const std::string& partName, bool enabled)
+{
+    auto it = partSlotByName_.find(partName);
+    if (it == partSlotByName_.end()) return false;
+    const size_t slot = static_cast<size_t>(it->second);
+    if (slot >= partEnabled_.size()) return false;
+    partEnabled_[slot] = enabled;
+    return true;
+}
+
+bool CollisionWorld::isTriEnabled(const Tri& t) const
+{
+    if (t.partSlot < 0) return true;
+    const size_t slot = static_cast<size_t>(t.partSlot);
+    if (slot >= partEnabled_.size()) return true;
+    return partEnabled_[slot];
 }
 
 const glm::mat4& CollisionWorld::deltaFor(const Tri& t) const
@@ -156,6 +180,7 @@ bool CollisionWorld::groundAt(float x, float y, float zMin, float zMax, float& o
     glm::vec3 bestNormal(0.0f, 0.0f, 1.0f);
 
     for (const Tri& t : tris_) {
+        if (!isTriEnabled(t)) continue;
         glm::vec3 a, b, c;
         worldTri(t, a, b, c);
         const glm::vec3 n = triNormal(a, b, c);
@@ -197,6 +222,7 @@ bool CollisionWorld::raycast(const glm::vec3& origin, const glm::vec3& dir, floa
     bool hit = false;
     float best = maxDist;
     for (const Tri& t : tris_) {
+        if (!isTriEnabled(t)) continue;
         glm::vec3 a, b, c;
         worldTri(t, a, b, c);
         const glm::vec3 e1 = b - a;
@@ -221,6 +247,77 @@ bool CollisionWorld::raycast(const glm::vec3& origin, const glm::vec3& dir, floa
     return hit;
 }
 
+bool CollisionWorld::raycastHit(const glm::vec3& origin, const glm::vec3& dir, float maxDist,
+                                RayHit& out) const
+{
+    bool hit = false;
+    float best = maxDist;
+    int bestPart = -1;
+    int bestMesh = -1;
+    glm::vec3 bestNormal(0.0f, 0.0f, 1.0f);
+    for (const Tri& t : tris_) {
+        if (!isTriEnabled(t)) continue;
+        glm::vec3 a, b, c;
+        worldTri(t, a, b, c);
+        const glm::vec3 e1 = b - a;
+        const glm::vec3 e2 = c - a;
+        const glm::vec3 p = glm::cross(dir, e2);
+        const float det = glm::dot(e1, p);
+        if (std::fabs(det) < 1.0e-8f) continue;
+        const float invDet = 1.0f / det;
+        const glm::vec3 tv = origin - a;
+        const float u = glm::dot(tv, p) * invDet;
+        if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) continue;
+        const glm::vec3 q = glm::cross(tv, e1);
+        const float v = glm::dot(dir, q) * invDet;
+        if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) continue;
+        const float tt = glm::dot(e2, q) * invDet;
+        if (tt > 0.05f && tt < best) {
+            const glm::vec3 n = glm::cross(e1, e2);
+            const float len2 = glm::dot(n, n);
+            if (len2 < 1.0e-12f) continue;   // degenerate triangle: no usable normal
+            best = tt;
+            bestNormal = n / std::sqrt(len2);
+            bestPart = t.partSlot;
+            bestMesh = t.meshIndex;
+            hit = true;
+        }
+    }
+    if (!hit) return false;
+    out.t = best;
+    out.point = origin + dir * best;
+    out.normal = bestNormal;
+    out.partSlot = bestPart;
+    if (bestMesh >= 0 && static_cast<size_t>(bestMesh) < meshNames_.size())
+        out.nodeName = meshNames_[static_cast<size_t>(bestMesh)];
+    else
+        out.nodeName.clear();
+    return true;
+}
+
+bool CollisionWorld::segmentHit(const glm::vec3& a, const glm::vec3& b, RayHit& out) const
+{
+    const glm::vec3 d = b - a;
+    const float len = glm::length(d);
+    if (len < 1.0e-6f) return false;
+    return raycastHit(a, d / len, len, out);
+}
+
+bool CollisionWorld::overlapSphere(const glm::vec3& center, float radius) const
+{
+    if (radius <= 0.0f) return false;
+    const float r2 = radius * radius;
+    for (const Tri& t : tris_) {
+        if (!isTriEnabled(t)) continue;
+        glm::vec3 a, b, c;
+        worldTri(t, a, b, c);
+        const glm::vec3 closest = closestPointOnTriangle(center, a, b, c);
+        const glm::vec3 d = center - closest;
+        if (glm::dot(d, d) < r2) return true;
+    }
+    return false;
+}
+
 bool CollisionWorld::resolveCapsule(glm::vec3& pos, float radius, float height, glm::vec3& vel,
                                     bool grounded, bool& hitCeiling) const
 {
@@ -236,6 +333,7 @@ bool CollisionWorld::resolveCapsule(glm::vec3& pos, float radius, float height, 
     for (int pass = 0; pass < 3; ++pass) {
         bool any = false;
         for (const Tri& t : tris_) {
+            if (!isTriEnabled(t)) continue;
             glm::vec3 a, b, c;
             worldTri(t, a, b, c);
             for (int si = 0; si < 3; ++si) {

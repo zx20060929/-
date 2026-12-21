@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "id": "enemies",
+  "units": {
+    "hp": "heart",
+    "distance": "m",
+    "time": "s"
+  },
+  "enemies": [
+    {
+      "kind": "Knight",
+      "hp": 4,
+      "radius": 0.55,
+      "contactDamageHalf": 2,
+      "contactCooldown": 1.0,
+      "knockback": 2.5
+    },
+    {
+      "kind": "Shade",
+      "hitsMode": true,
+      "sameElementHits": 1,
+      "otherElementHits": 2,
+      "radius": 0.45,
+      "contactDamageHalf": 1,
+      "contactCooldown": 1.0,
+      "knockback": 1.5,
+      "variants": {
+        "wind": "Shade_Body",
+        "water": "Shade_Body_Tide",
+        "fire": "Shade_Body_Cinder"
+      }
+    },
+    {
+      "kind": "CaptainMessenger",
+      "hp": 20,
+      "radius": 0.7,
+      "contactDamageHalf": 2,
+      "contactCooldown": 1.0,
+      "knockback": 3.0
+    },
+    {
+      "kind": "CaptainWarden",
+      "hp": 20,
+      "radius": 0.7,
+      "contactDamageHalf": 2,
+      "contactCooldown": 1.0,
+      "knockback": 3.0
+    },
+    {
+      "kind": "CaptainNightwatch",
+      "hp": 20,
+      "radius": 0.7,
+      "contactDamageHalf": 2,
+      "contactCooldown": 1.0,
+      "knockback": 3.0
+    },
+    {
+      "kind": "Millstone",
+      "hp": 20,
+      "radius": 1.0,
+      "contactDamageHalf": 2,
+      "contactCooldown": 1.0,
+      "knockback": 3.0
+    },
+    {
+      "kind": "Sludge",
+      "hp": 20,
+      "radius": 1.0,
+      "contactDamageHalf": 2,
+      "contactCooldown": 1.0,
+      "knockback": 3.0
+    },
+    {
+      "kind": "AshGuard",
+      "hp": 20,
+      "radius": 1.0,
+      "contactDamageHalf": 2,
+      "contactCooldown": 1.0,
+      "knockback": 3.0
+    }
+  ],
+  "notes": [
+    "数值来源：docs/开工前评审纪要.md D4（三守护者 Boss HP20、队长 HP20、Knight HP4；Shade 本堡垒元素一击、其他元素两击）。",
+    "hitsMode=true（Shade）：忽略 hp，按命中次数结算——本堡垒元素命中 sameElementHits 次消散，其他元素命中 otherElementHits 次；variants 给出 Shade.glb 中三变体节点名（风 Shade_Body / 水 Shade_Body_Tide / 火 Shade_Body_Cinder，见 export/Shade_export_report.txt 与 OPENGL_AI接入规范.md §21.1）。",
+    "contactDamageHalf 以半心为单位：2 = 1 心，1 = 0.5 心；Shade 接触伤害 0.5 心（玩法设计 §4.2）。",
+    "hitsMode=false 时忽略 variants。"
+  ]
+}

@@ -151,6 +151,7 @@
       "name": "S4 风语哨垒内部",
       "kind": "indoor",
       "file": "scene_wind_outpost.glb",
+      "element": "wind",
       "sceneGroup": 4,
       "lighting": {"sunScale": 0.85, "skyScale": 0.95, "groundScale": 0.90, "fogScale": 0.70, "fogDensity": 0.0012, "shadows": true},
       "entryAnchor": "ANCHOR_entry_WindOutpost",
@@ -167,7 +168,7 @@
           "id": "S4_shade_01",
           "kind": "Shade",
           "display": "蚀影",
-          "glb": "",
+          "glb": "Shade.glb",
           "anchor": "ANCHOR_enemy_shade_01",
           "patrol": [
             "ANCHOR_patrol_shade01_01",
@@ -180,7 +181,7 @@
           "id": "S4_shade_02",
           "kind": "Shade",
           "display": "蚀影",
-          "glb": "",
+          "glb": "Shade.glb",
           "anchor": "ANCHOR_enemy_shade_02",
           "patrol": [
             "ANCHOR_patrol_shade02_01",
@@ -231,6 +232,7 @@
       "name": "S5 潮闸堡内部",
       "kind": "indoor",
       "file": "scene_tide_fort.glb",
+      "element": "water",
       "sceneGroup": 5,
       "lighting": {"sunScale": 0.85, "skyScale": 0.95, "groundScale": 0.90, "fogScale": 0.70, "fogDensity": 0.0012, "shadows": true},
       "entryAnchor": "ANCHOR_entry_TideFort",
@@ -247,7 +249,7 @@
           "id": "S5_shade_01",
           "kind": "Shade",
           "display": "蚀影",
-          "glb": "",
+          "glb": "Shade.glb",
           "anchor": "ANCHOR_enemy_shade_TideFort_01",
           "patrol": [
             "ANCHOR_patrol_shade01_TideFort_01",
@@ -260,7 +262,7 @@
           "id": "S5_shade_02",
           "kind": "Shade",
           "display": "蚀影",
-          "glb": "",
+          "glb": "Shade.glb",
           "anchor": "ANCHOR_enemy_shade_TideFort_02",
           "patrol": [
             "ANCHOR_patrol_shade02_TideFort_01",
@@ -311,6 +313,7 @@
       "name": "S6 余烬岗内部",
       "kind": "indoor",
       "file": "scene_cinder_ridge.glb",
+      "element": "fire",
       "sceneGroup": 6,
       "lighting": {"sunScale": 0.85, "skyScale": 0.95, "groundScale": 0.90, "fogScale": 0.70, "fogDensity": 0.0012, "shadows": true},
       "entryAnchor": "ANCHOR_entry_CinderRidge",
@@ -327,7 +330,7 @@
           "id": "S6_shade_01",
           "kind": "Shade",
           "display": "蚀影",
-          "glb": "",
+          "glb": "Shade.glb",
           "anchor": "ANCHOR_enemy_shade_CinderRidge_01",
           "patrol": [
             "ANCHOR_patrol_shade01_CinderRidge_01",
@@ -340,7 +343,7 @@
           "id": "S6_shade_02",
           "kind": "Shade",
           "display": "蚀影",
-          "glb": "",
+          "glb": "Shade.glb",
           "anchor": "ANCHOR_enemy_shade_CinderRidge_02",
           "patrol": [
             "ANCHOR_patrol_shade02_CinderRidge_01",

@@ -201,9 +201,31 @@ bool parseCast(const json::Value& value, bool charged, const std::string& ctx,
             error = ctx + ": chargeTime/activeDuration/tickInterval must be positive and tickInterval <= activeDuration";
             return false;
         }
+        if (!readNumber(value, "coneAngleDeg", out.coneAngleDeg, true, error, ctx) ||
+            !readNumber(value, "damagePerTick", out.damagePerTick, true, error, ctx)) {
+            return false;
+        }
+        if (out.coneAngleDeg <= 0.0f || out.coneAngleDeg > 90.0f) {
+            error = ctx + ": coneAngleDeg must be in (0, 90]";
+            return false;
+        }
+        if (out.damagePerTick <= 0.0f) {
+            error = ctx + ": damagePerTick must be positive";
+            return false;
+        }
+        out.hasDamagePerTick = true;
     } else {
         if (!readString(value, "trajectory", out.trajectory, true, error, ctx) ||
             !readBool(value, "areaEffect", out.areaEffect, true, error, ctx)) {
+            return false;
+        }
+        if (!readNumber(value, "projectileSpeed", out.projectileSpeed, true, error, ctx) ||
+            !readNumber(value, "projectileRadius", out.projectileRadius, true, error, ctx) ||
+            !readNumber(value, "impactRadius", out.impactRadius, true, error, ctx)) {
+            return false;
+        }
+        if (out.projectileSpeed <= 0.0f || out.projectileRadius <= 0.0f || out.impactRadius <= 0.0f) {
+            error = ctx + ": projectileSpeed/projectileRadius/impactRadius must be positive";
             return false;
         }
     }
@@ -284,6 +306,7 @@ bool MagicData::loadInternal(const std::filesystem::path& dataDir, std::string& 
     statuses_.clear();
     reactions_.clear();
     combos_.clear();
+    actionVocabulary_.clear();
 
     json::Value spellRoot;
     if (!readJson(childPath(dataDir, "spells.json"), "spells.json", spellRoot, error) ||
@@ -413,17 +436,43 @@ bool MagicData::loadInternal(const std::filesystem::path& dataDir, std::string& 
     }
 
     const json::Value* vocabulary = reactionRoot.find("actionVocabulary");
-    if (!vocabulary || !vocabulary->isObject() || vocabulary->object.empty()) {
-        error = "reactions.json: actionVocabulary must be a non-empty object";
+    if (!vocabulary || !(vocabulary->isObject() || vocabulary->isArray())) {
+        error = "reactions.json: actionVocabulary must be a non-empty object or array";
         return false;
     }
     std::unordered_set<std::string> actions;
-    for (const auto& entry : vocabulary->object) {
-        if (entry.first.empty() || !entry.second.isString()) {
-            error = "reactions.json: actionVocabulary values must be strings";
+    if (vocabulary->isObject()) {
+        if (vocabulary->object.empty()) {
+            error = "reactions.json: actionVocabulary must be non-empty";
             return false;
         }
-        actions.insert(entry.first);
+        for (const auto& entry : vocabulary->object) {
+            if (entry.first.empty() || !entry.second.isString()) {
+                error = "reactions.json: actionVocabulary values must be strings";
+                return false;
+            }
+            if (!actions.insert(entry.first).second) {
+                error = "reactions.json: duplicate actionVocabulary word '" + entry.first + "'";
+                return false;
+            }
+            actionVocabulary_.push_back(entry.first);
+        }
+    } else {
+        if (vocabulary->array.empty()) {
+            error = "reactions.json: actionVocabulary must be non-empty";
+            return false;
+        }
+        for (const json::Value& item : vocabulary->array) {
+            if (!item.isString() || item.string.empty()) {
+                error = "reactions.json: actionVocabulary items must be non-empty strings";
+                return false;
+            }
+            if (!actions.insert(item.string).second) {
+                error = "reactions.json: duplicate actionVocabulary word '" + item.string + "'";
+                return false;
+            }
+            actionVocabulary_.push_back(item.string);
+        }
     }
 
     const json::Value* reactionValues = reactionRoot.find("reactions");
@@ -464,11 +513,26 @@ bool MagicData::loadInternal(const std::filesystem::path& dataDir, std::string& 
                                 ctx + "[" + reaction.id + "].actions." + kElements[e])) {
                     return false;
                 }
-                if (actions.find(action) == actions.end()) {
+                if (action != "none" && actions.find(action) == actions.end()) {
                     error = ctx + "[" + reaction.id + "]: unknown action '" + action + "'";
                     return false;
                 }
                 reaction.actions[e][t] = std::move(action);
+            }
+        }
+        const json::Value* constraintsValue = value.find("constraints");
+        if (constraintsValue) {
+            if (!constraintsValue->isObject()) {
+                error = ctx + "[" + reaction.id + "]: constraints must be an object";
+                return false;
+            }
+            const std::string cctx = ctx + "[" + reaction.id + "].constraints";
+            reaction.hasConstraints = true;
+            if (!readBool(*constraintsValue, "wetBlocksIgnite", reaction.constraints.wetBlocksIgnite,
+                          false, error, cctx) ||
+                !readBool(*constraintsValue, "thickVariantRequiresChargedFire",
+                          reaction.constraints.thickVariantRequiresChargedFire, false, error, cctx)) {
+                return false;
             }
         }
         reactions_.push_back(std::move(reaction));
@@ -510,7 +574,39 @@ bool MagicData::loadInternal(const std::filesystem::path& dataDir, std::string& 
                                       error, ctx + "[" + combo.id + "]")) {
             return false;
         }
+        if (!readString(value, "direction", combo.direction, false, error, ctx + "[" + combo.id + "]") ||
+            !readStringArray(value, "effects", combo.effects, true, error, ctx + "[" + combo.id + "]")) {
+            return false;
+        }
         combos_.push_back(std::move(combo));
+    }
+
+    // 词表校验：spells[].effects 与 combos[].effects 必须使用 actionVocabulary 规范词；"none" 视为无动作。
+    auto inVocabulary = [&](const std::string& word) {
+        return word == "none" || actions.find(word) != actions.end();
+    };
+    for (const ComboDef& combo : combos_) {
+        for (const std::string& effect : combo.effects) {
+            if (!inVocabulary(effect)) {
+                error = "reactions.json.combos[" + combo.id + "]: unknown effect '" + effect + "'";
+                return false;
+            }
+        }
+    }
+
+    for (const SpellDef& spell : spells_) {
+        for (const std::string& effect : spell.basic.effects) {
+            if (!inVocabulary(effect)) {
+                error = "spells.json[" + spell.id + "].basic: unknown effect '" + effect + "'";
+                return false;
+            }
+        }
+        for (const std::string& effect : spell.charged.effects) {
+            if (!inVocabulary(effect)) {
+                error = "spells.json[" + spell.id + "].charged: unknown effect '" + effect + "'";
+                return false;
+            }
+        }
     }
 
     for (const SpellDef& spell : spells_) {

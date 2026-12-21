@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "player",
+  "units": {
+    "health": "half-heart",
+    "distance": "m",
+    "time": "s",
+    "speed": "m/s"
+  },
+  "maxHpHalf": 10,
+  "roll": {
+    "distance": 4.0,
+    "duration": 0.4,
+    "invulnerable": 0.4,
+    "cooldown": 0.8
+  },
+  "hurtInvulnerable": 1.0,
+  "knockback": {
+    "speed": 6.0,
+    "duration": 0.2
+  },
+  "notes": [
+    "生命 5 心 = maxHpHalf 10（半心单位）。",
+    "翻滚：位移 4m / 持续 0.4s / 起始无敌 0.4s / 冷却 0.8s（docs/开工前评审纪要.md D4）。",
+    "受击无敌 1s（D4）；受击击退速度 6 m/s、持续 0.2s 为默认数值（可调）。"
+  ]
+}

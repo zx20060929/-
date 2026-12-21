@@ -1,0 +1,63 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+
+#include <glm/glm.hpp>
+
+struct GLFWwindow;
+
+namespace game {
+
+enum class Action : unsigned char {
+    Jump = 0,      // Space
+    Roll,          // Left Shift
+    Interact,      // E
+    Basic,         // Mouse left button
+    Charge,        // Mouse right button
+    Wind,          // 1
+    Water,         // 2
+    Fire,          // 3
+    Pause,         // Escape
+    DebugOrbs,     // F2
+    Count
+};
+
+inline constexpr std::size_t kActionCount = static_cast<std::size_t>(Action::Count);
+
+struct Button {
+    bool held = false;
+    bool pressed = false;    // 边沿：从松开到按下，直到 consumeEdges() 才清除
+    bool released = false;   // 边沿：从按下到松开，直到 consumeEdges() 才清除
+};
+
+// 每帧采样一次 GLFW 输入。边沿（pressed/released）会锁存到下一次 consumeEdges() 为止，
+// 因此高刷新率下"本帧没跑固定步长 tick"也不会丢失一次点击。
+class InputState {
+public:
+    // 读 GLFW 实际按键状态。gameplayEnabled=false（暂停/渐黑/UI 捕获）时清空 held 与边沿，
+    // 并把内部 prev 同步为当前实际状态，避免恢复游戏时误触发边沿。
+    void poll(GLFWwindow* window, bool gameplayEnabled);
+
+    // 供 --game-selftest 与 poll 共用的纯逻辑入口：raw[i] 为各 Action 当前是否按下。
+    // 不接触 GLFW，可 headless 测试。
+    void update(const std::array<bool, kActionCount>& raw);
+
+    // 清除 pressed/released 边沿（held 保留）。固定步长循环里第一个 tick 消费完边沿后调用。
+    void consumeEdges();
+
+    const Button& button(Action a) const { return buttons_[static_cast<std::size_t>(a)]; }
+    bool held(Action a) const { return button(a).held; }
+    bool pressed(Action a) const { return button(a).pressed; }
+    bool released(Action a) const { return button(a).released; }
+
+    // 相机相对移动轴：x = D - A（右），y = W - S（前）。未归一化。
+    glm::vec2 moveAxis() const { return move_; }
+
+private:
+    std::array<Button, kActionCount> buttons_{};
+    std::array<bool, kActionCount> prev_{};
+    glm::vec2 move_{0.0f};
+};
+
+} // namespace game

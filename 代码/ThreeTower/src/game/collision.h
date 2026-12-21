@@ -24,6 +24,15 @@ struct ColMesh {
     std::vector<glm::vec3> tris;
 };
 
+// Detailed result of a ray cast (used by gameplay projectiles / spell hits).
+struct RayHit {
+    float t = 0.0f;                        // 沿射线方向的距离
+    glm::vec3 point{0.0f};                 // 命中点
+    glm::vec3 normal{0.0f, 0.0f, 1.0f};    // 命中三角形法线（归一化，朝向与三角形绕序一致；不翻转）
+    int partSlot = -1;                     // -1 = 静态 COL；>=0 = 动态 COL_PART_* 槽位
+    std::string nodeName;                  // 命中的 COL 节点名（如 COL_Wall、COL_PART_Gate_Inner）；未知可空
+};
+
 class CollisionWorld {
 public:
     void clear();
@@ -52,6 +61,19 @@ public:
     // Used by the indoor follow camera to stay inside rooms/walls (M1c).
     bool raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, float& outT) const;
 
+    // 最近命中：返回命中信息（忽略 t <= 0.05 的近处命中，与现有 raycast 一致；dir 需归一化）。
+    bool raycastHit(const glm::vec3& origin, const glm::vec3& dir, float maxDist, RayHit& out) const;
+
+    // 线段查询 [a, b]（dir = normalize(b-a)，maxDist = |b-a|），命中时 out 为最近命中。
+    bool segmentHit(const glm::vec3& a, const glm::vec3& b, RayHit& out) const;
+
+    // 球体是否与任意 COL 三角重叠（含动态 COL_PART_*），用于施法爆炸/角色查询。
+    bool overlapSphere(const glm::vec3& center, float radius) const;
+
+    // 按 part 名禁用/启用该部件对应的全部动态三角碰撞（用于藤蔓烧毁/门打开后移除碰撞）。
+    // 未找到该 part 返回 false。禁用后 groundAt/raycast/raycastHit/resolveCapsule 等全部忽略这些三角。
+    bool setPartEnabled(const std::string& partName, bool enabled);
+
     // Pushes a vertical capsule out of active triangles. `pos` is the feet position.
     // With `grounded == true`, bottom-sphere floor contacts (normal.z > 0.55) are ignored because
     // the ground snap already handles them. Returns true when any contact was resolved.
@@ -62,16 +84,20 @@ private:
     struct Tri {
         glm::vec3 a, b, c;
         int partSlot = -1;   // -1 = static, otherwise index into partDeltas_
+        int meshIndex = -1;  // index into meshNames_ (source COL mesh node name)
     };
 
     glm::vec3 triNormal(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) const;
     void worldTri(const Tri& t, glm::vec3& a, glm::vec3& b, glm::vec3& c) const;
     const glm::mat4& deltaFor(const Tri& t) const;
+    bool isTriEnabled(const Tri& t) const;
 
     int sceneGroup_ = 0;
     std::vector<Tri> tris_;
+    std::vector<std::string> meshNames_;   // COL node names indexed by Tri::meshIndex
     std::unordered_map<std::string, int> partSlotByName_;
     std::vector<glm::mat4> partDeltas_;
+    std::vector<bool> partEnabled_;        // per partSlot, true = collidable
 };
 
 } // namespace game

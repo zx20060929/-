@@ -182,6 +182,49 @@ float Terrain::slopeDegAt(float x, float y) const
     return glm::degrees(std::acos(nz));
 }
 
+bool Terrain::raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, float& outT) const
+{
+    if (!loaded() || width_ < 2 || height_ < 2) return false;
+    if (maxDist <= 0.0f) return false;
+    const float len = glm::length(dir);
+    if (len < 1.0e-8f) return false;
+    const glm::vec3 d = dir / len;
+
+    const float f0 = origin.z - heightAt(origin.x, origin.y);
+    if (f0 <= 0.0f) {
+        outT = 0.0f;
+        return true;
+    }
+    // 起点在地表上方且射线不向下：高度场无法被从上方穿入。
+    if (d.z >= 0.0f) return false;
+
+    const float kStep = 0.25f;
+    const int kBisect = 8;
+    float tPrev = 0.0f;
+    while (tPrev < maxDist) {
+        const float tNext = std::min(tPrev + kStep, maxDist);
+        const glm::vec3 p = origin + d * tNext;
+        if (!inBounds(p.x, p.y)) return false;   // 超出高度场范围：视为未命中
+        const float fNext = p.z - heightAt(p.x, p.y);
+        if (fNext <= 0.0f) {
+            float lo = tPrev;   // f(lo) > 0
+            float hi = tNext;   // f(hi) <= 0
+            for (int i = 0; i < kBisect; ++i) {
+                const float mid = 0.5f * (lo + hi);
+                const glm::vec3 pm = origin + d * mid;
+                const float fm = pm.z - heightAt(pm.x, pm.y);
+                if (fm > 0.0f) lo = mid;
+                else hi = mid;
+            }
+            outT = 0.5f * (lo + hi);
+            return (outT >= 0.0f && outT <= maxDist);
+        }
+        tPrev = tNext;
+        if (tNext >= maxDist) break;
+    }
+    return false;
+}
+
 const Landmark* Terrain::findLandmark(const std::string& id) const
 {
     for (const Landmark& l : landmarks_)

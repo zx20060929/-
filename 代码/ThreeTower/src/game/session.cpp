@@ -218,8 +218,9 @@ void GameSession::spawnActorsForScene(const SceneDef& def)
 {
     if (!scene_ || !renderer_) return;
     for (const SceneActorDef& actor : def.actors) {
-        // Static Shade variants are deferred to M3 (needs per-variant node visibility + shader sway).
-        if (actor.glb.empty()) continue;
+        // Shade 是静态三变体 glb（无骨骼 / 无 clip）：M2 步骤 8 接静态变体显示前先跳过，
+        // 避免按蒙皮模型加载失败刷 stderr。
+        if (actor.glb.empty() || actor.kind == "Shade") continue;
         const Anchor* anchor = scene_->findAnchor(def.sceneGroup, actor.anchor);
         if (!anchor) {
             std::fprintf(stderr, "[game] actor %s: spawn anchor %s missing\n", actor.id.c_str(),

@@ -129,6 +129,12 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
             return false;
         }
         if (!readString(sv, "file", def.file, false, error, ctx)) return false;
+        if (!readString(sv, "element", def.element, false, error, ctx)) return false;
+        if (!def.element.empty() && def.element != "wind" && def.element != "water" &&
+            def.element != "fire") {
+            error = ctx + ": element must be 'wind', 'water', 'fire', or empty";
+            return false;
+        }
         double group = 0.0;
         if (!readNumber(sv, "sceneGroup", group, true, error, ctx)) return false;
         // 先校验有限性、范围与整数性再转 int，避免极端值转换的未定义行为。

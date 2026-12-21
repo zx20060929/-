@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: M2 数据 / 输入 / 查询底座
+
+- `magic.h/.cpp`：`SpellCastDef` 新增 `projectileSpeed/projectileRadius/impactRadius/coneAngleDeg/damagePerTick`；解析 reaction `constraints` 与 combo `direction/effects`；新增 `actionVocabulary` 词表并校验 spell effects / reaction actions / combo effects；`spells.json` 基础法术补投射物参数、强化补 `damagePerTick`（0.125/0.25/0.25）并把 effects 统一为规范词；`reactions.json` 词表扩充 7 个效果词。
+- 新增 `combat_data.h/.cpp` 与 `enemies.json` / `player.json` / `targets.json`：敌人参数（Knight HP4、Shade 命中次数 1/2 + 三变体、CaptainMessenger HP20 等）、玩家半心/翻滚/受击/击退参数、M2 反应演示目标表（S4 风铃 / S1 风轮 / S3 干草 / S6 火盆）；`scenes.json` 给 S4–S6 加 `element` 并把 Shade actor 改为 `Shade.glb`；`world` 解析 `element`。
+- 新增 `input.h/.cpp`：`InputState` 10 个 Action 的 held/pressed/released 边沿锁存（跨帧保留到 `consumeEdges`）、WASD 移动轴、暂停/渐黑屏蔽；`session` 暂跳过 Shade 蒙皮加载。
+- `collision` 新增 `RayHit` / `raycastHit` / `segmentHit` / `overlapSphere` / `setPartEnabled`（按 part 禁用动态 `COL_PART_*`）；`terrain` 新增高度场 `raycast`（0.25m 步进 + 8 次二分）。
+- `ThreeTower.vcxproj` 登记新源文件；`--game-selftest` 新增 13 项（数据扩展 / 负向 / targets 锚点部件扫描 / 输入边沿 / 碰撞与地形查询），总计 90 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 90 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · 修复：渲染资源释放、蒙皮解析缓存与 sceneGroup 数据驱动
 
 - `scene.cpp/.h`：`loadGlb` 增加显式 `sceneGroup` 参数，删除按 6 个固定资产名硬编码映射（改由 `scenes.json` 驱动，B13）。

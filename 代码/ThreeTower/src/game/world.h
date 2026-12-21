@@ -29,7 +29,7 @@ struct SceneActorDef {
     std::string id;              // stable id, unique across all scenes (e.g. "S4_knight_01")
     std::string kind;            // Knight / Shade / CaptainMessenger / CaptainWarden / ... / Millstone / Sludge / AshGuard
     std::string display;
-    std::string glb;             // skinned glb file (empty: static Shade deferred to M3)
+    std::string glb;             // actor glb filename (empty: not loaded; Shade uses static Shade.glb)
     std::string anchor;          // spawn anchor name
     std::vector<std::string> patrol;
     std::string role = "minion"; // minion | captain | boss
@@ -51,6 +51,7 @@ struct SceneDef {
     std::string name;
     std::string kind;            // "outdoor" | "indoor"
     std::string file;            // indoor glb filename (relative to export/)
+    std::string element;         // fortress element: "wind" | "water" | "fire" | "" (S4-S6 only)
     int sceneGroup = 0;          // 0 = outdoor, 1..6 = indoor (matches DrawItem::sceneGroup)
     std::string entryAnchor;
     std::string exitAnchor;
