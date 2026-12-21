@@ -2,6 +2,7 @@
 
 #include "game/collision.h"
 #include "game/glbscan.h"
+#include "game/magic.h"
 #include "game/player.h"
 #include "game/save.h"
 #include "game/session.h"
@@ -216,6 +217,60 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
         return ch.failures;
     }
+
+    MagicData magic;
+    std::string magicError;
+    const bool magicLoaded = magic.load(dataDir, magicError);
+    ch.check(magicLoaded, "magic: load spells.json + reactions.json", magicLoaded ? "" : magicError);
+    if (!magicLoaded) {
+        std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
+        return ch.failures;
+    }
+
+    const char* elementIds[] = {"wind", "water", "fire"};
+    const float expectedCooldown[] = {0.5f, 0.6f, 0.8f};
+    const float expectedDamage[] = {0.5f, 1.0f, 1.0f};
+    const float expectedRange[] = {12.0f, 14.0f, 14.0f};
+    bool spellValuesOk = magic.spells().size() == 3;
+    for (int i = 0; i < 3; ++i) {
+        const SpellDef* spell = magic.findSpell(elementIds[i]);
+        if (!spell) {
+            spellValuesOk = false;
+            continue;
+        }
+        spellValuesOk = spellValuesOk && spell->basic.hasDamage &&
+                        std::fabs(spell->basic.cooldown - expectedCooldown[i]) < 1.0e-5f &&
+                        std::fabs(spell->basic.damage - expectedDamage[i]) < 1.0e-5f &&
+                        std::fabs(spell->basic.range - expectedRange[i]) < 1.0e-5f &&
+                        !spell->charged.hasDamage && spell->charged.requiresOrb == spell->orb &&
+                        std::fabs(spell->charged.chargeTime - 1.2f) < 1.0e-5f &&
+                        std::fabs(spell->charged.activeDuration - 2.5f) < 1.0e-5f &&
+                        std::fabs(spell->charged.tickInterval - 0.1f) < 1.0e-5f &&
+                        std::fabs(spell->charged.cooldown - 3.0f) < 1.0e-5f;
+    }
+    ch.check(spellValuesOk, "magic: three spell values, orb gates, and charged timing match M2 parameters");
+
+    const ElementStatusDef* windStagger = magic.findStatus("wind_stagger");
+    const ElementStatusDef* wet = magic.findStatus("wet");
+    const ElementStatusDef* burn = magic.findStatus("burn");
+    const bool statusesOk = windStagger && wet && burn &&
+                            std::fabs(windStagger->duration - 1.5f) < 1.0e-5f &&
+                            windStagger->breaksShield && std::fabs(wet->duration - 3.0f) < 1.0e-5f &&
+                            std::fabs(wet->slowPercent - 30.0f) < 1.0e-5f && wet->blocksIgnite &&
+                            wet->extinguishesBurning && std::fabs(burn->duration - 3.0f) < 1.0e-5f &&
+                            std::fabs(burn->damagePerSecond - 0.5f) < 1.0e-5f &&
+                            burn->blockedByStatus == "wet";
+    ch.check(statusesOk, "magic: wind/wet/burn status parameters and wet-fire rules validated");
+
+    const ReactionDef* bellReaction = magic.findReaction("wind_bell");
+    const ReactionDef* fogReaction = magic.findReaction("corrupt_fog");
+    const ReactionDef* barrierReaction = magic.findReaction("flammable_barrier");
+    const bool reactionsOk = bellReaction && fogReaction && barrierReaction && magic.combos().size() == 2 &&
+                             bellReaction->action(Element::Wind, CastTier::Basic) == "ring" &&
+                             fogReaction->action(Element::Wind, CastTier::Charged) == "dispel_fog" &&
+                             barrierReaction->action(Element::Water, CastTier::Basic) == "wet" &&
+                             barrierReaction->action(Element::Fire, CastTier::Charged) == "burn";
+    ch.check(reactionsOk, "magic: reaction actions and two elemental combo rules load from data");
 
     int indoorScenes = 0;
     bool sceneFilesOk = true;

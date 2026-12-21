@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · M2 数据基线：魔法 / 元素反应表加载与校验
+
+- 新增 `资源/玩法数据/spells.json` 与 `reactions.json`：外置三元素基础 / 强化参数、状态、对象反应和两条组合规则；未定义的强化伤害、弹速、锥角、燃烧间隔保持待定，避免编造数值。
+- 新增 `代码/ThreeTower/src/game/magic.h/.cpp`：解析并校验 schema 版本、三元素 / 宝珠映射、施法数值、状态引用、反应动作词表与组合规则；`GameSession::init` 启动时加载，配置无效即失败。
+- `--game-selftest` 增加 3 组 M2 数据断言（参数、元素状态、反应 / 组合），总计 64 项；**本步仅完成参数数据与加载校验，施法、战斗状态和 VFX 仍未接入**。
+- 同步 `docs/项目现状.md`、`docs/下一步开发计划.md`、`docs/玩法开发说明.md` 与本工程 README；更正室内场景懒加载、点光上限及自检数量的陈旧说明。
+- 验证：MSBuild `Release|x64` 通过、0 警告 / 0 错误；`--game-selftest` 64 PASS / `0 failure(s)`；`--selftest selftest_shots` 23 张 / `0 failure(s)`；独立 C++20 加载器检查 3 spells / 3 statuses / 10 reactions / 2 combos PASS。
+
 ## 2026-12-21 · 修复：主角 Walk/Run 动画停在末帧
 
 - `代码/ThreeTower/src/scene.cpp`：Nexo 的 `Idle / Walk / Run` 在加载后显式标记为循环 clip（不再依赖 `*_loop` 命名），修复查看器持续移动超过 clip 时长后动画停在末帧、位置仍变化的问题。

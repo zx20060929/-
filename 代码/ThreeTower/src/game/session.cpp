@@ -43,6 +43,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
 
     if (!terrain_.load(terrainMeta, error)) return false;
     if (!world_.load(dataDir, error)) return false;
+    if (!magicData_.load(dataDir, error)) return false;
     parts_.init(world_);
     save_ = defaultSave();
     saveNotice_.clear();

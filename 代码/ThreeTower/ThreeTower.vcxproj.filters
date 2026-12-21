@@ -53,6 +53,9 @@
     <ClCompile Include="src\game\world.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\magic.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\glbscan.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -113,6 +116,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\game\world.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\magic.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\game\glbscan.h">

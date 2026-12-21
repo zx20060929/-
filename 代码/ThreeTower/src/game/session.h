@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 
 #include "game/collision.h"
+#include "game/magic.h"
 #include "game/player.h"
 #include "game/save.h"
 #include "game/terrain.h"
@@ -81,6 +82,7 @@ private:
 
     Terrain terrain_;
     World world_;
+    MagicData magicData_;
     PartStates parts_;
     PlayerController player_;
     CollisionWorld collision_;
