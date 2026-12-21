@@ -522,15 +522,16 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
                           charged.appliesStatus, dir);
     }
 
-    // 锥形内反应目标：单次通道每目标只触发一次
+    // 锥形内反应目标：非 continuous 目标单次通道只触发一次；continuous 目标每 tick 都发出（不去重）。
     for (const ReactionTarget& target : targets_) {
-        if (std::find(channelTriggered_.begin(), channelTriggered_.end(), target.id) !=
-            channelTriggered_.end()) {
+        if (!target.continuous &&
+            std::find(channelTriggered_.begin(), channelTriggered_.end(), target.id) !=
+                channelTriggered_.end()) {
             continue;
         }
         if (!pointInCone(origin, dir, charged.range, cosHalf, target.center, 0.0f)) continue;
         emitReaction(target, element, CastTier::Charged);
-        channelTriggered_.push_back(target.id);
+        if (!target.continuous) channelTriggered_.push_back(target.id);
     }
 }
 

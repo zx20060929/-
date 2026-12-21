@@ -450,7 +450,8 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
         if (!readString(value, "scene", target.scene, true, error, tctx) ||
             !readString(value, "anchor", target.anchor, true, error, tctx) ||
             !readString(value, "reaction", target.reaction, true, error, tctx) ||
-            !readString(value, "part", target.part, false, error, tctx)) {
+            !readString(value, "part", target.part, false, error, tctx) ||
+            !readBool(value, "continuous", target.continuous, false, error, tctx)) {
             return false;
         }
         if (!magic.findReaction(target.reaction)) {

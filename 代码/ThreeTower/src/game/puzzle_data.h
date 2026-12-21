@@ -55,6 +55,7 @@ struct InteractionDef {
     std::string id;
     std::string scene;
     std::string anchor;
+    glm::vec3 offset{0.0f};      // 可选：相对锚点的世界偏移（引擎 Z-up 坐标）
     float radius = 2.0f;
     std::string promptKey;
     std::string requiresPuzzle;   // 空 = 无依赖

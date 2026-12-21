@@ -132,6 +132,8 @@ private:
     void applyPuzzleEffects(bool restore);
     void applyPuzzleEffect(const PuzzleEffect& e, bool restore);
     void advancePartTweens(float dt);
+    // 进度谜题 linkedParts → 部件值联动（含反向齿轮）。
+    void syncLinkedParts();
     // M3 E 交互：可用性判定 / 执行 / 当前提示文本。
     bool interactionAvailable(const InteractionDef& in) const;
     bool runInteraction(const InteractionDef& in);
@@ -252,6 +254,7 @@ private:
         float duration = 0.0f;
     };
     std::unordered_map<std::string, PartTween> partTweens_;   // 部件补间（开门等）
+    std::unordered_map<std::string, bool> reverseParts_;      // 反向旋转部件（齿轮交替）
     struct ActiveInteraction {
         const InteractionDef* def = nullptr;
         glm::vec3 pos{0.0f};

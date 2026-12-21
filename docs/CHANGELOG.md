@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: S1 谜题链
+
+- `combat_data.h/.cpp` + `combat.h/.cpp` + `targets.json`：`TargetDef/ReactionTarget.continuous`（强化通道每 0.1s 都发出反应事件，普通目标仍单次去重）；新增 `S1_crate`（light_crate → push，continuous），`S1_vane` 补 continuous。
+- `puzzle_data.h/.cpp`：`InteractionDef.offset`（相对锚点世界偏移，S1 升降台交互落在底层升降井 (-8,0,0)）；`PuzzleRuntime`：progress/counter/sequence 统一接受 requires 依赖门控，`onInteract` 校验 requires。
+- `puzzles.json`：新增 S1 谜题链——`S1_vane`（progress 0.25/击、连续通道 0.05/tick；linkedParts 联动 Shaft/Gear_A/B/C，Gear_B reverse；解开隐藏 Roots_Gear_01..03 + Roots_Shaft）、`S1_lift`（interact requires S1_vane，PART_Lift 3s 补间 + 隐藏 Roots_Lift）、`S1_crate`（progress push requires S1_lift，Crate arc 1.2s + Plate 0.5s + 隐藏 Roots_Rail）、`S1_door`（interact requires S1_crate，Door_Core 1.5s 上提 + 禁 COL）、`S1_path_open`（chain requires 四者 → flag `S1:core_open`）；新增交互 `S1_lift_interact`（offset -7）与 `S1_door_interact`。
+- `session.h/.cpp`：`syncLinkedParts`（进度谜题 → linkedParts 部件值联动，每固定 tick 同步）；`reverseParts_` 使反向齿轮按负值旋转；交互点应用 offset。
+- `--game-selftest`：新增 4 项（S1 数据/offset 校验；风轮进度联动与 requires 门控；升降台→木箱→压板→核心门→chain 效果链；continuous 通道 25 次 vs 普通 1 次），总计 130 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 130 PASS / `0 failure(s)`。
+
 ## 2026-12-21 · feat: 风车外景解放（M3a 完成）
 
 - `session.h/.cpp`：`applyOrbCleanState`（拥有风/水/火宝珠 → 外景 `clean_[0..2]` 对应置解放：OVERLAY_* 隐藏、SEAL 点亮、可动件启动）；init / 场景切换 / `grantOrb` 同步调用；游戏模式 `angleWindmill_`（clean[0] 0.65 rad/s）、`angleWatermill_`（clean[1] 0.55）、`angleVane_`（0.35）随时间推进；新增 `buildingClean/windmillAngle` 调试钩子。

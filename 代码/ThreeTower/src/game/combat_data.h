@@ -15,6 +15,7 @@ struct TargetDef {
     std::string anchor;    // 触发锚点名（ANCHOR_*）
     std::string reaction;  // reactions.json 中的 reaction id
     std::string part;      // 可选：要驱动的 PART_* 节点名，空=无
+    bool continuous = false; // M3: 强化通道每 tick（0.1s）持续发出反应事件（不去重）
 };
 
 struct EnemyAiDef {

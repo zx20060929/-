@@ -475,6 +475,19 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                 error = ctx + ": radius must be positive";
                 return false;
             }
+            if (const json::Value* off = value.find("offset")) {
+                if (!off->isArray() || off->array.size() != 3) {
+                    error = ctx + ": 'offset' must be an array of 3 numbers";
+                    return false;
+                }
+                for (int k = 0; k < 3; ++k) {
+                    if (!off->array[static_cast<size_t>(k)].isNumber()) {
+                        error = ctx + ": 'offset' entries must be numbers";
+                        return false;
+                    }
+                    in.offset[k] = static_cast<float>(off->array[static_cast<size_t>(k)].number);
+                }
+            }
             SceneScan* scan = nullptr;
             if (!validateScene(in.scene, ctx, scan)) return false;
             if (scan->anchors.find(in.anchor) == scan->anchors.end()) {

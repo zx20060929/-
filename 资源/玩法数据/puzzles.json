@@ -25,6 +25,76 @@
         {"op": "partMove", "target": "PART_Gate_Inner", "value": 1.0, "duration": 1.2},
         {"op": "disableCol", "target": "PART_Gate_Inner"}
       ]
+    },
+    {
+      "id": "S1_vane",
+      "scene": "scene_windmill",
+      "type": "progress",
+      "stepAction": "turn",
+      "steps": ["S1_vane"],
+      "stepDelta": 0.25,
+      "channelDelta": 0.05,
+      "completeTextKey": "toast.vane_free",
+      "linkedParts": [
+        {"node": "PART_VaneWheel", "ratio": 1.0},
+        {"node": "PART_Shaft", "ratio": 1.0},
+        {"node": "PART_Gear_A", "ratio": 1.0},
+        {"node": "PART_Gear_B", "ratio": 1.0, "reverse": true},
+        {"node": "PART_Gear_C", "ratio": 1.0}
+      ],
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_Roots_Gear_01"},
+        {"op": "hideOverlay", "target": "OVERLAY_Roots_Gear_02"},
+        {"op": "hideOverlay", "target": "OVERLAY_Roots_Gear_03"},
+        {"op": "hideOverlay", "target": "OVERLAY_Roots_Shaft"}
+      ]
+    },
+    {
+      "id": "S1_lift",
+      "scene": "scene_windmill",
+      "type": "interact",
+      "requires": ["S1_vane"],
+      "completeTextKey": "toast.lift_start",
+      "effects": [
+        {"op": "partMove", "target": "PART_Lift", "value": 1.0, "duration": 3.0},
+        {"op": "hideOverlay", "target": "OVERLAY_Roots_Lift"}
+      ]
+    },
+    {
+      "id": "S1_crate",
+      "scene": "scene_windmill",
+      "type": "progress",
+      "stepAction": "push",
+      "steps": ["S1_crate"],
+      "requires": ["S1_lift"],
+      "stepDelta": 0.25,
+      "channelDelta": 0.05,
+      "completeTextKey": "toast.crate_placed",
+      "effects": [
+        {"op": "partMove", "target": "PART_Crate", "value": 1.0, "duration": 1.2},
+        {"op": "partMove", "target": "PART_Plate", "value": 1.0, "duration": 0.5},
+        {"op": "hideOverlay", "target": "OVERLAY_Roots_Rail"}
+      ]
+    },
+    {
+      "id": "S1_door",
+      "scene": "scene_windmill",
+      "type": "interact",
+      "requires": ["S1_crate"],
+      "completeTextKey": "toast.core_door_open",
+      "effects": [
+        {"op": "partMove", "target": "PART_Door_Core", "value": 1.0, "duration": 1.5},
+        {"op": "disableCol", "target": "PART_Door_Core"}
+      ]
+    },
+    {
+      "id": "S1_path_open",
+      "scene": "scene_windmill",
+      "type": "chain",
+      "requires": ["S1_vane", "S1_lift", "S1_crate", "S1_door"],
+      "effects": [
+        {"op": "flag", "target": "S1:core_open"}
+      ]
     }
   ],
   "interactions": [
@@ -45,6 +115,25 @@
       "radius": 2.2,
       "promptKey": "prompt.diary",
       "diaryKey": "diary.WindOutpost_01"
+    },
+    {
+      "id": "S1_lift_interact",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_trigger_lift_top",
+      "offset": [0.0, 0.0, -7.0],
+      "radius": 2.4,
+      "promptKey": "prompt.lift",
+      "requiresPuzzle": "S1_vane",
+      "solvePuzzle": "S1_lift"
+    },
+    {
+      "id": "S1_door_interact",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_trigger_door_core",
+      "radius": 2.4,
+      "promptKey": "prompt.door_core",
+      "requiresPuzzle": "S1_crate",
+      "solvePuzzle": "S1_door"
     }
   ]
 }

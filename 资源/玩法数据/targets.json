@@ -28,7 +28,16 @@
       "scene": "scene_windmill",
       "anchor": "ANCHOR_trigger_vane",
       "reaction": "windmill_blade_gear",
-      "part": "PART_VaneWheel"
+      "part": "PART_VaneWheel",
+      "continuous": true
+    },
+    {
+      "id": "S1_crate",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_trigger_lift_top",
+      "reaction": "light_crate",
+      "part": "PART_Crate",
+      "continuous": true
     },
     {
       "id": "S3_hay",

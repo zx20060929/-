@@ -121,6 +121,18 @@ void PuzzleRuntime::onReaction(const std::string& targetId, const std::string& a
         if (st.solved) continue;
         const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
         if (def.scene != sceneId) continue;
+        // requires 依赖（如 S1_crate 需先解开 S1_lift）。
+        if (!def.requiresPuzzles.empty()) {
+            bool met = true;
+            for (const std::string& req : def.requiresPuzzles) {
+                const State* rs = findState(req);
+                if (!rs || !rs->solved) {
+                    met = false;
+                    break;
+                }
+            }
+            if (!met) continue;
+        }
 
         if (def.type == "sequence") {
             if (action != def.stepAction) continue;
@@ -172,6 +184,10 @@ bool PuzzleRuntime::onInteract(const std::string& puzzleId)
     if (!st || st->solved) return false;
     const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st->defIndex)];
     if (def.type != "interact") return false;
+    for (const std::string& req : def.requiresPuzzles) {
+        const State* rs = findState(req);
+        if (!rs || !rs->solved) return false;
+    }
     solveState(*st);
     propagateChains();
     return true;

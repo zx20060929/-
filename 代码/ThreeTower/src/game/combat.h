@@ -68,6 +68,7 @@ struct ReactionTarget {
     std::string part;       // 可选 PART_* 节点名
     glm::vec3 center{0.0f};
     glm::vec3 halfExtents{0.5f};
+    bool continuous = false;   // M3: 强化通道每 0.1s tick 都发出反应事件（不去重）
 };
 
 struct ReactionEvent {

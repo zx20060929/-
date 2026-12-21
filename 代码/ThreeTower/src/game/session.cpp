@@ -335,7 +335,8 @@ void GameSession::refreshPartPoses()
     const SceneDef* def = world_.findScene(activeScene_);
     if (!def || def->isOutdoor()) return;
     for (const PartDef* pd : world_.partsForScene(activeScene_)) {
-        const float v = parts_.value(pd->node);
+        float v = parts_.value(pd->node);
+        if (reverseParts_.find(pd->node) != reverseParts_.end()) v = -v;
         glm::vec3 pivot(0.0f);
         auto pit = partPivots_.find(pd->node);
         if (pit != partPivots_.end()) pivot = pit->second;
@@ -436,12 +437,21 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     puzzles_.load(puzzleData_, save_.solvedPuzzles);
     puzzles_.restoreScene(activeScene_);
     applyPuzzleEffects(true);
-    // M3 E 交互点：解析当前场景交互锚点。
+    syncLinkedParts();
+    // M3 E 交互点：解析当前场景交互锚点（含可选 offset）。
     sceneInteractions_.clear();
+    reverseParts_.clear();
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_) continue;
+        for (const LinkedPartDef& lp : p.linkedParts) {
+            if (lp.reverse) reverseParts_[lp.node] = true;
+        }
+    }
     for (const InteractionDef& in : puzzleData_.interactions()) {
         if (in.scene != activeScene_) continue;
         glm::vec3 ipos(0.0f);
         if (!anchorPosition(activeScene_, in.anchor, ipos)) continue;
+        ipos += in.offset;
         sceneInteractions_.push_back(ActiveInteraction{&in, ipos});
     }
     promptText_.clear();
@@ -833,6 +843,7 @@ void GameSession::syncCombatScene(const SceneDef& def)
         rt.part = t.part;
         rt.center = a->world;
         rt.halfExtents = a->hasSize ? glm::max(a->extrasSize * 0.5f, glm::vec3(0.2f)) : glm::vec3(0.5f);
+        rt.continuous = t.continuous;
         targets.push_back(rt);
     }
     combat_.loadScene(targets, spawns, combatData_, magicData_);
@@ -1181,6 +1192,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 // ---- M3 谜题：推进 + 应用效果 + 部件补间 ----
                 puzzles_.tick(kStep);
                 applyPuzzleEffects(false);
+                syncLinkedParts();
                 advancePartTweens(kStep);
                 // ---- M3 敌人 FSM：写回 pos/yaw，命中前摇结束时发出攻击请求 ----
                 {
@@ -1579,6 +1591,18 @@ void GameSession::advancePartTweens(float dt)
         setPartValue(it->first, tw.from + (tw.to - tw.from) * s);
         if (k >= 1.0f) it = partTweens_.erase(it);
         else ++it;
+    }
+}
+
+void GameSession::syncLinkedParts()
+{
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_ || p.type != "progress" || p.linkedParts.empty()) continue;
+        const float prog = puzzles_.progressOf(p.id);
+        for (const LinkedPartDef& lp : p.linkedParts) {
+            const float target = std::clamp(prog * lp.ratio, 0.0f, 1.0f);
+            if (std::fabs(parts_.value(lp.node) - target) > 1.0e-4f) setPartValue(lp.node, target);
+        }
     }
 }
 

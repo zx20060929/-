@@ -1680,6 +1680,125 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         std::filesystem::remove_all(cdir, cec);
     }
 
+    // ---- 3k. M3b: S1 谜题链（风轮 / 升降台 / 木箱压板 / 核心门 + 连续通道）----
+    {
+        TextData td2;
+        std::string terr2;
+        PuzzleData pd2;
+        std::string perr2;
+        const bool loaded = td2.load(dataDir, terr2) &&
+                            pd2.load(dataDir, exportDir, world, combatData, magic, &td2, perr2);
+        ch.check(loaded, "puzzles: S1 chain & interactions load (offset/requires/linkedParts)",
+                 loaded ? "" : perr2);
+        if (loaded) {
+            const InteractionDef* liftIn = pd2.findInteraction("S1_lift_interact");
+            const bool offsetOk = liftIn && std::fabs(liftIn->offset.z + 7.0f) < 1.0e-4f;
+            PuzzleRuntime pr;
+            const std::set<std::string> none;
+            pr.load(pd2, none);
+            // requires 门控：未解风轮前推箱无效、升降台交互失败
+            pr.onReaction("S1_crate", "push", "scene_windmill", false);
+            const bool gatedPush = pr.progressOf("S1_crate") == 0.0f;
+            const bool gatedLift = !pr.onInteract("S1_lift");
+            // 风轮：4 次基础风（0.25 each）→ 解锁
+            for (int i = 0; i < 4; ++i) pr.onReaction("S1_vane", "turn", "scene_windmill", false);
+            const std::vector<PuzzleEffect> evVane = pr.drainEffects();
+            int gearOverlays = 0;
+            bool shaftHidden = false;
+            for (const PuzzleEffect& e : evVane) {
+                if (e.op == "hideOverlay" && e.target.rfind("OVERLAY_Roots_Gear", 0) == 0) ++gearOverlays;
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_Roots_Shaft") shaftHidden = true;
+            }
+            const PuzzleDef* vaneDef = pd2.findPuzzle("S1_vane");
+            bool linkedOk = vaneDef && vaneDef->linkedParts.size() == 5;
+            int reverseCount = 0;
+            if (vaneDef) {
+                for (const LinkedPartDef& lp : vaneDef->linkedParts) {
+                    if (lp.reverse) ++reverseCount;
+                    if (lp.node == "PART_VaneWheel" && std::fabs(lp.ratio - 1.0f) > 1.0e-4f) linkedOk = false;
+                }
+            }
+            linkedOk = linkedOk && reverseCount == 1;
+            const bool vaneOk = pr.isSolved("S1_vane") && gearOverlays == 3 && shaftHidden && linkedOk;
+            // 升降台：E 交互 → 3s 补间 + 隐藏 Roots_Lift
+            pr.drainEffects();
+            const bool liftOk = pr.onInteract("S1_lift");
+            const std::vector<PuzzleEffect> evLift = pr.drainEffects();
+            bool liftMove = false, liftOverlay = false;
+            for (const PuzzleEffect& e : evLift) {
+                if (e.op == "partMove" && e.target == "PART_Lift" && std::fabs(e.value - 1.0f) < 1.0e-4f &&
+                    std::fabs(e.duration - 3.0f) < 1.0e-4f) liftMove = true;
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_Roots_Lift") liftOverlay = true;
+            }
+            // 木箱：4 次 push → Crate arc + Plate 下压 + 隐藏 Roots_Rail
+            for (int i = 0; i < 4; ++i) pr.onReaction("S1_crate", "push", "scene_windmill", false);
+            const std::vector<PuzzleEffect> evCrate = pr.drainEffects();
+            bool crateMove = false, plateMove = false, railHidden = false;
+            for (const PuzzleEffect& e : evCrate) {
+                if (e.op == "partMove" && e.target == "PART_Crate" && std::fabs(e.value - 1.0f) < 1.0e-4f)
+                    crateMove = true;
+                if (e.op == "partMove" && e.target == "PART_Plate" && std::fabs(e.value - 1.0f) < 1.0e-4f)
+                    plateMove = true;
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_Roots_Rail") railHidden = true;
+            }
+            const bool crateOk = crateMove && plateMove && railHidden && pr.isSolved("S1_crate");
+            // 核心门：E → Door_Core 上提 1.5s + 禁 COL + chain 解锁
+            const bool doorOk2 = pr.onInteract("S1_door");
+            const std::vector<PuzzleEffect> evDoor = pr.drainEffects();
+            bool doorMove = false, doorCol = false, chainFlag = false;
+            for (const PuzzleEffect& e : evDoor) {
+                if (e.op == "partMove" && e.target == "PART_Door_Core" &&
+                    std::fabs(e.duration - 1.5f) < 1.0e-4f) doorMove = true;
+                if (e.op == "disableCol" && e.target == "PART_Door_Core") doorCol = true;
+                if (e.op == "flag" && e.target == "S1:core_open") chainFlag = true;
+            }
+            const bool chainOk = doorOk2 && doorMove && doorCol && chainFlag &&
+                                 pr.isSolved("S1_path_open") && pr.isSolved("S1_door");
+            ch.check(offsetOk && gatedPush && gatedLift && vaneOk,
+                     "puzzle: S1 vane progress unlocks linked parts; requires gates lift/crate");
+            ch.check(liftOk && liftMove && liftOverlay && crateOk && chainOk,
+                     "puzzle: S1 lift -> crate arc/plate/rail -> door -> chain flag effects");
+            // 连续通道：continuous 目标每 0.1s 发事件，普通目标仅 1 次
+            {
+                std::vector<ReactionTarget> targets;
+                ReactionTarget tc;
+                tc.id = "t_cont";
+                tc.reaction = "windmill_blade_gear";
+                tc.center = glm::vec3(0.0f, 5.0f, 1.0f);
+                tc.halfExtents = glm::vec3(0.6f);
+                tc.continuous = true;
+                ReactionTarget to = tc;
+                to.id = "t_once";
+                to.center = glm::vec3(1.5f, 5.0f, 1.0f);
+                to.continuous = false;
+                targets.push_back(tc);
+                targets.push_back(to);
+                CombatRuntime c;
+                c.loadScene(targets, {}, combatData, magic);
+                CombatQuery cq;
+                CombatTickInput cin;
+                cin.aimOrigin = glm::vec3(0.0f, 0.0f, 1.2f);
+                cin.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                c.debugGrantOrbs(1u);
+                c.debugBeginCharge(Element::Wind);
+                for (int i = 0; i < 72; ++i) c.tick(kStep, cin, cq);
+                c.debugReleaseCharge();
+                int contEvents = 0, onceEvents = 0;
+                for (int i = 0; i < 150; ++i) {
+                    c.tick(kStep, cin, cq);
+                    for (const ReactionEvent& e : c.drainReactionEvents()) {
+                        if (e.targetId == "t_cont") ++contEvents;
+                        if (e.targetId == "t_once") ++onceEvents;
+                    }
+                }
+                ch.check(contEvents >= 24 && contEvents <= 25 && onceEvents == 1,
+                         "combat: continuous targets emit every 0.1s channel tick; normal targets fire once",
+                         fmt("cont=%.0f once=%.0f", static_cast<double>(contEvents),
+                             static_cast<double>(onceEvents)));
+            }
+        }
+    }
+
     int indoorScenes = 0;
     bool sceneFilesOk = true;
     bool sceneGroupsOk = true;
