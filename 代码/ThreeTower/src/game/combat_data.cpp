@@ -325,4 +325,15 @@ const EnemyDef* CombatData::findEnemy(const std::string& kind) const
     return nullptr;
 }
 
+std::vector<std::string> CombatData::variantsOf(const std::string& kind) const
+{
+    std::vector<std::string> out;
+    const EnemyDef* e = findEnemy(kind);
+    if (!e) return out;
+    for (const std::string* v : {&e->variantWind, &e->variantWater, &e->variantFire}) {
+        if (!v->empty()) out.push_back(*v);
+    }
+    return out;
+}
+
 } // namespace game

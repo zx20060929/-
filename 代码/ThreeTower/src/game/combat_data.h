@@ -51,6 +51,8 @@ public:
     const PlayerDef& player() const { return player_; }
     const std::vector<TargetDef>& targets() const { return targets_; }
     const std::vector<EnemyDef>& enemies() const { return enemies_; }
+    // 该敌人类型定义的全部非空变体节点名（Shade 三变体；其他类型返回空）。
+    std::vector<std::string> variantsOf(const std::string& kind) const;
 
 private:
     bool loadInternal(const std::filesystem::path& dataDir, const MagicData& magic, std::string& error);

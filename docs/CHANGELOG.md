@@ -3,6 +3,12 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · fix: M2 数据重复小修
+
+- `combat_data.h/.cpp`：新增 `CombatData::variantsOf(kind)`，从 `enemies.json` 读取 Shade 三变体节点名；`session.cpp` 的 `syncCombatScene` / `applyFrameState` 不再硬编码 `Shade_Body*` 列表。
+- `session.cpp`：移除 `update` 内的二次 `dt` 钳制（统一由 `main.cpp` 钳制 ≤0.1s）；`main.cpp` 游戏模式不再写入 ViewerState 的 `showEnemies/charAuto/charFollow/showCharacter` 残留字段（只同步相机）。
+- 验证：Release|x64 构建通过；`--game-selftest` 105 PASS / `0 failure(s)`。
+
 ## 2026-12-21 · feat: 最小 VFX、HUD 与 Shade 静态三变体（M2 完成）
 
 - `scene.h/.cpp`：`FrameState` 新增默认空的 `glowSprites`（独立加法点精灵，不占 16 灯槽）与 `itemVisuals`（逐资产/逐节点显隐与 alpha）；`drawGlowPass` 合并绘制灯光与 glowSprites，`resolveItem` 应用 ItemVisual；默认空 → 查看器与 `--selftest` 23 图不变。

@@ -767,7 +767,7 @@ void GameSession::updateCamera(float dt)
 
 void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float dt)
 {
-    dt = std::clamp(dt, 0.0f, 0.1f);
+    // dt 钳制在 main.cpp 单一处完成（≤ 0.1s）；会话内不再二次钳制。
     if (!window || !scene_ || !renderer_) return;
 
     if (firstUpdate_) {
@@ -1026,7 +1026,8 @@ void GameSession::applyFrameState(FrameState& st) const
         bool dead = false;
         auto mit = actorAnimMode_.find(sv.actorId);
         if (mit != actorAnimMode_.end() && mit->second == 2) dead = true;
-        for (const char* node : {"Shade_Body", "Shade_Body_Tide", "Shade_Body_Cinder"}) {
+        // 变体节点列表来自 enemies.json variants（不再在代码里硬编码）。
+        for (const std::string& node : combatData_.variantsOf("Shade")) {
             ItemVisual iv;
             iv.assetId = sv.assetId;
             iv.nodeName = node;

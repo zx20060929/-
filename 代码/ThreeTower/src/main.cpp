@@ -848,10 +848,8 @@ int main(int argc, char** argv)
 
     ViewerState view;
     if (gameMode && !selftest) {
-        view.showEnemies = true;
-        view.charAuto = false;
-        view.charFollow = false;
-        view.showCharacter = true;
+        // 游戏模式下场景状态全部由 GameSession::applyFrameState 覆盖；这里只同步相机。
+        // （ViewerState 的 clean/corrupt/showEnemies/charAuto 等字段不再在游戏模式中写入。）
         gameSession.syncCamera(view.cam.target, view.cam.yaw, view.cam.pitch, view.cam.dist);
     }
     int fbW = winW, fbH = winH;
