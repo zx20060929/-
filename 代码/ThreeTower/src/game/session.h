@@ -154,6 +154,15 @@ private:
     void syncCinderBraziers();
     void syncBeaconPuzzleVisuals();
     void syncAshGuardLamps();
+    // 场景数据查询：由 targets/puzzles 数据解析部件 / 锚点，避免散落节点名魔数。
+    const TargetDef* findTargetDef(const std::string& id) const;
+    const TargetDef* findShieldTarget(int index) const;
+    const PuzzleDef* findSceneSequencePuzzle() const;
+    const PuzzleDef* findSceneProgressPuzzleByAction(const std::string& action) const;
+    const PuzzleDef* findScenePuzzleByTarget(const std::string& targetId,
+                                             const std::string& stepAction = {}) const;
+    // 当前 S6/S3 可视化相关谜题状态摘要（未变时跳过全量同步）。
+    std::size_t sceneVisualStateHash() const;
     // 进度谜题 linkedParts → 部件值联动（含反向齿轮）；counter 谜题（S5 水位浮桥）同样联动。
     void syncLinkedParts();
     // drivesTide 的 counter 谜题（S5 水位）：计数同步到 tideLevel_ / 存档，≥3 淹桥提示。
@@ -285,6 +294,8 @@ private:
         float duration = 0.0f;
     };
     std::unordered_map<std::string, PartTween> partTweens_;   // 部件补间（开门等）
+    std::unordered_set<std::string> pendingColDisable_;       // 补间结束后才禁用的碰撞（门完全升起）
+    bool ashLampToastShown_[4] = {false, false, false, false}; // AshGuard 灯座已提示点亮（熄灭后复位）
     std::unordered_map<std::string, bool> reverseParts_;      // 反向旋转部件（齿轮交替）
     struct ActiveInteraction {
         const InteractionDef* def = nullptr;

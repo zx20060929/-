@@ -202,7 +202,6 @@
         {"posAnchor": "ANCHOR_cam_Beacon_boss_end", "lookAtAnchor": "ANCHOR_enemy_guardian_Beacon_01", "moveIn": 1.0, "hold": 3.4, "textKey": "subtitle.beacon_end_1", "textDelay": 0.4}
       ],
       "endEffects": [
-        {"op": "hideOverlay", "target": "OVERLAY_AshShield"},
         {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Fog_Shaft"},
         {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Haze_Floor"},
         {"op": "flag", "target": "boss:S3_ashguard"}

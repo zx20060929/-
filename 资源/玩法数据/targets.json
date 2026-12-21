@@ -123,21 +123,27 @@
       "scene": "scene_beacon",
       "anchor": "ANCHOR_trigger_brazier_01",
       "reaction": "brazier_lamp",
-      "part": "PART_BeaconInt_Brazier_01"
+      "part": "PART_BeaconInt_Brazier_01",
+      "auxPart": "PART_BeaconInt_Fuel_01",
+      "flameAnchor": "ANCHOR_flame_01"
     },
     {
       "id": "S3_brazier_02",
       "scene": "scene_beacon",
       "anchor": "ANCHOR_trigger_brazier_02",
       "reaction": "brazier_lamp",
-      "part": "PART_BeaconInt_Brazier_02"
+      "part": "PART_BeaconInt_Brazier_02",
+      "auxPart": "PART_BeaconInt_Fuel_02",
+      "flameAnchor": "ANCHOR_flame_02"
     },
     {
       "id": "S3_brazier_03",
       "scene": "scene_beacon",
       "anchor": "ANCHOR_trigger_brazier_03",
       "reaction": "brazier_lamp",
-      "part": "PART_BeaconInt_Brazier_03"
+      "part": "PART_BeaconInt_Brazier_03",
+      "auxPart": "PART_BeaconInt_Fuel_03",
+      "flameAnchor": "ANCHOR_flame_03"
     },
     {
       "id": "S3_lamp_01",
@@ -176,35 +182,41 @@
       "scene": "scene_beacon",
       "anchor": "ANCHOR_trigger_hay",
       "reaction": "hay_windfire",
-      "part": "PART_BeaconInt_HayStrip"
+      "part": "PART_BeaconInt_HayStrip",
+      "auxPart": "PART_BeaconInt_Brazier_Far",
+      "flameAnchor": "ANCHOR_flame_far"
     },
     {
       "id": "S6_brazier_01",
       "scene": "scene_cinder_ridge",
       "anchor": "ANCHOR_trigger_brazier_CinderRidge_01",
       "reaction": "brazier_lamp",
-      "part": "PART_CinderRidgeInt_Brazier_01"
+      "part": "PART_CinderRidgeInt_Brazier_01",
+      "flameAnchor": "ANCHOR_flame_CinderRidge_01"
     },
     {
       "id": "S6_brazier_02",
       "scene": "scene_cinder_ridge",
       "anchor": "ANCHOR_trigger_brazier_CinderRidge_02",
       "reaction": "brazier_lamp",
-      "part": "PART_CinderRidgeInt_Brazier_02"
+      "part": "PART_CinderRidgeInt_Brazier_02",
+      "flameAnchor": "ANCHOR_flame_CinderRidge_02"
     },
     {
       "id": "S6_brazier_03",
       "scene": "scene_cinder_ridge",
       "anchor": "ANCHOR_trigger_brazier_CinderRidge_03",
       "reaction": "brazier_lamp",
-      "part": "PART_CinderRidgeInt_Brazier_03"
+      "part": "PART_CinderRidgeInt_Brazier_03",
+      "flameAnchor": "ANCHOR_flame_CinderRidge_03"
     },
     {
       "id": "S6_brazier_04",
       "scene": "scene_cinder_ridge",
       "anchor": "ANCHOR_trigger_brazier_CinderRidge_04",
       "reaction": "brazier_lamp",
-      "part": "PART_CinderRidgeInt_Brazier_04"
+      "part": "PART_CinderRidgeInt_Brazier_04",
+      "flameAnchor": "ANCHOR_flame_CinderRidge_04"
     }
   ],
   "notes": [

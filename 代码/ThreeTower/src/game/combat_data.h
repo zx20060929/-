@@ -18,6 +18,8 @@ struct TargetDef {
     glm::vec3 offset{0.0f}; // 可选：相对锚点的世界偏移（引擎 Z-up；如 S2_tank_l 移到水箱外侧可被基础水球命中）
     std::string reaction;  // reactions.json 中的 reaction id
     std::string part;      // 可选：要驱动的 PART_* 节点名，空=无
+    std::string auxPart;   // 可选：同时点亮的附带部件（S3 火盆燃料 / 远端火盆）
+    std::string flameAnchor; // 可选：点亮时的火焰/光效锚点（点光 VFX）
     bool continuous = false; // M3: 强化通道每 tick（0.1s）持续发出反应事件（不去重）
 };
 
@@ -42,12 +44,12 @@ struct EnemyShieldDef {
 // Boss / 队长参数（enemies.json "boss" 块，可选）。
 struct BossDef {
     bool defined = false;
-    std::string templateType = "captain";   // captain | millstone | sludge
+    std::string templateType = "captain";   // captain | millstone | sludge | ashguard
     std::string triggerAnchor;
     float triggerRadius = 6.0f;
     std::string introCinematic;
     std::string endCinematic;
-    float phaseThreshold = 0.5f;
+    float phaseThreshold = 0.5f;   // 仅队长模板使用（HP 比例进入二阶段）；守护者按窗口轮次切换
     std::string defeatCaptain;    // 写 save.defeatedCaptains（队长）
     std::string defeatFlag;       // 或写 save.flags（守护者）
     float moveSpeed = 2.4f;
@@ -93,9 +95,13 @@ struct BossDef {
     float ringRadius = 3.8f;                  // ring：环身 AoE 半径
     std::string rollClip = "Attack_Roll";     // 守护者二轮位移 clip（泥沼怪 Attack_Leap）
     bool rollAoE = false;                     // 位移结束落地 AoE（leap 落点淤泥池）
+    // 击败时解放的外景建筑索引（0 风车 / 1 水车 / 2 烽火塔；-1 = 不直接解放建筑）。
+    int cleanBuilding = -1;
     // M4：守护者护盾点视觉挂钩（每点覆盖层前缀 / 反应目标 id 前缀 / 破盾整体壳）
-    std::string shieldOverlayPrefix = "OVERLAY_Roots_Boss_0";  // 每点隐藏节点前缀（空=无逐点覆盖层）
-    std::string shieldTargetPrefix = "S1_root_0";              // targets.json 目标 id 前缀（VFX 定位）
+    // 守护者模板必须显式配置 shieldTargetPrefix；不再提供跨守护者的默认前缀，
+    // 避免漏配时静默指向其他场景目标（如 S1 根须 / 错误的覆盖层前缀）。
+    std::string shieldOverlayPrefix;   // 每点隐藏节点前缀（空=无逐点覆盖层）
+    std::string shieldTargetPrefix;    // targets.json 目标 id 前缀（VFX 定位，守护者必填）
     // 护盾点反应动作门控（reactions.json action）：仅该 action 的命中才累积 exposure。
     // 磨盘 break_roots（强化风）/ 泥沼怪 flush_mud（强化水）；空 = 不接受任何命中。
     std::string shieldAction;

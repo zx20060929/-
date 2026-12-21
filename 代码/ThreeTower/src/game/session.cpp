@@ -28,8 +28,6 @@ constexpr float kYawNorth = kPi;   // PlayerState yaw: 0 = facing -Y (south), pi
 constexpr float kYawSouth = 0.0f;
 constexpr float kKillPlaneZ = -25.0f;
 constexpr float kCheckpointRadius = 1.5f;
-// 老磨盘击败 flag：S1 核心层净化 + 风车外景解放（enemies.json Millstone.defeatFlag）。
-constexpr const char* kMillstoneFlag = "boss:S1_millstone";
 
 glm::vec2 horizontal2(const glm::vec3& a, const glm::vec3& b)
 {
@@ -399,6 +397,8 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     overlays_.clear();
     hiddenParts_.clear();
     partTweens_.clear();
+    pendingColDisable_.clear();
+    for (bool& shown : ashLampToastShown_) shown = false;
 
     if (indoor) {
         // B4 修复：入口锚点在场景加载后解析（外景进门时场景可能尚未加载，spawn 只是占位）。
@@ -521,6 +521,8 @@ void GameSession::triggerRespawn()
         }
     // 先清补间再应用谜题复位 / 已解恢复，避免半途补间残留覆盖恢复值。
     partTweens_.clear();
+    pendingColDisable_.clear();
+    for (bool& shown : ashLampToastShown_) shown = false;
     puzzles_.resetUnsolved(save_.solvedPuzzles);
     applyPuzzleEffects(true);
     syncTideLevel();   // 未解水位谜题复位到 counterMin（并写档），浮桥/水面同步回落
@@ -836,6 +838,7 @@ void GameSession::syncBossScene(const SceneDef& def, const std::vector<ActorSpaw
 
 void GameSession::applyBossEvents()
 {
+    bool visualChanged = false;
     for (const BossEvent& ev : boss_.drainEvents()) {
         switch (ev.type) {
             case BossEvent::Type::StartCinematic:
@@ -861,7 +864,10 @@ void GameSession::applyBossEvents()
                     std::string werr;
                     saveNow(werr);
                 }
-                if (bd.defeatFlag == "boss:S3_ashguard") clean_[2] = true;
+                if (bd.cleanBuilding >= 0 && bd.cleanBuilding < kBuildings) {
+                    clean_[bd.cleanBuilding] = true;
+                    visualChanged = true;
+                }
                 break;
             }
             case BossEvent::Type::Toast:
@@ -888,15 +894,22 @@ void GameSession::applyBossEvents()
             }
             case BossEvent::Type::RootBroken: {
                 // 守护者护盾点破碎：有逐点覆盖层前缀（磨盘）则隐藏 OVERLAY_<prefix><n>；
-                // 无前缀（泥沼怪）只在护盾点坐标炸水花。粒子颜色按模板（根须紫 / 冲刷水蓝）。
+                // 无逐点覆盖层（泥沼怪 / 灰烬守卫）按 Boss 所属场景元素着色（水蓝 / 火橙），
+                // 避免火系灯座破碎溅出水花或磨盘根须紫。
                 const bool roots = boss_.configured() && !boss_.def().shieldOverlayPrefix.empty();
                 if (roots)
                     overlays_.setHidden(boss_.def().shieldOverlayPrefix + std::to_string(ev.index + 1), true);
                 const glm::vec3 c = ev.pos != glm::vec3(0.0f)
                                         ? ev.pos
                                         : (boss_.configured() ? boss_.home() : glm::vec3(0.0f));
+                Element bossEl = Element::Water;
+                if (boss_.configured() && boss_.actorIndex() >= 0 &&
+                    boss_.actorIndex() < combat_.actors().count()) {
+                    parseElement(combat_.actors().spawn(boss_.actorIndex()).element, bossEl);
+                }
                 const glm::vec3 col = roots ? glm::vec3(0.55f, 0.25f, 0.85f) * 1.8f
-                                            : elementGlowColor(Element::Water);
+                                            : elementGlowColor(bossEl);
+                visualChanged = true;
                 for (int k = 0; k < 10; ++k) {
                     const float ang = static_cast<float>(k) * (6.2831853f / 10.0f);
                     VfxParticle p;
@@ -911,11 +924,13 @@ void GameSession::applyBossEvents()
                 break;
             }
             case BossEvent::Type::RootReset:
+                for (bool& shown : ashLampToastShown_) shown = false;
                 if (boss_.configured() && !boss_.def().shieldOverlayPrefix.empty()) {
                     const int count = std::clamp(boss_.def().rootsCount, 1, 4);
                     for (int r = 1; r <= count; ++r)
                         overlays_.setHidden(boss_.def().shieldOverlayPrefix + std::to_string(r), false);
                 }
+                visualChanged = true;
                 break;
             case BossEvent::Type::RingBurst: {
                 // 队长环身 AoE：治水官水环蓝花 / 守夜长火环橙焰（按 Boss 所属场景元素）。
@@ -976,6 +991,8 @@ void GameSession::applyBossEvents()
                     p.size = 0.3f;
                     vfxParticles_.push_back(p);
                 }
+                if (ev.index >= 0 && ev.index < 4) ashLampToastShown_[ev.index] = false;
+                visualChanged = true;
                 showToast(texts_.get("toast.ash_lamp_out"), 1.6f, 0);
                 break;
             }
@@ -983,7 +1000,7 @@ void GameSession::applyBossEvents()
                 break;
         }
     }
-    syncSceneVisualState();
+    if (visualChanged) syncSceneVisualState();
 }
 
 AiQuery GameSession::makeAiQuery() const
@@ -1139,15 +1156,14 @@ void GameSession::handleCombatEvents()
 
 void GameSession::handleReactionEvent(const ReactionEvent& e)
 {
+    const std::size_t visualHashBefore = sceneVisualStateHash();
     // M2 幂等演示：只驱动部件 / 着色，不解门、不记谜题序列（序列与开门归 M3 puzzles.json）。
     // M3：先交给谜题运行时（序列 / 进度 / 计数），再应用其效果（开门三效果等）。
     puzzles_.onReaction(e.targetId, e.action, activeScene_, e.tier == CastTier::Charged);
     applyPuzzleEffects(false);
-    syncSceneVisualState();
-    // M3/M4：守护者护盾点（S1_root_0x 强化风根须 / S2_glow_0x 强化水冲刷，事件在 applyBossEvents
-    // drain 前转发，M3 已验证此模式无吞事件）→ BossRuntime exposure 累积。
-    // 反应动作门控（shieldAction）：仅强化对应动作（磨盘 break_roots / 泥沼怪 flush_mud）累积 exposure；
-    // 基础弹体的 action=none 不得破盾。
+    // M3/M4：守护者护盾点（S1_root_0x 强化风根须 / S2_glow_0x 强化水冲刷 / S3_lamp_0x 强化火灯座，
+    // 事件在 applyBossEvents drain 前转发，M3 已验证此模式无吞事件）→ BossRuntime exposure 累积。
+    // 反应动作门控（shieldAction）：仅强化对应动作累积 exposure；基础弹体的 action=none 不得破盾。
     if (boss_.guardian() && !boss_.def().shieldTargetPrefix.empty() &&
         !boss_.def().shieldAction.empty() && e.action == boss_.def().shieldAction &&
         e.targetId.rfind(boss_.def().shieldTargetPrefix, 0) == 0) {
@@ -1161,6 +1177,7 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
         }
     }
     const bool hasPart = !e.part.empty() && world_.findPart(e.part) != nullptr;
+    bool styleOverride = false;
     if (e.action == "ring") {
         if (hasPart) partPulses_[e.part] = PartPulse{0.35f, 0.35f};   // 摆动脉冲 0->1->0
         showToast(texts_.get("toast.bell_hit"), 1.2f, 0);
@@ -1172,71 +1189,93 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
         }
         showToast(texts_.get("toast.vane_turn"), 1.2f, 0);
     } else if (e.action == "burn") {
-        if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.6f, 0.3f), glm::vec3(0.5f, 0.15f, 0.05f));
+        if (hasPart) {
+            setNodeStyle(e.part, glm::vec3(1.0f, 0.6f, 0.3f), glm::vec3(0.5f, 0.15f, 0.05f));
+            styleOverride = true;
+        }
         showToast(texts_.get("toast.hay_burn"), 1.2f, 0);
     } else if (e.action == "ignite_spread" || e.action == "ignite_downwind") {
         // S3 四层组合：火先点燃干草带；风再使火顺风沿干草绳蔓延到远端火盆。
         if (activeScene_ == "scene_beacon") {
-            const bool solvedStep = e.action == "ignite_spread"
-                                        ? puzzles_.isSolved("S3_hay_ignite")
-                                        : puzzles_.isSolved("S3_hay_spread");
-            if (solvedStep)
+            const PuzzleDef* step = findSceneProgressPuzzleByAction(e.action);
+            if (step && puzzles_.isSolved(step->id))
                 showToast(texts_.get(e.action == "ignite_spread" ? "toast.hay_burn" : "toast.hay_spread"),
                           1.6f, 0);
         } else if (hasPart) {
             setNodeStyle(e.part, glm::vec3(1.0f, 0.66f, 0.32f), glm::vec3(0.55f, 0.18f, 0.04f));
+            styleOverride = true;
             showToast(texts_.get("toast.hay_burn"), 1.2f, 0);
         }
     } else if (e.action == "light") {
         bool handled = false;
-        if (activeScene_ == "scene_cinder_ridge" && e.reactionId == "brazier_lamp") {
+        if (activeScene_ == "scene_cinder_ridge") {
             // S6 火盆序列：造型由 syncCinderBraziers 按序列进度统一驱动；错序不误亮。
-            bool litNow = false;
-            bool solved = false;
-            if (const PuzzleDef* p = puzzleData_.findPuzzle("S6_brazier_gate")) {
-                const int litCount = puzzles_.isSolved(p->id)
-                                         ? static_cast<int>(p->steps.size())
-                                         : puzzles_.sequenceIndex(p->id);
-                for (int i = 0; i < static_cast<int>(p->steps.size()); ++i)
-                    if (p->steps[static_cast<size_t>(i)] == e.targetId)
-                        litNow = i < litCount;
-                solved = puzzles_.isSolved(p->id);
-            }
-            if (litNow && !solved) showToast(texts_.get("toast.brazier_lit"), 1.2f, 0);
-            handled = true;
-        } else if (activeScene_ == "scene_beacon" && e.reactionId == "brazier_lamp") {
-            // S3 各层火盆：requires 未满足或未解时不误亮。
-            const PuzzleDef* p = puzzleData_.findPuzzle(e.targetId);
-            if (p && puzzles_.isSolved(p->id)) showToast(texts_.get("toast.brazier_lit"), 1.2f, 0);
-            handled = true;
-        } else if (activeScene_ == "scene_beacon" && e.reactionId == "sealed_lamp") {
-            // S3 塔顶灯座（仅强化火通道 action=light）：按 Boss 护盾点状态提示。
-            bool litNow = false;
-            if (boss_.configured() && boss_.def().shieldTargetPrefix == "S3_lamp_0" &&
-                e.targetId.rfind("S3_lamp_0", 0) == 0) {
-                const std::string rest = e.targetId.substr(9);
-                if (!rest.empty() && rest.find_first_not_of("0123456789") == std::string::npos) {
-                    const int ri = std::stoi(rest) - 1;
-                    litNow = ri >= 0 && ri < 4 && boss_.rootHidden(ri);
+            if (const PuzzleDef* p = findSceneSequencePuzzle()) {
+                const bool belongs =
+                    std::find(p->steps.begin(), p->steps.end(), e.targetId) != p->steps.end();
+                if (belongs) {
+                    bool litNow = false;
+                    const int litCount = puzzles_.isSolved(p->id)
+                                             ? static_cast<int>(p->steps.size())
+                                             : puzzles_.sequenceIndex(p->id);
+                    for (int i = 0; i < static_cast<int>(p->steps.size()); ++i)
+                        if (p->steps[static_cast<size_t>(i)] == e.targetId)
+                            litNow = i < litCount;
+                    if (litNow && !puzzles_.isSolved(p->id))
+                        showToast(texts_.get("toast.brazier_lit"), 1.2f, 0);
+                    handled = true;
                 }
             }
-            if (litNow) showToast(texts_.get("toast.lamp_lit"), 1.2f, 0);
-            handled = true;
+        } else if (activeScene_ == "scene_beacon") {
+            if (boss_.guardian() && !boss_.def().shieldTargetPrefix.empty() &&
+                e.targetId.rfind(boss_.def().shieldTargetPrefix, 0) == 0) {
+                // S3 塔顶灯座：按 Boss 护盾点状态提示，仅在点亮瞬间弹一次 toast（熄灭后复位）。
+                const std::string rest = e.targetId.substr(boss_.def().shieldTargetPrefix.size());
+                int ri = -1;
+                if (!rest.empty() && rest.size() <= 2 &&
+                    rest.find_first_not_of("0123456789") == std::string::npos) {
+                    ri = std::stoi(rest) - 1;
+                }
+                if (ri >= 0 && ri < 4) {
+                    const bool litNow = boss_.rootHidden(ri);
+                    if (litNow && !ashLampToastShown_[ri])
+                        showToast(texts_.get("toast.lamp_lit"), 1.2f, 0);
+                    ashLampToastShown_[ri] = litNow;
+                }
+                handled = true;
+            } else if (const PuzzleDef* p = findScenePuzzleByTarget(e.targetId, e.action)) {
+                // S3 各层火盆：requires 未满足或未解时不误亮。
+                if (puzzles_.isSolved(p->id)) showToast(texts_.get("toast.brazier_lit"), 1.2f, 0);
+                handled = true;
+            }
         }
         if (!handled) {
-            if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.8f, 0.5f), glm::vec3(0.6f, 0.25f, 0.05f));
+            if (hasPart) {
+                setNodeStyle(e.part, glm::vec3(1.0f, 0.8f, 0.5f), glm::vec3(0.6f, 0.25f, 0.05f));
+                styleOverride = true;
+            }
             showToast(texts_.get("toast.brazier_lit"), 1.2f, 0);
         }
     } else if (e.action == "extinguish") {
-        const bool protectedBrazier =
-            (activeScene_ == "scene_cinder_ridge" || activeScene_ == "scene_beacon") &&
-            e.reactionId == "brazier_lamp";
+        bool protectedBrazier = findScenePuzzleByTarget(e.targetId) != nullptr;
+        if (!protectedBrazier && activeScene_ == "scene_cinder_ridge") {
+            if (const PuzzleDef* seq = findSceneSequencePuzzle()) {
+                protectedBrazier =
+                    std::find(seq->steps.begin(), seq->steps.end(), e.targetId) != seq->steps.end();
+            }
+        }
         if (!protectedBrazier) {
-            if (hasPart) clearNodeStyle(e.part);
+            if (hasPart) {
+                clearNodeStyle(e.part);
+                styleOverride = true;
+            }
             showToast(texts_.get("toast.brazier_out"), 1.2f, 0);
         }
     } else if (e.action == "fan_flame") {
-        if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.7f, 0.4f), glm::vec3(0.4f, 0.15f, 0.03f));
+        if (hasPart) {
+            setNodeStyle(e.part, glm::vec3(1.0f, 0.7f, 0.4f), glm::vec3(0.4f, 0.15f, 0.03f));
+            styleOverride = true;
+        }
         showToast(texts_.get("toast.fan_flame"), 1.2f, 0);
     } else if (e.action == "adjust_water_level" || e.action == "flush_mud") {
         // M4 水线：水反应最小反馈——目标处溅水花 + 阀门/水车部件转动积累。
@@ -1249,15 +1288,13 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
         }
         glm::vec3 center(0.0f);
         bool found = false;
-        for (const TargetDef& t : combatData_.targets()) {
-            if (t.id != e.targetId) continue;
+        if (const TargetDef* t = findTargetDef(e.targetId)) {
             if (scene_) {
-                if (const Anchor* a = scene_->findAnchor(activeSceneGroup_, t.anchor)) {
+                if (const Anchor* a = scene_->findAnchor(activeSceneGroup_, t->anchor)) {
                     center = a->world;
                     found = true;
                 }
             }
-            break;
         }
         if (found) {
             for (int k = 0; k < 5; ++k) {
@@ -1273,8 +1310,9 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
             }
         }
     }
-    // 反应后的通用着色 / 提示不得覆盖谜题驱动的火盆 / 灯座 / AshGuard 状态。
-    syncSceneVisualState();
+    // 反应后的通用着色 / 提示不得覆盖谜题驱动的火盆 / 灯座 / AshGuard 状态；
+    // 仅在谜题可视化状态变化或有通用着色写入时同步，避免持续通道每 tick 全量重刷。
+    if (styleOverride || sceneVisualStateHash() != visualHashBefore) syncSceneVisualState();
 }
 
 void GameSession::setSaveNotice(const std::string& text)
@@ -1840,35 +1878,47 @@ void GameSession::applyFrameState(FrameState& st) const
                 st.lightGlowSize[i] = 0.0f;
             }
         }
-        // M5：室内火盆 / 灯座点光与发光（S3 谜题 / AshGuard 灯座）。
+        // M5：室内火盆 / 灯座点光与发光（S3 谜题 / AshGuard 灯座；节点与锚点来自 targets.json）。
         if (scene_) {
             glm::vec3 p(0.0f);
             if (activeScene_ == "scene_cinder_ridge" && puzzles_.loaded()) {
-                int litCount = 0;
-                if (const PuzzleDef* pdef = puzzleData_.findPuzzle("S6_brazier_gate")) {
-                    litCount = puzzles_.isSolved(pdef->id)
-                                   ? static_cast<int>(pdef->steps.size())
-                                   : puzzles_.sequenceIndex(pdef->id);
-                }
-                for (int i = 0; i < 4 && i < litCount; ++i) {
-                    if (anchorPosition(activeScene_, "ANCHOR_flame_CinderRidge_0" + std::to_string(i + 1), p))
-                        addPointLight(p, linearFireColor() * 4.0f, 10.0f, 1.6f);
-                }
-            } else if (activeScene_ == "scene_beacon") {
-                for (int i = 1; i <= 3; ++i) {
-                    if (puzzles_.isSolved("S3_brazier_0" + std::to_string(i)) &&
-                        anchorPosition(activeScene_, "ANCHOR_flame_0" + std::to_string(i), p)) {
-                        addPointLight(p, linearFireColor() * 3.8f, 8.0f, 1.4f);
+                if (const PuzzleDef* pdef = findSceneSequencePuzzle()) {
+                    const int litCount = puzzles_.isSolved(pdef->id)
+                                             ? static_cast<int>(pdef->steps.size())
+                                             : puzzles_.sequenceIndex(pdef->id);
+                    for (int i = 0; i < litCount && i < static_cast<int>(pdef->steps.size()); ++i) {
+                        const TargetDef* t = findTargetDef(pdef->steps[static_cast<size_t>(i)]);
+                        if (t && !t->flameAnchor.empty() &&
+                            anchorPosition(activeScene_, t->flameAnchor, p))
+                            addPointLight(p, linearFireColor() * 4.0f, 10.0f, 1.6f);
                     }
                 }
-                if (puzzles_.isSolved("S3_hay_spread") &&
-                    anchorPosition(activeScene_, "ANCHOR_flame_far", p)) {
-                    addPointLight(p, linearFireColor() * 3.8f, 9.0f, 1.6f);
+            } else if (activeScene_ == "scene_beacon") {
+                // 一至三圈火盆 / 第四圈干草带与远端火盆：按已解谜题与 targets.json 火焰锚点。
+                if (puzzles_.loaded()) {
+                    for (const PuzzleDef& pdef : puzzleData_.puzzles()) {
+                        if (pdef.scene != activeScene_ || pdef.type != "progress" ||
+                            pdef.stepAction != "light" || pdef.steps.empty() ||
+                            !puzzles_.isSolved(pdef.id))
+                            continue;
+                        const TargetDef* t = findTargetDef(pdef.steps[0]);
+                        if (t && !t->flameAnchor.empty() &&
+                            anchorPosition(activeScene_, t->flameAnchor, p))
+                            addPointLight(p, linearFireColor() * 3.8f, 8.0f, 1.4f);
+                    }
+                    const PuzzleDef* spread = findSceneProgressPuzzleByAction("ignite_downwind");
+                    if (spread && puzzles_.isSolved(spread->id) && !spread->steps.empty()) {
+                        const TargetDef* hay = findTargetDef(spread->steps[0]);
+                        if (hay && !hay->flameAnchor.empty() &&
+                            anchorPosition(activeScene_, hay->flameAnchor, p))
+                            addPointLight(p, linearFireColor() * 3.8f, 9.0f, 1.6f);
+                    }
                 }
                 if (boss_.configured() && boss_.def().templateType == "ashguard") {
                     for (int i = 0; i < 4 && i < boss_.shieldCount(); ++i) {
-                        if (boss_.rootHidden(i) &&
-                            anchorPosition(activeScene_, "ANCHOR_lamp_flame_0" + std::to_string(i + 1), p)) {
+                        const TargetDef* lamp = findShieldTarget(i);
+                        if (boss_.rootHidden(i) && lamp &&
+                            anchorPosition(activeScene_, lamp->anchor, p)) {
                             addPointLight(p, warmLampColor() * 3.0f, 10.0f, 1.5f);
                         }
                     }
@@ -1926,10 +1976,15 @@ void GameSession::applyOrbCleanState()
     if (hasOrb("wind")) clean_[0] = true;
     if (hasOrb("water")) clean_[1] = true;
     if (hasOrb("fire")) clean_[2] = true;
-    // 守护者已净化（读档 / 重进场景）：风车外景保持解放态，不因宝珠状态回退。
-    if (save_.flags.count(kMillstoneFlag) > 0) clean_[0] = true;
-    // 灰烬守卫解放后点亮烽火（线性 #D9742B 封印 / ANCHOR_flame 点光）。
-    if (save_.flags.count("boss:S3_ashguard") > 0) clean_[2] = true;
+    // 守护者已净化（读档 / 重进场景）：按 enemies.json 的 cleanBuilding 恢复对应外景解放态
+    // （老磨盘 → clean[0] / 灰烬守卫 → clean[2]），不再在代码里硬编码场景 flag。
+    for (const EnemyDef& ed : combatData_.enemies()) {
+        const BossDef& bd = ed.boss;
+        if (!bd.defined || bd.cleanBuilding < 0 || bd.cleanBuilding >= kBuildings ||
+            bd.defeatFlag.empty())
+            continue;
+        if (save_.flags.count(bd.defeatFlag) > 0) clean_[bd.cleanBuilding] = true;
+    }
 }
 
 bool GameSession::hasOrb(const std::string& orb) const
@@ -2009,6 +2064,7 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
         if (restore || e.duration <= 1.0e-5f) {
             partTweens_.erase(e.target);
             partPulses_.erase(e.target);
+            pendingColDisable_.erase(e.target);
             setPartValue(e.target, e.value);
         } else {
             PartTween tw;
@@ -2024,8 +2080,15 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
     } else if (e.op == "showOverlay") {
         overlays_.setHidden(e.target, false);
     } else if (e.op == "disableCol") {
-        setPartEnabled(e.target, false);
+        // 门/闸门升起补间进行中：碰撞延迟到补间结束（完全升起）再禁用，避免穿过半开的门。
+        if (partTweens_.find(e.target) != partTweens_.end()) {
+            pendingColDisable_.insert(e.target);
+        } else {
+            pendingColDisable_.erase(e.target);
+            setPartEnabled(e.target, false);
+        }
     } else if (e.op == "enableCol") {
+        pendingColDisable_.erase(e.target);
         setPartEnabled(e.target, true);
     } else if (e.op == "hidePart") {
         hiddenParts_.insert(e.target);
@@ -2043,16 +2106,14 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
         if (!restore) showToast(texts_.get(e.target), 1.6f, 0);
     } else if (e.op == "flag") {
         const bool added = save_.flags.insert(e.target).second;
-        // M3：老磨盘被击败 → S1 核心层净化（隐藏薄雾层；风车外景 clean[0] 已由宝珠解锁）。
-        if (e.target == kMillstoneFlag) {
-            overlays_.setHidden("OVERLAY_Haze_Floor", true);
-            clean_[0] = true;
-        }
-        if (e.target == "boss:S3_ashguard") {
-            // 灰烬守卫解放：烽火点亮并散去塔顶薄雾/竖井雾团（塔顶暖黄灯与护盾由守卫状态驱动）。
-            clean_[2] = true;
-            overlays_.setHidden("OVERLAY_BeaconInt_Fog_Shaft", true);
-            overlays_.setHidden("OVERLAY_BeaconInt_Haze_Floor", true);
+        // Boss 击败 flag → 按数据里的 cleanBuilding 解锁外景建筑（薄雾/晶簇等显隐由
+        // texts.json 演出 endEffects 驱动，不在这里重复特判具体场景节点）。
+        for (const EnemyDef& ed : combatData_.enemies()) {
+            const BossDef& bd = ed.boss;
+            if (bd.defined && bd.cleanBuilding >= 0 && bd.cleanBuilding < kBuildings &&
+                bd.defeatFlag == e.target) {
+                clean_[bd.cleanBuilding] = true;
+            }
         }
         if (added) {
             std::string werr;
@@ -2071,8 +2132,12 @@ void GameSession::advancePartTweens(float dt)
         const float k = tw.duration > 1.0e-5f ? std::clamp(tw.elapsed / tw.duration, 0.0f, 1.0f) : 1.0f;
         const float s = k * k * (3.0f - 2.0f * k);
         setPartValue(it->first, tw.from + (tw.to - tw.from) * s);
-        if (k >= 1.0f) it = partTweens_.erase(it);
-        else ++it;
+        if (k >= 1.0f) {
+            if (pendingColDisable_.erase(it->first) > 0) setPartEnabled(it->first, false);
+            it = partTweens_.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 
@@ -2324,10 +2389,79 @@ void GameSession::debugRestoreActiveScene()
     hiddenParts_.clear();
     overlays_.clear();
     partTweens_.clear();
+    pendingColDisable_.clear();
+    for (bool& shown : ashLampToastShown_) shown = false;
     debugReloadPuzzles();
     if (puzzles_.loaded()) puzzles_.restoreScene(activeScene_);
     applyPuzzleEffects(true);
     syncSceneVisualState();
+}
+
+const TargetDef* GameSession::findTargetDef(const std::string& id) const
+{
+    for (const TargetDef& t : combatData_.targets())
+        if (t.id == id) return &t;
+    return nullptr;
+}
+
+const TargetDef* GameSession::findShieldTarget(int index) const
+{
+    if (!boss_.configured() || index < 0) return nullptr;
+    const std::string& prefix = boss_.def().shieldTargetPrefix;
+    if (prefix.empty()) return nullptr;
+    for (const TargetDef& t : combatData_.targets()) {
+        if (t.scene != activeScene_) continue;
+        if (t.id.rfind(prefix, 0) != 0) continue;
+        const std::string rest = t.id.substr(prefix.size());
+        if (rest.empty() || rest.size() > 2 || rest.find_first_not_of("0123456789") != std::string::npos)
+            continue;
+        if (std::stoi(rest) - 1 == index) return &t;
+    }
+    return nullptr;
+}
+
+const PuzzleDef* GameSession::findSceneSequencePuzzle() const
+{
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene == activeScene_ && p.type == "sequence") return &p;
+    }
+    return nullptr;
+}
+
+const PuzzleDef* GameSession::findSceneProgressPuzzleByAction(const std::string& action) const
+{
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene == activeScene_ && p.type == "progress" && p.stepAction == action) return &p;
+    }
+    return nullptr;
+}
+
+const PuzzleDef* GameSession::findScenePuzzleByTarget(const std::string& targetId,
+                                                      const std::string& stepAction) const
+{
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_) continue;
+        if (!stepAction.empty() && p.stepAction != stepAction) continue;
+        if (std::find(p.steps.begin(), p.steps.end(), targetId) != p.steps.end()) return &p;
+    }
+    return nullptr;
+}
+
+std::size_t GameSession::sceneVisualStateHash() const
+{
+    if (activeScene_ != "scene_cinder_ridge" && activeScene_ != "scene_beacon") return 0;
+    std::size_t h = 1469598103934665603ull;
+    if (!puzzles_.loaded()) return h;
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_) continue;
+        h ^= puzzles_.isSolved(p.id) ? 1u : 0u;
+        h *= 1099511628211ull;
+        if (p.type == "sequence") {
+            h ^= static_cast<std::size_t>(puzzles_.sequenceIndex(p.id));
+            h *= 1099511628211ull;
+        }
+    }
+    return h;
 }
 
 void GameSession::syncSceneVisualState()
@@ -2342,23 +2476,22 @@ void GameSession::syncSceneVisualState()
 void GameSession::syncCinderBraziers()
 {
     if (!puzzles_.loaded()) return;
-    const PuzzleDef* def = puzzleData_.findPuzzle("S6_brazier_gate");
+    const PuzzleDef* def = findSceneSequencePuzzle();
     if (!def) return;
     const bool solved = puzzles_.isSolved(def->id);
     const int litCount = solved ? static_cast<int>(def->steps.size())
                                 : std::clamp(puzzles_.sequenceIndex(def->id), 0,
                                              static_cast<int>(def->steps.size()));
+    // 灰烬覆盖层顺序取自谜题 resetEffects 的 showOverlay（数据驱动，不在代码里拼节点名）。
+    std::vector<std::string> ashOverlays;
+    for (const PuzzleEffectDef& fx : def->resetEffects)
+        if (fx.op == "showOverlay") ashOverlays.push_back(fx.target);
     const int count = std::min(4, static_cast<int>(def->steps.size()));
     for (int i = 0; i < count; ++i) {
-        std::string part;
-        for (const TargetDef& t : combatData_.targets()) {
-            if (t.id == def->steps[static_cast<size_t>(i)]) {
-                part = t.part;
-                break;
-            }
-        }
+        const TargetDef* t = findTargetDef(def->steps[static_cast<size_t>(i)]);
+        const std::string part = t ? t->part : std::string();
         const bool lit = i < litCount;
-        overlays_.setHidden("OVERLAY_CinderRidgeInt_Ash_Brazier_0" + std::to_string(i + 1), lit);
+        if (i < static_cast<int>(ashOverlays.size())) overlays_.setHidden(ashOverlays[static_cast<size_t>(i)], lit);
         if (!part.empty()) {
             if (lit)
                 setNodeStyle(part, glm::vec3(1.0f, 0.72f, 0.42f), linearFireColor() * 2.4f);
@@ -2371,45 +2504,55 @@ void GameSession::syncCinderBraziers()
 void GameSession::syncBeaconPuzzleVisuals()
 {
     if (!puzzles_.loaded()) return;
-    // 一至三圈火盆（含盆中燃料）点亮状态由已解谜题幂等恢复。
-    for (int i = 1; i <= 3; ++i) {
-        const std::string pid = "S3_brazier_0" + std::to_string(i);
-        const bool lit = puzzles_.isSolved(pid);
-        const std::string brazier = "PART_BeaconInt_Brazier_0" + std::to_string(i);
-        const std::string fuel = "PART_BeaconInt_Fuel_0" + std::to_string(i);
-        if (lit) {
-            setNodeStyle(brazier, glm::vec3(1.0f, 0.74f, 0.42f), linearFireColor() * 2.6f);
-            setNodeStyle(fuel, glm::vec3(1.0f, 0.78f, 0.45f), linearFireColor() * 3.0f);
-        } else {
-            clearNodeStyle(brazier);
-            clearNodeStyle(fuel);
+    // 逐层火盆（含燃料）/ 干草带与远端火盆：部件名来自 targets.json 的 part / auxPart。
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_ || p.type != "progress" || p.steps.empty()) continue;
+        const TargetDef* t = findTargetDef(p.steps[0]);
+        if (!t) continue;
+        const bool solved = puzzles_.isSolved(p.id);
+        if (p.stepAction == "light") {
+            if (!t->part.empty()) {
+                if (solved)
+                    setNodeStyle(t->part, glm::vec3(1.0f, 0.74f, 0.42f), linearFireColor() * 2.6f);
+                else
+                    clearNodeStyle(t->part);
+            }
+            if (!t->auxPart.empty()) {
+                if (solved)
+                    setNodeStyle(t->auxPart, glm::vec3(1.0f, 0.78f, 0.45f), linearFireColor() * 3.0f);
+                else
+                    clearNodeStyle(t->auxPart);
+            }
+        } else if (p.stepAction == "ignite_spread") {
+            if (!t->part.empty()) {
+                if (solved)
+                    setNodeStyle(t->part, glm::vec3(1.0f, 0.68f, 0.36f), linearFireColor() * 2.2f);
+                else
+                    clearNodeStyle(t->part);
+            }
+        } else if (p.stepAction == "ignite_downwind") {
+            if (!t->auxPart.empty()) {
+                if (solved)
+                    setNodeStyle(t->auxPart, glm::vec3(1.0f, 0.74f, 0.42f), linearFireColor() * 2.8f);
+                else
+                    clearNodeStyle(t->auxPart);
+            }
         }
     }
-    const bool hayLit = puzzles_.isSolved("S3_hay_ignite");
-    const bool spread = puzzles_.isSolved("S3_hay_spread");
-    if (hayLit)
-        setNodeStyle("PART_BeaconInt_HayStrip", glm::vec3(1.0f, 0.68f, 0.36f),
-                     linearFireColor() * 2.2f);
-    else
-        clearNodeStyle("PART_BeaconInt_HayStrip");
-    if (spread)
-        setNodeStyle("PART_BeaconInt_Brazier_Far", glm::vec3(1.0f, 0.74f, 0.42f),
-                     linearFireColor() * 2.8f);
-    else
-        clearNodeStyle("PART_BeaconInt_Brazier_Far");
 }
 
 void GameSession::syncAshGuardLamps()
 {
     if (activeScene_ != "scene_beacon") return;
     const bool ash = boss_.configured() && boss_.def().templateType == "ashguard";
-    for (int i = 0; i < 4; ++i) {
-        const std::string node = "PART_BeaconInt_Lamp_0" + std::to_string(i + 1);
-        const bool lit = ash && boss_.rootHidden(i);
-        if (lit)
-            setNodeStyle(node, glm::vec3(1.0f, 0.82f, 0.48f), warmLampColor() * 2.4f);
+    if (!ash) return;
+    for (int i = 0; i < 4 && i < boss_.shieldCount(); ++i) {
+        const TargetDef* lamp = findShieldTarget(i);
+        if (!lamp || lamp->part.empty()) continue;
+        if (boss_.rootHidden(i))
+            setNodeStyle(lamp->part, glm::vec3(1.0f, 0.82f, 0.48f), warmLampColor() * 2.4f);
         else
-            clearNodeStyle(node);
+            clearNodeStyle(lamp->part);
     }
 }
 

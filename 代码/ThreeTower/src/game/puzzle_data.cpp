@@ -503,6 +503,16 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
         }
     }
 
+    // 演出 endEffects 同样按场景 glb 校验引用（避免无效 OVERLAY / PART 静默通过）。
+    if (texts) {
+        for (const CinematicDef& cd : texts->cinematics()) {
+            SceneScan* scan = nullptr;
+            const std::string cctx = "texts.json.cinematics[" + cd.id + "]";
+            if (!validateScene(cd.scene, cctx, scan)) return false;
+            if (!validateEffects(cd.endEffects, cd.scene, scan, cctx + ".endEffects")) return false;
+        }
+    }
+
     // flag 来源收集（供 requiresFlag 校验）：Boss defeatFlag / 谜题与交互的 flag 效果 / 演出 endEffects flag。
     std::unordered_set<std::string> knownFlags;
     for (const EnemyDef& ed : combat.enemies())

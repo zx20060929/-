@@ -313,6 +313,7 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 !readString(*bossValue, "shieldTargetPrefix", bd.shieldTargetPrefix, false, error, bctx) ||
                 !readString(*bossValue, "shieldAction", bd.shieldAction, false, error, bctx) ||
                 !readString(*bossValue, "shellOverlay", bd.shellOverlay, false, error, bctx) ||
+                !readInt(*bossValue, "cleanBuilding", bd.cleanBuilding, false, error, bctx) ||
                 !readNumber(*bossValue, "liberateDuration", bd.liberateDuration, false, error, bctx)) {
                 return false;
             }
@@ -321,11 +322,24 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 error = bctx + ": unknown template '" + bd.templateType + "'";
                 return false;
             }
-            // 守护者护盾点必须声明反应动作门控，否则任意命中（含基础 action=none）都会累积 exposure。
-            if ((bd.templateType == "millstone" || bd.templateType == "sludge" ||
-                 bd.templateType == "ashguard") &&
-                bd.shieldAction.empty()) {
+            const bool guardianTemplate = bd.templateType == "millstone" || bd.templateType == "sludge" ||
+                                          bd.templateType == "ashguard";
+            // 守护者护盾点必须声明反应动作门控与目标前缀，否则任意命中（含基础 action=none）
+            // 都会累积 exposure，或漏配前缀时静默指向其他场景目标。
+            if (guardianTemplate && bd.shieldAction.empty()) {
                 error = bctx + ": guardian template requires non-empty 'shieldAction'";
+                return false;
+            }
+            if (guardianTemplate && bd.shieldTargetPrefix.empty()) {
+                error = bctx + ": guardian template requires non-empty 'shieldTargetPrefix'";
+                return false;
+            }
+            if (guardianTemplate && bossValue->find("phaseThreshold") != nullptr) {
+                error = bctx + ": guardian template does not use 'phaseThreshold' (captain only)";
+                return false;
+            }
+            if (bd.cleanBuilding < -1 || bd.cleanBuilding >= 3) {
+                error = bctx + ": cleanBuilding must be -1 or 0..2";
                 return false;
             }
             if (bd.chargeStyle != "dash" && bd.chargeStyle != "ring" && bd.chargeStyle != "leap") {
@@ -551,6 +565,8 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
             !readString(value, "anchor", target.anchor, true, error, tctx) ||
             !readString(value, "reaction", target.reaction, true, error, tctx) ||
             !readString(value, "part", target.part, false, error, tctx) ||
+            !readString(value, "auxPart", target.auxPart, false, error, tctx) ||
+            !readString(value, "flameAnchor", target.flameAnchor, false, error, tctx) ||
             !readBool(value, "continuous", target.continuous, false, error, tctx)) {
             return false;
         }

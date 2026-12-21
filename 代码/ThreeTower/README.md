@@ -3,7 +3,7 @@
 C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都在 `third_party/`（无需 vcpkg）。
 已加载并渲染：`资源/模型/ThreeTowers/export/` 的 9 个外部 glb、主角 Nexo、7 个敌人蒙皮 glb（`*_anim.glb`，44 clip）。
 **已实现玩法底层（M1a–M1c）**：16-bit 高度图采样、胶囊角色控制器（室外贴地形 + `COL_*` 墙体；室内网格地面）、第三人称跟随相机（室内射线避墙）、`--game` / `--game-selftest`；6 个室内 `scene_*.glb` 按 `资源/玩法数据/scenes.json` 懒加载，门/闸门/出口 0.35s 渐黑往返、checkpoint 自动存读档（`资源/玩法数据/parts.json` 含 55 个室内 `PART_*` 与动态 `COL_PART_*` 同步）；渲染补齐（透明 pass / 逐节点 `OVERLAY_*` / 锚点点光与室内光照预设 / 灯上限 16 / per-item tint+emissive）。
-**M2 / M3 / M4 / M5 已完成**：三系施法 / 强化通道 / 元素反应 / 玩家战斗 / 最小 VFX / HUD（M2）；敌人 FSM、Knight 盾挡、风铃序列门、E 交互与宝珠日记、演出系统、队长信使长战、S1 谜题链、老磨盘 Boss、风车外景解放与 S1 净化（M3 风线样板）；S5 潮闸堡水位谜题 / 治水官 / 水车外景解放、S2 谜题链（楼板开口浮台 / 攀台石盘）/ 泥沼怪 Boss / S2 净化（M4 水线，含审查修复）；S6 传信火盆序列 / 守夜长火环战 / 火之宝珠、烽火塔外景解放态、S3 逐层烧藤蔓 / 干草风助燃 / 石桥升 3m、AshGuard 四灯破盾 / 二阶段熄灯重燃 / Liberate（M5 火线）。下一步 M6 进度 / 叙事 / 终章。
+**M2 / M3 / M4 已完成，M5 火线自动化完成并修复独立审查问题（待人工全程走图与 MSVC Release|x64 复验）**：三系施法 / 强化通道 / 元素反应 / 玩家战斗 / 最小 VFX / HUD（M2）；敌人 FSM、Knight 盾挡、风铃序列门、E 交互与宝珠日记、演出系统、队长信使长战、S1 谜题链、老磨盘 Boss、风车外景解放与 S1 净化（M3 风线样板）；S5 潮闸堡水位谜题 / 治水官 / 水车外景解放、S2 谜题链（楼板开口浮台 / 攀台石盘）/ 泥沼怪 Boss / S2 净化（M4 水线，含审查修复）；S6 传信火盆序列 / 守夜长火环战 / 火之宝珠、烽火塔外景解放态、S3 逐层烧藤蔓 / 干草风助燃 / 石桥升 3m、AshGuard 四灯破盾 / 二阶段熄灯重燃 / Liberate（M5 火线）。下一步 M6 进度 / 叙事 / 终章。
 
 > 状态同步：2026-12-21。项目整体状态见 `docs/项目现状.md`；已确认决策见 `docs/开工前评审纪要.md`；玩法计划见 `docs/下一步开发计划.md`。
 
@@ -12,7 +12,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 1. VS 打开 `ThreeTower.slnx`，平台选 **x64**（工具集 v145），F5 运行（1280×720 + ImGui 面板）。注意 `x64/` 被 `.gitignore` 忽略，clone 后需先构建，仓库里没有现成 exe。
 2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，109 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
 3. 游戏模式（M1c）：`ThreeTower.exe --game`（默认出生麦溪村；若存在 `saves/save.json` 则恢复存档）；`--new` 忽略存档开始新游戏；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并释放鼠标。
-4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，171 项断言，结尾应为 `0 failure(s)`。
+4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，171 项实际执行断言（源码 173 处 `ch.check` 调用点，其中 2 处为未找到测试地形时的失败兜底分支），结尾应为 `0 failure(s)`。
 
 ## 已实现
 
@@ -91,7 +91,7 @@ ThreeTower/
 ## 尚未包含（下一步）
 
 - 查看器模式角色仍固定在 z=10 平面（仅 `--game` 使用新控制器）
-- M6 进度 / 叙事 / UI / 终章、M7 调试与收尾（见 `docs/下一步开发计划.md`；M5 火线已完成）
+- M6 进度 / 叙事 / UI / 终章、M7 调试与收尾（见 `docs/下一步开发计划.md`；M5 火线自动化完成，待人工验收与 MSVC 复验）
 - 音频（D3 暂缓）
 
 ## 模型更新兼容约定

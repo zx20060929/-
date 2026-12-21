@@ -3,7 +3,9 @@
   "id": "puzzles",
   "notes": [
     "谜题 / 交互 / 效果原语数据表（M3 起）。效果 op：partMove | hideOverlay | showOverlay | disableCol | enableCol | hidePart | showPart | grantOrb | diary | toast | cinematic | flag。",
-    "引用校验：场景与 PART/COL 经 World，steps 经 targets.json，锚点与 OVERLAY 节点经 glbscan 扫描场景 glb，文本 key 经 texts.json。"
+    "引用校验：场景与 PART/COL 经 World，steps 经 targets.json，锚点与 OVERLAY 节点经 glbscan 扫描场景 glb，文本 key 经 texts.json；演出 endEffects 也按场景 glb 校验 OVERLAY/PART 引用。",
+    "chain 谜题的 flag（S1:core_open / S2:core_open / S3:bridge_open）当前作为存档进度标记保留（无额外效果消费者），后续 M6 叙事/目标提示可复用。",
+    "disableCol 若与同一 PART 的 partMove 补间同时出现，碰撞延迟到补间结束（门完全升起）才禁用，避免穿过半开的门。"
   ],
   "puzzles": [
     {
@@ -288,6 +290,7 @@
       "effects": [
         {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Far"},
         {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Far"},
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Wall_04"},
         {"op": "hidePart", "target": "PART_BeaconInt_HayRope"},
         {"op": "partMove", "target": "PART_BeaconInt_Bridge_Beam", "value": 1.0, "duration": 2.0}
       ],

@@ -3,6 +3,17 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · fix: M5 火线独立审查问题修复（粒子颜色 / 同步性能 / endEffects 校验 / 数据化）
+
+- 审查结论：12 项发现中 11 项事实准确；第 1 项前提有误（AshGuard 未配置 `shieldOverlayPrefix` 时实际继承了磨盘默认值 `OVERLAY_Roots_Boss_0`，走的是紫色根须分支而非水蓝），但配合默认值泄漏问题一并修复为显式空前缀 + 按 Boss 场景元素着色。
+- `session.h/.cpp`：`RootBroken` 粒子由非磨盘守护者按 Boss 所属场景元素着色（Sludge 水蓝 / AshGuard 火橙）；`syncSceneVisualState` 改为仅在 Boss 事件（破点/复位/熄灯/击败）、谜题可视化状态变化或通用着色写入时执行（移除每 tick 与持续通道的重复全量同步）；S3 灯座 toast 仅在点亮瞬间触发（记录已提示状态，熄灭/重生/切场景复位）；`cleanBuilding` 数据化取代 `boss:S3_ashguard` / `boss:S1_millstone` 代码特判；`disableCol` 若与同部件 `partMove` 补间同时出现则延迟到补间结束（门完全升起）才禁用碰撞；反应处理中的部件/锚点名改由 `targets.json` 的 `part / auxPart / flameAnchor` 与 `puzzles.json` 数据解析。
+- `combat_data.h/.cpp` + `enemies.json`：`shieldOverlayPrefix` / `shieldTargetPrefix` 默认值清空，磨盘 / 泥沼怪 / 灰烬守卫显式配置；守护者模板强制非空 `shieldTargetPrefix` 与 `shieldAction` 校验；`cleanBuilding` 字段新增并校验 -1..2；守护者模板不再接受 `phaseThreshold` 字段（仅队长使用）；新增目标可选 `auxPart` / `flameAnchor` 字段。
+- `texts.json` + `puzzle_data.cpp`：删除 `S3_ashguard_end` 中无效的 `hideOverlay: OVERLAY_AshShield`；`PuzzleData` 载入时对全部演出 `endEffects` 按场景 glb 校验 OVERLAY/PART 引用。
+- `targets.json` + `puzzles.json`：S3/S6 火盆与灯座补充 `auxPart` / `flameAnchor` 数据；`S3_hay_spread` 补隐藏 `OVERLAY_BeaconInt_Vines_Wall_04`（第四圈沿墙藤蔓）；notes 注明 chain flag 为进度标记、门碰撞延迟语义。
+- `selftest.cpp`：在不新增断言的前提下扩展现有数据/坏引用断言（endEffects 坏 OVERLAY、守护者漏配 shieldTargetPrefix 拒绝、S3 `Vines_Wall_04` 隐藏与恢复、AshGuard 前缀/cleanBuilding 配置）；`--game-selftest` 实际执行断言仍为 171 项（源码 173 处 `ch.check` 调用点，2 处失败兜底分支未执行）。
+- 文档：`docs/下一步开发计划.md` 回注 AshGuard 5s 冷却熄灯与未做 `ANCHOR_weak` 定向弱点的偏差，M5 标记为「自动化实现完成，待人工走图与 MSVC Release|x64 复验」；`docs/项目现状.md`、`docs/玩法开发说明.md`、`README.md`、`代码/ThreeTower/README.md` 同步状态、修复记录与自检计数口径。
+- 验证：MinGW g++ 16.1.0 C++20 Release 构建通过；`--game-selftest` 171 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`；人工走图与 MSVC `Release|x64` 仍待补。
+
 ## 2026-12-21 · feat: M5 火线（S6 余烬岗 / 守夜长 / 火之宝珠 / 烽火塔解放 / S3 谜题 / 灰烬守卫）
 
 - `enemies.json` + `combat_data.h/.cpp` + `boss.h/.cpp`：`CaptainNightwatch` 复用队长模板（HP20 / 50% 二阶段 / `Attack_Thrust` / `Skill_FireRing` 环身火圈 / `Skill_Summon` 2 Shade / 触发 `ANCHOR_checkpoint_CinderRidge_03` / 演出 `S6_captain_intro`·`end`）；`AshGuard` 新增 `ashguard` 守护者模板（4 灯座 `S3_lamp_01..04` 强化火 `sealed_lamp` 顺序破盾、`roots` 0.3s/点、伤害门 + DoT 门控、二阶段 `Attack_Extinguish` 熄灭编号最大已亮灯座并保留其余已亮灯、可重新点亮、`Liberate` 4.0s、`boss:S3_ashguard`）；`BossRuntime` 新增 `allRootsBroken()` 防止窗口超时狂怒后护盾状态误判，`slamEnabled` 数据化，守护者阶段切换 tick 内立即关闭伤害门，`boss.cpp` 新增 `ExtinguishLamp` 事件。

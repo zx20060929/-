@@ -1505,6 +1505,42 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     badDetail = "texts non-string";
                 }
             }
+            {
+                // 演出 endEffects 的 OVERLAY 也必须存在于对应场景 glb（防止无效节点静默通过）。
+                const std::filesystem::path d7 = pdir / "bad_end_fx";
+                copyData(d7);
+                const bool edited = replaceFileTextOnce(d7 / "texts.json",
+                                                        "\"target\": \"OVERLAY_Crystals_Orb\"",
+                                                        "\"target\": \"OVERLAY_NoSuch\"");
+                TextData badT;
+                std::string terr;
+                PuzzleData bad;
+                std::string berr;
+                if (!edited || !badT.load(d7, terr) ||
+                    bad.load(d7, exportDir, world, combatData, magic, &badT, berr) || berr.empty()) {
+                    badRejected = false;
+                    badDetail = "cinematic end effect overlay";
+                }
+            }
+            {
+                // 守护者模板漏配 shieldTargetPrefix 必须被拒绝（不再静默回退到 S1_root_0）。
+                const std::filesystem::path dEnemy = pdir / "bad_guardian";
+                std::error_code eec;
+                std::filesystem::create_directories(dEnemy, eec);
+                for (const char* name : {"enemies.json", "player.json", "targets.json"}) {
+                    std::filesystem::copy_file(dataDir / name, dEnemy / name,
+                                               std::filesystem::copy_options::overwrite_existing, eec);
+                }
+                const bool edited = replaceFileTextOnce(dEnemy / "enemies.json",
+                                                        "\"shieldTargetPrefix\": \"S1_root_0\"",
+                                                        "\"shieldTargetPrefix\": \"\"");
+                CombatData badEnemies;
+                std::string berr;
+                if (!edited || badEnemies.load(dEnemy, magic, berr) || berr.empty()) {
+                    badRejected = false;
+                    badDetail = "guardian shieldTargetPrefix";
+                }
+            }
             ch.check(badRejected, "puzzles/texts: bad references rejected (step target / PART / OVERLAY / anchor / text key)",
                      badDetail);
 
@@ -2703,8 +2739,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                ashDef->boss.templateType == "ashguard" &&
                                ashDef->boss.meleeClip == "Attack_Swipe" &&
                                ashDef->boss.shieldAction == "light" &&
+                               ashDef->boss.shieldOverlayPrefix.empty() &&
                                ashDef->boss.shieldTargetPrefix == "S3_lamp_0" &&
                                ashDef->boss.shellOverlay == "OVERLAY_AshShield" &&
+                               ashDef->boss.cleanBuilding == 2 &&
                                ashDef->boss.defeatFlag == "boss:S3_ashguard" &&
                                ashDef->boss.rootsCount == 4 &&
                                std::fabs(ashDef->boss.rootExposureNeeded - 0.3f) < 1.0e-4f &&
@@ -2904,12 +2942,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 pr.drainEffects();
                 pr.onReaction("S3_hay", "ignite_downwind", "scene_beacon", false);
                 const std::vector<PuzzleEffect> evSpread = pr.drainEffects();
-                bool farC = false, farVine = false, ropeHide = false, bridgeRaise = false, chainFlag = false;
+                bool farC = false, farVine = false, wall4 = false, ropeHide = false, bridgeRaise = false;
+                bool chainFlag = false;
                 for (const PuzzleEffect& e : evSpread) {
                     if (e.op == "hideOverlay" && e.target == "OVERLAY_BeaconInt_Crystals_Far")
                         farC = true;
                     if (e.op == "hideOverlay" && e.target == "OVERLAY_BeaconInt_Vines_Far")
                         farVine = true;
+                    if (e.op == "hideOverlay" && e.target == "OVERLAY_BeaconInt_Vines_Wall_04")
+                        wall4 = true;
                     if (e.op == "hidePart" && e.target == "PART_BeaconInt_HayRope") ropeHide = true;
                     if (e.op == "partMove" && e.target == "PART_BeaconInt_Bridge_Beam" &&
                         e.value == 1.0f && std::fabs(e.duration - 2.0f) < 1.0e-4f)
@@ -2917,8 +2958,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     if (e.op == "flag" && e.target == "S3:bridge_open") chainFlag = true;
                 }
                 s3HayOk = windBeforeFire && igniteOk && pr.isSolved("S3_hay_spread") &&
-                          pr.isSolved("S3_path_open") && farC && farVine && ropeHide && bridgeRaise &&
-                          chainFlag;
+                          pr.isSolved("S3_path_open") && farC && farVine && wall4 && ropeHide &&
+                          bridgeRaise && chainFlag;
             }
             ch.check(s3BraziersOk, "puzzle: S3 layered braziers require order; hide crystals/vines + PART + COL");
             ch.check(s3HayOk, "puzzle: S3 hay ignite then wind spread burns rope, lights far bowl, raises bridge + chain");
@@ -2987,6 +3028,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const bool restore3Ok = s3rInit &&
                                     s3r.overlayHidden("OVERLAY_BeaconInt_Crystals_Brazier_01") &&
                                     s3r.overlayHidden("OVERLAY_BeaconInt_Vines_Far") &&
+                                    s3r.overlayHidden("OVERLAY_BeaconInt_Vines_Wall_04") &&
                                     s3r.debugPartHidden("PART_BeaconInt_Vine_01") &&
                                     s3r.debugPartHidden("PART_BeaconInt_HayRope") &&
                                     std::fabs(s3r.partValue("PART_BeaconInt_Bridge_Beam") - 1.0f) < 1.0e-4f &&
