@@ -645,7 +645,7 @@ void GameSession::updateActiveActors(float dt)
             int clip = in.findClip(want.c_str());
             if (clip < 0) clip = in.findClip("Idle_loop");
             if (clip >= 0 && in.curClip != clip)
-                SceneRenderer::play(in, in.clips[static_cast<size_t>(clip)].name.c_str(), false);
+                SceneRenderer::play(in, in.animationClips()[static_cast<size_t>(clip)].name.c_str(), false);
             renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
             continue;
         }
@@ -679,7 +679,8 @@ void GameSession::updateActiveActors(float dt)
             int clip = in.findClip(want.c_str());
             if (clip < 0) clip = in.findClip("Idle_loop");
             if (clip >= 0 && in.curClip != clip) {
-                SceneRenderer::play(in, in.clips[static_cast<size_t>(clip)].name.c_str(), !boss_.clipOnce());
+                SceneRenderer::play(in, in.animationClips()[static_cast<size_t>(clip)].name.c_str(),
+                                    !boss_.clipOnce());
             }
         } else if (mode == 0) {
             const AiState st = ai_.state(i);
@@ -695,7 +696,7 @@ void GameSession::updateActiveActors(float dt)
             int clip = in.findClip(want);
             if (clip < 0) clip = in.findClip("Idle_loop");
             if (clip >= 0 && in.curClip != clip) {
-                SceneRenderer::play(in, in.clips[static_cast<size_t>(clip)].name.c_str(), !once);
+                SceneRenderer::play(in, in.animationClips()[static_cast<size_t>(clip)].name.c_str(), !once);
             }
         }
         renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
@@ -1449,11 +1450,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     in.move = glm::vec2(pcs.rollDir.x, pcs.rollDir.y);
                     in.speedOverride = pcs.rollSpeed;   // 翻滚 4m / 0.4s = 10 m/s
                 }
-                player_.step(kStep, in);
                 if (glm::length(pcs.knockbackVel) > 1.0e-4f) {
-                    player_.state().pos.x += pcs.knockbackVel.x * kStep;
-                    player_.state().pos.y += pcs.knockbackVel.y * kStep;
+                    in.externalDisplacement = glm::vec2(pcs.knockbackVel.x, pcs.knockbackVel.y) * kStep;
                 }
+                player_.step(kStep, in);
                 hpHalf_ = pcs.hpHalf;
                 handleCombatEvents();
                 // M3 E 交互边沿：取最近可用交互点并执行。
@@ -1516,9 +1516,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     player.finished = false;
     const bool animFrozen = paused_ || fade_.active();
     renderer_->updateSkinned(player, animFrozen ? 0.0f : dt);
-    if (!animFrozen && player.curClip >= 0 && player.curClip < static_cast<int>(player.clips.size()) &&
+    if (!animFrozen && player.curClip >= 0 &&
+        player.curClip < static_cast<int>(player.animationClips().size()) &&
         player.finished) {
-        const float dur = player.clips[static_cast<size_t>(player.curClip)].duration;
+        const float dur = player.animationClips()[static_cast<size_t>(player.curClip)].duration;
         player.curTime = dur > 1.0e-5f ? std::fmod(player.curTime, dur) : 0.0f;
         player.playing = true;
         player.finished = false;

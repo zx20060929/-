@@ -23,14 +23,14 @@
 ## 当前状态
 
 - **模型与渲染侧（队友 A）：已完成并冻结**。`export/` 共 30 个 glb（外部 9 个：地形 / 草地 / 河流 / 三座建筑 / 三座堡垒；室内场景 6 个；敌人静态 8 个；敌人蒙皮 7 个共 44 clip）+ 主角 Nexo。引擎已加载全部外部资产、Nexo、7 个敌人动画，`--selftest` 23 张截图全部 PASS。
-- **玩法侧（队友 B）：进行中（M1a + M1b + M1c 完成，下一步 M2）**。已实现 `src/game/` 玩法底层：地形贴地与角色控制、`COL_*` 三角碰撞与动态 `COL_PART_*`、6 个室内场景懒加载与 0.35s 渐黑往返、checkpoint 存读档（`资源/玩法数据/{scenes,parts}.json`）、室内相机避墙、透明 pass / 逐节点 `OVERLAY_*` / 锚点 extras 室内光照预设 / 灯上限 16、`--game` 与 `--game-selftest`（61 项）；三元素魔法/战斗/反应表/VFX（M2）待做，见 `docs/下一步开发计划.md`。
-- 状态权威摘要：`docs/项目现状.md`。
+- **玩法侧（队友 B）：进行中（M2–M4 完成，下一步 M5 火线）**。已打通风线与水线玩法，包含三元素战斗、敌人 AI / Boss、谜题、交互、存档与 HUD；当前 `--game-selftest` 为 156 项。玩法与项目状态以 [`docs/项目现状.md`](docs/项目现状.md) 和 [`docs/下一步开发计划.md`](docs/下一步开发计划.md) 为准。
+- **渲染自检**：`--selftest` 输出 23 张截图、109 项 PASS；包含后处理目标失败回退 / 重试与多实例动画数据共享回归。
 
 ## 快速开始
 
 - **构建并运行查看器**：VS 打开 `代码/ThreeTower/ThreeTower.slnx`（平台 x64，工具集 v145），F5。注意 `x64/` 被 `.gitignore` 忽略，clone 后仓库内没有 exe，必须先构建。
-- **自检**：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`（应全部 PASS、结尾 `0 failure(s)`，输出 23 张截图）。
-- **游戏模式**：`ThreeTower.exe --game`（可选 `--new` / `--save <path>` / `--spawn x y`）；`ThreeTower.exe --game-selftest` 为无窗口玩法自检（61 项）。
+- **自检**：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`（109 项 PASS、结尾 `0 failure(s)`，输出 23 张截图）。
+- **游戏模式**：`ThreeTower.exe --game`（可选 `--new` / `--save <path>` / `--spawn x y`）；`ThreeTower.exe --game-selftest` 为无窗口玩法自检（156 项）。
 - **看模型**：`资源/模型/ThreeTowers/previews/` 看总览与各资产预览；单资产用 `deliver/` 下独立 `.blend` 副本。
 - **重建模型**：`资源/模型/ThreeTowers/scripts/`（Blender 5.3，`build_*.py` / `finalize_*.py`）。
 
@@ -56,4 +56,4 @@
 | 角色 | 负责 | 状态 |
 |---|---|---|
 | 队友 A | 模型资产（Blender / glb）、OpenGL 查看器渲染 | 已完成并冻结 |
-| 队友 B | 玩法实现（贴地碰撞、魔法、战斗、谜题、敌人 AI、UI、存档、收尾） | 进行中（M1c 完成，下一步 M2），见 `docs/下一步开发计划.md` |
+| 队友 B | 玩法实现（贴地碰撞、魔法、战斗、谜题、敌人 AI、UI、存档、收尾） | 进行中（M2–M4 完成，下一步 M5 火线），见 `docs/下一步开发计划.md` |

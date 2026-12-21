@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · fix: 技术审查修复（后处理 / 击退 / 通道遮挡 / 动画共享）
+
+- `post.h/.cpp` + `main.cpp`：后处理 render targets 以临时 bundle 分配并逐个检查 framebuffer，成功后再交换；失败清理临时资源、保留先前有效目标、直绘默认 framebuffer，并在后续帧重试。
+- `player.h/.cpp` + `session.cpp` + `selftest.cpp`：把击退速度折算为每固定步长额外 XY 位移，交给原 terrain / mesh ground 与 capsule collision 路径；新增室外 / 室内撞墙和交互半径边界回归。
+- `combat.h/.cpp` + `selftest.cpp`：强化通道对候选敌人与反应目标执行世界 / 地形线段可见性检查，目标自身的碰撞体范围作为射线终点余量；新增可见目标、静态墙、动态门开关测试。
+- `scene.h/.cpp` + `main.cpp` + `session.cpp`：蒙皮资产缓存提供不可变共享动画 clip 数据，敌人实例共享 clip tracks、骨架 / joint palette / 播放状态仍独立；Nexo 的排序与循环标记保留实例副本。自检以重复 Knight 实例验证 clip 共享与独立播放。
+- P-01 调查后保留线性碰撞扫描：真实 S1 的 396 三角基准中 `groundAt` 4.81 μs / 次、`resolveCapsule` 10.06 μs / 次（MinGW `-O2`），当前规模不支持引入 broadphase；A-01 调查后保留 `GameSession` 作为跨模块协调器，不作拆分。
+- `README.md`、`docs/项目现状.md`、`代码/ThreeTower/README.md`：同步 M2–M4 进度与测试数（玩法 156、渲染 109）。
+- 验证：MinGW C++20 完整构建通过（现有未使用变量 warning）；`--game-selftest` 156 PASS / `0 failure(s)`；Intel UHD / OpenGL 4.5 上 `--selftest` 23 张截图、109 PASS / `0 failure(s)`。FBO 回归覆盖超限尺寸拒绝、旧目标保留、回退与重试恢复。
+
 ## 2026-12-21 · fix: M4 水线审查问题修复（守护者门控 / S2 可达性 / S5 水位与水面）
 
 对 M4 做独立只读审查（4 个 subagent 分域 + 主 Agent 复核）后修复：

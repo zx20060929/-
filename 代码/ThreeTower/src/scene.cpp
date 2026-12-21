@@ -1292,8 +1292,9 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
 // ---------------------------------------------------------------------------
 int SkinnedInstance::findClip(const std::string& clipName) const
 {
-    for (size_t i = 0; i < clips.size(); ++i)
-        if (clips[i].name == clipName) return (int)i;
+    const std::vector<AnimClip>& clipList = animationClips();
+    for (size_t i = 0; i < clipList.size(); ++i)
+        if (clipList[i].name == clipName) return (int)i;
     return -1;
 }
 
@@ -1544,6 +1545,7 @@ const SkinnedAsset* SceneRenderer::getSkinnedAsset(const std::string& path, std:
     }
 
     // ---- animation clips (kept in file order; loop flag from the *_loop name) ----
+    std::vector<AnimClip> clips;
     for (cgltf_size ai = 0; ai < data->animations_count; ++ai) {
         const cgltf_animation* a = &data->animations[ai];
         AnimClip clip;
@@ -1581,8 +1583,9 @@ const SkinnedAsset* SceneRenderer::getSkinnedAsset(const std::string& path, std:
                 clip.duration = std::max(clip.duration, chn.times.back());
             clip.channels.push_back(std::move(chn));
         }
-        out.clips.push_back(std::move(clip));
+        clips.push_back(std::move(clip));
     }
+    out.clips = std::make_shared<const std::vector<AnimClip>>(std::move(clips));
 
     cgltf_free(data);
     auto inserted = skinnedAssets_.emplace(path, std::move(out));
@@ -1671,29 +1674,30 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
         scene.items.push_back(std::move(item));
     }
 
-    // ---- animation clips: copy cached file order; Nexo normalizes to Idle/Walk/Run ----
+    // ---- animation clips: share cached tracks; Nexo normalizes one instance-specific copy ----
     in.clips = asset->clips;
     if (isCharacter) {
+        std::vector<AnimClip> source = *asset->clips;
         const char* want[3] = {"Idle", "Walk", "Run"};
         std::vector<AnimClip> ordered;
-        std::vector<bool> used(in.clips.size(), false);
+        std::vector<bool> used(source.size(), false);
         for (int w = 0; w < 3; ++w) {
-            for (size_t i = 0; i < in.clips.size(); ++i) {
-                if (!used[i] && in.clips[i].name == want[w]) {
-                    ordered.push_back(std::move(in.clips[i]));
+            for (size_t i = 0; i < source.size(); ++i) {
+                if (!used[i] && source[i].name == want[w]) {
+                    ordered.push_back(std::move(source[i]));
                     used[i] = true;
                     break;
                 }
             }
         }
-        for (size_t i = 0; i < in.clips.size(); ++i)
-            if (!used[i]) ordered.push_back(std::move(in.clips[i]));
-        in.clips = std::move(ordered);
+        for (size_t i = 0; i < source.size(); ++i)
+            if (!used[i]) ordered.push_back(std::move(source[i]));
         // Nexo clips are exported without the *_loop suffix but are cyclic animations.
-        for (AnimClip& clip : in.clips) {
+        for (AnimClip& clip : ordered) {
             if (clip.name == "Idle" || clip.name == "Walk" || clip.name == "Run")
                 clip.loop = true;
         }
+        in.clips = std::make_shared<const std::vector<AnimClip>>(std::move(ordered));
     }
 
     // ---- joint matrix texture buffer (RGBA32F, 4 texels per mat4) ----
@@ -1744,10 +1748,10 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
     std::printf("skinned model loaded: %s\n", path.c_str());
     std::printf("  id=%s nodes=%d joints=%d skinnedItems=%d verts=%d tris=%d colTris=%d morphTargets=%d clips=%zu texture=%s\n",
                 inst.id.c_str(), inst.nodeCount, inst.jointCount, asset->skinnedItems, inst.vertCount, inst.triCount,
-                inst.colTris, inst.morphTargets, inst.clips.size(), tex ? "yes" : "no");
+                inst.colTris, inst.morphTargets, inst.animationClips().size(), tex ? "yes" : "no");
     std::printf("  bounds (mesh bind space, Y-up): min(%.3f, %.3f, %.3f) max(%.3f, %.3f, %.3f)\n",
                 inst.boundsMin.x, inst.boundsMin.y, inst.boundsMin.z, inst.boundsMax.x, inst.boundsMax.y, inst.boundsMax.z);
-    for (const AnimClip& c : inst.clips)
+    for (const AnimClip& c : inst.animationClips())
         std::printf("  clip '%s': duration=%.3fs %s channels=%zu\n", c.name.c_str(), c.duration,
                     c.loop ? "loop" : "once", c.channels.size());
     return skinIndex;
@@ -1764,8 +1768,8 @@ void SceneRenderer::poseSkinned(SkinnedInstance& in)
     in.curR = in.defR;
     in.curS = in.defS;
 
-    if (in.curClip >= 0 && in.curClip < (int)in.clips.size()) {
-        const AnimClip& clip = in.clips[in.curClip];
+    if (in.curClip >= 0 && in.curClip < (int)in.animationClips().size()) {
+        const AnimClip& clip = in.animationClips()[in.curClip];
         float dur = clip.duration > 1e-5f ? clip.duration : 1.0f;
         float tt = clip.loop ? std::fmod(in.curTime, dur) : glm::clamp(in.curTime, 0.0f, dur);
         if (tt < 0.0f) tt += dur;
@@ -1802,8 +1806,8 @@ void SceneRenderer::poseSkinned(SkinnedInstance& in)
 
 void SceneRenderer::updateSkinned(SkinnedInstance& in, float dt)
 {
-    if (in.curClip >= 0 && in.curClip < (int)in.clips.size()) {
-        const AnimClip& clip = in.clips[in.curClip];
+    if (in.curClip >= 0 && in.curClip < (int)in.animationClips().size()) {
+        const AnimClip& clip = in.animationClips()[in.curClip];
         if (in.playing) {
             in.curTime += dt * in.speed;
             if (!clip.loop && in.curTime >= clip.duration) {

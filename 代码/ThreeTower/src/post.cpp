@@ -121,12 +121,17 @@ static GLuint linkProgram(const char* vs, const char* fs, std::string& err)
 bool PostFX::init(std::string& err)
 {
     progBright_ = linkProgram(kFullscreenVS, kBrightFS, err);
-    if (!progBright_) return false;
+    if (!progBright_) { shutdown(); return false; }
     progBlur_ = linkProgram(kFullscreenVS, kBlurFS, err);
-    if (!progBlur_) return false;
+    if (!progBlur_) { shutdown(); return false; }
     progComposite_ = linkProgram(kFullscreenVS, kCompositeFS, err);
-    if (!progComposite_) return false;
+    if (!progComposite_) { shutdown(); return false; }
     glGenVertexArrays(1, &vao_);
+    if (!vao_) {
+        err = "post vertex array allocation returned 0";
+        shutdown();
+        return false;
+    }
 
     uBrightScene_ = glGetUniformLocation(progBright_, "uScene");
     uBrightThreshold_ = glGetUniformLocation(progBright_, "uThreshold");
@@ -147,76 +152,129 @@ bool PostFX::init(std::string& err)
 
 void PostFX::shutdown()
 {
-    destroyTargets();
+    destroyTargets(targets_);
     if (vao_) glDeleteVertexArrays(1, &vao_);
     vao_ = 0;
     for (GLuint p : {progBright_, progBlur_, progComposite_}) if (p) glDeleteProgram(p);
     progBright_ = progBlur_ = progComposite_ = 0;
 }
 
-void PostFX::destroyTargets()
+void PostFX::destroyTargets(Targets& targets)
 {
-    if (hdrFbo_) glDeleteFramebuffers(1, &hdrFbo_);
-    if (hdrColor_) glDeleteTextures(1, &hdrColor_);
-    if (hdrDepthRbo_) glDeleteRenderbuffers(1, &hdrDepthRbo_);
+    if (targets.hdrFbo) glDeleteFramebuffers(1, &targets.hdrFbo);
+    if (targets.hdrColor) glDeleteTextures(1, &targets.hdrColor);
+    if (targets.hdrDepthRbo) glDeleteRenderbuffers(1, &targets.hdrDepthRbo);
     for (int i = 0; i < 2; ++i) {
-        if (bloomFbo_[i]) glDeleteFramebuffers(1, &bloomFbo_[i]);
-        if (bloomTex_[i]) glDeleteTextures(1, &bloomTex_[i]);
-        bloomFbo_[i] = 0;
-        bloomTex_[i] = 0;
+        if (targets.bloomFbo[i]) glDeleteFramebuffers(1, &targets.bloomFbo[i]);
+        if (targets.bloomTex[i]) glDeleteTextures(1, &targets.bloomTex[i]);
     }
-    hdrFbo_ = hdrColor_ = hdrDepthRbo_ = 0;
+    targets = Targets{};
 }
 
-bool PostFX::createTargets(int w, int h)
+bool PostFX::createTargets(int w, int h, Targets& targets, std::string& error)
 {
-    destroyTargets();
-    w_ = w; h_ = h;
-    bw_ = w / 2 > 0 ? w / 2 : 1;
-    bh_ = h / 2 > 0 ? h / 2 : 1;
+    GLint previousFramebuffer = 0;
+    GLint previousRenderbuffer = 0;
+    GLint previousActiveTexture = GL_TEXTURE0;
+    GLint previousTexture = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+
+    auto restoreBindings = [&]() {
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
+        glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previousRenderbuffer));
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+        glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+    };
+    auto fail = [&](const char* message) {
+        error = message;
+        restoreBindings();
+        destroyTargets(targets);
+        return false;
+    };
+    auto incomplete = [&](const char* name, GLenum status) {
+        char message[160];
+        std::snprintf(message, sizeof(message), "post target %s framebuffer incomplete (status 0x%04X)",
+                      name, static_cast<unsigned int>(status));
+        return fail(message);
+    };
+
+    targets = Targets{};
+    const int bloomWidth = w / 2 > 0 ? w / 2 : 1;
+    const int bloomHeight = h / 2 > 0 ? h / 2 : 1;
 
     // --- HDR color + depth ---
-    glGenFramebuffers(1, &hdrFbo_);
-    glBindFramebuffer(GL_FRAMEBUFFER, hdrFbo_);
+    glGenFramebuffers(1, &targets.hdrFbo);
+    if (!targets.hdrFbo) return fail("post target HDR framebuffer allocation returned 0");
+    glBindFramebuffer(GL_FRAMEBUFFER, targets.hdrFbo);
 
-    glGenTextures(1, &hdrColor_);
-    glBindTexture(GL_TEXTURE_2D, hdrColor_);
+    glGenTextures(1, &targets.hdrColor);
+    if (!targets.hdrColor) return fail("post target HDR color texture allocation returned 0");
+    glBindTexture(GL_TEXTURE_2D, targets.hdrColor);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrColor_, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, targets.hdrColor, 0);
 
-    glGenRenderbuffers(1, &hdrDepthRbo_);
-    glBindRenderbuffer(GL_RENDERBUFFER, hdrDepthRbo_);
+    glGenRenderbuffers(1, &targets.hdrDepthRbo);
+    if (!targets.hdrDepthRbo) return fail("post target HDR depth allocation returned 0");
+    glBindRenderbuffer(GL_RENDERBUFFER, targets.hdrDepthRbo);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, hdrDepthRbo_);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, targets.hdrDepthRbo);
+    const GLenum hdrStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (hdrStatus != GL_FRAMEBUFFER_COMPLETE) return incomplete("HDR", hdrStatus);
 
     // --- bloom targets (half resolution, RGBA16F) ---
     for (int i = 0; i < 2; ++i) {
-        glGenFramebuffers(1, &bloomFbo_[i]);
-        glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[i]);
-        glGenTextures(1, &bloomTex_[i]);
-        glBindTexture(GL_TEXTURE_2D, bloomTex_[i]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, bw_, bh_, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+        glGenFramebuffers(1, &targets.bloomFbo[i]);
+        if (!targets.bloomFbo[i]) return fail("post target bloom framebuffer allocation returned 0");
+        glBindFramebuffer(GL_FRAMEBUFFER, targets.bloomFbo[i]);
+        glGenTextures(1, &targets.bloomTex[i]);
+        if (!targets.bloomTex[i]) return fail("post target bloom texture allocation returned 0");
+        glBindTexture(GL_TEXTURE_2D, targets.bloomTex[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, bloomWidth, bloomHeight, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bloomTex_[i], 0);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, targets.bloomTex[i], 0);
+        const GLenum bloomStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (bloomStatus != GL_FRAMEBUFFER_COMPLETE) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "bloom[%d]", i);
+            return incomplete(name, bloomStatus);
+        }
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    targets.width = w;
+    targets.height = h;
+    targets.bloomWidth = bloomWidth;
+    targets.bloomHeight = bloomHeight;
+    restoreBindings();
     return true;
 }
 
-void PostFX::ensureSize(int w, int h)
+bool PostFX::ensureSize(int w, int h, std::string& error)
 {
-    if (w == w_ && h == h_ && hdrFbo_) return;
-    if (w <= 0 || h <= 0) return;
-    createTargets(w, h);
+    error.clear();
+    if (w <= 0 || h <= 0) {
+        error = "post target resize requested with non-positive dimensions";
+        return false;
+    }
+    if (w == targets_.width && h == targets_.height && targets_.hdrFbo) return true;
+
+    Targets replacement;
+    if (!createTargets(w, h, replacement, error)) return false;
+
+    Targets previous = targets_;
+    targets_ = replacement;
+    destroyTargets(previous);
+    return true;
 }
 
 void PostFX::bindFullscreenTarget(GLuint fbo, int w, int h)
@@ -227,8 +285,9 @@ void PostFX::bindFullscreenTarget(GLuint fbo, int w, int h)
 
 void PostFX::beginScene()
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, hdrFbo_);
-    glViewport(0, 0, w_, h_);
+    if (!targets_.hdrFbo) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, targets_.hdrFbo);
+    glViewport(0, 0, targets_.width, targets_.height);
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
@@ -238,6 +297,7 @@ void PostFX::beginScene()
 
 void PostFX::endScene()
 {
+    if (!targets_.hdrFbo) return;
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glDepthMask(GL_FALSE);
@@ -245,10 +305,10 @@ void PostFX::endScene()
 
     if (bloomEnabled) {
         // 1) bright pass: HDR -> bloom[0] (half res)
-        bindFullscreenTarget(bloomFbo_[0], bw_, bh_);
+        bindFullscreenTarget(targets_.bloomFbo[0], targets_.bloomWidth, targets_.bloomHeight);
         glUseProgram(progBright_);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, hdrColor_);
+        glBindTexture(GL_TEXTURE_2D, targets_.hdrColor);
         glUniform1f(uBrightThreshold_, bloomThreshold);
         glDrawArrays(GL_TRIANGLES, 0, 3);
 
@@ -258,14 +318,14 @@ void PostFX::endScene()
         for (int iter = 0; iter < 2; ++iter) {
             // horizontal: src -> dst
             int dst = 1 - src;
-            bindFullscreenTarget(bloomFbo_[dst], bw_, bh_);
-            glBindTexture(GL_TEXTURE_2D, bloomTex_[src]);
-            glUniform2f(uBlurDir_, 1.0f / (float)bw_, 0.0f);
+            bindFullscreenTarget(targets_.bloomFbo[dst], targets_.bloomWidth, targets_.bloomHeight);
+            glBindTexture(GL_TEXTURE_2D, targets_.bloomTex[src]);
+            glUniform2f(uBlurDir_, 1.0f / (float)targets_.bloomWidth, 0.0f);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             // vertical: dst -> src
-            bindFullscreenTarget(bloomFbo_[src], bw_, bh_);
-            glBindTexture(GL_TEXTURE_2D, bloomTex_[dst]);
-            glUniform2f(uBlurDir_, 0.0f, 1.0f / (float)bh_);
+            bindFullscreenTarget(targets_.bloomFbo[src], targets_.bloomWidth, targets_.bloomHeight);
+            glBindTexture(GL_TEXTURE_2D, targets_.bloomTex[dst]);
+            glUniform2f(uBlurDir_, 0.0f, 1.0f / (float)targets_.bloomHeight);
             glDrawArrays(GL_TRIANGLES, 0, 3);
         }
         glActiveTexture(GL_TEXTURE0);
@@ -273,12 +333,12 @@ void PostFX::endScene()
     }
 
     // 3) composite to default framebuffer
-    bindFullscreenTarget(0, w_, h_);
+    bindFullscreenTarget(0, targets_.width, targets_.height);
     glUseProgram(progComposite_);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, hdrColor_);
+    glBindTexture(GL_TEXTURE_2D, targets_.hdrColor);
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
+    glBindTexture(GL_TEXTURE_2D, targets_.bloomTex[0]);
     glUniform1f(uCompExposure_, exposure);
     glUniform1f(uCompBloomIntensity_, bloomIntensity);
     glUniform1f(uCompVignette_, vignette);

@@ -8,6 +8,7 @@
 #include <glad/gl.h>
 #include <glm/glm.hpp>
 
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -108,7 +109,7 @@ struct BoundAnchor {
     float extrasRadius = 0.0f;
 };
 
-// One skinned model instance (skeleton + clips + joint palette + placement + playback).
+// One skinned model instance (skeleton + shared clips + joint palette + placement + playback).
 struct SkinnedInstance {
     std::string id;                 // "character" | "enemy_knight" | ...
     std::string sourceFile;
@@ -129,7 +130,7 @@ struct SkinnedInstance {
     std::vector<int> joints;          // joint node index per skin slot
     std::vector<glm::mat4> ibm;       // inverse bind matrices (glTF space)
 
-    std::vector<AnimClip> clips;
+    std::shared_ptr<const std::vector<AnimClip>> clips;
 
     // playback
     int curClip = 0;
@@ -162,13 +163,18 @@ struct SkinnedInstance {
     std::vector<glm::mat4> global;
     std::vector<float> jointBuf;
 
+    const std::vector<AnimClip>& animationClips() const
+    {
+        static const std::vector<AnimClip> empty;
+        return clips ? *clips : empty;
+    }
     int findClip(const std::string& clipName) const;
     const BoundAnchor* findAnchor(const std::string& anchorName) const;
 };
 
 // ---- cached skinned glb parse results (M2: actors sharing one glb reuse parse data + texture) ----
-// Immutable CPU-side data parsed from one skinned glb; each SkinnedInstance still owns its own
-// GPU mesh buffers and joint palette, so instances animate independently.
+// Immutable CPU-side data parsed from one skinned glb; clip tracks are shared while each
+// SkinnedInstance owns its GPU mesh buffers, joint palette and playback state.
 struct SkinnedAssetItem {
     std::string nodeName;
     Kind kind = Kind::Lit;
@@ -201,7 +207,7 @@ struct SkinnedAsset {
     std::vector<int> joints;
     std::vector<glm::mat4> ibm;
     int jointCount = 0;
-    std::vector<AnimClip> clips;
+    std::shared_ptr<const std::vector<AnimClip>> clips;
     std::vector<SkinnedAssetAnchor> anchors;
     std::vector<SkinnedAssetItem> items;
     int vertCount = 0, triCount = 0, colTris = 0, morphTargets = 0, skinnedItems = 0;

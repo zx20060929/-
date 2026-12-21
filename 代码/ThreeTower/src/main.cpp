@@ -37,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -380,10 +381,11 @@ static void buildUiPanel(ViewerState& v, Scene& scene, int drawnItems, int drawn
     if (scene.skinById.count(kEnemies[v.enemySel].id)) {
         ImGui::Combo("敌人", &v.enemySel, "空甲骑士\0空甲信使长\0空甲治水官\0空甲守夜长\0老磨盘\0泥沼怪\0灰烬守卫\0");
         SkinnedInstance& sel = scene.skins[scene.skinById.at(kEnemies[v.enemySel].id)];
+        const std::vector<AnimClip>& clipList = sel.animationClips();
         int clipSel = sel.curClip;
-        if (ImGui::BeginCombo("动作 clip", clipSel >= 0 && clipSel < (int)sel.clips.size() ? sel.clips[clipSel].name.c_str() : "(none)")) {
-            for (int i = 0; i < (int)sel.clips.size(); ++i)
-                if (ImGui::Selectable(sel.clips[i].name.c_str(), i == clipSel)) {
+        if (ImGui::BeginCombo("动作 clip", clipSel >= 0 && clipSel < (int)clipList.size() ? clipList[clipSel].name.c_str() : "(none)")) {
+            for (int i = 0; i < (int)clipList.size(); ++i)
+                if (ImGui::Selectable(clipList[i].name.c_str(), i == clipSel)) {
                     sel.curClip = i; sel.curTime = 0.0f; sel.playing = true; sel.finished = false;
                 }
             ImGui::EndCombo();
@@ -395,8 +397,8 @@ static void buildUiPanel(ViewerState& v, Scene& scene, int drawnItems, int drawn
         ImGui::SameLine();
         if (ImGui::Button("回 Idle")) SceneRenderer::play(sel, "Idle_loop", true);
         ImGui::Checkbox("显示护盾 / 污染覆盖层 (OVERLAY_*)", &v.enemyOverlay[sel.enemyIndex >= 0 ? sel.enemyIndex : 0]);
-        ImGui::Text("clip %s  t=%.2f / %.2fs %s%s", sel.clips[clipSel].name.c_str(), sel.curTime,
-                    sel.clips[clipSel].duration, sel.clips[clipSel].loop ? "loop" : "once",
+        ImGui::Text("clip %s  t=%.2f / %.2fs %s%s", clipList[clipSel].name.c_str(), sel.curTime,
+                    clipList[clipSel].duration, clipList[clipSel].loop ? "loop" : "once",
                     sel.finished ? "  [finished]" : "");
         for (const BoundAnchor& a : sel.anchors)
             ImGui::Text("  %s (%.2f, %.2f, %.2f)", a.name.c_str(), a.world.x, a.world.y, a.world.z);
@@ -413,9 +415,49 @@ static void buildUiPanel(ViewerState& v, Scene& scene, int drawnItems, int drawn
     ImGui::End();
 }
 
-// Renders one frame: ImGui overlay (optional) + HDR scene + post-process + ImGui draw.
+static bool ensurePostTargets(PostFX& post, int fbW, int fbH)
+{
+    static std::string lastError;
+    std::string error;
+    if (post.ensureSize(fbW, fbH, error)) {
+        lastError.clear();
+        return true;
+    }
+    if (error != lastError) {
+        std::fprintf(stderr, "post-process targets unavailable at %dx%d: %s; rendering directly\n",
+                     fbW, fbH, error.empty() ? "unknown allocation failure" : error.c_str());
+        lastError = error;
+    }
+    return false;
+}
+
+static void drawSceneFrame(SceneRenderer& renderer, Scene& scene, PostFX& post, const FrameState& st,
+                           bool postReady, int fbW, int fbH)
+{
+    if (postReady) {
+        post.beginScene();
+        renderer.draw(scene, st);
+        post.endScene();
+        return;
+    }
+
+    FrameState directState = st;
+    directState.targetFbo = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, fbW, fbH);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    renderer.draw(scene, directState);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+}
+
+// Renders one frame: ImGui overlay (optional) + scene + optional post-process + ImGui draw.
 static void renderFrame(SceneRenderer& renderer, Scene& scene, PostFX& post, const FrameState& st,
-                        bool showUi, ViewerState& v, int fbW, int fbH)
+                        bool postReady, bool showUi, ViewerState& v, int fbW, int fbH)
 {
     if (showUi) {
         ImGui_ImplOpenGL3_NewFrame();
@@ -425,9 +467,7 @@ static void renderFrame(SceneRenderer& renderer, Scene& scene, PostFX& post, con
         ImGui::Render();
     }
 
-    post.beginScene();
-    renderer.draw(scene, st);     // shadow pass -> HDR target (sky + lit scene + fire glows)
-    post.endScene();              // bloom + exposure + ACES + gamma + vignette -> default FBO
+    drawSceneFrame(renderer, scene, post, st, postReady, fbW, fbH);
 
     if (showUi) ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
@@ -643,25 +683,26 @@ int main(int argc, char** argv)
         check(scene.charSkin >= 0, "character loaded");
         if (scene.charSkin >= 0) {
             const SkinnedInstance& c = scene.skins[scene.charSkin];
+            const std::vector<AnimClip>& clips = c.animationClips();
             std::printf("joints=%d verts=%d tris=%d morphTargets=%d clips=%zu\n",
-                        c.jointCount, c.vertCount, c.triCount, c.morphTargets, c.clips.size());
+                        c.jointCount, c.vertCount, c.triCount, c.morphTargets, clips.size());
             check(c.jointCount > 0 && c.jointCount <= 1024, "character: joints in GPU-friendly range");
             check(c.vertCount == 8615 && c.triCount == 9886, "character: 8615 verts / 9886 tris");
-            check(c.clips.size() == 3, "character: 3 animation clips");
+            check(clips.size() == 3, "character: 3 animation clips");
             const char* expectNames[3] = {"Idle", "Walk", "Run"};
             const float expectDur[3] = {4.167f, 1.035f, 0.667f};   // Walk 1.033~1.042 depending on export
-            for (int i = 0; i < 3 && i < (int)c.clips.size(); ++i) {
-                bool nameOk = c.clips[i].name == expectNames[i];
-                bool chOk = (int)c.clips[i].channels.size() == c.jointCount * 3;
-                bool durOk = std::fabs(c.clips[i].duration - expectDur[i]) < 0.02f;
+            for (int i = 0; i < 3 && i < (int)clips.size(); ++i) {
+                bool nameOk = clips[i].name == expectNames[i];
+                bool chOk = (int)clips[i].channels.size() == c.jointCount * 3;
+                bool durOk = std::fabs(clips[i].duration - expectDur[i]) < 0.02f;
                 std::printf("[%s] clip[%d] '%s' duration=%.3fs channels=%zu (expect %s / %.3fs / %d = joints*3)\n",
-                            (nameOk && chOk && durOk) ? "PASS" : "FAIL", i, c.clips[i].name.c_str(), c.clips[i].duration,
-                            c.clips[i].channels.size(), expectNames[i], expectDur[i], c.jointCount * 3);
+                            (nameOk && chOk && durOk) ? "PASS" : "FAIL", i, clips[i].name.c_str(), clips[i].duration,
+                            clips[i].channels.size(), expectNames[i], expectDur[i], c.jointCount * 3);
                 if (!nameOk || !chOk || !durOk) ++g_failures;
             }
             // sample all clips at a few times to ensure the sampler never produces NaNs
             bool finiteAll = true;
-            for (int ci = 0; ci < (int)c.clips.size(); ++ci) {
+            for (int ci = 0; ci < (int)clips.size(); ++ci) {
                 for (float tt : {0.0f, 0.1f, 0.3f, 0.6f, 1.0f, 2.0f}) {
                     renderer.updateCharacter(scene, ci, tt);
                     for (int n = 0; n < c.nodeCount; ++n) {
@@ -678,13 +719,14 @@ int main(int argc, char** argv)
             // Regression: viewer movement keeps running after a one-shot clip ends; the character
             // must keep cycling Walk/Run instead of freezing on the last frame.
             bool loopsMarked = true;
-            for (int i = 0; i < 3 && i < (int)c.clips.size(); ++i)
-                loopsMarked = loopsMarked && c.clips[i].loop;
+            for (int i = 0; i < 3 && i < (int)clips.size(); ++i)
+                loopsMarked = loopsMarked && clips[i].loop;
             check(loopsMarked, "character: Idle/Walk/Run are marked as looping clips");
             SkinnedInstance& playerInst = scene.skins[scene.charSkin];
+            const std::vector<AnimClip>& playerClips = playerInst.animationClips();
             const float step = 1.0f / 60.0f;
-            for (int ci = 1; ci <= 2 && ci < (int)playerInst.clips.size(); ++ci) {
-                const float dur = playerInst.clips[ci].duration;
+            for (int ci = 1; ci <= 2 && ci < (int)playerClips.size(); ++ci) {
+                const float dur = playerClips[ci].duration;
                 playerInst.curClip = ci;
                 playerInst.curTime = 0.0f;
                 playerInst.playing = true;
@@ -708,7 +750,7 @@ int main(int argc, char** argv)
                 const bool loopPlaybackOk = pastDuration && !playerInst.finished && playerInst.playing &&
                                             wrapDiff < 1.0e-4f && motionDiff > 1.0e-3f;
                 std::printf("[%s] character: %s keeps animating past %.2fs (t=%.2fs, finished=%d, wrap diff %.2e, pose diff %.2e)\n",
-                            loopPlaybackOk ? "PASS" : "FAIL", playerInst.clips[ci].name.c_str(), dur,
+                            loopPlaybackOk ? "PASS" : "FAIL", playerClips[ci].name.c_str(), dur,
                             playerInst.curTime, playerInst.finished ? 1 : 0, wrapDiff, motionDiff);
                 if (!loopPlaybackOk) ++g_failures;
             }
@@ -740,14 +782,15 @@ int main(int argc, char** argv)
             auto it = scene.skinById.find(def.id);
             if (it == scene.skinById.end()) { check(false, "enemy %s loaded", def.id); continue; }
             SkinnedInstance& in = scene.skins[it->second];
-            totalClips += (int)in.clips.size();
+            const std::vector<AnimClip>& clips = in.animationClips();
+            totalClips += (int)clips.size();
             std::printf("[%s] %-26s joints=%d (expect %d) drawItems=%zu (expect %d) clips=%zu (expect %d) colTris=%d verts=%d tris=%d\n",
                         (in.jointCount == def.joints && (int)in.itemIndices.size() == def.drawItems &&
-                         (int)in.clips.size() == def.clips && in.colTris == 32) ? "PASS" : "FAIL",
-                        def.id, in.jointCount, def.joints, in.itemIndices.size(), def.drawItems, in.clips.size(), def.clips,
+                         (int)clips.size() == def.clips && in.colTris == 32) ? "PASS" : "FAIL",
+                        def.id, in.jointCount, def.joints, in.itemIndices.size(), def.drawItems, clips.size(), def.clips,
                         in.colTris, in.vertCount, in.triCount);
             if (!(in.jointCount == def.joints && (int)in.itemIndices.size() == def.drawItems &&
-                  (int)in.clips.size() == def.clips && in.colTris == 32)) ++g_failures;
+                  (int)clips.size() == def.clips && in.colTris == 32)) ++g_failures;
 
             // every skinned item carries vertex color (enemies are untextured)
             bool allVColor = true;
@@ -757,8 +800,8 @@ int main(int argc, char** argv)
             // sample every clip at start / middle / end: joint matrices must stay finite
             bool finiteAll = true;
             int channelsOk = true;
-            for (int ci = 0; ci < (int)in.clips.size(); ++ci) {
-                const AnimClip& clip = in.clips[ci];
+            for (int ci = 0; ci < (int)clips.size(); ++ci) {
+                const AnimClip& clip = clips[ci];
                 if ((int)clip.channels.size() != in.jointCount * 3) channelsOk = false;
                 if (clip.loop != (std::strstr(clip.name.c_str(), "_loop") != nullptr &&
                                  clip.name.size() >= 5 && clip.name.compare(clip.name.size() - 5, 5, "_loop") == 0))
@@ -778,15 +821,47 @@ int main(int argc, char** argv)
         }
         check(totalClips == 44, "enemies: 44 clips in total");
 
+        if (selftest) {
+            const auto knightIt = scene.skinById.find(kEnemies[0].id);
+            int duplicateIndex = -1;
+            if (knightIt != scene.skinById.end()) {
+                const fs::path knightPath = exportDir / kEnemies[0].file;
+                duplicateIndex = renderer.loadSkinned(scene, "clip-sharing-test",
+                                                        game::narrowPathAcp(knightPath), glm::vec3(0.0f),
+                                                        false, loadErr);
+            }
+            if (duplicateIndex >= 0) {
+                SkinnedInstance& first = scene.skins[knightIt->second];
+                SkinnedInstance& second = scene.skins[duplicateIndex];
+                second.visible = false;
+                first.curClip = first.findClip("Idle_loop");
+                first.curTime = 0.25f;
+                second.curClip = second.findClip("Attack_Slash");
+                second.curTime = 0.75f;
+                renderer.poseSkinned(first);
+                renderer.poseSkinned(second);
+                check(first.clips == second.clips && first.curClip != second.curClip &&
+                          std::fabs(first.curTime - second.curTime) > 0.1f &&
+                          first.jointBuf.data() != second.jointBuf.data(),
+                      "animations: repeated actors share immutable clips with independent playback");
+                SceneRenderer::play(first, "Idle_loop", true);
+            } else {
+                const char* detail = loadErr.empty() ? "could not load duplicate Knight instance" : loadErr.c_str();
+                check(false, "animations: repeated actors share immutable clips with independent playback",
+                      detail);
+            }
+        }
+
         // clip names / durations against the stage B table
         for (const ClipExpect& ce : kClipExpect) {
             auto it = scene.skinById.find(kEnemies[ce.enemy].id);
             if (it == scene.skinById.end()) { check(false, "clip table for %s", kEnemies[ce.enemy].id); continue; }
             const SkinnedInstance& in = scene.skins[it->second];
+            const std::vector<AnimClip>& clips = in.animationClips();
             int ci = in.findClip(ce.name);
-            bool ok = ci >= 0 && std::fabs(in.clips[ci].duration - ce.dur) < 0.02f;
+            bool ok = ci >= 0 && std::fabs(clips[ci].duration - ce.dur) < 0.02f;
             std::printf("[%s] %-26s clip %-18s duration=%.3fs (expect %.2fs)\n", ok ? "PASS" : "FAIL",
-                        kEnemies[ce.enemy].id, ce.name, ci >= 0 ? in.clips[ci].duration : -1.0f, ce.dur);
+                        kEnemies[ce.enemy].id, ce.name, ci >= 0 ? clips[ci].duration : -1.0f, ce.dur);
             if (!ok) ++g_failures;
         }
 
@@ -876,6 +951,7 @@ int main(int argc, char** argv)
         std::error_code ec;
         fs::create_directories(shotDir, ec);
         int saved = 0;
+        bool allPostTargetsReady = true;
 
         auto shoot = [&](const std::string& name, const ViewPreset& preset, bool withUi) {
             view.cam.apply(preset);
@@ -884,13 +960,14 @@ int main(int argc, char** argv)
                 glfwPollEvents();
                 glfwGetFramebufferSize(window, &fbW, &fbH);
                 if (fbW <= 0 || fbH <= 0) { fbW = winW; fbH = winH; }
+                const bool postReady = ensurePostTargets(post, fbW, fbH);
+                allPostTargetsReady = allPostTargetsReady && postReady;
                 post.exposure = view.exposure;
                 post.bloomIntensity = view.bloomIntensity;
                 post.bloomEnabled = view.bloom;
-                post.ensureSize(fbW, fbH);
                 renderer.poseSkinned(scene.skins[scene.charSkin]);
                 FrameState st = makeFrameState(view, fbW, fbH, post);
-                renderFrame(renderer, scene, post, st, withUi, view, fbW, fbH);
+                renderFrame(renderer, scene, post, st, postReady, withUi, view, fbW, fbH);
                 if (f == 3) {
                     std::string out = (fs::path(shotDir) / (name + ".png")).string();
                     if (captureFrame(fbW, fbH, out)) { ++saved; std::printf("[shot] %s (%dx%d)\n", out.c_str(), fbW, fbH); }
@@ -989,6 +1066,59 @@ int main(int argc, char** argv)
 
         // ImGui panel with the lighting section visible
         shoot("view_ui", kPresets[0], true);
+
+        check(allPostTargetsReady, "post-process targets remain available during renderer selftest");
+
+        const int originalTargetWidth = post.width();
+        const int originalTargetHeight = post.height();
+        const GLuint originalHdrFbo = post.hdrFbo();
+        GLint maxTextureSize = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+        bool allocationFailureHandled = false;
+        if (maxTextureSize > 0 && maxTextureSize < std::numeric_limits<int>::max() &&
+            originalTargetWidth > 64 && originalTargetHeight > 36 && originalHdrFbo) {
+            const auto consumeExpectedAllocationErrors = []() {
+                bool sawInvalidValue = false;
+                bool unexpectedError = false;
+                for (int i = 0; i < 32; ++i) {
+                    const GLenum error = glGetError();
+                    if (error == GL_NO_ERROR) break;
+                    if (error == GL_INVALID_VALUE) sawInvalidValue = true;
+                    else unexpectedError = true;
+                }
+                return sawInvalidValue && !unexpectedError;
+            };
+            const bool cleanBeforeFailure = glGetError() == GL_NO_ERROR;
+            std::string allocationError;
+            const bool rejected = !post.ensureSize(maxTextureSize + 1, 1, allocationError);
+            const bool expectedErrors = consumeExpectedAllocationErrors();
+            const bool retainedTargets = post.hdrFbo() == originalHdrFbo &&
+                                         post.width() == originalTargetWidth &&
+                                         post.height() == originalTargetHeight;
+
+            FrameState fallbackState = makeFrameState(view, originalTargetWidth, originalTargetHeight, post);
+            renderFrame(renderer, scene, post, fallbackState, false, false, view,
+                        originalTargetWidth, originalTargetHeight);
+            const bool fallbackNoGlError = glGetError() == GL_NO_ERROR;
+
+            std::string retryError;
+            const bool retried = !post.ensureSize(maxTextureSize + 1, 1, retryError);
+            const bool retryErrorsExpected = consumeExpectedAllocationErrors();
+            std::string recoveryError;
+            const bool recovered = post.ensureSize(originalTargetWidth - 64, originalTargetHeight - 36,
+                                                   recoveryError);
+            const GLuint resizedHdrFbo = post.hdrFbo();
+            const bool stableAtSameSize = post.ensureSize(originalTargetWidth - 64,
+                                                          originalTargetHeight - 36, recoveryError) &&
+                                          post.hdrFbo() == resizedHdrFbo;
+            const bool restored = post.ensureSize(originalTargetWidth, originalTargetHeight, recoveryError);
+            allocationFailureHandled = cleanBeforeFailure && rejected && !allocationError.empty() &&
+                                       expectedErrors && retainedTargets && fallbackNoGlError && retried &&
+                                       !retryError.empty() && retryErrorsExpected && recovered &&
+                                       stableAtSameSize && restored;
+        }
+        check(allocationFailureHandled,
+              "post-process: failed resize preserves targets, falls back, retries, and recovers");
 
         glFinish();
         check(glGetError() == GL_NO_ERROR, "no GL error during selftest frames");
@@ -1141,12 +1271,10 @@ int main(int argc, char** argv)
         post.exposure = view.exposure;
         post.bloomIntensity = view.bloomIntensity;
         post.bloomEnabled = view.bloom;
-        post.ensureSize(fbW, fbH);
+        const bool postReady = ensurePostTargets(post, fbW, fbH);
         FrameState st = makeFrameState(view, fbW, fbH, post);
         if (gameMode) gameSession.applyFrameState(st);
-        post.beginScene();
-        renderer.draw(scene, st);
-        post.endScene();
+        drawSceneFrame(renderer, scene, post, st, postReady, fbW, fbH);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
         glfwSwapBuffers(window);

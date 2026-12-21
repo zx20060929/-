@@ -155,8 +155,9 @@ private:
     void startCharge(Element element);
     void releaseCharge();
     void cancelCasting();
-    void updateChannel(float dt, const CombatTickInput& in);
-    void settleChannelTick(const SpellCastDef& charged, const glm::vec3& origin, const glm::vec3& dir);
+    void updateChannel(float dt, const CombatTickInput& in, const CombatQuery& query);
+    void settleChannelTick(const SpellCastDef& charged, const glm::vec3& origin, const glm::vec3& dir,
+                           const CombatQuery& query);
     bool damagePlayer(int half);
     void onPlayerDied();
     void processContactDamage(const glm::vec3& playerPos, float playerYaw);

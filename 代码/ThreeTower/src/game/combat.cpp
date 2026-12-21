@@ -35,6 +35,19 @@ bool pointInCone(const glm::vec3& origin, const glm::vec3& dir, float range, flo
     return glm::dot(v / dist, dir) >= cosHalf;
 }
 
+bool channelPathClear(const glm::vec3& origin, const glm::vec3& target, float targetRadius,
+                      const CombatQuery& query)
+{
+    const glm::vec3 delta = target - origin;
+    const float distance = glm::length(delta);
+    const float checkDistance = distance - std::max(0.0f, targetRadius);
+    if (checkDistance <= 0.05f) return true;
+
+    const glm::vec3 end = origin + (delta / distance) * checkDistance;
+    return (!query.worldSweep || !query.worldSweep(origin, end)) &&
+           (!query.terrainSweep || !query.terrainSweep(origin, end));
+}
+
 float coneCosHalf(const SpellCastDef& charged)
 {
     if (charged.coneAngleDeg >= 359.0f) return -2.0f;
@@ -268,7 +281,7 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
         }
 
         // 强化通道推进
-        if (player_.castPhase == CastPhase::Channeling) updateChannel(dt, in);
+        if (player_.castPhase == CastPhase::Channeling) updateChannel(dt, in, query);
     }
 
     // ---- 2. 弹体推进与命中 ----
@@ -471,7 +484,7 @@ void CombatRuntime::cancelCasting()
     channelTriggered_.clear();
 }
 
-void CombatRuntime::updateChannel(float dt, const CombatTickInput& in)
+void CombatRuntime::updateChannel(float dt, const CombatTickInput& in, const CombatQuery& query)
 {
     const SpellDef* spell = currentSpell();
     if (!spell) {
@@ -492,7 +505,7 @@ void CombatRuntime::updateChannel(float dt, const CombatTickInput& in)
         while (channelTickAccum_ + kTickEps >= interval && guard < 4096) {
             channelTickAccum_ -= interval;
             if (channelTickAccum_ < 0.0f) channelTickAccum_ = 0.0f;
-            settleChannelTick(charged, in.aimOrigin, aimDir);
+            settleChannelTick(charged, in.aimOrigin, aimDir, query);
             ++guard;
         }
     }
@@ -508,7 +521,7 @@ void CombatRuntime::updateChannel(float dt, const CombatTickInput& in)
 }
 
 void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::vec3& origin,
-                                      const glm::vec3& dir)
+                                      const glm::vec3& dir, const CombatQuery& query)
 {
     const Element element = player_.element;
     const float cosHalf = coneCosHalf(charged);
@@ -523,8 +536,10 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
         const ActorSpawn& sp = actors_.spawn(i);
         const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
         // 同时以敌人中心与脚底基准点判定，避免施法原点高度与敌人基准不一致时漏判。
-        const bool inCone = pointInCone(origin, dir, charged.range, cosHalf, center, def->radius) ||
-                            pointInCone(origin, dir, charged.range, cosHalf, sp.pos, def->radius);
+        const bool centerInCone = pointInCone(origin, dir, charged.range, cosHalf, center, def->radius);
+        const bool feetInCone = pointInCone(origin, dir, charged.range, cosHalf, sp.pos, def->radius);
+        const bool inCone = (centerInCone && channelPathClear(origin, center, def->radius, query)) ||
+                            (feetInCone && channelPathClear(origin, sp.pos, def->radius, query));
         if (!inCone) continue;
         hitActorWithSpell(i, element, CastTier::Charged, charged.damagePerTick, hasDmg,
                           charged.appliesStatus, dir);
@@ -538,6 +553,9 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
             continue;
         }
         if (!pointInCone(origin, dir, charged.range, cosHalf, target.center, 0.0f)) continue;
+        const glm::vec3 extents = glm::max(target.halfExtents, glm::vec3(0.0f));
+        const float targetRadius = glm::dot(glm::abs(dir), extents);
+        if (!channelPathClear(origin, target.center, targetRadius, query)) continue;
         emitReaction(target, element, CastTier::Charged);
         if (!target.continuous) channelTriggered_.push_back(target.id);
     }

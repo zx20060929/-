@@ -905,6 +905,80 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                          fmt("hits=%.0f hp=%.3f", static_cast<double>(chargedHits), static_cast<double>(chHp)));
             }
             {
+                struct ChannelOutcome {
+                    int actorHits = 0;
+                    int targetHits = 0;
+                };
+                auto channelWithWorld = [&](CollisionWorld& collision) {
+                    CombatQuery losQuery;
+                    losQuery.worldSweep = [&collision](const glm::vec3& a, const glm::vec3& b)
+                        -> std::optional<CombatHit> {
+                        RayHit hit;
+                        if (!collision.segmentHit(a, b, hit)) return std::nullopt;
+                        return CombatHit{hit.t, hit.point, hit.normal};
+                    };
+                    std::vector<ActorSpawn> spawns;
+                    spawns.push_back(ActorSpawn{"los_knight", "Knight", "", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f});
+                    ReactionTarget target;
+                    target.id = "los_bell";
+                    target.reaction = "wind_bell";
+                    target.center = glm::vec3(0.0f, 4.0f, 1.0f);
+                    target.halfExtents = glm::vec3(0.65f);
+                    CombatRuntime combat;
+                    combat.loadScene({target}, spawns, combatData, magic);
+                    CombatTickInput input;
+                    input.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                    input.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                    combat.debugGrantOrbs(1u);
+                    combat.debugBeginCharge(Element::Wind);
+                    for (int i = 0; i < 72; ++i) combat.tick(kStep, input, losQuery);
+                    combat.debugReleaseCharge();
+
+                    ChannelOutcome outcome;
+                    for (int i = 0; i < 7; ++i) {
+                        combat.tick(kStep, input, losQuery);
+                        for (const EnemyHitEvent& event : combat.drainEnemyHitEvents())
+                            if (event.tier == CastTier::Charged) ++outcome.actorHits;
+                        for (const ReactionEvent& event : combat.drainReactionEvents())
+                            if (event.tier == CastTier::Charged) ++outcome.targetHits;
+                    }
+                    return outcome;
+                };
+                auto buildOccluder = [](CollisionWorld& collision, bool dynamic) {
+                    std::vector<ColMesh> meshes;
+                    ColMesh wall;
+                    wall.nodeName = dynamic ? "COL_PART_ChannelGate" : "COL_ChannelWall";
+                    wall.assetId = "test";
+                    wall.sceneGroup = 50;
+                    wall.isPart = dynamic;
+                    wall.partName = dynamic ? "PART_ChannelGate" : "";
+                    addQuad(wall, {-3.0f, 2.0f, 0.0f}, {3.0f, 2.0f, 0.0f},
+                            {3.0f, 2.0f, 3.0f}, {-3.0f, 2.0f, 3.0f});
+                    meshes.push_back(wall);
+                    collision.build(meshes, 50);
+                };
+
+                CollisionWorld clearWorld;
+                clearWorld.build({}, 50);
+                const ChannelOutcome visible = channelWithWorld(clearWorld);
+
+                CollisionWorld staticWorld;
+                buildOccluder(staticWorld, false);
+                const ChannelOutcome staticallyBlocked = channelWithWorld(staticWorld);
+
+                CollisionWorld dynamicWorld;
+                buildOccluder(dynamicWorld, true);
+                const ChannelOutcome dynamicallyBlocked = channelWithWorld(dynamicWorld);
+                const bool disabledGate = dynamicWorld.setPartEnabled("PART_ChannelGate", false);
+                const ChannelOutcome gateDisabled = channelWithWorld(dynamicWorld);
+                const bool visibilityOk = visible.actorHits > 0 && visible.targetHits == 1 &&
+                                          staticallyBlocked.actorHits == 0 && staticallyBlocked.targetHits == 0 &&
+                                          dynamicallyBlocked.actorHits == 0 && dynamicallyBlocked.targetHits == 0 &&
+                                          disabledGate && gateDisabled.actorHits > 0 && gateDisabled.targetHits == 1;
+                ch.check(visibilityOk,
+                         "combat: charged channel hits visible targets and respects static/dynamic world occlusion");
+            }
+            {
                 // 场景 D：翻滚无敌 0.4s / 受击无敌 1s / 死亡禁止施法
                 CombatRuntime solo;
                 solo.loadScene({}, {}, combatData, magic);
@@ -3085,6 +3159,52 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     const bool passedOk = deltaSet && wallPc.state().grounded && xPassed > 3.6f && xPassed < 4.4f;
     ch.check(blockedOk && passedOk, "collision: capsule wall blocks, dynamic COL_PART_* lifts with PART_* delta",
              fmt("x closed=%.2f -> lifted=%.2f", static_cast<double>(xBlocked), static_cast<double>(xPassed)));
+    {
+        const float groundZ = terrain.heightAt(0.0f, 0.0f);
+        std::vector<ColMesh> impulseMeshes;
+        ColMesh floor;
+        floor.nodeName = "COL_KnockbackFloor";
+        floor.assetId = "test";
+        floor.sceneGroup = 4;
+        addQuad(floor, {-5.0f, -5.0f, groundZ}, {5.0f, -5.0f, groundZ},
+                {5.0f, 5.0f, groundZ}, {-5.0f, 5.0f, groundZ});
+        impulseMeshes.push_back(floor);
+        ColMesh wall;
+        wall.nodeName = "COL_KnockbackWall";
+        wall.assetId = "test";
+        wall.sceneGroup = 4;
+        addQuad(wall, {0.4f, -2.0f, groundZ}, {0.4f, 2.0f, groundZ},
+                {0.4f, 2.0f, groundZ + 3.0f}, {0.4f, -2.0f, groundZ + 3.0f});
+        impulseMeshes.push_back(wall);
+        CollisionWorld impulseWorld;
+        impulseWorld.build(impulseMeshes, 4);
+
+        auto testKnockback = [&](bool meshGround) {
+            PlayerController pc;
+            std::string initError;
+            if (!pc.init(terrain, glm::vec3(0.0f, 0.0f, groundZ), initError)) return false;
+            pc.setCollision(&impulseWorld, meshGround);
+            pc.resetAt(glm::vec3(0.0f, 0.0f, groundZ), groundZ, 0.0f);
+
+            const float interactionX = 0.55f;
+            const float interactionRadius = 0.5f;
+            const bool initiallyOutside = std::fabs(interactionX) > interactionRadius;
+            PlayerInput knockback;
+            knockback.externalDisplacement = glm::vec2(0.1f, 0.0f);
+            pc.step(kStep, knockback);
+            const float resolvedX = pc.state().pos.x;
+            const bool rawDisplacementWouldEnter =
+                std::fabs(interactionX - knockback.externalDisplacement.x) <= interactionRadius;
+            const bool resolvedRemainsOutside =
+                std::fabs(interactionX - resolvedX) > interactionRadius;
+            return pc.state().grounded && initiallyOutside && rawDisplacementWouldEnter &&
+                   resolvedRemainsOutside && resolvedX < 0.05f;
+        };
+        const bool meshKnockbackOk = testKnockback(true);
+        const bool terrainKnockbackOk = testKnockback(false);
+        ch.check(meshKnockbackOk && terrainKnockbackOk,
+                 "collision: knockback is wall-resolved before interaction range checks (terrain + mesh)");
+    }
     {
         char buf[128];
         std::snprintf(buf, sizeof(buf), "hit t=%.2f before, after=%s", static_cast<double>(camHitT),

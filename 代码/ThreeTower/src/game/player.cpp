@@ -91,8 +91,8 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm
     const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
 
     // ---- horizontal movement ----
-    float nx = state_.pos.x + dir.x * speed * dt;
-    float ny = state_.pos.y + dir.y * speed * dt;
+    float nx = state_.pos.x + dir.x * speed * dt + input.externalDisplacement.x;
+    float ny = state_.pos.y + dir.y * speed * dt + input.externalDisplacement.y;
     const float margin = config_.boundsMargin;
     nx = std::clamp(nx, terrain_->xMin() + margin, terrain_->xMax() - margin);
     ny = std::clamp(ny, terrain_->yMin() + margin, terrain_->yMax() - margin);
@@ -184,8 +184,8 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
     const bool hasWorld = collision_ && !collision_->empty();
 
     // ---- horizontal movement on mesh ground ----
-    const float nx = state_.pos.x + dir.x * speed * dt;
-    const float ny = state_.pos.y + dir.y * speed * dt;
+    const float nx = state_.pos.x + dir.x * speed * dt + input.externalDisplacement.x;
+    const float ny = state_.pos.y + dir.y * speed * dt + input.externalDisplacement.y;
     bool movedHorizontally = false;
     if (state_.grounded) {
         const float oldZ = state_.pos.z;
