@@ -61,6 +61,8 @@ struct SceneDef {
     std::vector<SceneActorDef> actors;
     std::vector<DoorDef> doors;  // outdoor only
     EnvironmentPreset env;       // lighting preset (scenes.json "lighting")
+    bool hasKillZ = false;       // 室内可选：低于该高度坠落回检查点（S2 水井竖井 -4.5）
+    float killZ = 0.0f;
 
     bool isOutdoor() const { return kind == "outdoor"; }
 };

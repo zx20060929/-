@@ -18,6 +18,9 @@
     "toast.brazier_out": "火盆熄灭",
     "toast.fan_flame": "火势被吹动",
     "toast.core_door_open": "核心门开启",
+    "toast.trough_flushed": "水槽贯通，浮台浮起——跳上浮台",
+    "toast.well_top": "浮台抵达二层",
+    "toast.tank_linked": "联动水槽注满，木箱浮起与高台平齐",
     "toast.captain_armor_off": "空甲队长的护甲崩裂了",
     "toast.tide_high": "水位过高，桥头被淹了",
     "toast.tide_bridge_ready": "水位正好，浮桥浮起，内门开启",
@@ -26,11 +29,15 @@
     "prompt.diary": "按 E 阅读日记",
     "prompt.lift": "按 E 启动升降台",
     "prompt.door_core": "按 E 开启核心门",
+    "prompt.well_lift": "按 E 升至二层",
+    "prompt.switch": "按 E 按下石盘开关",
     "prompt.read": "按 E 查看",
     "diary.WindOutpost_01": "信使手记：门楣上的羽毛从左到右是三、一、二……先吹最左的风铃，再吹右边的，最后是柱后的那一只。",
     "diary.WindOutpost_02": "值守记录：空甲听得见风，却看不见风。正面盾挡得住水火，挡不住从背后来的一阵风。",
     "diary.Windmill_01": "磨坊工笔记：风轮带动传动轴与三只齿轮；先把齿轮上的根须吹散，升降台才会松开。",
     "diary.Windmill_02": "老磨盘的根须扎进核心层，每次只露一根。强化风柱对准根须吹上两秒，才能烧断它的护持。",
+    "diary.Watermill_01": "水车匠手记：水槽被淤泥堵死了，用强化水柱冲开（拿到水之宝珠后按住右键蓄力）。浮台会顺着水井浮上来，跳上去按 E 就能到二层。",
+    "diary.Watermill_02": "磨坊工笔记：二层两只石槽由水管联动。往左槽灌水，水车把水推向右槽，木箱浮起就能跳上高台按下石盘，核心门自会打开。",
     "diary.TideFort_01": "守闸人手记：左岸注水阀加水，右岸排水阀放水。沟里的浮桥只在水位到第二条金线时浮起，再多一格就会漫过桥头。",
     "diary.TideFort_02": "治水官值守记录：内门只认准确的水位。空甲听得见水声，却分不清多与少——把水放掉一格，再注回去。",
     "subtitle.tidefort_intro_1": "治水官在水中低语：潮汐听从我们，入侵者只会被淹没。",
@@ -39,6 +46,8 @@
     "subtitle.outpost_end_1": "信使长的甲胄散落，风之宝珠在台座上亮起。",
     "subtitle.millstone_intro_1": "老磨盘被黯蚀缠住，根须从核心层四周探出。",
     "subtitle.millstone_end_1": "根须尽数断落，老磨盘重新缓缓转动。",
+    "subtitle.sludge_intro_1": "泥沼怪从泥池里隆起，淤泥壳上三处光点微微发亮。",
+    "subtitle.sludge_end_1": "淤泥壳退去，泥沼怪缩成一团温和的水光，水车磨坊的水重新清澈起来。",
     "prompt.skip": "按 E / 空格 跳过",
     "ui.diary_title": "手记",
     "ui.bell_gate": "风铃之门",
@@ -109,6 +118,29 @@
       "endEffects": [
         {"op": "hideOverlay", "target": "OVERLAY_TideFortInt_Crystals_Orb"},
         {"op": "flag", "target": "boss:S5_captain"}
+      ]
+    },
+    {
+      "id": "S2_sludge_intro",
+      "scene": "scene_watermill",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_Watermill_boss_intro", "lookAtAnchor": "ANCHOR_enemy_guardian_Watermill_01", "moveIn": 1.0, "hold": 3.0, "textKey": "subtitle.sludge_intro_1", "textDelay": 0.4}
+      ]
+    },
+    {
+      "id": "S2_sludge_end",
+      "scene": "scene_watermill",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_Watermill_boss_end", "lookAtAnchor": "ANCHOR_enemy_guardian_Watermill_01", "moveIn": 1.2, "hold": 3.2, "textKey": "subtitle.sludge_end_1", "textDelay": 0.4}
+      ],
+      "endEffects": [
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Haze_Floor"},
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Boss_Pool"},
+        {"op": "flag", "target": "boss:S2_sludge"}
       ]
     }
   ]

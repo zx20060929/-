@@ -148,6 +148,12 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
         double exitRadius = 0.7;
         if (!readNumber(sv, "exitRadius", exitRadius, false, error, ctx)) return false;
         def.exitRadius = static_cast<float>(exitRadius);
+        if (const json::Value* kz = sv.find("killZ")) {
+            double kzv = 0.0;
+            if (!readNumber(sv, "killZ", kzv, false, error, ctx)) return false;
+            def.hasKillZ = true;
+            def.killZ = static_cast<float>(kzv);
+        }
         if (!readStringArray(sv, "checkpoints", def.checkpoints, error, ctx)) return false;
         if (!readStringArray(sv, "diaries", def.diaries, error, ctx)) return false;
 

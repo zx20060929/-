@@ -88,6 +88,74 @@
       ]
     },
     {
+      "id": "S2_trough",
+      "scene": "scene_watermill",
+      "type": "progress",
+      "stepAction": "flush_mud",
+      "steps": ["S2_trough"],
+      "stepDelta": 0.25,
+      "channelDelta": 0.05,
+      "completeTextKey": "toast.trough_flushed",
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Trough_01"},
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Trough_02"},
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Trough_03"},
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Wheel"},
+        {"op": "partMove", "target": "PART_WatermillInt_FloatPlatform", "value": 0.4815, "duration": 3.0}
+      ]
+    },
+    {
+      "id": "S2_well",
+      "scene": "scene_watermill",
+      "type": "interact",
+      "requires": ["S2_trough"],
+      "completeTextKey": "toast.well_top",
+      "effects": [
+        {"op": "partMove", "target": "PART_WatermillInt_FloatPlatform", "value": 1.0, "duration": 3.0},
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Well"}
+      ]
+    },
+    {
+      "id": "S2_tank",
+      "scene": "scene_watermill",
+      "type": "progress",
+      "stepAction": "adjust_water_level",
+      "steps": ["S2_tank_l"],
+      "requires": ["S2_well"],
+      "stepDelta": 0.25,
+      "channelDelta": 0.05,
+      "completeTextKey": "toast.tank_linked",
+      "linkedParts": [
+        {"node": "PART_WatermillInt_PumpWheel", "ratio": 1.0}
+      ],
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Pipe"},
+        {"op": "partMove", "target": "PART_WatermillInt_FloatCrate", "value": 1.0, "duration": 1.2}
+      ]
+    },
+    {
+      "id": "S2_switch",
+      "scene": "scene_watermill",
+      "type": "interact",
+      "requires": ["S2_tank"],
+      "completeTextKey": "toast.core_door_open",
+      "effects": [
+        {"op": "partMove", "target": "PART_WatermillInt_Switch", "value": 1.0, "duration": 0.3},
+        {"op": "partMove", "target": "PART_WatermillInt_Door_Core", "value": 1.0, "duration": 1.5},
+        {"op": "disableCol", "target": "PART_WatermillInt_Door_Core"},
+        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Roots_Door"}
+      ]
+    },
+    {
+      "id": "S2_path_open",
+      "scene": "scene_watermill",
+      "type": "chain",
+      "requires": ["S2_trough", "S2_well", "S2_tank", "S2_switch"],
+      "effects": [
+        {"op": "flag", "target": "S2:core_open"}
+      ]
+    },
+    {
       "id": "S1_path_open",
       "scene": "scene_windmill",
       "type": "chain",
@@ -182,6 +250,41 @@
       "radius": 2.2,
       "promptKey": "prompt.diary",
       "diaryKey": "diary.Windmill_02"
+    },
+    {
+      "id": "S2_well_interact",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_water_well_Watermill_0",
+      "offset": [0.0, 0.0, 8.0],
+      "radius": 3.0,
+      "promptKey": "prompt.well_lift",
+      "requiresPuzzle": "S2_trough",
+      "solvePuzzle": "S2_well"
+    },
+    {
+      "id": "S2_switch_interact",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_trigger_switch_Watermill",
+      "radius": 2.0,
+      "promptKey": "prompt.switch",
+      "requiresPuzzle": "S2_tank",
+      "solvePuzzle": "S2_switch"
+    },
+    {
+      "id": "S2_diary_01",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_diary_Watermill_01",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Watermill_01"
+    },
+    {
+      "id": "S2_diary_02",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_diary_Watermill_02",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Watermill_02"
     },
     {
       "id": "S5_diary_01",

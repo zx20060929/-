@@ -97,6 +97,14 @@ bool replaceFileTextOnce(const std::filesystem::path& path, const std::string& n
     text << in.rdbuf();
     if (!in.good() && !in.eof()) return false;
     std::string content = text.str();
+    // 归一化 CRLF → LF：git checkout / stash 可能把临时副本写成 CRLF，多行 needle 按 LF 匹配。
+    std::string normalized;
+    normalized.reserve(content.size());
+    for (std::size_t i = 0; i < content.size(); ++i) {
+        if (content[i] == '\r' && i + 1 < content.size() && content[i + 1] == '\n') continue;
+        normalized.push_back(content[i]);
+    }
+    content = std::move(normalized);
     const std::size_t pos = content.find(needle);
     if (pos == std::string::npos) return false;
     content.replace(pos, needle.size(), replacement);
@@ -1904,6 +1912,93 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
     }
 
+    // ---- 3k-2. M4c: S2 水车磨坊谜题链（水槽冲刷 / 浮台升井 / 联动水槽 / 开关核心门 / killZ）----
+    {
+        TextData td3;
+        std::string terr3;
+        PuzzleData pd3;
+        std::string perr3;
+        const bool loaded = td3.load(dataDir, terr3) &&
+                            pd3.load(dataDir, exportDir, world, combatData, magic, &td3, perr3);
+        const SceneDef* wm = loaded ? world.findScene("scene_watermill") : nullptr;
+        const bool killZOk = wm && wm->hasKillZ && std::fabs(wm->killZ + 4.5f) < 1.0e-4f &&
+                             (!world.findScene("scene_windmill") ||
+                              !world.findScene("scene_windmill")->hasKillZ);
+        const InteractionDef* wellIn = loaded ? pd3.findInteraction("S2_well_interact") : nullptr;
+        const bool offsetOk = wellIn && std::fabs(wellIn->offset.z - 8.0f) < 1.0e-4f &&
+                              wellIn->anchor == "ANCHOR_water_well_Watermill_0";
+        ch.check(loaded && killZOk && offsetOk,
+                 "puzzles: S2 chain & interactions load (well dock offset, killZ -4.5)",
+                 loaded ? "" : perr3);
+        if (loaded) {
+            PuzzleRuntime pr;
+            const std::set<std::string> none;
+            pr.load(pd3, none);
+            // requires 门控：水槽未冲刷前浮台交互失败；水井未到顶前水槽联动无效
+            pr.onReaction("S2_tank_l", "adjust_water_level", "scene_watermill", true);
+            const bool gatedTank = pr.progressOf("S2_tank") == 0.0f && !pr.isSolved("S2_tank");
+            const bool gatedWell = !pr.onInteract("S2_well");
+            // 水槽：强化水柱连续冲刷 20 tick（0.05×20=1.0）→ 隐藏三段淤泥/水轮陷泥 + 浮台升起对接
+            for (int i = 0; i < 20; ++i) pr.onReaction("S2_trough", "flush_mud", "scene_watermill", true);
+            const std::vector<PuzzleEffect> evTrough = pr.drainEffects();
+            int troughOverlays = 0;
+            bool wheelOverlay = false, platformDock = false;
+            for (const PuzzleEffect& e : evTrough) {
+                if (e.op == "hideOverlay" && e.target.rfind("OVERLAY_WatermillInt_Sludge_Trough", 0) == 0)
+                    ++troughOverlays;
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_WatermillInt_Sludge_Wheel") wheelOverlay = true;
+                if (e.op == "partMove" && e.target == "PART_WatermillInt_FloatPlatform" &&
+                    std::fabs(e.value - 0.4815f) < 1.0e-3f && std::fabs(e.duration - 3.0f) < 1.0e-4f)
+                    platformDock = true;
+            }
+            const bool troughOk = pr.isSolved("S2_trough") && troughOverlays == 3 && wheelOverlay && platformDock;
+            // 升井：E 交互 → 浮台升到 L2（value 1.0）+ 隐藏井底淤泥
+            pr.drainEffects();
+            const bool wellOk = pr.onInteract("S2_well");
+            const std::vector<PuzzleEffect> evWell = pr.drainEffects();
+            bool wellMove = false, wellOverlay = false;
+            for (const PuzzleEffect& e : evWell) {
+                if (e.op == "partMove" && e.target == "PART_WatermillInt_FloatPlatform" &&
+                    std::fabs(e.value - 1.0f) < 1.0e-4f && std::fabs(e.duration - 3.0f) < 1.0e-4f)
+                    wellMove = true;
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_WatermillInt_Sludge_Well") wellOverlay = true;
+            }
+            // 联动水槽：左槽强化灌注 20 tick → 泵轮 linkedParts + 水管淤泥隐藏 + 木箱浮起
+            for (int i = 0; i < 20; ++i) pr.onReaction("S2_tank_l", "adjust_water_level", "scene_watermill", true);
+            const std::vector<PuzzleEffect> evTank = pr.drainEffects();
+            bool pipeHidden = false, crateMove = false;
+            const PuzzleDef* tankDef = pd3.findPuzzle("S2_tank");
+            bool linkedPump = tankDef && tankDef->linkedParts.size() == 1 &&
+                              tankDef->linkedParts[0].node == "PART_WatermillInt_PumpWheel";
+            for (const PuzzleEffect& e : evTank) {
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_WatermillInt_Sludge_Pipe") pipeHidden = true;
+                if (e.op == "partMove" && e.target == "PART_WatermillInt_FloatCrate" &&
+                    std::fabs(e.value - 1.0f) < 1.0e-4f && std::fabs(e.duration - 1.2f) < 1.0e-4f)
+                    crateMove = true;
+            }
+            const bool tankOk = pr.isSolved("S2_tank") && pipeHidden && crateMove && linkedPump;
+            // 开关：E → 石盘下压 + 核心门上提 + 禁 COL + 隐藏门根须 + chain flag
+            const bool switchOk = pr.onInteract("S2_switch");
+            const std::vector<PuzzleEffect> evSwitch = pr.drainEffects();
+            bool switchPress = false, doorMove = false, doorCol = false, rootsDoor = false, chainFlag = false;
+            for (const PuzzleEffect& e : evSwitch) {
+                if (e.op == "partMove" && e.target == "PART_WatermillInt_Switch") switchPress = true;
+                if (e.op == "partMove" && e.target == "PART_WatermillInt_Door_Core" &&
+                    std::fabs(e.duration - 1.5f) < 1.0e-4f) doorMove = true;
+                if (e.op == "disableCol" && e.target == "PART_WatermillInt_Door_Core") doorCol = true;
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_WatermillInt_Roots_Door") rootsDoor = true;
+                if (e.op == "flag" && e.target == "S2:core_open") chainFlag = true;
+            }
+            const bool chainOk = switchOk && switchPress && doorMove && doorCol && rootsDoor && chainFlag &&
+                                 pr.isSolved("S2_path_open");
+            ch.check(gatedTank && gatedWell && troughOk,
+                     "puzzle: S2 trough charged flush docks platform; requires gates well/tank",
+                     fmt("gates=%.0f trough=%.0f", gatedTank && gatedWell ? 1.0 : 0.0, troughOk ? 1.0 : 0.0));
+            ch.check(wellOk && wellMove && wellOverlay && tankOk && chainOk,
+                     "puzzle: S2 well lift -> tank pump/crate -> switch/door/chain flag");
+        }
+    }
+
     // ---- 3l. M3b: 老磨盘 Boss + 伤害门（headless）----
     if (const EnemyDef* millDef = combatData.findEnemy("Millstone")) {
         if (millDef->boss.defined) {
@@ -2271,6 +2366,137 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                      fmt("sync=%.0f persisted=%.0f restore=%.0f", syncOk ? 1.0 : 0.0,
                          persisted ? 1.0 : 0.0, restoreOk ? 1.0 : 0.0));
             std::filesystem::remove_all(tdir, tec);
+        }
+    }
+
+    // ---- 3o. M4d: 泥沼怪 Sludge（headless）：泥壳 3 点冲刷 → 窗口 → 二轮 Leap 跃砸 → Liberate 4.0s ----
+    if (const EnemyDef* sludgeDef = combatData.findEnemy("Sludge")) {
+        if (sludgeDef->boss.defined) {
+            // A：boss 块数据校验（sludge 模板 / clip 数据化 / 无逐点覆盖层 / 整体壳 / 3s 冲刷）
+            const bool dataOk = sludgeDef->boss.templateType == "sludge" &&
+                                sludgeDef->boss.meleeClip == "Attack_Fling" &&
+                                sludgeDef->boss.rollClip == "Attack_Leap" && sludgeDef->boss.rollAoE &&
+                                sludgeDef->boss.shieldOverlayPrefix.empty() &&
+                                sludgeDef->boss.shieldTargetPrefix == "S2_glow_0" &&
+                                sludgeDef->boss.shellOverlay == "OVERLAY_SludgeShell" &&
+                                std::fabs(sludgeDef->boss.rootExposureNeeded - 3.0f) < 1.0e-4f &&
+                                std::fabs(sludgeDef->boss.liberateDuration - 4.0f) < 1.0e-4f &&
+                                sludgeDef->boss.defeatFlag == "boss:S2_sludge" &&
+                                sludgeDef->boss.triggerAnchor == "ANCHOR_checkpoint_Watermill_03" &&
+                                sludgeDef->boss.introCinematic == "S2_sludge_intro" &&
+                                sludgeDef->boss.endCinematic == "S2_sludge_end" &&
+                                sludgeDef->boss.summonEnabled;
+            ch.check(dataOk, "boss: Sludge sludge-shell guardian block loads from data");
+            if (dataOk) {
+                const float ks = 1.0f / 60.0f;
+                AiQuery aq;
+                CombatQuery cq;
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"sludge", "Sludge", "water", glm::vec3(0.0f, 0.0f, 14.0f), 0.0f});
+                ActorSpawn s1{"sludge_summon_1", "Shade", "water", glm::vec3(0.0f, 0.0f, 14.0f), 0.0f};
+                s1.dormant = true;
+                spawns.push_back(s1);
+                ActorSpawn s2{"sludge_summon_2", "Shade", "water", glm::vec3(0.0f, 0.0f, 14.0f), 0.0f};
+                s2.dormant = true;
+                spawns.push_back(s2);
+                CombatRuntime combat;
+                combat.loadScene({}, spawns, combatData, magic);
+                BossConfig cfg;
+                cfg.actorId = "sludge";
+                cfg.kind = "Sludge";
+                cfg.actorIndex = 0;
+                cfg.def = sludgeDef->boss;
+                cfg.def.introCinematic.clear();
+                cfg.home = glm::vec3(0.0f, 0.0f, 14.0f);
+                cfg.hasTrigger = true;
+                cfg.triggerPos = glm::vec3(0.0f, -8.0f, 14.0f);
+                cfg.summonIndices = {1, 2};
+                cfg.summonSpawn = {glm::vec3(-3.0f, -3.0f, 14.0f), glm::vec3(3.0f, -3.0f, 14.0f)};
+                BossRuntime boss;
+                boss.configure(cfg);
+                CombatTickInput cin;
+                cin.playerPos = glm::vec3(0.0f, -8.0f, 14.0f);
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);   // 触发 → Shield
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);   // Shield 首 tick 伤害门 0
+                const bool shieldOk = boss.phase() == BossPhase::Shield &&
+                                      std::fabs(combat.damageGateRemaining()) < 1.0e-4f;
+                // 依次冲刷 3 个发光点（每点 30×0.1 = 3.0s 强化水柱）；错序被忽略
+                boss.onRootReaction(1, 0.1f);
+                const bool orderIgnore = boss.rootIndex() == 0 && boss.rootExposure() == 0.0f;
+                int brokenEv = 0;
+                for (int r = 0; r < 3; ++r) {
+                    for (int i = 0; i < 30; ++i) boss.onRootReaction(r, 0.1f);
+                    for (const BossEvent& e : boss.drainEvents())
+                        if (e.type == BossEvent::Type::RootBroken && e.index == r) ++brokenEv;
+                }
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);
+                bool winEv = false;
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::WindowStart && std::fabs(e.value - 10.0f) < 1.0e-4f)
+                        winEv = true;
+                const bool washOk = shieldOk && orderIgnore && brokenEv == 3 && winEv && boss.windowOpen();
+                // 窗口超时 → 二轮：RootReset + 召唤 2 Shade 激活
+                for (int i = 0; i < 620; ++i) {
+                    combat.tick(ks, cin, cq);
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    boss.drainEvents();
+                }
+                const bool phase2Ok = boss.phase2() && boss.phase() == BossPhase::Phase2 &&
+                                      !combat.actors().dormant(1) && !combat.actors().dormant(2);
+                // 二轮 Leap：玩家 8m（近战 3.2 外 / 触发 9 内）→ Attack_Leap 前摇 + 位移 + 落点淤泥池
+                bool sawLeapClip = false, leapSplash = false;
+                for (int i = 0; i < 140 && !leapSplash; ++i) {   // 覆盖前摇 0.9s + 位移 0.5s
+                    combat.tick(ks, cin, cq);
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    for (const BossEvent& e : boss.drainEvents())
+                        if (e.type == BossEvent::Type::LeapSplash) leapSplash = true;
+                    if (boss.currentClip() == "Attack_Leap") sawLeapClip = true;
+                }
+                const bool leapOk = sawLeapClip && leapSplash;
+                ch.check(washOk && phase2Ok && leapOk,
+                         "boss: sludge shell wash (order/3s x3) -> 10s window -> phase2 summon -> leap splash",
+                         fmt("wash=%.0f p2=%.0f leap=%.0f", washOk ? 1.0 : 0.0, phase2Ok ? 1.0 : 0.0,
+                             leapOk ? 1.0 : 0.0));
+                // 二轮冲刷 3 点 → Window2 → 超时狂怒（伤害门解除）
+                for (int r = 0; r < 3; ++r)
+                    for (int i = 0; i < 30; ++i) boss.onRootReaction(r, 0.1f);
+                combat.tick(ks, cin, cq);
+                boss.tick(ks, combat, cin.playerPos, true, aq);
+                boss.drainEvents();
+                const bool win2Ok = boss.phase() == BossPhase::Window2;
+                for (int i = 0; i < 620; ++i) {
+                    combat.tick(ks, cin, cq);
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    boss.drainEvents();
+                }
+                const bool enrageOk = boss.enraged() && win2Ok;
+                // 击败 → Defeat(boss:S2_sludge) → Liberate 4.0s → S2_sludge_end → Done
+                combat.actors().applyHit(0, Element::Water, 20.0f);
+                boss.tick(ks, combat, cin.playerPos, true, aq);
+                bool defeatEv = false;
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::Defeat && e.text == "boss:S2_sludge") defeatEv = true;
+                const bool liberateOk = defeatEv && boss.phase() == BossPhase::Outro &&
+                                        boss.currentClip() == "Liberate";
+                bool endCine = false;
+                for (int i = 0; i < 260; ++i) {   // 4.33s > 4.0s
+                    boss.tick(ks, combat, cin.playerPos, true, aq);
+                    for (const BossEvent& e : boss.drainEvents())
+                        if (e.type == BossEvent::Type::StartCinematic && e.text == "S2_sludge_end")
+                            endCine = true;
+                }
+                boss.notifyCinematicFinished("S2_sludge_end");
+                const bool doneOk = boss.phase() == BossPhase::Done;
+                ch.check(enrageOk && liberateOk && endCine && doneOk,
+                         "boss: sludge defeat -> Liberate 4.0s -> S2_sludge_end -> Done",
+                         fmt("enrage=%.0f liberate=%.0f end=%.0f", enrageOk ? 1.0 : 0.0,
+                             liberateOk ? 1.0 : 0.0, (endCine && doneOk) ? 1.0 : 0.0));
+            }
+        } else {
+            ch.check(false, "boss: enemies.json Sludge boss block missing");
         }
     }
 

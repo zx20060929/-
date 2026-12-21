@@ -136,7 +136,31 @@
       "radius": 1.0,
       "contactDamageHalf": 2,
       "contactCooldown": 1.0,
-      "knockback": 3.0
+      "knockback": 3.0,
+      "boss": {
+        "template": "sludge",
+        "triggerAnchor": "ANCHOR_checkpoint_Watermill_03",
+        "triggerRadius": 5.0,
+        "introCinematic": "S2_sludge_intro",
+        "endCinematic": "S2_sludge_end",
+        "defeatFlag": "boss:S2_sludge",
+        "moveSpeed": 1.6,
+        "meleeClip": "Attack_Fling",
+        "chargeStyle": "leap",
+        "chargeClip": "Attack_Leap",
+        "rollClip": "Attack_Leap",
+        "rollAoE": true,
+        "shieldOverlayPrefix": "",
+        "shieldTargetPrefix": "S2_glow_0",
+        "shellOverlay": "OVERLAY_SludgeShell",
+        "liberateDuration": 4.0,
+        "attack": {"range": 3.2, "arcDeg": 120, "windup": 0.9, "recover": 0.6, "cooldown": 2.0, "damageHalf": 2},
+        "charge": {"enabled": true, "windup": 0.9, "speed": 9.0, "duration": 0.5, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.5},
+        "roots": {"count": 3, "exposureNeeded": 3.0, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 10.0},
+        "slam": {"radius": 3.5, "windup": 1.0, "damageHalf": 2, "cooldown": 3.0},
+        "roll": {"windup": 0.9, "speed": 9.0, "duration": 0.5},
+        "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
+      }
     },
     {
       "kind": "AshGuard",

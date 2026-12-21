@@ -78,6 +78,46 @@
       "part": "PART_TideFortInt_Valve_Drain"
     },
     {
+      "id": "S2_trough",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_trigger_trough_block_Watermill",
+      "reaction": "sludge",
+      "part": "",
+      "continuous": true
+    },
+    {
+      "id": "S2_tank_l",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_water_tank_l_Watermill",
+      "reaction": "water_container_valve",
+      "part": "PART_WatermillInt_PumpWheel",
+      "continuous": true
+    },
+    {
+      "id": "S2_glow_01",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_boss_glow_Watermill_01",
+      "reaction": "sludge",
+      "part": "",
+      "continuous": true
+    },
+    {
+      "id": "S2_glow_02",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_boss_glow_Watermill_02",
+      "reaction": "sludge",
+      "part": "",
+      "continuous": true
+    },
+    {
+      "id": "S2_glow_03",
+      "scene": "scene_watermill",
+      "anchor": "ANCHOR_boss_glow_Watermill_03",
+      "reaction": "sludge",
+      "part": "",
+      "continuous": true
+    },
+    {
       "id": "S3_hay",
       "scene": "scene_beacon",
       "anchor": "ANCHOR_trigger_hay",

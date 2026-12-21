@@ -565,6 +565,11 @@ void GameSession::handleWorldTriggers()
     }
 
     // ---- indoor: exit trigger ----
+    // 室内可选 killZ：低于该高度（如 S2 水井竖井）坠落回最近检查点，防止卡死在井底。
+    if (def->hasKillZ && pos.z < def->killZ) {
+        triggerRespawn();
+        return;
+    }
     const Anchor* exitAnchor = scene_->findAnchor(def->sceneGroup, def->exitAnchor);
     if (exitAnchor) {
         const float dist = glm::length(horizontal2(pos, exitAnchor->world));

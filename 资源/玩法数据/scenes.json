@@ -115,6 +115,7 @@
       "file": "scene_watermill.glb",
       "element": "water",
       "sceneGroup": 2,
+      "killZ": -4.5,
       "lighting": {"sunScale": 0.30, "skyScale": 0.50, "groundScale": 0.55, "fogScale": 0.35, "fogDensity": 0.0060, "shadows": false},
       "entryAnchor": "ANCHOR_entry_Watermill",
       "exitAnchor": "ANCHOR_exit_trigger_Watermill",
@@ -126,6 +127,24 @@
       ],
       "diaries": ["ANCHOR_diary_Watermill_01", "ANCHOR_diary_Watermill_02"],
       "actors": [
+        {
+          "id": "S2_summon_01",
+          "kind": "Shade",
+          "display": "泥沼怪召唤残影 1",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_guardian_Watermill_01",
+          "patrol": [],
+          "role": "summon"
+        },
+        {
+          "id": "S2_summon_02",
+          "kind": "Shade",
+          "display": "泥沼怪召唤残影 2",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_guardian_Watermill_01",
+          "patrol": [],
+          "role": "summon"
+        },
         {
           "id": "S2_sludge",
           "kind": "Sludge",
