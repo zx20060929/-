@@ -175,8 +175,9 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
                 if (!readString(av, "anchor", ad.anchor, true, error, actx)) return false;
                 if (!readString(av, "role", ad.role, false, error, actx)) return false;
                 if (ad.role.empty()) ad.role = "minion";
-                if (ad.role != "minion" && ad.role != "captain" && ad.role != "boss") {
-                    error = actx + ": role must be minion/captain/boss";
+                if (ad.role != "minion" && ad.role != "captain" && ad.role != "boss" &&
+                    ad.role != "summon") {
+                    error = actx + ": role must be minion/captain/boss/summon";
                     return false;
                 }
                 if (!readStringArray(av, "patrol", ad.patrol, error, actx)) return false;

@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 
 #include "game/ai.h"
+#include "game/boss.h"
 #include "game/cinematic.h"
 #include "game/collision.h"
 #include "game/combat.h"
@@ -116,6 +117,10 @@ private:
     void updateActiveActors(float dt);
     // 构建当前场景的敌人 AI（杂兵 / 召唤预备 actor）。
     void syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>& spawns);
+    // 构建当前场景 Boss / 队长运行时配置。
+    void syncBossScene(const SceneDef& def, const std::vector<ActorSpawn>& spawns);
+    // 应用 Boss 事件（演出 / 破甲 / 存档 / 冲刺预警 VFX）。
+    void applyBossEvents();
     // 当前场景 AI 查询（碰撞 / 地面；室内外自动选择）。
     AiQuery makeAiQuery() const;
     // M3 谜题效果应用（restore=true 时瞬间生效且不弹提示 / 演出）。
@@ -155,6 +160,7 @@ private:
     PuzzleRuntime puzzles_;
     CombatRuntime combat_;
     AiRuntime ai_;
+    BossRuntime boss_;
     InputState input_;
     PartStates parts_;
     PlayerController player_;
@@ -198,6 +204,7 @@ private:
         float maxLife = 0.0f;
         glm::vec3 color{1.0f};
         float size = 0.2f;
+        float gravity = 6.0f;
     };
     std::vector<VfxParticle> vfxParticles_;                       // 命中粒子（最小 VFX）
     struct ShadeVisual {

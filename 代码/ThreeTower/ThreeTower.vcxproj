@@ -173,6 +173,7 @@
     <ClCompile Include="src\game\puzzle_data.cpp" />
     <ClCompile Include="src\game\puzzle.cpp" />
     <ClCompile Include="src\game\cinematic.cpp" />
+    <ClCompile Include="src\game\boss.cpp" />
     <ClCompile Include="src\game\combat.cpp" />
     <ClCompile Include="src\game\hud.cpp" />
     <ClCompile Include="src\game\glbscan.cpp" />
@@ -204,6 +205,7 @@
     <ClInclude Include="src\game\puzzle_data.h" />
     <ClInclude Include="src\game\puzzle.h" />
     <ClInclude Include="src\game\cinematic.h" />
+    <ClInclude Include="src\game\boss.h" />
     <ClInclude Include="src\game\combat.h" />
     <ClInclude Include="src\game\hud.h" />
     <ClInclude Include="src\game\glbscan.h" />

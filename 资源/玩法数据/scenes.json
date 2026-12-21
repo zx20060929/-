@@ -217,6 +217,24 @@
           "role": "minion"
         },
         {
+          "id": "S4_summon_01",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_captain_01",
+          "patrol": [],
+          "role": "summon"
+        },
+        {
+          "id": "S4_summon_02",
+          "kind": "Shade",
+          "display": "蚀影",
+          "glb": "Shade.glb",
+          "anchor": "ANCHOR_enemy_captain_01",
+          "patrol": [],
+          "role": "summon"
+        },
+        {
           "id": "S4_captain_01",
           "kind": "CaptainMessenger",
           "display": "空甲信使长",

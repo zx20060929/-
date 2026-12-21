@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 队长信使长长战
+
+- `combat_data.h/.cpp` + `enemies.json`：新增 `BossDef`（`boss` 块：template / triggerAnchor / triggerRadius / intro·end 演出 / phaseThreshold / defeatCaptain·Flag / 近战·冲刺·召唤参数）；`CaptainMessenger` 配 HP20、50% 二阶段、Skill_Charge 冲刺（前摇 1s + 12m/s×0.6s）、Skill_Summon 2 只预备 Shade（CD 12s）。
+- 新增 `boss.h/.cpp`：`BossRuntime`——Dormant→Intro→Combat→Phase2→Defeated→Outro→Done 阶段机（预留 Shield/Window/Window2 供守护者）；触发半径进入 Intro 演出；近战弧 / 冲刺前摇+位移+命中（每次冲刺一次）/ 召唤休眠 actor 激活 / 50% 破甲事件；输出 BossEvent（StartCinematic / ArmorOff / Defeat / Toast / ActivateSummon / ChargeTelegraph）。
+- `scenes.json`：S4 新增 2 个 `role=summon` 的 Shade 预备 actor（休眠，锚点复用 ANCHOR_enemy_captain_01，激活时由 BossRuntime 布置环形站位）；`world.cpp` 允许 role=summon。
+- `session.h/.cpp`：`syncBossScene` 构建 Boss 配置（触发锚点 / 召唤位 / 已击败预置）、固定 tick 中 `boss_.tick` + `applyBossEvents`（演出 / 破甲隐藏 actor OVERLAY_* / defeatedCaptains 写档 / 冲刺地面光带预警 VFX）；`finishCinematic` 通知 Boss 推进；`updateActiveActors` 支持 Boss clip（Move_loop / Attack_Slash / Skill_Charge / Skill_Summon）与休眠隐藏 / Death clip 播放；重生重置 Boss（已击败保持隐藏）。
+- `texts.json`：新增 `toast.captain_armor_off`。
+- `--game-selftest`：新增 4 项（触发→Intro→Combat；冲刺预警+位移+命中 travel≈7.2m；50% 破甲+召唤 2 只；击败 Defeat+End 演出→Done），总计 125 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 125 PASS / `0 failure(s)`。
+
 ## 2026-12-21 · feat: 演出系统（cinematic）
 
 - 新增 `cinematic.h/.cpp`：`CinematicRuntime`——多镜头时间线（pos/lookAt/moveIn 推近/hold/字幕 textDelay）、`tick` 自然结束、`skip` 跳过、`frame()` 输出 `{camPos, lookAt, subtitle, letterbox}` 纯数据。

@@ -285,6 +285,95 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 enemy.shield.blocksMask |= (1u << static_cast<unsigned>(el));
             }
         }
+        // 可选 boss 块：队长 / 守护者参数。
+        if (const json::Value* bossValue = value.find("boss")) {
+            if (!bossValue->isObject()) {
+                error = ectx + ": 'boss' must be an object";
+                return false;
+            }
+            const std::string bctx = ectx + ".boss";
+            BossDef& bd = enemy.boss;
+            bd.defined = true;
+            if (!readString(*bossValue, "template", bd.templateType, false, error, bctx) ||
+                !readString(*bossValue, "triggerAnchor", bd.triggerAnchor, false, error, bctx) ||
+                !readNumber(*bossValue, "triggerRadius", bd.triggerRadius, false, error, bctx) ||
+                !readString(*bossValue, "introCinematic", bd.introCinematic, false, error, bctx) ||
+                !readString(*bossValue, "endCinematic", bd.endCinematic, false, error, bctx) ||
+                !readNumber(*bossValue, "phaseThreshold", bd.phaseThreshold, false, error, bctx) ||
+                !readString(*bossValue, "defeatCaptain", bd.defeatCaptain, false, error, bctx) ||
+                !readString(*bossValue, "defeatFlag", bd.defeatFlag, false, error, bctx) ||
+                !readNumber(*bossValue, "moveSpeed", bd.moveSpeed, false, error, bctx)) {
+                return false;
+            }
+            if (bd.templateType != "captain" && bd.templateType != "millstone") {
+                error = bctx + ": unknown template '" + bd.templateType + "'";
+                return false;
+            }
+            if (bd.phaseThreshold <= 0.0f || bd.phaseThreshold >= 1.0f || bd.triggerRadius <= 0.0f ||
+                bd.moveSpeed <= 0.0f) {
+                error = bctx + ": phaseThreshold in (0,1); triggerRadius/moveSpeed positive";
+                return false;
+            }
+            if (const json::Value* atk = bossValue->find("attack")) {
+                if (!atk->isObject()) {
+                    error = bctx + ": 'attack' must be an object";
+                    return false;
+                }
+                const std::string actx2 = bctx + ".attack";
+                if (!readNumber(*atk, "range", bd.attackRange, false, error, actx2) ||
+                    !readNumber(*atk, "arcDeg", bd.attackArcDeg, false, error, actx2) ||
+                    !readNumber(*atk, "windup", bd.attackWindup, false, error, actx2) ||
+                    !readNumber(*atk, "recover", bd.attackRecover, false, error, actx2) ||
+                    !readNumber(*atk, "cooldown", bd.attackCooldown, false, error, actx2) ||
+                    !readNumber(*atk, "damageHalf", bd.attackDamageHalf, false, error, actx2)) {
+                    return false;
+                }
+                if (bd.attackRange <= 0.0f || bd.attackWindup <= 0.0f || bd.attackRecover < 0.0f ||
+                    bd.attackCooldown <= 0.0f || bd.attackDamageHalf < 0.0f || bd.attackArcDeg <= 0.0f) {
+                    error = actx2 + ": invalid attack parameters";
+                    return false;
+                }
+            }
+            if (const json::Value* ch = bossValue->find("charge")) {
+                if (!ch->isObject()) {
+                    error = bctx + ": 'charge' must be an object";
+                    return false;
+                }
+                const std::string cctx = bctx + ".charge";
+                if (!readBool(*ch, "enabled", bd.chargeEnabled, false, error, cctx) ||
+                    !readNumber(*ch, "windup", bd.chargeWindup, false, error, cctx) ||
+                    !readNumber(*ch, "speed", bd.chargeSpeed, false, error, cctx) ||
+                    !readNumber(*ch, "duration", bd.chargeDuration, false, error, cctx) ||
+                    !readNumber(*ch, "damageHalf", bd.chargeDamageHalf, false, error, cctx) ||
+                    !readNumber(*ch, "triggerDist", bd.chargeTriggerDist, false, error, cctx) ||
+                    !readNumber(*ch, "cooldown", bd.chargeCooldown, false, error, cctx) ||
+                    !readNumber(*ch, "hitRadius", bd.chargeHitRadius, false, error, cctx)) {
+                    return false;
+                }
+                if (bd.chargeWindup <= 0.0f || bd.chargeSpeed <= 0.0f || bd.chargeDuration <= 0.0f ||
+                    bd.chargeCooldown <= 0.0f || bd.chargeHitRadius <= 0.0f) {
+                    error = cctx + ": invalid charge parameters";
+                    return false;
+                }
+            }
+            if (const json::Value* sm = bossValue->find("summon")) {
+                if (!sm->isObject()) {
+                    error = bctx + ": 'summon' must be an object";
+                    return false;
+                }
+                const std::string mctx = bctx + ".summon";
+                if (!readBool(*sm, "enabled", bd.summonEnabled, false, error, mctx) ||
+                    !readInt(*sm, "count", bd.summonCount, false, error, mctx) ||
+                    !readNumber(*sm, "cooldown", bd.summonCooldown, false, error, mctx) ||
+                    !readNumber(*sm, "windup", bd.summonWindup, false, error, mctx)) {
+                    return false;
+                }
+                if (bd.summonCount < 0 || bd.summonCooldown <= 0.0f || bd.summonWindup < 0.0f) {
+                    error = mctx + ": invalid summon parameters";
+                    return false;
+                }
+            }
+        }
         enemies_.push_back(std::move(enemy));
     }
     const char* requiredKinds[] = {"Knight", "Shade", "CaptainMessenger"};

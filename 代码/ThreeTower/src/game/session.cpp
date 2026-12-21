@@ -470,8 +470,11 @@ void GameSession::triggerRespawn()
     vfxParticles_.clear();
     actorHitFlash_.clear();
     clearNodeStyles();
-    combat_.resetAfterRespawn(combatData_, magicData_);
-    ai_.resetAfterRespawn();
+        combat_.resetAfterRespawn(combatData_, magicData_);
+        ai_.resetAfterRespawn();
+        boss_.resetAfterRespawn();
+        if (boss_.configured() && boss_.defeated() && boss_.actorIndex() >= 0)
+            combat_.actors().setDormant(boss_.actorIndex(), true);
     puzzles_.resetUnsolved(save_.solvedPuzzles);
     applyPuzzleEffects(true);
     partTweens_.clear();
@@ -584,19 +587,32 @@ void GameSession::updateActiveActors(float dt)
         SkinnedInstance& in = scene_->skins[it->second];
         in.sceneGroup = def->sceneGroup;
         in.overlayVisible = world_.actorOverlay(id);
-        if (!actors.alive(i)) {
-            in.visible = false;   // 休眠 summon / 已死亡（死亡动画由 handleCombatEvents 处理）
-            if (ai_.state(i) == AiState::Dead) continue;
-        }
         int mode = 0;
         auto mit = actorAnimMode_.find(id);
         if (mit != actorAnimMode_.end()) mode = mit->second;
+        // 休眠（召唤预备 / 已击败预置）：隐藏。
+        if (actors.dormant(i)) {
+            in.visible = false;
+            continue;
+        }
+        // 已死亡：有 Death clip 则播完（mode 2），否则隐藏。
+        if (!actors.alive(i)) {
+            if (mode != 2 || in.findClip("Death") < 0) {
+                in.visible = false;
+                continue;
+            }
+            in.visible = true;
+            in.place = sp.pos;
+            in.yaw = sp.yaw;
+            renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
+            continue;
+        }
         if (mode == 2 && in.findClip("Death") < 0) {
-            in.visible = false;   // 无死亡动画的模型直接隐藏
+            in.visible = false;
             continue;
         }
         in.visible = true;
-        // M3：敌人位置 / 朝向以 ActorRuntime 为唯一位置源（AI 只写 spawn.pos）。
+        // M3：敌人位置 / 朝向以 ActorRuntime 为唯一位置源（AI / Boss 只写 spawn.pos）。
         in.place = sp.pos;
         in.yaw = sp.yaw;
         if (mode == 1 && in.finished) {
@@ -604,13 +620,16 @@ void GameSession::updateActiveActors(float dt)
             actorAnimMode_[id] = 0;
             mode = 0;
         }
-        if (mode == 0) {
+        if (mode == 0 && boss_.managesActor(id)) {
+            const std::string& want = boss_.currentClip();
+            int clip = in.findClip(want.c_str());
+            if (clip < 0) clip = in.findClip("Idle_loop");
+            if (clip >= 0 && in.curClip != clip) {
+                SceneRenderer::play(in, in.clips[static_cast<size_t>(clip)].name.c_str(), !boss_.clipOnce());
+            }
+        } else if (mode == 0) {
             const AiState st = ai_.state(i);
-            bool moving = ai_.moving(i);
-            glm::vec3 toPlayer = player_.state().pos - sp.pos;
-            const float d2 = toPlayer.x * toPlayer.x + toPlayer.y * toPlayer.y;
-            if (ai_.managed(i) && (st == AiState::Patrol || st == AiState::Chase) && !moving && d2 < 36.0f)
-                moving = false;
+            const bool moving = ai_.moving(i);
             const char* want = "Idle_loop";
             bool once = false;
             if (st == AiState::Attack) {
@@ -655,6 +674,112 @@ void GameSession::syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>
         init.push_back(std::move(ai));
     }
     ai_.loadScene(init, combatData_);
+}
+
+void GameSession::syncBossScene(const SceneDef& def, const std::vector<ActorSpawn>& spawns)
+{
+    const SceneActorDef* bossActor = nullptr;
+    int bossIndex = -1;
+    for (const SceneActorDef& actor : def.actors) {
+        if (actor.role != "captain" && actor.role != "boss") continue;
+        for (int i = 0; i < static_cast<int>(spawns.size()); ++i) {
+            if (spawns[static_cast<size_t>(i)].id != actor.id) continue;
+            bossActor = &actor;
+            bossIndex = i;
+            break;
+        }
+        if (bossActor) break;
+    }
+    const EnemyDef* ed = bossActor ? combatData_.findEnemy(bossActor->kind) : nullptr;
+    if (!bossActor || bossIndex < 0 || !ed || !ed->boss.defined) {
+        boss_.configure(BossConfig{});
+        return;
+    }
+    BossConfig cfg;
+    cfg.actorId = bossActor->id;
+    cfg.kind = bossActor->kind;
+    cfg.actorIndex = bossIndex;
+    cfg.def = ed->boss;
+    cfg.home = spawns[static_cast<size_t>(bossIndex)].pos;
+    if (!cfg.def.triggerAnchor.empty() && scene_) {
+        const Anchor* ta = scene_->findAnchor(def.sceneGroup, cfg.def.triggerAnchor);
+        if (ta) {
+            cfg.hasTrigger = true;
+            cfg.triggerPos = ta->world;
+        } else {
+            std::fprintf(stderr, "[game] boss %s: trigger anchor %s missing\n", bossActor->id.c_str(),
+                         cfg.def.triggerAnchor.c_str());
+        }
+    }
+    // 召唤预备 actors（role=summon）：环形站位在 Boss 周围。
+    int summonCount = 0;
+    for (const SceneActorDef& actor : def.actors) {
+        if (actor.role != "summon") continue;
+        for (int i = 0; i < static_cast<int>(spawns.size()); ++i) {
+            if (spawns[static_cast<size_t>(i)].id != actor.id) continue;
+            cfg.summonIndices.push_back(i);
+            const float side = (summonCount % 2 == 0) ? -1.0f : 1.0f;
+            const float back = -2.6f - 0.6f * float(summonCount / 2);
+            cfg.summonSpawn.push_back(glm::vec3(cfg.home.x + side * 2.8f, cfg.home.y + back, cfg.home.z));
+            ++summonCount;
+            break;
+        }
+    }
+    if (!cfg.def.defeatCaptain.empty() && save_.defeatedCaptains.count(cfg.def.defeatCaptain) > 0)
+        cfg.preDefeated = true;
+    if (!cfg.def.defeatFlag.empty() && save_.flags.count(cfg.def.defeatFlag) > 0) cfg.preDefeated = true;
+    boss_.configure(cfg);
+    if (cfg.preDefeated) combat_.actors().setDormant(bossIndex, true);
+}
+
+void GameSession::applyBossEvents()
+{
+    for (const BossEvent& ev : boss_.drainEvents()) {
+        switch (ev.type) {
+            case BossEvent::Type::StartCinematic:
+                startCinematic(ev.text);
+                if (!cinematic_.active()) boss_.notifyCinematicFinished(ev.text);
+                break;
+            case BossEvent::Type::ArmorOff:
+                world_.setActorOverlay(ev.text, false);
+                break;
+            case BossEvent::Type::Defeat: {
+                const BossDef& bd = boss_.def();
+                bool changed = false;
+                if (!bd.defeatCaptain.empty())
+                    changed = save_.defeatedCaptains.insert(bd.defeatCaptain).second;
+                else if (!bd.defeatFlag.empty())
+                    changed = save_.flags.insert(bd.defeatFlag).second;
+                if (changed) {
+                    std::string werr;
+                    saveNow(werr);
+                }
+                break;
+            }
+            case BossEvent::Type::Toast:
+                showToast(texts_.get(ev.text), 1.6f, 0);
+                break;
+            case BossEvent::Type::ActivateSummon:
+                break;   // 已由 BossRuntime 激活 actors；AI 下一 tick 接管
+            case BossEvent::Type::ChargeTelegraph: {
+                // 地面光带预警：沿冲刺方向铺一串静止暖色光点（0.9s，无重力）。
+                const int count = 8;
+                for (int k = 0; k < count; ++k) {
+                    VfxParticle p;
+                    const float t = ev.value * (static_cast<float>(k) + 0.5f) / static_cast<float>(count);
+                    p.pos = ev.pos + ev.dir * t + glm::vec3(0.0f, 0.0f, 0.08f);
+                    p.vel = glm::vec3(0.0f);
+                    p.gravity = 0.0f;
+                    p.life = 0.9f;
+                    p.maxLife = 0.9f;
+                    p.color = glm::vec3(1.0f, 0.35f, 0.15f) * 1.6f;
+                    p.size = 0.5f;
+                    vfxParticles_.push_back(p);
+                }
+                break;
+            }
+        }
+    }
 }
 
 AiQuery GameSession::makeAiQuery() const
@@ -710,6 +835,7 @@ void GameSession::syncCombatScene(const SceneDef& def)
     }
     combat_.loadScene(targets, spawns, combatData_, magicData_);
     syncAiScene(def, spawns);
+    syncBossScene(def, spawns);
     // 重置当前场景敌人动画为待机（重进场景 / 重生后）。
     for (const SceneActorDef& actor : def.actors) {
         auto it = actorSkins_.find(actor.id);
@@ -1058,6 +1184,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     for (const AiAttackEvent& aev : ai_.drainAttackEvents()) {
                         combat_.tryEnemyHitPlayer(aev.damageHalf, aev.dir, 0.0f);
                     }
+                    // ---- M3 Boss / 队长战 ----
+                    boss_.tick(kStep, combat_, player_.state().pos,
+                               !combat_.snapshot().player.dead, aq);
+                    applyBossEvents();
                 }
                 // 部件摆动脉冲（风铃 ring）：值随剩余时间线性衰减回 0。
                 for (auto pit = partPulses_.begin(); pit != partPulses_.end();) {
@@ -1078,7 +1208,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                         continue;
                     }
                     vit->pos += vit->vel * kStep;
-                    vit->vel.z -= 6.0f * kStep;
+                    vit->vel.z -= vit->gravity * kStep;
                     ++vit;
                 }
                 const PlayerCombatState& pcs = combat_.snapshot().player;
@@ -1479,6 +1609,7 @@ void GameSession::startCinematic(const std::string& id)
 
 void GameSession::finishCinematic()
 {
+    const std::string id = cinematic_.id();
     const std::vector<PuzzleEffectDef> fx = cinematicEndEffects_;
     cinematicEndEffects_.clear();
     for (const PuzzleEffectDef& d : fx) {
@@ -1486,6 +1617,7 @@ void GameSession::finishCinematic()
         applyPuzzleEffect(e, false);
     }
     applyPuzzleEffects(false);
+    boss_.notifyCinematicFinished(id);
 }
 
 void GameSession::debugApplyPuzzleEffect(const PuzzleEffect& e, bool restore)

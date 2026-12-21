@@ -35,6 +35,42 @@ struct EnemyShieldDef {
     unsigned blocksMask = 0;       // 被盾挡的元素位掩码（bit = Element 枚举值）
 };
 
+// Boss / 队长参数（enemies.json "boss" 块，可选）。
+struct BossDef {
+    bool defined = false;
+    std::string templateType = "captain";   // captain | millstone
+    std::string triggerAnchor;
+    float triggerRadius = 6.0f;
+    std::string introCinematic;
+    std::string endCinematic;
+    float phaseThreshold = 0.5f;
+    std::string defeatCaptain;    // 写 save.defeatedCaptains（队长）
+    std::string defeatFlag;       // 或写 save.flags（守护者）
+    float moveSpeed = 2.4f;
+    // 近战
+    float attackRange = 2.8f;
+    float attackArcDeg = 130.0f;
+    float attackWindup = 0.7f;
+    float attackRecover = 0.5f;
+    float attackCooldown = 1.6f;
+    float attackDamageHalf = 2.0f;
+    // 冲刺
+    bool chargeEnabled = false;
+    float chargeWindup = 1.0f;
+    float chargeSpeed = 12.0f;
+    float chargeDuration = 0.6f;
+    float chargeDamageHalf = 2.0f;
+    float chargeTriggerDist = 9.0f;
+    float chargeCooldown = 6.0f;
+    float chargeHitRadius = 1.4f;
+    // 召唤
+    bool summonEnabled = false;
+    int summonCount = 2;
+    float summonCooldown = 12.0f;
+    float summonWindup = 0.6f;
+    float summonDamageHalf = 0.0f;
+};
+
 struct EnemyDef {
     std::string kind;            // "Knight" | "Shade" | "CaptainMessenger" | ...
     float hp = 1.0f;             // 心单位（hitsMode=true 时忽略）
@@ -48,6 +84,7 @@ struct EnemyDef {
     std::string variantWind, variantWater, variantFire; // Shade 三变体节点名（其他敌人为空）
     EnemyAiDef ai;               // 通用敌人 FSM 参数（enemies.json "ai" 块）
     EnemyShieldDef shield;       // 正面盾（enemies.json "shield" 块，如 Knight）
+    BossDef boss;                // 队长 / Boss 参数（enemies.json "boss" 块）
 };
 
 struct PlayerDef {

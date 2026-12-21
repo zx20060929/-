@@ -2,6 +2,7 @@
 
 #include "game/actor.h"
 #include "game/ai.h"
+#include "game/boss.h"
 #include "game/cinematic.h"
 #include "game/collision.h"
 #include "game/combat.h"
@@ -506,7 +507,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         int s4Shades = 0, s4ShadeGlb = 0;
         if (s4) {
             for (const SceneActorDef& a : s4->actors) {
-                if (a.kind == "Shade") {
+                if (a.kind == "Shade" && a.role == "minion") {
                     ++s4Shades;
                     if (a.glb == "Shade.glb") ++s4ShadeGlb;
                 }
@@ -1508,6 +1509,147 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 ch.check(loaded && anchorsOk,
                          "cinematic: texts.json cinematics load; shot anchors exist in scene glb", adetail);
             }
+        }
+    }
+
+    // ---- 3i. M3: 队长信使长 BossRuntime（headless）----
+    if (const EnemyDef* capDef = combatData.findEnemy("CaptainMessenger")) {
+        if (capDef->boss.defined) {
+            const float kStepBoss = 1.0f / 60.0f;
+            auto makeCombat = [&](CombatRuntime& combat, bool keepCinematics) {
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"boss_cap", "CaptainMessenger", "wind", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f});
+                ActorSpawn s1{"boss_summon_1", "Shade", "wind", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f};
+                s1.dormant = true;
+                spawns.push_back(s1);
+                ActorSpawn s2{"boss_summon_2", "Shade", "wind", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f};
+                s2.dormant = true;
+                spawns.push_back(s2);
+                combat.loadScene({}, spawns, combatData, magic);
+                BossConfig cfg;
+                cfg.actorId = "boss_cap";
+                cfg.kind = "CaptainMessenger";
+                cfg.actorIndex = 0;
+                cfg.def = capDef->boss;
+                if (!keepCinematics) {
+                    cfg.def.introCinematic.clear();
+                    cfg.def.endCinematic.clear();
+                }
+                cfg.home = glm::vec3(0.0f, 6.0f, 0.0f);
+                cfg.hasTrigger = true;
+                cfg.triggerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                cfg.summonIndices = {1, 2};
+                cfg.summonSpawn = {glm::vec3(-3.0f, 4.0f, 0.0f), glm::vec3(3.0f, 4.0f, 0.0f)};
+                return cfg;
+            };
+            AiQuery aq;
+            CombatQuery cq;
+            // A：触发→Intro→演出结束→Combat
+            {
+                CombatRuntime combat;
+                BossConfig cfg = makeCombat(combat, true);
+                BossRuntime boss;
+                boss.configure(cfg);
+                CombatTickInput cin;
+                cin.playerPos = glm::vec3(0.0f, -12.0f, 0.0f);
+                combat.tick(kStepBoss, cin, cq);
+                boss.tick(kStepBoss, combat, cin.playerPos, true, aq);
+                const bool dormantOk = boss.phase() == BossPhase::Dormant && boss.drainEvents().empty();
+                cin.playerPos = glm::vec3(0.0f, -2.0f, 0.0f);   // 距 trigger(0,0) 2m <= 5.5
+                combat.tick(kStepBoss, cin, cq);
+                boss.tick(kStepBoss, combat, cin.playerPos, true, aq);
+                bool introCine = false;
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::StartCinematic && e.text == "S4_captain_intro")
+                        introCine = true;
+                const bool introOk = dormantOk && boss.phase() == BossPhase::Intro && introCine;
+                boss.notifyCinematicFinished("S4_captain_intro");
+                const bool combatOk = boss.phase() == BossPhase::Combat;
+                ch.check(introOk && combatOk,
+                         "boss: dormant triggers intro cinematic at trigger anchor then enters combat");
+            }
+            // B：冲刺前摇预警 + 0.6s 直线位移 + 命中
+            {
+                CombatRuntime combat;
+                BossConfig cfg = makeCombat(combat, false);
+                BossRuntime boss;
+                boss.configure(cfg);
+                CombatTickInput cin;
+                cin.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);   // dist 6m：攻击范围外、冲刺范围内
+                bool telegraph = false;
+                float minY = combat.actors().spawn(0).pos.y;
+                for (int i = 0; i < 240; ++i) {
+                    combat.tick(kStepBoss, cin, cq);
+                    boss.tick(kStepBoss, combat, cin.playerPos, true, aq);
+                    for (const BossEvent& e : boss.drainEvents()) {
+                        if (e.type == BossEvent::Type::ChargeTelegraph) telegraph = true;
+                    }
+                    minY = std::min(minY, combat.actors().spawn(0).pos.y);
+                }
+                const float travel = 6.0f - minY;
+                const bool chargeOk = telegraph && travel > 4.0f && combat.snapshot().player.hpHalf < 10;
+                ch.check(chargeOk, "boss: charge telegraphs on ground, dashes 12 m/s for 0.6s and hits player",
+                         fmt("travel=%.2f hp=%.0f", static_cast<double>(travel),
+                             static_cast<double>(combat.snapshot().player.hpHalf)));
+            }
+            // C：50% 破甲 + 召唤预备 Shade 激活（CD 12s）
+            {
+                CombatRuntime combat;
+                BossConfig cfg = makeCombat(combat, false);
+                BossRuntime boss;
+                boss.configure(cfg);
+                CombatTickInput cin;
+                cin.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                combat.tick(kStepBoss, cin, cq);
+                boss.tick(kStepBoss, combat, cin.playerPos, true, aq);
+                boss.drainEvents();
+                // 先扣到 50%（20 -> 10）
+                combat.actors().applyHit(0, Element::Wind, 10.0f);
+                // 把玩家放到远处避免冲刺干扰，仅观察二阶段与召唤
+                cin.playerPos = glm::vec3(100.0f, 100.0f, 0.0f);
+                bool armorOff = false, toastArmor = false;
+                int summons = 0;
+                for (int i = 0; i < 240; ++i) {
+                    combat.tick(kStepBoss, cin, cq);
+                    boss.tick(kStepBoss, combat, cin.playerPos, true, aq);
+                    for (const BossEvent& e : boss.drainEvents()) {
+                        if (e.type == BossEvent::Type::ArmorOff) armorOff = true;
+                        if (e.type == BossEvent::Type::Toast && e.text == "toast.captain_armor_off") toastArmor = true;
+                        if (e.type == BossEvent::Type::ActivateSummon) ++summons;
+                    }
+                }
+                const bool summonOk = boss.phase2() && armorOff && toastArmor && summons == 2 &&
+                                      !combat.actors().dormant(1) && !combat.actors().dormant(2) &&
+                                      combat.actors().alive(1) && combat.actors().alive(2);
+                ch.check(summonOk, "boss: 50% phase2 strips armor and activates dormant Shade summons",
+                         fmt("summons=%.0f", static_cast<double>(summons)));
+            }
+            // D：击败→Defeat 事件（写档键）+ end 演出→Outro→Done
+            {
+                CombatRuntime combat;
+                BossConfig cfg = makeCombat(combat, true);
+                cfg.def.introCinematic.clear();
+                BossRuntime boss;
+                boss.configure(cfg);
+                CombatTickInput cin;
+                cin.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                combat.tick(kStepBoss, cin, cq);
+                boss.tick(kStepBoss, combat, cin.playerPos, true, aq);
+                boss.drainEvents();
+                combat.actors().applyHit(0, Element::Wind, 20.0f);
+                boss.tick(kStepBoss, combat, cin.playerPos, true, aq);
+                bool defeatEvent = false, endCine = false;
+                for (const BossEvent& e : boss.drainEvents()) {
+                    if (e.type == BossEvent::Type::Defeat && e.text == "CaptainMessenger") defeatEvent = true;
+                    if (e.type == BossEvent::Type::StartCinematic && e.text == "S4_captain_end") endCine = true;
+                }
+                const bool outroOk = defeatEvent && endCine && boss.phase() == BossPhase::Outro && boss.defeated();
+                boss.notifyCinematicFinished("S4_captain_end");
+                const bool doneOk = boss.phase() == BossPhase::Done;
+                ch.check(outroOk && doneOk, "boss: defeat emits defeat event + end cinematic, then Done");
+            }
+        } else {
+            ch.check(false, "boss: enemies.json CaptainMessenger boss block missing");
         }
     }
 
