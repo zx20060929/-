@@ -3,6 +3,12 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · 修复：Windows 存档覆盖原子替换
+
+- `代码/ThreeTower/src/game/save.cpp`：Windows 改用同目录临时文件 + `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` 替换现有存档；移除「先删除旧档再重命名」的回退，替换失败时保留旧档。
+- `--game-selftest` 增加覆盖已有存档的读回断言，以及 Windows 替换失败时旧档仍可读的锁文件回归；当前总计 66 项。
+- 验证：MSBuild `Release|x64` 通过、0 警告 / 0 错误；`--game-selftest` 66 PASS / `0 failure(s)`；`--selftest selftest_shots` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · M2 数据基线：魔法 / 元素反应表加载与校验
 
 - 新增 `资源/玩法数据/spells.json` 与 `reactions.json`：外置三元素基础 / 强化参数、状态、对象反应和两条组合规则；未定义的强化伤害、弹速、锥角、燃烧间隔保持待定，避免编造数值。

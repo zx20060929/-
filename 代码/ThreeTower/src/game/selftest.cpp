@@ -21,6 +21,13 @@
 #include <unordered_set>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -896,6 +903,37 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                loadedData.defeatedCaptains == sd.defeatedCaptains &&
                                loadedData.flags == sd.flags;
         ch.check(roundTrip, "save: versioned JSON round-trip preserves scene/checkpoint/hp/progress", lerr);
+
+        SaveData replacement = sd;
+        replacement.hp = 3;
+        replacement.orbs.erase("wind");
+        const bool overwriteWrote = writeSaveAtomic(savePath, replacement, serr);
+        SaveData replacedData;
+        std::string replacedErr;
+        const SaveLoadResult replacedRes = loadSave(savePath, replacedData, replacedErr);
+        const bool overwriteOk = overwriteWrote && replacedRes == SaveLoadResult::Ok &&
+                                 replacedData.hp == replacement.hp && replacedData.orbs == replacement.orbs &&
+                                 !std::filesystem::exists(tmpPath, ec);
+        ch.check(overwriteOk, "save: atomically replaces an existing save file", overwriteWrote ? replacedErr : serr);
+
+#ifdef _WIN32
+        HANDLE saveLock = CreateFileW(savePath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+        bool failedReplaceKeepsOld = false;
+        if (saveLock != INVALID_HANDLE_VALUE) {
+            SaveData blocked = replacement;
+            blocked.hp = 2;
+            std::string blockedError;
+            const bool replacementFailed = !writeSaveAtomic(savePath, blocked, blockedError);
+            SaveData preserved;
+            std::string preservedError;
+            const bool oldSaveReadable = loadSave(savePath, preserved, preservedError) == SaveLoadResult::Ok &&
+                                         preserved.hp == replacement.hp && preserved.orbs == replacement.orbs;
+            failedReplaceKeepsOld = replacementFailed && !blockedError.empty() && oldSaveReadable;
+            CloseHandle(saveLock);
+        }
+        ch.check(failedReplaceKeepsOld, "save: failed Windows replacement preserves the previous save");
+#endif
 
         {
             std::ofstream bad(tmpDir / "bad.json", std::ios::binary | std::ios::trunc);

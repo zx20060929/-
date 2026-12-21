@@ -8,6 +8,13 @@
 #include <sstream>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace game {
 
 namespace {
@@ -207,19 +214,25 @@ bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, st
         }
     }
 
+#ifdef _WIN32
+    // The temp file is a sibling of the destination, so this is a same-volume replace.
+    // Never delete the only valid save before the replacement has succeeded.
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD winError = GetLastError();
+        std::error_code cleanupError;
+        std::filesystem::remove(tmp, cleanupError);
+        error = "replace temp save failed: Windows error " + std::to_string(static_cast<unsigned long>(winError));
+        return false;
+    }
+#else
     std::filesystem::rename(tmp, path, ec);
     if (ec) {
-        // Windows rename may fail when the destination exists; replace it manually.
-        std::error_code ec2;
-        std::filesystem::remove(path, ec2);
-        ec.clear();
-        std::filesystem::rename(tmp, path, ec);
-        if (ec) {
-            std::filesystem::remove(tmp, ec2);
-            error = "rename temp save failed: " + ec.message();
-            return false;
-        }
+        std::error_code cleanupError;
+        std::filesystem::remove(tmp, cleanupError);
+        error = "rename temp save failed: " + ec.message();
+        return false;
     }
+#endif
     return true;
 }
 
