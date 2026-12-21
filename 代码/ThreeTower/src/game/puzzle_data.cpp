@@ -566,7 +566,25 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                 !readString(value, "requiresFlag", in.requiresFlag, false, error, ctx) ||
                 !readString(value, "solvePuzzle", in.solvePuzzle, false, error, ctx) ||
                 !readString(value, "grantOrb", in.grantOrb, false, error, ctx) ||
-                !readString(value, "diaryKey", in.diaryKey, false, error, ctx)) {
+                !readString(value, "diaryKey", in.diaryKey, false, error, ctx) ||
+                !readString(value, "teleportAnchor", in.teleportAnchor, false, error, ctx)) {
+                return false;
+            }
+            if (const json::Value* toff = value.find("teleportOffset")) {
+                if (!toff->isArray() || toff->array.size() != 3) {
+                    error = ctx + ": 'teleportOffset' must be an array of 3 numbers";
+                    return false;
+                }
+                for (int k = 0; k < 3; ++k) {
+                    if (!toff->array[static_cast<size_t>(k)].isNumber()) {
+                        error = ctx + ": 'teleportOffset' entries must be numbers";
+                        return false;
+                    }
+                    in.teleportOffset[k] = static_cast<float>(toff->array[static_cast<size_t>(k)].number);
+                }
+            }
+            if (!in.teleportAnchor.empty() && scan->anchors.find(in.teleportAnchor) == scan->anchors.end()) {
+                error = ctx + ": teleportAnchor '" + in.teleportAnchor + "' not found in scene glb";
                 return false;
             }
             if (!in.requiresPuzzle.empty() && puzzleIds.find(in.requiresPuzzle) == puzzleIds.end()) {

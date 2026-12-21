@@ -311,6 +311,7 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 !readBool(*bossValue, "rollAoE", bd.rollAoE, false, error, bctx) ||
                 !readString(*bossValue, "shieldOverlayPrefix", bd.shieldOverlayPrefix, false, error, bctx) ||
                 !readString(*bossValue, "shieldTargetPrefix", bd.shieldTargetPrefix, false, error, bctx) ||
+                !readString(*bossValue, "shieldAction", bd.shieldAction, false, error, bctx) ||
                 !readString(*bossValue, "shellOverlay", bd.shellOverlay, false, error, bctx) ||
                 !readNumber(*bossValue, "liberateDuration", bd.liberateDuration, false, error, bctx)) {
                 return false;
@@ -318,6 +319,11 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
             if (bd.templateType != "captain" && bd.templateType != "millstone" &&
                 bd.templateType != "sludge") {
                 error = bctx + ": unknown template '" + bd.templateType + "'";
+                return false;
+            }
+            // 守护者护盾点必须声明反应动作门控，否则任意命中（含基础 action=none）都会累积 exposure。
+            if ((bd.templateType == "millstone" || bd.templateType == "sludge") && bd.shieldAction.empty()) {
+                error = bctx + ": guardian template requires non-empty 'shieldAction'";
                 return false;
             }
             if (bd.chargeStyle != "dash" && bd.chargeStyle != "ring" && bd.chargeStyle != "leap") {
@@ -405,9 +411,9 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                     !readNumber(*roots, "damageCap", bd.windowDamageCap, false, error, rctx)) {
                     return false;
                 }
-                if (bd.rootsCount < 1 || bd.rootExposureNeeded <= 0.0f || bd.rootExposureDecay < 0.0f ||
-                    bd.windowDuration <= 0.0f || bd.windowDamageCap < 0.0f) {
-                    error = rctx + ": invalid roots parameters";
+                if (bd.rootsCount < 1 || bd.rootsCount > 4 || bd.rootExposureNeeded <= 0.0f ||
+                    bd.rootExposureDecay < 0.0f || bd.windowDuration <= 0.0f || bd.windowDamageCap < 0.0f) {
+                    error = rctx + ": invalid roots parameters (count 1..4, positive timings)";
                     return false;
                 }
             }
@@ -525,6 +531,19 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
             !readString(value, "part", target.part, false, error, tctx) ||
             !readBool(value, "continuous", target.continuous, false, error, tctx)) {
             return false;
+        }
+        if (const json::Value* off = value.find("offset")) {
+            if (!off->isArray() || off->array.size() != 3) {
+                error = tctx + ": 'offset' must be an array of 3 numbers";
+                return false;
+            }
+            for (int k = 0; k < 3; ++k) {
+                if (!off->array[static_cast<size_t>(k)].isNumber()) {
+                    error = tctx + ": 'offset' entries must be numbers";
+                    return false;
+                }
+                target.offset[k] = static_cast<float>(off->array[static_cast<size_t>(k)].number);
+            }
         }
         if (!magic.findReaction(target.reaction)) {
             error = tctx + ": unknown reaction '" + target.reaction + "' (not in reactions.json)";

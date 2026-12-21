@@ -24,6 +24,19 @@ struct ColMesh {
     std::vector<glm::vec3> tris;
 };
 
+// 场景碰撞开口（scenes.json "openings"）：在指定 COL 网格的 XY 矩形内挖空碰撞，
+// 供升降台/浮台穿过楼板（导出报告：L2 地面碰撞为整块盒体，浮台开口由引擎处理）。
+struct ColOpening {
+    std::string colNode;    // 目标 COL 节点名（如 COL_WatermillInt_Floor_2）
+    float x0 = 0.0f, x1 = 0.0f;
+    float y0 = 0.0f, y1 = 0.0f;
+};
+
+// 资源冻结修正：scene_watermill.glb 的 3 个 COL_PART_* 节点（FloatPlatform / FloatCrate / Door_Core）
+// 导出时把节点平移反向烘焙进了顶点（局部顶点 = 期望局部坐标 - 节点平移），按 glTF 标准叠加
+// 平移后会落回原点附近。载入时对这 3 个节点的平移加倍即可还原到规范 §13.4 的世界位置。
+bool legacyBakedColPart(const std::string& assetId, const std::string& nodeName);
+
 // Detailed result of a ray cast (used by gameplay projectiles / spell hits).
 struct RayHit {
     float t = 0.0f;                        // 沿射线方向的距离
@@ -38,7 +51,9 @@ public:
     void clear();
 
     // Selects the meshes of one scene group and prepares dynamic part slots.
-    void build(const std::vector<ColMesh>& meshes, int sceneGroup);
+    // `openings` optionally cuts axis-aligned XY holes out of the named COL meshes.
+    void build(const std::vector<ColMesh>& meshes, int sceneGroup,
+               const std::vector<ColOpening>& openings = {});
 
     // Updates the delta matrix of a dynamic `PART_<name>` collider (COL_PART_<name>).
     // Returns false when the current scene has no matching dynamic collider.

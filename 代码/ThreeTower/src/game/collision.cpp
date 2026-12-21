@@ -61,7 +61,90 @@ glm::vec3 closestPointOnTriangle(const glm::vec3& p, const glm::vec3& a, const g
     return a + ab * v + ac * w;
 }
 
+// Splits a convex polygon by axis-aligned plane (axis 0 = x, 1 = y) at value v into lo/hi sides.
+void splitPolyAxis(const std::vector<glm::vec3>& in, int axis, float v, std::vector<glm::vec3>& lo,
+                   std::vector<glm::vec3>& hi)
+{
+    lo.clear();
+    hi.clear();
+    const size_t n = in.size();
+    for (size_t i = 0; i < n; ++i) {
+        const glm::vec3& a = in[i];
+        const glm::vec3& b = in[(i + 1) % n];
+        const float da = a[axis] - v;
+        const float db = b[axis] - v;
+        const bool inLoA = da <= 1.0e-5f;
+        const bool inLoB = db <= 1.0e-5f;
+        const bool inHiA = da >= -1.0e-5f;
+        const bool inHiB = db >= -1.0e-5f;
+        if (inLoA) lo.push_back(a);
+        if (inHiA) hi.push_back(a);
+        if ((da < -1.0e-5f && db > 1.0e-5f) || (da > 1.0e-5f && db < -1.0e-5f)) {
+            const float t = da / (da - db);
+            const glm::vec3 p = a + (b - a) * t;
+            lo.push_back(p);
+            hi.push_back(p);
+        }
+    }
+}
+
+// Appends `tri` with the opening rectangle removed (triangles outside the rect pass through).
+void appendTriMinusRect(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c,
+                        const ColOpening& op, std::vector<glm::vec3>& out)
+{
+    const float minX = std::min(a.x, std::min(b.x, c.x));
+    const float maxX = std::max(a.x, std::max(b.x, c.x));
+    const float minY = std::min(a.y, std::min(b.y, c.y));
+    const float maxY = std::max(a.y, std::max(b.y, c.y));
+    if (maxX <= op.x0 + 1.0e-5f || minX >= op.x1 - 1.0e-5f || maxY <= op.y0 + 1.0e-5f ||
+        minY >= op.y1 - 1.0e-5f) {
+        out.push_back(a);
+        out.push_back(b);
+        out.push_back(c);
+        return;
+    }
+    std::vector<std::vector<glm::vec3>> polys;
+    polys.push_back({a, b, c});
+    // Subdivide by the 4 rectangle boundary lines so each piece lies wholly inside or outside the rect.
+    const float lines[4][2] = {{0.0f, op.x0}, {0.0f, op.x1}, {1.0f, op.y0}, {1.0f, op.y1}};
+    for (int li = 0; li < 4; ++li) {
+        const int axis = static_cast<int>(lines[li][0]);
+        const float v = lines[li][1];
+        std::vector<std::vector<glm::vec3>> next;
+        for (const auto& poly : polys) {
+            std::vector<glm::vec3> lo, hi;
+            splitPolyAxis(poly, axis, v, lo, hi);
+            if (lo.size() >= 3) next.push_back(std::move(lo));
+            if (hi.size() >= 3) next.push_back(std::move(hi));
+        }
+        polys.swap(next);
+    }
+    for (const auto& poly : polys) {
+        if (poly.size() < 3) continue;
+        glm::vec3 centroid(0.0f);
+        for (const glm::vec3& p : poly) centroid += p;
+        centroid /= static_cast<float>(poly.size());
+        if (centroid.x > op.x0 + 1.0e-5f && centroid.x < op.x1 - 1.0e-5f &&
+            centroid.y > op.y0 + 1.0e-5f && centroid.y < op.y1 - 1.0e-5f) {
+            continue;   // inside the opening: drop
+        }
+        for (size_t i = 1; i + 1 < poly.size(); ++i) {
+            out.push_back(poly[0]);
+            out.push_back(poly[i]);
+            out.push_back(poly[i + 1]);
+        }
+    }
+}
+
 } // namespace
+
+bool legacyBakedColPart(const std::string& assetId, const std::string& nodeName)
+{
+    if (assetId != "scene_watermill") return false;
+    return nodeName == "COL_PART_WatermillInt_FloatPlatform" ||
+           nodeName == "COL_PART_WatermillInt_FloatCrate" ||
+           nodeName == "COL_PART_WatermillInt_Door_Core";
+}
 
 void CollisionWorld::clear()
 {
@@ -81,7 +164,8 @@ int CollisionWorld::dynamicTriangleCount() const
     return n;
 }
 
-void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup)
+void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup,
+                           const std::vector<ColOpening>& openings)
 {
     clear();
     sceneGroup_ = sceneGroup;
@@ -101,16 +185,37 @@ void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup)
         }
         const int meshIndex = static_cast<int>(meshNames_.size());
         meshNames_.push_back(mesh.nodeName);
+        // Collect openings targeting this COL mesh.
+        std::vector<const ColOpening*> meshOpenings;
+        for (const ColOpening& op : openings)
+            if (op.colNode == mesh.nodeName) meshOpenings.push_back(&op);
         const size_t n = mesh.tris.size() / 3;
-        tris_.reserve(tris_.size() + n);
         for (size_t i = 0; i < n; ++i) {
-            Tri t;
-            t.a = mesh.tris[i * 3 + 0];
-            t.b = mesh.tris[i * 3 + 1];
-            t.c = mesh.tris[i * 3 + 2];
-            t.partSlot = slot;
-            t.meshIndex = meshIndex;
-            tris_.push_back(t);
+            const glm::vec3& a = mesh.tris[i * 3 + 0];
+            const glm::vec3& b = mesh.tris[i * 3 + 1];
+            const glm::vec3& c = mesh.tris[i * 3 + 2];
+            std::vector<glm::vec3> pieces;
+            if (meshOpenings.empty()) {
+                pieces = {a, b, c};
+            } else {
+                pieces = {a, b, c};
+                for (const ColOpening* op : meshOpenings) {
+                    std::vector<glm::vec3> next;
+                    next.reserve(pieces.size());
+                    for (size_t k = 0; k + 2 < pieces.size(); k += 3)
+                        appendTriMinusRect(pieces[k], pieces[k + 1], pieces[k + 2], *op, next);
+                    pieces.swap(next);
+                }
+            }
+            for (size_t k = 0; k + 2 < pieces.size(); k += 3) {
+                Tri t;
+                t.a = pieces[k];
+                t.b = pieces[k + 1];
+                t.c = pieces[k + 2];
+                t.partSlot = slot;
+                t.meshIndex = meshIndex;
+                tris_.push_back(t);
+            }
         }
     }
 }

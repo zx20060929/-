@@ -400,13 +400,14 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
                 if (combat.tryEnemyHitPlayer(d.chargeDamageHalf, actionDir_, 0.0f)) dashTargetsHit_ = 1;
             }
             if (blocked || actionTime_ >= chargeDuration) {
-                // leap（泥沼怪跃砸）：位移结束在落点放淤泥池 AoE。
+                // leap（泥沼怪跃砸）：位移结束在落点放淤泥池 AoE（用本 tick 移动后的落点）。
+                const glm::vec3 land = blocked ? pos : next;
                 if (guardian && d.rollAoE) {
-                    if (playerAlive && horizDist(pos, playerPos) <= d.slamRadius) {
-                        combat.tryEnemyHitPlayer(d.slamDamageHalf, dirTo(pos, playerPos), 0.0f);
+                    if (playerAlive && horizDist(land, playerPos) <= d.slamRadius) {
+                        combat.tryEnemyHitPlayer(d.slamDamageHalf, dirTo(land, playerPos), 0.0f);
                     }
                     emit(BossEvent::Type::LeapSplash, "", -1);
-                    events_.back().pos = pos;
+                    events_.back().pos = land;
                     events_.back().value = d.slamRadius;
                 }
                 action_ = Action::ChargeRecover;
@@ -709,10 +710,13 @@ void BossRuntime::tickGuardianWindow(float dt, CombatRuntime& combat)
         enterGuardianPhase2(combat);
     } else {
         // 二轮窗口也结束仍未击败：狂怒，移除伤害门（可正常击杀）。
+        // 保留已破护盾点（rootsBroken_）：否则模型壳/根须与发光点会重新出现却已无法再破。
         enrage_ = true;
         combat.setDamageGate(-1.0f);
         phase_ = BossPhase::Phase2;
-        resetShieldPoints();
+        rootIndex_ = 0;
+        rootExposure_ = 0.0f;
+        rootEventHold_ = 0.0f;
     }
 }
 

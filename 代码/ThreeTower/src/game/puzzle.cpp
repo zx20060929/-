@@ -46,8 +46,8 @@ void PuzzleRuntime::resetUnsolved(const std::set<std::string>& solved)
             st.solved = true;
             st.seqIndex = static_cast<int>(def.steps.size());
             st.progress = 1.0f;
-            const int goal = def.counterGoal > 0 ? def.counterGoal : def.counterMax;
-            st.counter = def.type == "counter" ? goal : def.counterMax;
+            // counter（S5 水位）：保留当前计数（0..4），死亡重生不把水位悄悄改回 goal。
+            if (def.type != "counter") st.counter = def.counterMax;
             continue;
         }
         // 未解：进度复位；若之前有进度则发出 resetEffects（风铃复位等）。
@@ -89,10 +89,7 @@ void PuzzleRuntime::solveState(State& st)
     const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
     if (def.type == "sequence") st.seqIndex = static_cast<int>(def.steps.size());
     if (def.type == "progress") st.progress = 1.0f;
-    // counter：计数已达到 counterGoal（默认 counterMax）；写回 goal 而非 counterMax，
-    // 否则水位谜题（0..4 中 2 即解）会被顶到上限。
-    if (def.type == "counter")
-        st.counter = def.counterGoal > 0 ? def.counterGoal : def.counterMax;
+    // counter：保留实际计数（可能高于 counterGoal，如水位 3/4），不再写回 goal。
     emitEffects(def.effects);
     if (!def.completeTextKey.empty()) {
         PuzzleEffect toast;

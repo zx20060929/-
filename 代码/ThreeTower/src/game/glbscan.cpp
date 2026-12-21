@@ -177,7 +177,13 @@ bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId
 
         float gm[16];
         cgltf_node_transform_world(node, gm);
-        const glm::mat4 Mg = glm::make_mat4(gm);
+        glm::mat4 Mg = glm::make_mat4(gm);
+        // 资源冻结修正：scene_watermill 的 3 个 COL_PART_* 把平移反向烘焙进了顶点，加倍平移还原。
+        if (legacyBakedColPart(assetId, name)) {
+            Mg[3][0] *= 2.0f;
+            Mg[3][1] *= 2.0f;
+            Mg[3][2] *= 2.0f;
+        }
         const glm::mat4 model = Tplace * C * Mg;
 
         ColMesh cm;

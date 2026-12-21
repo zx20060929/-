@@ -88,8 +88,8 @@ public:
     float windowRemaining() const { return windowTime_; }
     bool windowOpen() const { return phase_ == BossPhase::Window || phase_ == BossPhase::Window2; }
     bool enraged() const { return enrage_; }
-    // 护盾阶段（Shield / Phase2 且窗口未开）：护盾点可被冲刷、光点可见。
-    bool shieldWashing() const { return phase_ == BossPhase::Shield || phase_ == BossPhase::Phase2; }
+    // 护盾阶段（Shield / Phase2 且窗口未开）：护盾点可被冲刷、光点可见（狂怒后不可再破）。
+    bool shieldWashing() const { return !enrage_ && (phase_ == BossPhase::Shield || phase_ == BossPhase::Phase2); }
 
     // 演出结束时由会话通知（Intro / Outro 推进）。
     void notifyCinematicFinished(const std::string& cinematicId);

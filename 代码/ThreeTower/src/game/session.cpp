@@ -11,6 +11,8 @@
 #include "imgui.h"
 #include "scene.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -372,7 +374,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     activeSceneGroup_ = def->sceneGroup;
 
     collision_.clear();
-    collision_.build(scene_->colMeshes, activeSceneGroup_);
+    collision_.build(scene_->colMeshes, activeSceneGroup_, def->openings);
     // 反向部件表须在首次 refreshPartPoses 之前建好，否则反向齿轮首帧方向错误。
     reverseParts_.clear();
     for (const PuzzleDef& p : puzzleData_.puzzles()) {
@@ -743,6 +745,7 @@ void GameSession::syncBossScene(const SceneDef& def, const std::vector<ActorSpaw
         if (bossActor) break;
     }
     const EnemyDef* ed = bossActor ? combatData_.findEnemy(bossActor->kind) : nullptr;
+    cfgShieldPoints_.clear();
     if (!bossActor || bossIndex < 0 || !ed || !ed->boss.defined) {
         boss_.configure(BossConfig{});
         return;
@@ -778,16 +781,19 @@ void GameSession::syncBossScene(const SceneDef& def, const std::vector<ActorSpaw
         }
     }
     // 守护者护盾点世界坐标：按 shieldTargetPrefix 从 targets.json 解析（如 S1_root_01..03 / S2_glow_01..03）。
-    cfgShieldPoints_.clear();
+    // 按编号数值排序，避免 targets.json 条目顺序影响护盾点与 VFX 的对应关系。
     if (!cfg.def.shieldTargetPrefix.empty()) {
+        std::vector<std::pair<int, glm::vec3>> pts;
         for (const TargetDef& t : combatData_.targets()) {
             if (t.scene != def.id) continue;
             if (t.id.rfind(cfg.def.shieldTargetPrefix, 0) != 0) continue;
             const std::string rest = t.id.substr(cfg.def.shieldTargetPrefix.size());
-            if (rest.empty() || rest.find_first_not_of("0123456789") != std::string::npos) continue;
+            if (rest.empty() || rest.size() > 2 || rest.find_first_not_of("0123456789") != std::string::npos) continue;
             if (const Anchor* a = scene_ ? scene_->findAnchor(def.sceneGroup, t.anchor) : nullptr)
-                cfg.shieldPositions.push_back(a->world);
+                pts.push_back({std::stoi(rest), a->world + t.offset});
         }
+        std::sort(pts.begin(), pts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& p : pts) cfg.shieldPositions.push_back(p.second);
         cfgShieldPoints_ = cfg.shieldPositions;
     }
     // 破甲覆盖层按「未破甲」重置：ArmorOff 只在本次战斗内生效，重生 / 重进场景后应恢复显示。
@@ -981,7 +987,7 @@ void GameSession::syncCombatScene(const SceneDef& def)
         rt.id = t.id;
         rt.reaction = t.reaction;
         rt.part = t.part;
-        rt.center = a->world;
+        rt.center = a->world + t.offset;
         rt.halfExtents = a->hasSize ? glm::max(a->extrasSize * 0.5f, glm::vec3(0.2f)) : glm::vec3(0.5f);
         rt.continuous = t.continuous;
         targets.push_back(rt);
@@ -1090,13 +1096,18 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
     applyPuzzleEffects(false);
     // M3/M4：守护者护盾点（S1_root_0x 强化风根须 / S2_glow_0x 强化水冲刷，事件在 applyBossEvents
     // drain 前转发，M3 已验证此模式无吞事件）→ BossRuntime exposure 累积。
+    // 反应动作门控（shieldAction）：仅强化对应动作（磨盘 break_roots / 泥沼怪 flush_mud）累积 exposure；
+    // 基础弹体的 action=none 不得破盾。
     if (boss_.guardian() && !boss_.def().shieldTargetPrefix.empty() &&
+        !boss_.def().shieldAction.empty() && e.action == boss_.def().shieldAction &&
         e.targetId.rfind(boss_.def().shieldTargetPrefix, 0) == 0) {
         const std::string rest = e.targetId.substr(boss_.def().shieldTargetPrefix.size());
         if (!rest.empty() && rest.size() <= 2 && rest.find_first_not_of("0123456789") == std::string::npos) {
-            const int ri = std::clamp(std::stoi(rest) - 1, 0, 3);
-            boss_.onRootReaction(ri, 0.1f);
-            applyBossEvents();
+            const int ri = std::stoi(rest) - 1;   // 1..4 -> 0..3；越界（如 _00）忽略
+            if (ri >= 0 && ri < 4) {
+                boss_.onRootReaction(ri, 0.1f);
+                applyBossEvents();
+            }
         }
     }
     const bool hasPart = !e.part.empty() && world_.findPart(e.part) != nullptr;
@@ -1124,8 +1135,12 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
         showToast(texts_.get("toast.fan_flame"), 1.2f, 0);
     } else if (e.action == "adjust_water_level" || e.action == "flush_mud") {
         // M4 水线：水反应最小反馈——目标处溅水花 + 阀门/水车部件转动积累。
+        // 旋转件按 1.0=360° 循环累计（注水阀正转、排水阀反转），避免转到上限后不再转动。
         if (hasPart && !isLinkedPart(e.part)) {
-            setPartValue(e.part, std::min(1.0f, parts_.value(e.part) + 0.34f));
+            const float step = (e.part.find("Drain") != std::string::npos) ? -0.34f : 0.34f;
+            float nv = std::fmod(parts_.value(e.part) + step + 1.0f, 1.0f);
+            if (nv < 0.0f) nv += 1.0f;
+            setPartValue(e.part, nv);
         }
         glm::vec3 center(0.0f);
         bool found = false;
@@ -1272,6 +1287,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         if (clean_[0]) angleWindmill_ += dt * 0.65f;
         if (clean_[1]) angleWatermill_ += dt * 0.55f;
         angleVane_ += dt * 0.35f;
+        // M4：S2 室内泵轮（联动水槽解开后）/ 水轮（净化后）持续转动。
+        if (activeScene_ == "scene_watermill" &&
+            (puzzles_.isSolved("S2_tank") || save_.flags.count("boss:S2_sludge") > 0))
+            angleWatermillIndoor_ += dt * 0.8f;
 
         if (saveToast_ > 0.0f) {
             saveToast_ = std::max(0.0f, saveToast_ - dt);
@@ -1522,13 +1541,57 @@ void GameSession::applyFrameState(FrameState& st) const
 {
     st.activeSceneGroup = activeSceneGroup_;
     st.partPoses = partPoses_;
+    // M4：S2 室内水轮（净化后）/ 泵轮（联动水槽解开后）持续转动（绕 X 轴，枢轴来自 PART_*）。
+    if (activeScene_ == "scene_watermill") {
+        auto addSpin = [&](const char* node, bool active) {
+            if (!active) return;
+            auto pit = partPivots_.find(node);
+            if (pit == partPivots_.end()) return;
+            const glm::mat4 delta = glm::translate(glm::mat4(1.0f), pit->second) *
+                                    glm::rotate(glm::mat4(1.0f), angleWatermillIndoor_, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                                    glm::translate(glm::mat4(1.0f), -pit->second);
+            for (PartPose& pp : st.partPoses) {
+                if (pp.node == node) {
+                    pp.delta = delta;
+                    return;
+                }
+            }
+            st.partPoses.push_back(PartPose{node, delta});
+        };
+        addSpin("PART_WatermillInt_Wheel", save_.flags.count("boss:S2_sludge") > 0);
+        addSpin("PART_WatermillInt_PumpWheel", puzzles_.isSolved("S2_tank"));
+    }
     st.showEnemies = true;
     st.showCharacter = true;
     // 游戏模式 FrameState 归属（S5）：建筑解放 / 堡垒污染 / 水位 / 外景角度由会话统一驱动，
     // 不再取自查看器 ViewerState。
     for (int i = 0; i < kBuildings; ++i) st.clean[i] = clean_[i];
     for (int i = 0; i < kFortresses; ++i) st.corrupt[i] = corrupt_[i];
-    st.tideLevel = tideLevel_;
+    // 潮闸堡水位只驱动 S5 室内（避免外景 tidegate.glb 的 PART_Bridge 被室内水位误抬）。
+    st.tideLevel = (activeScene_ == "scene_tide_fort") ? tideLevel_ : 1;
+    // M4：S5 潮闸堡水面（模型不含水面，按 ANCHOR_water_* 锚点放置；深沟水面随水位 0..4）。
+    st.waterPlanes.clear();
+    if (activeScene_ == "scene_tide_fort" && scene_) {
+        glm::vec3 wpos(0.0f);
+        const std::string ditchAnchor =
+            "ANCHOR_water_ditch_TideFort_" + std::to_string(std::clamp(tideLevel_, 0, 4));
+        if (anchorPosition(activeScene_, ditchAnchor, wpos)) {
+            WaterPlane wp;
+            wp.center = wpos;
+            wp.halfSize = glm::vec2(12.0f, 4.0f);
+            wp.color = glm::vec3(0.16f, 0.42f, 0.66f);
+            wp.alpha = 0.62f;
+            st.waterPlanes.push_back(wp);
+        }
+        if (anchorPosition(activeScene_, "ANCHOR_water_pool_TideFort_01", wpos)) {
+            WaterPlane wp;
+            wp.center = wpos;
+            wp.halfSize = glm::vec2(12.0f, 9.0f);
+            wp.color = glm::vec3(0.16f, 0.42f, 0.66f);
+            wp.alpha = 0.55f;
+            st.waterPlanes.push_back(wp);
+        }
+    }
     st.angleWindmill = angleWindmill_;
     st.angleWatermill = angleWatermill_;
     st.angleVane = angleVane_;
@@ -1720,6 +1783,7 @@ bool GameSession::saveNow(std::string& error)
 void GameSession::debugGrantAllOrbs()
 {
     for (const SpellDef& s : magicData_.spells()) save_.orbs.insert(s.orb);
+    applyOrbCleanState();
     std::string werr;
     if (saveNow(werr)) showToast("调试：已获得全部宝珠", 2.0f, 1);
 }
@@ -1757,7 +1821,8 @@ void GameSession::applyPuzzleEffects(bool restore)
     // 反序会在中途崩溃时留下「宝珠已发但谜题未记」的存档。
     bool newlySolved = false;
     for (const std::string& id : puzzles_.drainSolved()) {
-        if (!restore && save_.solvedPuzzles.insert(id).second) newlySolved = true;
+        // restore 时补解的 chain（如异常存档缺 chain id）也记入 solvedPuzzles（不立即写盘）。
+        if (save_.solvedPuzzles.insert(id).second && !restore) newlySolved = true;
     }
     if (newlySolved) {
         std::string werr;
@@ -1873,6 +1938,8 @@ void GameSession::syncTideLevel()
     for (const PuzzleDef& p : puzzleData_.puzzles()) {
         if (!p.drivesTide || p.scene != activeScene_) continue;
         const int level = std::clamp(puzzles_.counterOf(p.id), 0, 4);
+        // ≥3 格桥头被淹：禁用浮桥碰撞，玩家踩上去会落入深沟（由 killZ 触发重生）。
+        if (activeScene_ == "scene_tide_fort") collision_.setPartEnabled("PART_TideFortInt_Bridge", level <= 2);
         if (level == tideLevel_) continue;
         const bool rising = level > tideLevel_;
         tideLevel_ = level;
@@ -1999,6 +2066,14 @@ bool GameSession::runInteraction(const InteractionDef& in)
     if (!in.solvePuzzle.empty()) {
         if (puzzles_.onInteract(in.solvePuzzle)) applyPuzzleEffects(false);
     }
+    if (!in.teleportAnchor.empty()) {
+        glm::vec3 dst(0.0f);
+        if (anchorPosition(activeScene_, in.teleportAnchor, dst)) {
+            dst += in.teleportOffset;
+            player_.resetAt(dst, dst.z, player_.state().yaw);
+            cameraInit_ = false;
+        }
+    }
     return true;
 }
 
@@ -2029,7 +2104,11 @@ void GameSession::debugDefeatCaptain(const std::string& name)
 
 void GameSession::debugReloadPuzzles()
 {
-    puzzles_.load(puzzleData_, save_.solvedPuzzles);
+    // 与 applySceneSwitch 一致：counter 谜题（S5 水位）以存档 tideLevel 作为计数初值恢复。
+    std::unordered_map<std::string, int> counterInit;
+    for (const PuzzleDef& p : puzzleData_.puzzles())
+        if (p.drivesTide) counterInit[p.id] = save_.tideLevel;
+    puzzles_.load(puzzleData_, save_.solvedPuzzles, counterInit.empty() ? nullptr : &counterInit);
 }
 
 void GameSession::debugSyncPuzzles(const std::string& sceneId)
@@ -2039,6 +2118,11 @@ void GameSession::debugSyncPuzzles(const std::string& sceneId)
     syncLinkedParts();
     syncTideLevel();
     activeScene_ = saved;
+    // syncTideLevel 写档时会把临时场景名写入 save_.currentScene：恢复真实会话字段并重写。
+    if (save_.currentScene != activeScene_) {
+        std::string werr;
+        saveNow(werr);
+    }
 }
 
 void GameSession::updateInteractionPrompt()

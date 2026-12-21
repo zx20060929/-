@@ -73,6 +73,9 @@ struct InteractionDef {
     std::vector<PuzzleEffectDef> effects;
     std::string grantOrb;
     std::string diaryKey;
+    // 可选：交互后把玩家传送到锚点 + 偏移（攀上高台等；保持当前朝向）。
+    std::string teleportAnchor;
+    glm::vec3 teleportOffset{0.0f};
 };
 
 class PuzzleData {

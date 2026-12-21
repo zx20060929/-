@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -1930,6 +1931,43 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ch.check(loaded && killZOk && offsetOk,
                  "puzzles: S2 chain & interactions load (well dock offset, killZ -4.5)",
                  loaded ? "" : perr3);
+        // M4 修复：浮台可双向（上/下）、攀上高台、L2 楼板开口、水箱外侧目标点
+        bool interactFixOk = false;
+        if (loaded && wm) {
+            const InteractionDef* up = pd3.findInteraction("S2_lift_up");
+            const InteractionDef* down = pd3.findInteraction("S2_lift_down");
+            const InteractionDef* climb = pd3.findInteraction("S2_climb_up");
+            const bool openingOk = wm->openings.size() == 1 &&
+                                    wm->openings[0].colNode == "COL_WatermillInt_Floor_2" &&
+                                    std::fabs(wm->openings[0].x0 + 10.0f) < 1.0e-4f &&
+                                    std::fabs(wm->openings[0].x1 + 6.0f) < 1.0e-4f &&
+                                    std::fabs(wm->openings[0].y0 + 2.0f) < 1.0e-4f &&
+                                    std::fabs(wm->openings[0].y1 - 2.0f) < 1.0e-4f;
+            auto hasMove = [](const InteractionDef& in, float value) {
+                for (const PuzzleEffectDef& fx : in.effects)
+                    if (fx.op == "partMove" && fx.target == "PART_WatermillInt_FloatPlatform" &&
+                        std::fabs(fx.value - value) < 1.0e-3f)
+                        return true;
+                return false;
+            };
+            const bool upOk = up && down && up->requiresPuzzle == "S2_well" && hasMove(*up, 1.0f) &&
+                              std::fabs(up->offset.z - 8.0f) < 1.0e-4f;
+            const bool downOk = up && down && down->requiresPuzzle == "S2_well" && hasMove(*down, 0.4815f) &&
+                                down->radius <= 1.8f;
+            const bool climbOk = climb && climb->requiresPuzzle == "S2_tank" &&
+                                 climb->teleportAnchor == "ANCHOR_trigger_switch_Watermill" &&
+                                 std::fabs(climb->teleportOffset.z + 0.3f) < 1.0e-4f;
+            bool tankOffsetOk = false;
+            for (const TargetDef& t : combatData.targets()) {
+                if (t.id != "S2_tank_l") continue;
+                tankOffsetOk = std::fabs(t.offset.y + 2.5f) < 1.0e-4f &&
+                               std::fabs(t.offset.z - 1.0f) < 1.0e-4f;
+            }
+            interactFixOk = openingOk && upOk && downOk && climbOk && tankOffsetOk;
+        }
+        ch.check(interactFixOk,
+                 "puzzles: S2 lift up/down + high-platform climb + floor opening + tank target offset",
+                 fmt("fix=%.0f", interactFixOk ? 1.0 : 0.0));
         if (loaded) {
             PuzzleRuntime pr;
             const std::set<std::string> none;
@@ -2322,10 +2360,24 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 PuzzleRuntime pr2;
                 pr2.load(pd5, none, &init);
                 const bool initOk = pr2.counterOf("S5_tide_valve") == 3 && pr2.isSolved("S5_tide_valve");
-                counterOk = drainOk && initOk;
+                // 死亡重生（resetUnsolved）保留已解 counter 的实际水位（不被改回 goal=2）
+                const std::set<std::string> solvedTide{"S5_tide_valve"};
+                PuzzleRuntime pr3;
+                pr3.load(pd5, solvedTide, &init);
+                pr3.resetUnsolved(solvedTide);
+                const bool keepTideOk = pr3.counterOf("S5_tide_valve") == 3 && pr3.isSolved("S5_tide_valve");
+                const InteractionDef* orbIn = pd5.findInteraction("S5_orb_water");
+                const InteractionDef* diary2 = pd5.findInteraction("S5_diary_02");
+                const bool diaryDedupeOk = orbIn && diary2 && orbIn->diaryKey.empty() &&
+                                           diary2->diaryKey == "diary.TideFort_02";
+                const SceneDef* tideScene = world.findScene("scene_tide_fort");
+                const bool s5KillOk = tideScene && tideScene->hasKillZ &&
+                                      std::fabs(tideScene->killZ + 2.6f) < 1.0e-4f;
+                const bool orbToastOk = td2.has("toast.orb_water") && td2.has("toast.orb_fire");
+                counterOk = drainOk && initOk && keepTideOk && diaryDedupeOk && s5KillOk && orbToastOk;
                 counterDetail = fmt("gate+toast=%.0f clamp=%.0f init=%.0f",
                                     (gateMove && gateCol && toastOk) ? 1.0 : 0.0, clamp4 ? 1.0 : 0.0,
-                                    initOk ? 1.0 : 0.0);
+                                    (initOk && keepTideOk && diaryDedupeOk && s5KillOk && orbToastOk) ? 1.0 : 0.0);
             }
             ch.check(defOk && counterOk, "puzzle: S5 tide valve counter fills/drains, solves at level 2, clamps 0..4",
                      counterDetail);
@@ -2361,10 +2413,27 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             s2.debugSyncPuzzles("scene_tide_fort");
             const bool restoreOk = reloadOk && s2.tideLevel() == 2 &&
                                    std::fabs(s2.partValue("PART_TideFortInt_Bridge") - 1.0f) < 1.0e-4f;
-            ch.check(syncOk && persisted && restoreOk,
-                     "session: tide counter drives bridge part + save.tideLevel persists across reload",
+            // 水位 3：重载后计数恢复 3（不被写成 goal=2），桥 part 仍 1.0、存档保持 3
+            SaveData fresh3 = fresh;
+            fresh3.tideLevel = 3;
+            std::string werr3;
+            writeSaveAtomic(tpath, fresh3, werr3);
+            GameSession s3;
+            std::string gerr3;
+            const bool init3Ok = s3.init(assetRoot, tpath, false, false, 0.0f, 0.0f, gerr3);
+            s3.debugReloadPuzzles();
+            s3.debugSyncPuzzles("scene_tide_fort");
+            const bool tide3Ok = init3Ok && s3.tideLevel() == 3 &&
+                                 std::fabs(s3.partValue("PART_TideFortInt_Bridge") - 1.0f) < 1.0e-4f &&
+                                 s3.save().tideLevel == 3;
+            SaveData onDisk3;
+            std::string derr3;
+            const bool persisted3 =
+                loadSave(tpath, onDisk3, derr3) == SaveLoadResult::Ok && onDisk3.tideLevel == 3;
+            ch.check(syncOk && persisted && restoreOk && tide3Ok && persisted3,
+                     "session: tide counter drives bridge part + save.tideLevel (2 & 3) persists across reload",
                      fmt("sync=%.0f persisted=%.0f restore=%.0f", syncOk ? 1.0 : 0.0,
-                         persisted ? 1.0 : 0.0, restoreOk ? 1.0 : 0.0));
+                         persisted ? 1.0 : 0.0, (restoreOk && tide3Ok && persisted3) ? 1.0 : 0.0));
             std::filesystem::remove_all(tdir, tec);
         }
     }
@@ -2372,14 +2441,16 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     // ---- 3o. M4d: 泥沼怪 Sludge（headless）：泥壳 3 点冲刷 → 窗口 → 二轮 Leap 跃砸 → Liberate 4.0s ----
     if (const EnemyDef* sludgeDef = combatData.findEnemy("Sludge")) {
         if (sludgeDef->boss.defined) {
-            // A：boss 块数据校验（sludge 模板 / clip 数据化 / 无逐点覆盖层 / 整体壳 / 3s 冲刷）
+            // A：boss 块数据校验（sludge 模板 / clip 数据化 / 无逐点覆盖层 / 整体壳 / 2.0s 冲刷，
+            // 小于强化水通道 2.5s，单次通道内可破一点）
             const bool dataOk = sludgeDef->boss.templateType == "sludge" &&
                                 sludgeDef->boss.meleeClip == "Attack_Fling" &&
                                 sludgeDef->boss.rollClip == "Attack_Leap" && sludgeDef->boss.rollAoE &&
                                 sludgeDef->boss.shieldOverlayPrefix.empty() &&
                                 sludgeDef->boss.shieldTargetPrefix == "S2_glow_0" &&
+                                sludgeDef->boss.shieldAction == "flush_mud" &&
                                 sludgeDef->boss.shellOverlay == "OVERLAY_SludgeShell" &&
-                                std::fabs(sludgeDef->boss.rootExposureNeeded - 3.0f) < 1.0e-4f &&
+                                std::fabs(sludgeDef->boss.rootExposureNeeded - 2.0f) < 1.0e-4f &&
                                 std::fabs(sludgeDef->boss.liberateDuration - 4.0f) < 1.0e-4f &&
                                 sludgeDef->boss.defeatFlag == "boss:S2_sludge" &&
                                 sludgeDef->boss.triggerAnchor == "ANCHOR_checkpoint_Watermill_03" &&
@@ -2387,6 +2458,22 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 sludgeDef->boss.endCinematic == "S2_sludge_end" &&
                                 sludgeDef->boss.summonEnabled;
             ch.check(dataOk, "boss: Sludge sludge-shell guardian block loads from data");
+            // A2：护盾点反应动作门控数据（基础弹体 action=none 不破盾；强化对应动作才破盾）
+            {
+                const ReactionDef* sludgeRe = magic.findReaction("sludge");
+                const ReactionDef* rootsRe = magic.findReaction("corrupt_roots");
+                const EnemyDef* millDef = combatData.findEnemy("Millstone");
+                const bool gatingOk =
+                    sludgeRe && rootsRe && millDef && millDef->boss.defined &&
+                    sludgeRe->action(Element::Water, CastTier::Basic) == "none" &&
+                    sludgeRe->action(Element::Water, CastTier::Charged) == sludgeDef->boss.shieldAction &&
+                    rootsRe->action(Element::Wind, CastTier::Basic) == "none" &&
+                    rootsRe->action(Element::Wind, CastTier::Charged) == millDef->boss.shieldAction &&
+                    millDef->boss.shieldAction == "break_roots" &&
+                    sludgeDef->boss.shieldAction == "flush_mud";
+                ch.check(gatingOk,
+                         "boss: guardian shield gating matches charged-only reactions (basic none ignored)");
+            }
             if (dataOk) {
                 const float ks = 1.0f / 60.0f;
                 AiQuery aq;
@@ -2422,12 +2509,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 boss.tick(ks, combat, cin.playerPos, true, aq);   // Shield 首 tick 伤害门 0
                 const bool shieldOk = boss.phase() == BossPhase::Shield &&
                                       std::fabs(combat.damageGateRemaining()) < 1.0e-4f;
-                // 依次冲刷 3 个发光点（每点 30×0.1 = 3.0s 强化水柱）；错序被忽略
+                // 依次冲刷 3 个发光点（每点 20×0.1 = 2.0s，单次 2.5s 强化水通道内可破）；错序被忽略
                 boss.onRootReaction(1, 0.1f);
                 const bool orderIgnore = boss.rootIndex() == 0 && boss.rootExposure() == 0.0f;
                 int brokenEv = 0;
                 for (int r = 0; r < 3; ++r) {
-                    for (int i = 0; i < 30; ++i) boss.onRootReaction(r, 0.1f);
+                    for (int i = 0; i < 20; ++i) boss.onRootReaction(r, 0.1f);
                     for (const BossEvent& e : boss.drainEvents())
                         if (e.type == BossEvent::Type::RootBroken && e.index == r) ++brokenEv;
                 }
@@ -2457,12 +2544,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 }
                 const bool leapOk = sawLeapClip && leapSplash;
                 ch.check(washOk && phase2Ok && leapOk,
-                         "boss: sludge shell wash (order/3s x3) -> 10s window -> phase2 summon -> leap splash",
+                         "boss: sludge shell wash (order/2s x3, fits one 2.5s channel) -> 10s window -> phase2 summon -> leap splash",
                          fmt("wash=%.0f p2=%.0f leap=%.0f", washOk ? 1.0 : 0.0, phase2Ok ? 1.0 : 0.0,
                              leapOk ? 1.0 : 0.0));
                 // 二轮冲刷 3 点 → Window2 → 超时狂怒（伤害门解除）
                 for (int r = 0; r < 3; ++r)
-                    for (int i = 0; i < 30; ++i) boss.onRootReaction(r, 0.1f);
+                    for (int i = 0; i < 20; ++i) boss.onRootReaction(r, 0.1f);
                 combat.tick(ks, cin, cq);
                 boss.tick(ks, combat, cin.playerPos, true, aq);
                 boss.drainEvents();
@@ -2472,7 +2559,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     boss.tick(ks, combat, cin.playerPos, true, aq);
                     boss.drainEvents();
                 }
-                const bool enrageOk = boss.enraged() && win2Ok;
+                // 狂怒后已破护盾点保持隐藏（不重新显示壳/根须/光点）且不再可冲刷。
+                const bool rageShieldOk = boss.rootHidden(0) && boss.rootHidden(1) && boss.rootHidden(2) &&
+                                          !boss.shieldWashing();
+                const bool enrageOk = boss.enraged() && win2Ok && rageShieldOk;
                 // 击败 → Defeat(boss:S2_sludge) → Liberate 4.0s → S2_sludge_end → Done
                 combat.actors().applyHit(0, Element::Water, 20.0f);
                 boss.tick(ks, combat, cin.playerPos, true, aq);
@@ -3060,6 +3150,144 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmt("stopped y=%.2f (gate at y=60)", static_cast<double>(yClosed)));
         ch.check(openPassed, "collision: real S4 gate collision syncs with PART_Gate_Inner +4.5m lift",
                  fmt("passed to y=%.2f z=%.2f", static_cast<double>(yOpen), static_cast<double>(zOpen)));
+    }
+
+    // real S2 COL: legacy COL_PART fixup positions + L2 floor opening + lift ride (M4 修复)
+    {
+        const SceneDef* wm = world.findScene("scene_watermill");
+        const GlbStaticInfo& s2 = scans.at("scene_watermill");
+        auto meshBounds = [&](const char* node, glm::vec3& mn, glm::vec3& mx) {
+            for (const ColMesh& cm : s2.colMeshes) {
+                if (cm.nodeName != node) continue;
+                mn = glm::vec3(1.0e9f);
+                mx = glm::vec3(-1.0e9f);
+                for (const glm::vec3& p : cm.tris) {
+                    mn = glm::min(mn, p);
+                    mx = glm::max(mx, p);
+                }
+                return true;
+            }
+            return false;
+        };
+        glm::vec3 pmn(0.0f), pmx(0.0f), cmn(0.0f), cmx(0.0f), dmn(0.0f), dmx(0.0f);
+        const bool b0 = meshBounds("COL_PART_WatermillInt_FloatPlatform", pmn, pmx);
+        const bool b1 = meshBounds("COL_PART_WatermillInt_FloatCrate", cmn, cmx);
+        const bool b2 = meshBounds("COL_PART_WatermillInt_Door_Core", dmn, dmx);
+        auto closeTo = [](float a, float b) { return std::fabs(a - b) < 0.05f; };
+        const bool platformPos = b0 && closeTo(pmn.x, -10.0f) && closeTo(pmx.x, -6.0f) &&
+                                 closeTo(pmn.y, -2.0f) && closeTo(pmx.y, 2.0f) && closeTo(pmn.z, -6.9f) &&
+                                 closeTo(pmx.z, -6.5f);
+        const bool cratePos = b1 && closeTo(cmn.x, 5.75f) && closeTo(cmx.x, 7.25f) && closeTo(cmn.y, 1.75f) &&
+                              closeTo(cmx.y, 3.25f) && closeTo(cmn.z, 7.2f) && closeTo(cmx.z, 8.7f);
+        const bool doorPos = b2 && closeTo(dmn.x, 11.5f) && closeTo(dmx.x, 11.9f) && closeTo(dmn.y, 4.4f) &&
+                             closeTo(dmx.y, 7.6f) && closeTo(dmn.z, 7.04f) && closeTo(dmx.z, 11.5f);
+        ch.check(platformPos && cratePos && doorPos,
+                 "collision: real S2 COL_PART_* positions restored to spec 13.4 (legacy baked translation fix)",
+                 fmt("platX=%.2f..%.2f platZTop=%.2f", static_cast<double>(pmn.x),
+                     static_cast<double>(pmx.x), static_cast<double>(pmx.z)));
+
+        // L2 地面开口（浮台井口 x -10..-6, y -2..2）：井口内无楼板碰撞，井口外仍有 z=7.0。
+        CollisionWorld s2World;
+        s2World.build(s2.colMeshes, 2, wm ? wm->openings : std::vector<ColOpening>{});
+        float holeZ = 0.0f, floorZ = 0.0f;
+        glm::vec3 n(0.0f);
+        const bool holeOpen = !s2World.groundAt(-8.0f, 0.0f, 6.0f, 7.5f, holeZ, n);
+        const bool floorSolid =
+            s2World.groundAt(-4.0f, 0.0f, 6.0f, 7.5f, floorZ, n) && std::fabs(floorZ - 7.0f) < 0.05f;
+        ch.check(holeOpen && floorSolid,
+                 "collision: real S2 L2 floor opening cut at lift shaft (hole open, floor solid)",
+                 fmt("hole=%.0f floorZ=%.2f", holeOpen ? 1.0 : 0.0, static_cast<double>(floorZ)));
+
+        // 乘浮台升井（0.4815 → 1.0, 3s）：玩家跟随平台穿过楼板开口到达 L2（z≈7.0）不坠落。
+        s2World.setPartDelta("PART_WatermillInt_FloatPlatform",
+                             glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 13.5f * 0.4815f)));
+        PlayerController liftPc;
+        liftPc.init(terrain, glm::vec3(-8.0f, 0.0f, 0.0f), err);
+        liftPc.setCollision(&s2World, true);
+        liftPc.resetAt(glm::vec3(-8.0f, 0.0f, 0.0f), 0.0f, 0.0f);
+        for (int i = 0; i < 180; ++i) {
+            const float v = 0.4815f + (1.0f - 0.4815f) * (static_cast<float>(i + 1) / 180.0f);
+            s2World.setPartDelta("PART_WatermillInt_FloatPlatform",
+                                 glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 13.5f * v)));
+            PlayerInput in;
+            liftPc.step(kStep, in);
+        }
+        const PlayerState upState = liftPc.state();
+        const bool lifted = upState.grounded && std::fabs(upState.pos.z - 7.0f) < 0.15f &&
+                            std::fabs(upState.pos.x + 8.0f) < 0.25f;
+        // 回程（1.0 → 0.4815, 3s）：玩家跟随平台下降回 L1（z≈0）。
+        for (int i = 0; i < 180; ++i) {
+            const float v = 1.0f - (1.0f - 0.4815f) * (static_cast<float>(i + 1) / 180.0f);
+            s2World.setPartDelta("PART_WatermillInt_FloatPlatform",
+                                 glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 13.5f * v)));
+            PlayerInput in;
+            liftPc.step(kStep, in);
+        }
+        const PlayerState downState = liftPc.state();
+        const bool lowered = downState.grounded && std::fabs(downState.pos.z) < 0.15f;
+        ch.check(lifted && lowered,
+                 "collision: player rides S2 float platform up through L2 opening (z=7) and back down (z=0)",
+                 fmt("upZ=%.2f grounded=%.0f downZ=%.2f", static_cast<double>(upState.pos.z),
+                     upState.grounded ? 1.0 : 0.0, static_cast<double>(downState.pos.z)));
+
+        // 基础水球命中 S2_tank_l（锚点 + offset 在水箱外侧）：世界碰撞更远时目标先被命中并发出 adjust_water_level。
+        {
+            std::vector<ReactionTarget> tgs;
+            ReactionTarget rt;
+            rt.id = "S2_tank_l";
+            rt.reaction = "water_container_valve";
+            rt.part = "PART_WatermillInt_PumpWheel";
+            rt.center = glm::vec3(-2.5f, 0.0f, 8.2f);
+            rt.halfExtents = glm::vec3(0.5f);
+            rt.continuous = true;
+            tgs.push_back(rt);
+            CombatRuntime cc;
+            cc.loadScene(tgs, {}, combatData, magic);
+            CombatQuery q;
+            q.worldSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (a.y < 0.5f && b.y >= 0.5f) {
+                    const float t = (0.5f - a.y) / (b.y - a.y);
+                    return CombatHit{t, a + (b - a) * t, glm::vec3(0.0f, -1.0f, 0.0f)};
+                }
+                return std::nullopt;
+            };
+            CombatTickInput cin;
+            cin.playerPos = glm::vec3(-2.5f, -2.0f, 7.0f);
+            cin.aimOrigin = glm::vec3(-2.5f, -2.0f, 8.2f);
+            cin.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+            cc.debugCastBasic(Element::Water, cin.aimOrigin, cin.aimDir);
+            bool hitBasic = false;
+            for (int i = 0; i < 60; ++i) {
+                cc.tick(kStep, cin, q);
+                for (const ReactionEvent& e : cc.drainReactionEvents())
+                    if (e.targetId == "S2_tank_l" && e.action == "adjust_water_level" &&
+                        e.tier == CastTier::Basic)
+                        hitBasic = true;
+            }
+            ch.check(hitBasic,
+                     "combat: basic water projectile reaches S2_tank_l outside tank wall (target beats world hit)");
+        }
+
+        // S1 楼板开口（升降台井口）与 S5 水面锚点存在性。
+        CollisionWorld s1Open;
+        const SceneDef* s1Def = world.findScene("scene_windmill");
+        s1Open.build(scans.at("scene_windmill").colMeshes, 1,
+                     s1Def ? s1Def->openings : std::vector<ColOpening>{});
+        float s1HoleZ = 0.0f, s1FloorZ = 0.0f;
+        const bool s1Hole = !s1Open.groundAt(-8.0f, 0.0f, 6.0f, 7.5f, s1HoleZ, n);
+        // S1 L2 中央 r<5 为中庭开口，取中庭外、升降台井口外的 (6,0) 验证楼板仍在。
+        const bool s1Floor =
+            s1Open.groundAt(6.0f, 0.0f, 6.0f, 7.5f, s1FloorZ, n) && std::fabs(s1FloorZ - 7.0f) < 0.05f;
+        const GlbStaticInfo& s5 = scans.at("scene_tide_fort");
+        std::unordered_set<std::string> s5Anchors;
+        for (const GlbAnchorInfo& a : s5.anchors) s5Anchors.insert(a.name);
+        bool s5WaterAnchors = s5Anchors.count("ANCHOR_water_pool_TideFort_01") == 1;
+        for (int lv = 0; lv <= 4; ++lv)
+            s5WaterAnchors = s5WaterAnchors &&
+                             s5Anchors.count("ANCHOR_water_ditch_TideFort_" + std::to_string(lv)) == 1;
+        ch.check(s1Hole && s1Floor && s5WaterAnchors,
+                 "collision/data: S1 L2 lift opening cut + S5 water anchors (ditch 0..4, pool) present",
+                 fmt("s1hole=%.0f s5water=%.0f", s1Hole ? 1.0 : 0.0, s5WaterAnchors ? 1.0 : 0.0));
     }
 
     // =====================================================================

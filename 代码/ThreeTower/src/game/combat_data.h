@@ -7,12 +7,15 @@
 #include <string>
 #include <vector>
 
+#include <glm/glm.hpp>
+
 namespace game {
 
 struct TargetDef {
     std::string id;        // 唯一
     std::string scene;     // 场景 id（如 scene_wind_outpost）
     std::string anchor;    // 触发锚点名（ANCHOR_*）
+    glm::vec3 offset{0.0f}; // 可选：相对锚点的世界偏移（引擎 Z-up；如 S2_tank_l 移到水箱外侧可被基础水球命中）
     std::string reaction;  // reactions.json 中的 reaction id
     std::string part;      // 可选：要驱动的 PART_* 节点名，空=无
     bool continuous = false; // M3: 强化通道每 tick（0.1s）持续发出反应事件（不去重）
@@ -39,7 +42,7 @@ struct EnemyShieldDef {
 // Boss / 队长参数（enemies.json "boss" 块，可选）。
 struct BossDef {
     bool defined = false;
-    std::string templateType = "captain";   // captain | millstone
+    std::string templateType = "captain";   // captain | millstone | sludge
     std::string triggerAnchor;
     float triggerRadius = 6.0f;
     std::string introCinematic;
@@ -92,6 +95,9 @@ struct BossDef {
     // M4：守护者护盾点视觉挂钩（每点覆盖层前缀 / 反应目标 id 前缀 / 破盾整体壳）
     std::string shieldOverlayPrefix = "OVERLAY_Roots_Boss_0";  // 每点隐藏节点前缀（空=无逐点覆盖层）
     std::string shieldTargetPrefix = "S1_root_0";              // targets.json 目标 id 前缀（VFX 定位）
+    // 护盾点反应动作门控（reactions.json action）：仅该 action 的命中才累积 exposure。
+    // 磨盘 break_roots（强化风）/ 泥沼怪 flush_mud（强化水）；空 = 不接受任何命中。
+    std::string shieldAction;
     std::string shellOverlay;                                  // 护盾整体覆盖层（泥沼怪 OVERLAY_SludgeShell）
     float liberateDuration = 4.5f;            // Liberate 演出时长（磨盘 4.5s / 泥沼怪 4.0s）
 };

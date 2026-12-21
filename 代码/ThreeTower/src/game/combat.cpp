@@ -348,6 +348,7 @@ void CombatRuntime::processContactDamage(const glm::vec3& playerPos, float playe
     const int actorCount = actors_.count();
     for (int i = 0; i < actorCount; ++i) {
         if (!actors_.alive(i)) continue;
+        if (actors_.dormant(i)) continue;   // 休眠的召唤预备 / 已击败 Boss 不造成接触伤害
         const EnemyDef* def = actors_.def(i);
         if (!def) continue;
         const int half = static_cast<int>(std::lround(def->contactDamageHalf));

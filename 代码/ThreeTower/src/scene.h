@@ -299,6 +299,14 @@ struct ItemVisual {
     float yaw = 0.0f;
 };
 
+// M4：程序化水面片（水面不在室内模型里，由引擎按 ANCHOR_water_* 放置；透明 pass 绘制）。
+struct WaterPlane {
+    glm::vec3 center{0.0f};    // 水面中心（Blender 世界坐标）
+    glm::vec2 halfSize{1.0f};  // XY 半宽 / 半长
+    glm::vec3 color{0.16f, 0.42f, 0.66f};   // 线性 RGB
+    float alpha = 0.60f;
+};
+
 // Per-frame state driving visibility, lighting, shadows and part animation.
 struct FrameState {
     glm::mat4 viewProj{1.0f};
@@ -353,6 +361,7 @@ struct FrameState {
     std::vector<NodeTint> nodeTints;   // per-item / per-actor tint + emissive overrides
     std::vector<GlowSprite> glowSprites;   // M2 additive glow sprites (empty = none)
     std::vector<ItemVisual> itemVisuals;   // M2 static item visibility / alpha overrides
+    std::vector<WaterPlane> waterPlanes;   // M4 procedural water surfaces (empty = none)
 
     int tideLevel = 1;          // 0..4, bridge rises at level == 2
 
@@ -438,6 +447,8 @@ private:
 
     // fire glow point sprites (dynamic, rebuilt each frame)
     GLuint glowVao_ = 0, glowVbo_ = 0;
+    // M4 water plane unit quad (XY plane, scaled/translated per WaterPlane)
+    GLuint waterVao_ = 0, waterVbo_ = 0, waterEbo_ = 0;
 };
 
 glm::mat4 gltfToWorldMatrix();

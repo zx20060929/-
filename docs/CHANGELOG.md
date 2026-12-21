@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · fix: M4 水线审查问题修复（守护者门控 / S2 可达性 / S5 水位与水面）
+
+对 M4 做独立只读审查（4 个 subagent 分域 + 主 Agent 复核）后修复：
+
+- `enemies.json` + `combat_data.h/.cpp` + `boss.h/.cpp` + `session.cpp`：守护者护盾点新增 `shieldAction` 反应动作门控（磨盘 `break_roots` / 泥沼怪 `flush_mud`，基础 `action=none` 不再累积 exposure）；Sludge `exposureNeeded` 3.0→2.0（单次 2.5s 强化水通道内可破一点）；二轮窗口超时狂怒不再清空已破护盾点（`shieldWashing()` 狂怒后为假）；`rootsCount` 校验 1..4；Millstone 补 `meleeClip: Attack_Slam`；护盾点坐标按编号排序，`_00` 等越界序号忽略。
+- `collision.h/.cpp` + `glbscan.cpp` + `scene.cpp` + `world.h/.cpp` + `scenes.json`：修复 `scene_watermill.glb` 三个 `COL_PART_*` 平移反向烘焙导致的错位（载入时加倍平移还原规范 §13.4 世界位置，不改 glb）；新增 `openings` 碰撞开口（S1 `COL_Floor_2` / S2 `COL_WatermillInt_Floor_2` 升降台井口 x -10..-6, y -2..2 挖空），玩家可乘浮台/升降台穿过 L2 楼板。
+- `puzzles.json` + `puzzle_data.h/.cpp` + `session.cpp` + `texts.json`：S2 浮台可双向（`S2_lift_up` / `S2_lift_down`，后者半径 1.8 仅平台范围内可用）；新增 `S2_climb_up`（`teleportAnchor/teleportOffset` 攀上高台，解决高台开关不可达）；`S2_tank_l` 目标加 `offset` 移到水箱外侧（基础水球可命中）；`S5_orb_water` 移除与 `S5_diary_02` 重复的 `diaryKey`；补 `toast.orb_water/fire`、`prompt.well_down/climb`；治水官日记文案与机制对齐。
+- `session.cpp` + `scene.h/.cpp`：S5 深沟 / 外院池程序化水面（`FrameState.waterPlanes`，深沟按 `ANCHOR_water_ditch_TideFort_0..4` 随水位）；水位 ≥3 禁用 `PART_TideFortInt_Bridge` 碰撞（踩上落水）+ S5 `killZ -2.6`；`FrameState.tideLevel` 仅 S5 室内生效（避免外景 `PART_Bridge` 被室内水位误抬）；S2 净化后 `PART_WatermillInt_Wheel`、`S2_tank` 后 `PumpWheel` 持续转动。
+- 其他：`puzzle.cpp` 已解 counter 保留实际水位（死亡重生不再改回 2）、`solveState` 不覆盖计数、`debugReloadPuzzles` 带 `counterInit`、`debugSyncPuzzles` 写档不污染 `currentScene`；`save.cpp` `tideLevel` 要求整数；`combat.cpp` 接触伤害跳过 dormant；`boss.cpp` Leap 落点改用移动后位置；阀门旋转循环累计且区分注/排方向；`debugGrantAllOrbs` 同步 clean；`propagateChains` 补解记入 solvedPuzzles。
+- `selftest.cpp`：`--game-selftest` 147→154 项（新增 7 项：护盾动作门控数据、S2 交互/开口/目标偏移、水位 3 持久化与 resetUnsolved 保留、真实 S2 COL_PART 位置、L2 开口+乘台升降模拟、基础水命中 S2_tank_l、S1 开口 + S5 水面锚点；并更新 Sludge 2.0s / 狂怒护盾断言）。
+- 文档：同步 `docs/项目现状.md`、`docs/玩法开发说明.md`、`代码/ThreeTower/README.md` 计数与状态（修正历史口径：M4a+M4b 实际新增 5 项、M4 共新增 13 项，134→147）。
+- 验证：g++ 完整构建；`--game-selftest` 154 PASS / `0 failure(s)`；`--selftest` 23 张 / 106 PASS / `0 failure(s)`；`--game` 外景、S5 室内、S2 室内各 7s 冒烟存活、stderr 空。
+
 ## 2026-12-21 · feat: M4c S2 水车磨坊谜题链 + M4d 泥沼怪守护者（M4 水线完成）
 
 - `puzzles.json`：S2 谜题链——`S2_trough`（progress：强化水 `flush_mud` 冲刷 → 隐藏三段水槽淤泥 / 水轮陷泥 + 浮台升起对接 0.4815）、`S2_well`（interact：浮台升顶 + 井底淤泥）、`S2_tank`（progress：左槽 `adjust_water_level` → `PART_WatermillInt_PumpWheel` 联动 + 水管淤泥 + 木箱浮起）、`S2_switch`（interact：石盘下压 + `PART_WatermillInt_Door_Core` 上提禁碰 + 门根须）、`S2_path_open`（chain → flag `S2:core_open`）；S2_well/switch 交互与两则日记。

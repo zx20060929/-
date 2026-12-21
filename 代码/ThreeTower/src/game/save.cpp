@@ -177,11 +177,12 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
     data.currentScene = scene->string;
     data.checkpointId = checkpoint->string;
     if (const json::Value* tide = root.find("tideLevel")) {
-        if (!tide->isNumber() || !std::isfinite(tide->number) || tide->number < 0.0 || tide->number > 4.0) {
+        if (!tide->isNumber() || !std::isfinite(tide->number) || tide->number < 0.0 || tide->number > 4.0 ||
+            std::floor(tide->number) != tide->number) {
             error = "save tideLevel out of range";
             return SaveLoadResult::Invalid;
         }
-        data.tideLevel = static_cast<int>(tide->number + 0.5);
+        data.tideLevel = static_cast<int>(tide->number);
     }
     const json::Value* progress = root.find("progress");
     if (progress) {

@@ -154,6 +154,40 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
             def.hasKillZ = true;
             def.killZ = static_cast<float>(kzv);
         }
+        // 可选：楼板碰撞开口（升降台/浮台穿越楼板）。每项 { col, x:[x0,x1], y:[y0,y1] }。
+        if (const json::Value* opv = sv.find("openings")) {
+            if (!opv->isArray()) {
+                error = ctx + ": openings must be an array";
+                return false;
+            }
+            int oi = 0;
+            for (const json::Value& ov : opv->array) {
+                const std::string octx = ctx + ".openings[" + std::to_string(oi++) + "]";
+                if (!ov.isObject()) {
+                    error = octx + ": must be an object";
+                    return false;
+                }
+                ColOpening op;
+                if (!readString(ov, "col", op.colNode, true, error, octx)) return false;
+                const json::Value* xr = ov.find("x");
+                const json::Value* yr = ov.find("y");
+                if (!xr || !xr->isArray() || xr->array.size() != 2 || !xr->array[0].isNumber() ||
+                    !xr->array[1].isNumber() || !yr || !yr->isArray() || yr->array.size() != 2 ||
+                    !yr->array[0].isNumber() || !yr->array[1].isNumber()) {
+                    error = octx + ": x / y must each be an array of 2 numbers";
+                    return false;
+                }
+                op.x0 = static_cast<float>(xr->array[0].number);
+                op.x1 = static_cast<float>(xr->array[1].number);
+                op.y0 = static_cast<float>(yr->array[0].number);
+                op.y1 = static_cast<float>(yr->array[1].number);
+                if (!(op.x0 < op.x1) || !(op.y0 < op.y1)) {
+                    error = octx + ": x0<x1 and y0<y1 required";
+                    return false;
+                }
+                def.openings.push_back(std::move(op));
+            }
+        }
         if (!readStringArray(sv, "checkpoints", def.checkpoints, error, ctx)) return false;
         if (!readStringArray(sv, "diaries", def.diaries, error, ctx)) return false;
 

@@ -13,6 +13,8 @@
 
 #include <glm/glm.hpp>
 
+#include "game/collision.h"
+
 namespace game {
 
 struct DoorDef {
@@ -61,8 +63,9 @@ struct SceneDef {
     std::vector<SceneActorDef> actors;
     std::vector<DoorDef> doors;  // outdoor only
     EnvironmentPreset env;       // lighting preset (scenes.json "lighting")
-    bool hasKillZ = false;       // 室内可选：低于该高度坠落回检查点（S2 水井竖井 -4.5）
+    bool hasKillZ = false;       // 室内可选：低于该高度坠落回检查点（S2 水井竖井 -4.5 / S5 深沟水池 -2.6）
     float killZ = 0.0f;
+    std::vector<ColOpening> openings;   // 可选：楼板碰撞开口（升降台/浮台穿越，scenes.json "openings"）
 
     bool isOutdoor() const { return kind == "outdoor"; }
 };

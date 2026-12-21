@@ -72,6 +72,9 @@
       "file": "scene_windmill.glb",
       "element": "wind",
       "sceneGroup": 1,
+      "openings": [
+        {"col": "COL_Floor_2", "x": [-10.0, -6.0], "y": [-2.0, 2.0]}
+      ],
       "lighting": {"sunScale": 0.30, "skyScale": 0.50, "groundScale": 0.55, "fogScale": 0.35, "fogDensity": 0.0060, "shadows": false},
       "entryAnchor": "ANCHOR_entry",
       "exitAnchor": "ANCHOR_exit_trigger",
@@ -116,6 +119,9 @@
       "element": "water",
       "sceneGroup": 2,
       "killZ": -4.5,
+      "openings": [
+        {"col": "COL_WatermillInt_Floor_2", "x": [-10.0, -6.0], "y": [-2.0, 2.0]}
+      ],
       "lighting": {"sunScale": 0.30, "skyScale": 0.50, "groundScale": 0.55, "fogScale": 0.35, "fogDensity": 0.0060, "shadows": false},
       "entryAnchor": "ANCHOR_entry_Watermill",
       "exitAnchor": "ANCHOR_exit_trigger_Watermill",
@@ -292,6 +298,7 @@
       "file": "scene_tide_fort.glb",
       "element": "water",
       "sceneGroup": 5,
+      "killZ": -2.6,
       "lighting": {"sunScale": 0.85, "skyScale": 0.95, "groundScale": 0.90, "fogScale": 0.70, "fogDensity": 0.0012, "shadows": true},
       "entryAnchor": "ANCHOR_entry_TideFort",
       "exitAnchor": "ANCHOR_exit_trigger_TideFort",

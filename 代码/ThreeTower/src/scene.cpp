@@ -1014,6 +1014,27 @@ bool SceneRenderer::init(std::string& err)
     glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(GlowVert), (void*)offsetof(GlowVert, size));
     glBindVertexArray(0);
 
+    // ---- M4 water plane quad (unit XY quad, normal +Z) ----
+    {
+        std::vector<Vertex> v(4);
+        v[0].pos = glm::vec3(-1.0f, -1.0f, 0.0f);
+        v[1].pos = glm::vec3(1.0f, -1.0f, 0.0f);
+        v[2].pos = glm::vec3(1.0f, 1.0f, 0.0f);
+        v[3].pos = glm::vec3(-1.0f, 1.0f, 0.0f);
+        for (Vertex& vx : v) {
+            vx.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+            vx.color = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+            vx.uv0 = glm::vec2(0.0f);
+            vx.uv1 = glm::vec2(0.0f);
+        }
+        const std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3};
+        DrawItem tmp;
+        buildInterleavedMesh(v, idx, tmp, buffers_);
+        waterVao_ = tmp.vao;
+        waterVbo_ = tmp.vbo;
+        waterEbo_ = tmp.ebo;
+    }
+
     glDisable(GL_CULL_FACE);   // all materials are double-sided (grass needs it)
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -1032,6 +1053,10 @@ void SceneRenderer::shutdown()
     glowVbo_ = 0;
     if (glowVao_) glDeleteVertexArrays(1, &glowVao_);
     glowVao_ = 0;
+    if (waterVao_) glDeleteVertexArrays(1, &waterVao_);
+    waterVao_ = 0;
+    waterVbo_ = 0;
+    waterEbo_ = 0;
     if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
     shadowFbo_ = 0;
     if (shadowTex_) glDeleteTextures(1, &shadowTex_);
@@ -1114,6 +1139,12 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
 
         if (startsWith(name, "COL_")) {
             sum.nodesCol++;
+            // 资源冻结修正：scene_watermill 的 3 个 COL_PART_* 把平移反向烘焙进了顶点，加倍平移还原。
+            if (game::legacyBakedColPart(assetId, name)) {
+                Mg[3][0] *= 2.0f;
+                Mg[3][1] *= 2.0f;
+                Mg[3][2] *= 2.0f;
+            }
             const glm::mat4 model = Tplace * C * Mg;
             game::ColMesh cm;
             cm.nodeName = name;
@@ -1985,7 +2016,7 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
         d.dist2 = glm::length2(st.camPos - center);
         draws.push_back(d);
     }
-    if (draws.empty()) return;
+    if (draws.empty() && st.waterPlanes.empty()) return;
     std::sort(draws.begin(), draws.end(), [](const TransparentDraw& a, const TransparentDraw& b) {
         return a.dist2 > b.dist2;   // farthest first
     });
@@ -2051,6 +2082,31 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
         glDrawElements(GL_TRIANGLES, it.indexCount, GL_UNSIGNED_INT, nullptr);
         lastDrawnItems++;
         lastDrawnTris += it.indexCount / 3;
+    }
+
+    // M4：程序化水面片（透明 pass，lit 着色 + 顶点 alpha × overlayAlpha）。
+    if (!st.waterPlanes.empty() && waterVao_) {
+        const glm::vec3 zeroEmissive(0.0f);
+        glUniform1i(mainU_.skinned, 0);
+        glUniform1i(mainU_.useVColor, 1);
+        glUniform1i(mainU_.useTex, 0);
+        glUniform1i(mainU_.mode, (int)Kind::Lit);
+        glUniform1f(mainU_.rough, 0.12f);
+        glUniform1i(mainU_.alphaMode, (int)AlphaMode::Blend);
+        glUniform3fv(mainU_.emissive, 1, &zeroEmissive.x);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindVertexArray(waterVao_);
+        for (const WaterPlane& wp : st.waterPlanes) {
+            const glm::mat4 model = glm::translate(glm::mat4(1.0f), wp.center) *
+                                    glm::scale(glm::mat4(1.0f), glm::vec3(wp.halfSize.x, wp.halfSize.y, 1.0f));
+            glUniformMatrix4fv(mainU_.model, 1, GL_FALSE, &model[0][0]);
+            glUniform1f(mainU_.overlayAlpha, glm::clamp(wp.alpha, 0.0f, 1.0f));
+            glUniform3fv(mainU_.tint, 1, &wp.color.x);
+            glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
+            lastDrawnItems++;
+            lastDrawnTris += 2;
+        }
     }
 
     glDepthMask(GL_TRUE);

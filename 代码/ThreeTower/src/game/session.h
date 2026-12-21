@@ -255,6 +255,7 @@ private:
     int tideLevel_ = 0;   // 潮闸堡水位 0..4（S5 水位谜题 drivesTide 计数同步；存档恢复）
     float angleWindmill_ = 0.0f;
     float angleWatermill_ = 0.0f;
+    float angleWatermillIndoor_ = 0.0f;   // S2 室内水轮 / 泵轮（数据化部件绕 X 持续转动）
     float angleVane_ = 0.0f;
 
     bool paused_ = false;

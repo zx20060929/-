@@ -89,6 +89,7 @@
       "id": "S2_tank_l",
       "scene": "scene_watermill",
       "anchor": "ANCHOR_water_tank_l_Watermill",
+      "offset": [0.0, -2.5, 1.0],
       "reaction": "water_container_valve",
       "part": "PART_WatermillInt_PumpWheel",
       "continuous": true
