@@ -434,6 +434,17 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     puzzles_.load(puzzleData_, save_.solvedPuzzles);
     puzzles_.restoreScene(activeScene_);
     applyPuzzleEffects(true);
+    // M3 E 交互点：解析当前场景交互锚点。
+    sceneInteractions_.clear();
+    for (const InteractionDef& in : puzzleData_.interactions()) {
+        if (in.scene != activeScene_) continue;
+        glm::vec3 ipos(0.0f);
+        if (!anchorPosition(activeScene_, in.anchor, ipos)) continue;
+        sceneInteractions_.push_back(ActiveInteraction{&in, ipos});
+    }
+    promptText_.clear();
+    diaryOpen_ = false;
+    diaryKey_.clear();
     updateActiveActors(0.0f);
     return true;
 }
@@ -913,7 +924,15 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         input_.consumeEdges();
     }
 
-    if (!paused_) {
+    if (diaryOpen_) {
+        // 日记纸张弹窗：世界冻结，E / Esc 关闭。
+        if (input_.pressed(Action::Interact) || input_.pressed(Action::Pause)) {
+            diaryOpen_ = false;
+            diaryKey_.clear();
+            promptText_.clear();
+        }
+        input_.consumeEdges();
+    } else if (!paused_) {
         // F2 调试：获得全部宝珠（M2 尚无宝珠发放流程，验收强化通道用）。
         if (input_.pressed(Action::DebugOrbs)) {
             debugGrantAllOrbs();
@@ -1063,6 +1082,22 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 }
                 hpHalf_ = pcs.hpHalf;
                 handleCombatEvents();
+                // M3 E 交互边沿：取最近可用交互点并执行。
+                if (input_.pressed(Action::Interact)) {
+                    const glm::vec3& pp = player_.state().pos;
+                    const InteractionDef* best = nullptr;
+                    float bestD = 1.0e9f;
+                    for (const ActiveInteraction& ai : sceneInteractions_) {
+                        if (!interactionAvailable(*ai.def)) continue;
+                        const float d = glm::length(horizontal2(pp, ai.pos));
+                        if (d > ai.def->radius || std::fabs(pp.z - ai.pos.z) > 2.6f) continue;
+                        if (d < bestD) {
+                            bestD = d;
+                            best = ai.def;
+                        }
+                    }
+                    if (best) runInteraction(*best);
+                }
                 input_.consumeEdges();   // 边沿只被第一个固定 tick 消费
                 accumulator_ -= kStep;
                 ++steps;
@@ -1070,6 +1105,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             // 保留未消费的 accumulator_ 余量（dt 已 clamp 0.1s，最多 6 步，不会无限累积）。
 
             updateCamera(dt);
+            updateInteractionPrompt();
 
             // ---- world triggers: doors / exit / checkpoint / death ----
             if (combat_.snapshot().player.dead || player_.state().pos.z < kKillPlaneZ) {
@@ -1256,7 +1292,8 @@ bool GameSession::grantOrb(const std::string& orb)
     save_.orbs.insert(orb);
     std::string werr;
     if (!saveNow(werr)) return false;
-    showToast("获得宝珠：" + orb, 2.2f, 1);
+    const std::string key = "toast.orb_" + orb;
+    showToast(texts_.has(key) ? texts_.get(key) : ("获得宝珠：" + orb), 2.4f, 1);
     return true;
 }
 
@@ -1393,6 +1430,78 @@ bool GameSession::overlayHidden(const std::string& node) const
     return overlays_.alphaFor(node) <= 0.0005f;
 }
 
+bool GameSession::interactionAvailable(const InteractionDef& in) const
+{
+    if (!in.requiresPuzzle.empty() && !puzzles_.isSolved(in.requiresPuzzle)) return false;
+    if (!in.requiresFlag.empty() && save_.flags.find(in.requiresFlag) == save_.flags.end()) return false;
+    bool hasAny = false;
+    bool allTaken = true;
+    if (!in.grantOrb.empty()) {
+        hasAny = true;
+        allTaken = allTaken && hasOrb(in.grantOrb);
+    }
+    if (!in.diaryKey.empty()) {
+        hasAny = true;
+        allTaken = allTaken && save_.diaries.count(in.diaryKey) > 0;
+    }
+    if (!in.solvePuzzle.empty()) {
+        hasAny = true;
+        allTaken = allTaken && puzzles_.isSolved(in.solvePuzzle);
+    }
+    if (hasAny && allTaken) return false;
+    return true;
+}
+
+bool GameSession::runInteraction(const InteractionDef& in)
+{
+    if (!interactionAvailable(in)) return false;
+    for (const PuzzleEffectDef& d : in.effects) {
+        PuzzleEffect e{d.op, d.target, d.value, d.duration};
+        applyPuzzleEffect(e, false);
+    }
+    if (!in.grantOrb.empty()) grantOrb(in.grantOrb);   // 幂等：已持有不再发放
+    if (!in.diaryKey.empty()) {
+        if (save_.diaries.insert(in.diaryKey).second) {
+            std::string werr;
+            saveNow(werr);
+            showToast(texts_.get("toast.diary_read"), 1.8f, 1);
+        }
+        diaryOpen_ = true;
+        diaryKey_ = in.diaryKey;
+        promptText_.clear();
+    }
+    if (!in.solvePuzzle.empty()) {
+        if (puzzles_.onInteract(in.solvePuzzle)) applyPuzzleEffects(false);
+    }
+    return true;
+}
+
+bool GameSession::debugRunInteraction(const std::string& id)
+{
+    const InteractionDef* in = puzzleData_.findInteraction(id);
+    if (!in) return false;
+    return runInteraction(*in);
+}
+
+void GameSession::updateInteractionPrompt()
+{
+    promptText_.clear();
+    if (diaryOpen_) return;
+    const glm::vec3& pp = player_.state().pos;
+    const InteractionDef* best = nullptr;
+    float bestD = 1.0e9f;
+    for (const ActiveInteraction& ai : sceneInteractions_) {
+        if (!interactionAvailable(*ai.def)) continue;
+        const float d = glm::length(horizontal2(pp, ai.pos));
+        if (d > ai.def->radius || std::fabs(pp.z - ai.pos.z) > 2.6f) continue;
+        if (d < bestD) {
+            bestD = d;
+            best = ai.def;
+        }
+    }
+    if (best) promptText_ = texts_.get(best->promptKey);
+}
+
 void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float& dist) const
 {
     target = camTarget_;
@@ -1442,6 +1551,20 @@ void GameSession::drawHud() const
     snap.toast = (saveToast_ > 0.0f) ? saveToastText_ : std::string();
     snap.paused = paused_;
     snap.fadeAlpha = fade_.alpha();
+    snap.prompt = promptText_;
+    if (diaryOpen_ && !diaryKey_.empty()) {
+        snap.diaryTitle = texts_.get("ui.diary_title");
+        snap.diaryText = texts_.get(diaryKey_);
+    }
+    // 序列谜题进度（当前场景首个未解 sequence）。
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_ || p.type != "sequence") continue;
+        if (puzzles_.isSolved(p.id)) continue;
+        snap.sequenceProgress = texts_.get("ui.bell_gate") + " " +
+                                std::to_string(puzzles_.sequenceIndex(p.id)) + " / " +
+                                std::to_string(p.steps.size());
+        break;
+    }
     snap.pos = player_.state().pos;
     snap.speed = player_.state().speed;
     snap.grounded = player_.state().grounded;

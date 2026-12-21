@@ -27,5 +27,24 @@
       ]
     }
   ],
-  "interactions": []
+  "interactions": [
+    {
+      "id": "S4_orb_wind",
+      "scene": "scene_wind_outpost",
+      "anchor": "ANCHOR_orb",
+      "radius": 2.6,
+      "promptKey": "prompt.orb_wind",
+      "requiresFlag": "boss:S4_captain",
+      "grantOrb": "wind",
+      "diaryKey": "diary.WindOutpost_02"
+    },
+    {
+      "id": "S4_diary_01",
+      "scene": "scene_wind_outpost",
+      "anchor": "ANCHOR_diary_WindOutpost_01",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.WindOutpost_01"
+    }
+  ]
 }

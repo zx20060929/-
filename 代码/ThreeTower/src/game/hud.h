@@ -27,6 +27,12 @@ struct HudSnapshot {
     std::string checkpoint;          // 检查点 id（可空）
     std::string notice;              // 6s 通知文本（可空）
     std::string toast;               // 顶部 toast 文本（可空）
+    std::string prompt;              // M3: E 交互提示（空 = 不显示）
+    std::string sequenceProgress;    // M3: 序列谜题进度（如 “风铃之门 1 / 3”）
+    std::string subtitle;            // M3: 演出字幕（空 = 不显示）
+    bool letterbox = false;          // M3: 演出黑边
+    std::string diaryTitle;          // M3: 日记纸张弹窗标题
+    std::string diaryText;           // M3: 日记正文（非空 = 显示弹窗）
     bool paused = false;
     float fadeAlpha = 0.0f;          // 渐黑遮罩 alpha 0..1
     glm::vec3 pos{0.0f};             // 玩家位置
@@ -49,6 +55,7 @@ struct HudSnapshot {
 // 8. 顶部居中 toast（toast 非空时，半透明黑底白字）
 // 9. 暂停遮罩（paused 时居中"已暂停 / Esc 继续 · 关闭窗口退出"）
 // 10. 底部居中操作提示一行（小字半透明）："WASD 移动 · 空格 跳跃 · Shift 翻滚 · 鼠标 左键施法 / 右键蓄力 · 1/2/3 元素 · F2 调试宝珠 · Esc 暂停"
+// 11. M3: E 交互提示（prompt）/ 右上角序列进度 / 居中纸张弹窗日记 / 演出字幕与黑边
 void drawHud(const HudSnapshot& snap);
 
 } // namespace game

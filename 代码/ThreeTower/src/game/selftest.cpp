@@ -1310,6 +1310,33 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             ch.check(applyOk, "session: applies hideOverlay / partMove / disableCol puzzle effects",
                      initOk ? "" : gerr);
 
+            // E 交互：requires 门控 / 宝珠幂等 / 日记入档
+            {
+                const std::filesystem::path ipath = pdir / "interaction.json";
+                SaveData f2 = defaultSave();
+                std::string serr3;
+                writeSaveAtomic(ipath, f2, serr3);
+                GameSession sess;
+                std::string gerr2;
+                const bool iok = sess.init(assetRoot, ipath, true, false, 0.0f, 0.0f, gerr2);
+                const bool gated = iok && !sess.debugRunInteraction("S4_orb_wind") && !sess.hasOrb("wind");
+                sess.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S4_captain", 1.0f, 0.0f});
+                const bool orbOk = sess.debugRunInteraction("S4_orb_wind") && sess.hasOrb("wind") &&
+                                   sess.hasDiary("diary.WindOutpost_02") && sess.diaryOpen();
+                const bool idem = !sess.debugRunInteraction("S4_orb_wind");
+                const bool diaryOnly = sess.debugRunInteraction("S4_diary_01") &&
+                                       sess.hasDiary("diary.WindOutpost_01");
+                SaveData onDisk;
+                std::string derr;
+                const bool persisted = loadSave(ipath, onDisk, derr) == SaveLoadResult::Ok &&
+                                       onDisk.orbs.count("wind") == 1 &&
+                                       onDisk.diaries.count("diary.WindOutpost_02") == 1 &&
+                                       onDisk.diaries.count("diary.WindOutpost_01") == 1 &&
+                                       onDisk.flags.count("boss:S4_captain") == 1;
+                ch.check(gated && orbOk && idem && diaryOnly && persisted,
+                         "session: E interaction gated by flag; orb idempotent; diary persisted");
+            }
+
             // 坏引用拒绝：步骤目标 / 部件 / OVERLAY / 文本 key
             auto copyData = [&](const std::filesystem::path& dst) {
                 std::error_code ec2;
@@ -1370,18 +1397,30 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 }
             }
             {
-                const std::filesystem::path d5 = pdir / "bad_texts";
+                const std::filesystem::path d5 = pdir / "bad_anchor";
                 copyData(d5);
-                std::ofstream f(d5 / "texts.json", std::ios::binary | std::ios::trunc);
+                const bool edited = replaceFileTextOnce(d5 / "puzzles.json", "\"anchor\": \"ANCHOR_orb\"",
+                                                        "\"anchor\": \"ANCHOR_no_such\"");
+                PuzzleData bad;
+                std::string berr;
+                if (!edited || bad.load(d5, exportDir, world, combatData, magic, &td, berr) || berr.empty()) {
+                    badRejected = false;
+                    badDetail = "interaction anchor";
+                }
+            }
+            {
+                const std::filesystem::path d6 = pdir / "bad_texts";
+                copyData(d6);
+                std::ofstream f(d6 / "texts.json", std::ios::binary | std::ios::trunc);
                 f << "{\"schema_version\":1,\"id\":\"texts\",\"strings\":{\"k\":1}}";
                 TextData badT;
                 std::string berr;
-                if (badT.load(d5, berr) || berr.empty()) {
+                if (badT.load(d6, berr) || berr.empty()) {
                     badRejected = false;
                     badDetail = "texts non-string";
                 }
             }
-            ch.check(badRejected, "puzzles/texts: bad references rejected (step target / PART / OVERLAY / text key)",
+            ch.check(badRejected, "puzzles/texts: bad references rejected (step target / PART / OVERLAY / anchor / text key)",
                      badDetail);
             std::filesystem::remove_all(pdir, pec);
         }

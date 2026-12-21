@@ -395,6 +395,105 @@ void drawPauseOverlay(const HudSnapshot& snap, ImVec2 ds, ImFont* font)
                IM_COL32(222, 224, 230, 225), kSubtitle);
 }
 
+// 11a. M3 E 交互提示（底部居中，操作提示上方）
+void drawInteractPrompt(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (snap.prompt.empty()) return;
+    constexpr float kFontSize = 17.0f;
+    const ImVec2 textSize = calcTextSize(font, kFontSize, snap.prompt.c_str());
+    const float badge = 30.0f;
+    const float padX = 14.0f;
+    const float padY = 8.0f;
+    const float gap = 10.0f;
+    const float totalW = badge + gap + textSize.x;
+    const float boxW = totalW + padX * 2.0f;
+    const float boxH = std::max(badge, textSize.y) + padY * 2.0f;
+    const float x = (ds.x - boxW) * 0.5f;
+    const float y = ds.y - 78.0f - boxH;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + boxW, y + boxH), IM_COL32(12, 14, 18, 180), 10.0f);
+    dl->AddRect(ImVec2(x, y), ImVec2(x + boxW, y + boxH), IM_COL32(240, 240, 240, 50), 10.0f, 0, 1.0f);
+    // E 键帽
+    const ImVec2 bMin(x + padX, y + (boxH - badge) * 0.5f);
+    dl->AddRectFilled(bMin, ImVec2(bMin.x + badge, bMin.y + badge), IM_COL32(236, 232, 220, 235), 6.0f);
+    dl->AddRect(bMin, ImVec2(bMin.x + badge, bMin.y + badge), IM_COL32(40, 34, 28, 230), 6.0f, 0, 1.5f);
+    drawTextCentered(dl, font, 18.0f, ImVec2(bMin.x + badge * 0.5f, bMin.y + badge * 0.5f),
+                     IM_COL32(30, 26, 22, 255), "E");
+    drawTextAt(dl, font, kFontSize,
+               ImVec2(bMin.x + badge + gap, y + (boxH - textSize.y) * 0.5f), kColText,
+               snap.prompt.c_str());
+}
+
+// 11b. M3 序列进度（右上角小面板）
+void drawSequenceProgress(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (snap.sequenceProgress.empty()) return;
+    constexpr float kFontSize = 15.0f;
+    const ImVec2 size = calcTextSize(font, kFontSize, snap.sequenceProgress.c_str());
+    const float padX = 12.0f;
+    const float padY = 7.0f;
+    const float x = ds.x - size.x - padX * 2.0f - 16.0f;
+    const float y = 16.0f;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + size.x + padX * 2.0f, y + size.y + padY * 2.0f),
+                      IM_COL32(0, 0, 0, 140), 8.0f);
+    dl->AddRect(ImVec2(x, y), ImVec2(x + size.x + padX * 2.0f, y + size.y + padY * 2.0f),
+                IM_COL32(255, 255, 255, 30), 8.0f, 0, 1.0f);
+    drawTextAt(dl, font, kFontSize, ImVec2(x + padX, y + padY), kColText, snap.sequenceProgress.c_str());
+}
+
+// 11c. M3 日记纸张弹窗
+void drawDiaryPopup(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (snap.diaryText.empty()) return;
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(0, 0, 0, 140));
+    const float paperW = std::min(760.0f, ds.x - 120.0f);
+    const float padX = 34.0f;
+    const float padY = 28.0f;
+    const float titleSize = 24.0f;
+    const float bodySize = 18.0f;
+    const float wrapW = std::max(160.0f, paperW - padX * 2.0f);
+    const ImVec2 bodyMeasure = calcTextSize(font, bodySize, snap.diaryText.c_str());
+    // 估算换行后的正文高度（按每行 wrapW 粗算）
+    const int approxLines = std::max(1, static_cast<int>(std::ceil(bodyMeasure.x / wrapW)));
+    const float bodyH = static_cast<float>(approxLines) * (bodySize * 1.55f) + 8.0f;
+    const float paperH = padY * 2.0f + titleSize + 18.0f + bodyH + 28.0f;
+    const float x = (ds.x - paperW) * 0.5f;
+    const float y = (ds.y - paperH) * 0.5f;
+    // 纸张底色与边框
+    dl->AddRectFilled(ImVec2(x + 4.0f, y + 6.0f), ImVec2(x + paperW + 4.0f, y + paperH + 6.0f),
+                      IM_COL32(0, 0, 0, 90), 6.0f);
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + paperW, y + paperH), IM_COL32(242, 232, 207, 250), 6.0f);
+    dl->AddRect(ImVec2(x, y), ImVec2(x + paperW, y + paperH), IM_COL32(96, 74, 48, 235), 6.0f, 0, 2.0f);
+    const ImU32 ink = IM_COL32(54, 40, 28, 255);
+    const char* title = snap.diaryTitle.empty() ? "手记" : snap.diaryTitle.c_str();
+    drawTextAt(dl, font, titleSize, ImVec2(x + padX, y + padY), ink, title);
+    dl->AddLine(ImVec2(x + padX, y + padY + titleSize + 8.0f),
+                ImVec2(x + paperW - padX, y + padY + titleSize + 8.0f), IM_COL32(120, 96, 64, 140), 1.0f);
+    const float bodyY = y + padY + titleSize + 18.0f;
+    dl->AddText(font, bodySize, ImVec2(x + padX, bodyY), ink, snap.diaryText.c_str(), nullptr, wrapW);
+    drawTextAt(dl, font, 14.0f,
+               ImVec2(x + paperW - padX - calcTextSize(font, 14.0f, "按 E 关闭").x, y + paperH - 28.0f),
+               IM_COL32(96, 74, 48, 200), "按 E 关闭");
+}
+
+// 11d. M3 演出黑边 + 字幕
+void drawLetterbox(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (snap.letterbox) {
+        const float barH = std::max(48.0f, ds.y * 0.11f);
+        dl->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(ds.x, barH), IM_COL32(0, 0, 0, 245));
+        dl->AddRectFilled(ImVec2(0.0f, ds.y - barH), ImVec2(ds.x, ds.y), IM_COL32(0, 0, 0, 245));
+    }
+    if (snap.subtitle.empty()) return;
+    constexpr float kFontSize = 20.0f;
+    const float barH = snap.letterbox ? std::max(48.0f, ds.y * 0.11f) : 60.0f;
+    const float y = ds.y - barH - 48.0f;
+    const ImVec2 size = calcTextSize(font, kFontSize, snap.subtitle.c_str());
+    const float x = (ds.x - size.x) * 0.5f;
+    dl->AddRectFilled(ImVec2(x - 16.0f, y - 8.0f), ImVec2(x + size.x + 16.0f, y + size.y + 8.0f),
+                      IM_COL32(0, 0, 0, 150), 6.0f);
+    drawTextAt(dl, font, kFontSize, ImVec2(x, y), IM_COL32(246, 244, 238, 255), snap.subtitle.c_str());
+}
+
 } // namespace
 
 void drawHud(const HudSnapshot& snap)
@@ -415,7 +514,11 @@ void drawHud(const HudSnapshot& snap)
     drawElementCluster(dl, snap, ds, font, currentIdx);             // 4 + 5
     drawCastBar(dl, snap, ds, font, currentElementColor);           // 6
     drawInfoPanel(snap);                                            // 7
+    drawSequenceProgress(dl, snap, ds, font);                       // 11b
     drawToast(dl, snap, ds, font);                                  // 8
+    drawInteractPrompt(dl, snap, ds, font);                         // 11a
+    drawLetterbox(dl, snap, ds, font);                              // 11d
+    drawDiaryPopup(dl, snap, ds, font);                             // 11c
     drawPauseOverlay(snap, ds, font);                               // 9（前景层）
     drawControlsHint(dl, ds, font);                                 // 10（背景层，仍位于前景暂停遮罩之下）
 }

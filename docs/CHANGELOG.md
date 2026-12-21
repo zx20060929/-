@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: E 交互与 texts.json 扩展
+
+- `puzzles.json`：新增 `interactions`（`S4_orb_wind` 宝珠台 requiresFlag `boss:S4_captain` + grantOrb wind + 日记；`S4_diary_01` 日记）；`texts.json` 新增 `ui.diary_title` / `ui.bell_gate`。
+- `session.h/.cpp`：交互点按场景解析锚点；每帧取最近可用项写 `promptText_`；固定 tick 中 `Interact(E)` 边沿执行交互（效果、`grantOrb` 幂等、日记入档 + 纸张弹窗、`solvePuzzle`）；`requiresPuzzle/requiresFlag` 门控与已取（宝珠/日记/已解谜题）去重；日记弹窗期间世界冻结、E/Esc 关闭；`grantOrb` toast 走 texts.json（`toast.orb_<orb>`）。
+- `hud.h/.cpp`：`HudSnapshot` 新增 `prompt / sequenceProgress / subtitle / letterbox / diaryTitle / diaryText`；新增 E 键帽提示、右上角序列进度、纸张样式日记弹窗、演出黑边与字幕绘制。
+- `--game-selftest`：新增 1 项（交互 requires 门控 / 宝珠幂等 / 日记入档与落盘）并扩展坏引用拒绝（交互锚点不存在的负向），总计 119 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 119 PASS / `0 failure(s)`。
+
 ## 2026-12-21 · feat: puzzles.json 底座与风铃序列门
 
 - 新增 `texts.h/.cpp` + `资源/玩法数据/texts.json`：schema 1 字符串表（谜题提示 / toast / 日记 / 字幕），`TextData::load/has/get`。
