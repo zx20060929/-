@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 统一固定步长、存档 v2 半心与进度/部件 API
+
+- `save.h/.cpp`：存档升级 v2（`hpHalf` 半心单位 1..20，可精确表示 0.5 心）；读 v1 档自动迁移（`hp` 心 ×2 夹到 1..10）；写档始终输出 v2。
+- `session.h/.cpp`：接入 `InputState`（Esc 暂停 / F2 调试宝珠 / 移动轴 / 跳跃边沿），暂停与渐黑期间丢弃边沿；固定步长循环统一推进玩家并保留 accumulator 余量（去掉 `steps>=6` 清零）；`hp_` 改 `hpHalf_`（上限取自 `player.json`）；`applyFrameState` 统一驱动 `clean/corrupt/tideLevel/angle*`；新增 `grantOrb/hasOrb/saveNow/debugGrantAllOrbs/setPartValue/setPartEnabled/setBuildingClean/setFortressCorrupt/setTideLevel`；`setPartValue` 同步 `partPoses_` 与 `COL_PART_*`；`init` 加载 `CombatData`。
+- `--game-selftest`：更新存档断言到 v2 并新增 3 项（v1→v2 迁移、奇数半心往返、宝珠进度 API 幂等写档与 F2 全宝珠），总计 93 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 93 PASS / `0 failure(s)`；`--selftest` 23 张 / `0 failure(s)`；`--game` 外景与 S4 室内各 5s 冒烟存活、stderr 空。
+
 ## 2026-12-21 · feat: M2 数据 / 输入 / 查询底座
 
 - `magic.h/.cpp`：`SpellCastDef` 新增 `projectileSpeed/projectileRadius/impactRadius/coneAngleDeg/damagePerTick`；解析 reaction `constraints` 与 combo `direction/effects`；新增 `actionVocabulary` 词表并校验 spell effects / reaction actions / combo effects；`spells.json` 基础法术补投射物参数、强化补 `damagePerTick`（0.125/0.25/0.25）并把 effects 统一为规范词；`reactions.json` 词表扩充 7 个效果词。

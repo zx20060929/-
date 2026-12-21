@@ -15,6 +15,8 @@
 #include <glm/glm.hpp>
 
 #include "game/collision.h"
+#include "game/combat_data.h"
+#include "game/input.h"
 #include "game/magic.h"
 #include "game/player.h"
 #include "game/save.h"
@@ -64,6 +66,27 @@ public:
     void setNodeStyle(const std::string& key, glm::vec3 tint, glm::vec3 emissive);
     void clearNodeStyles();
 
+    // ---- M2 progress / runtime hooks ----
+    // 记录宝珠并立即原子写档（强化魔法解锁依赖 save_.orbs）。
+    bool grantOrb(const std::string& orb);
+    bool hasOrb(const std::string& orb) const;
+    // 立即原子写档（成功清空 notice 并弹 toast）。
+    bool saveNow(std::string& error);
+    // F2 调试：获得风 / 水 / 火全部宝珠（M2 无宝珠发放流程，验收强化通道用）。
+    void debugGrantAllOrbs();
+    // 设置室内 PART_* 进度并同步渲染位姿与 COL_PART_* 碰撞（value 夹紧 [0,1]）。
+    bool setPartValue(const std::string& node, float value);
+    // 禁用 / 启用某个 COL_PART_* 部件的碰撞（藤蔓烧毁 / 门打开移除碰撞用）。
+    bool setPartEnabled(const std::string& partName, bool enabled);
+    int hpHalf() const { return hpHalf_; }
+    int maxHpHalf() const { return maxHpHalf_; }
+    // 外景建筑解放 / 堡垒污染 / 水位（游戏模式 FrameState 统一由 GameSession 驱动）。
+    void setBuildingClean(int index, bool clean);
+    void setFortressCorrupt(int index, bool corrupt);
+    void setTideLevel(int level);
+    const CombatData& combatData() const { return combatData_; }
+    const MagicData& magicData() const { return magicData_; }
+
 private:
     bool ensureSceneLoaded(const std::string& sceneId, std::string& error);
     bool anchorPosition(const std::string& sceneId, const std::string& anchorName, glm::vec3& out) const;
@@ -86,6 +109,8 @@ private:
     Terrain terrain_;
     World world_;
     MagicData magicData_;
+    CombatData combatData_;
+    InputState input_;
     PartStates parts_;
     PlayerController player_;
     CollisionWorld collision_;
@@ -124,14 +149,20 @@ private:
 
     FadeController fade_;
     float transitionCooldown_ = 0.0f;
-    int hp_ = 5;
+    int hpHalf_ = 10;
+    int maxHpHalf_ = 10;
+
+    // 游戏模式 FrameState 归属（不再取自查看器 ViewerState）。
+    bool clean_[kBuildings] = {false, false, false};
+    bool corrupt_[kFortresses] = {true, true, true};
+    int tideLevel_ = 1;
+    float angleWindmill_ = 0.0f;
+    float angleWatermill_ = 0.0f;
+    float angleVane_ = 0.0f;
 
     bool paused_ = false;
     bool firstUpdate_ = true;
     bool cursorCaptured_ = false;
-    bool prevEscape_ = false;
-    bool prevSpace_ = false;
-    bool pendingJump_ = false;
     bool skipMouse_ = true;
     bool cameraInit_ = false;
     float accumulator_ = 0.0f;

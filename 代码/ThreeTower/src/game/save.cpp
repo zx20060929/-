@@ -2,6 +2,7 @@
 
 #include "game/json.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -120,10 +121,12 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
         return SaveLoadResult::Invalid;
     }
     // 先做有限性与范围判断，再转换整数，避免 1e300 等有限大数转 int 的未定义行为。
-    if (!std::isfinite(ver->number) || std::abs(ver->number - 1.0) > 1.0e-6) {
+    if (!std::isfinite(ver->number) || (std::abs(ver->number - 1.0) > 1.0e-6 &&
+                                        std::abs(ver->number - 2.0) > 1.0e-6)) {
         error = "unsupported save version: " + std::to_string(ver->number);
         return SaveLoadResult::Invalid;
     }
+    const bool v1 = std::abs(ver->number - 1.0) <= 1.0e-6;
     const json::Value* scene = root.find("currentScene");
     if (!scene || !scene->isString() || scene->string.empty()) {
         error = "save missing currentScene";
@@ -134,25 +137,45 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
         error = "save missing checkpointId";
         return SaveLoadResult::Invalid;
     }
-    const json::Value* hp = root.find("hp");
-    if (!hp || !hp->isNumber()) {
-        error = "save missing hp";
-        return SaveLoadResult::Invalid;
-    }
-    if (!std::isfinite(hp->number) || hp->number < 1.0 || hp->number > 99.0) {
-        error = "save hp out of range";
-        return SaveLoadResult::Invalid;
-    }
-    const int hpValue = static_cast<int>(hp->number + 0.5);
-    if (std::abs(hp->number - static_cast<double>(hpValue)) > 1.0e-6) {
-        error = "save hp out of range";
-        return SaveLoadResult::Invalid;
-    }
 
     SaveData data;
+    if (v1) {
+        // v1 -> v2 迁移：hp 为整颗心，转为半心（1..10）。
+        const json::Value* hp = root.find("hp");
+        if (!hp || !hp->isNumber()) {
+            error = "save missing hp";
+            return SaveLoadResult::Invalid;
+        }
+        if (!std::isfinite(hp->number) || hp->number < 1.0 || hp->number > 99.0) {
+            error = "save hp out of range";
+            return SaveLoadResult::Invalid;
+        }
+        const int hpValue = static_cast<int>(hp->number + 0.5);
+        if (std::abs(hp->number - static_cast<double>(hpValue)) > 1.0e-6) {
+            error = "save hp out of range";
+            return SaveLoadResult::Invalid;
+        }
+        data.hpHalf = std::min(std::max(hpValue * 2, 1), 10);
+    } else {
+        const json::Value* hpHalf = root.find("hpHalf");
+        if (!hpHalf || !hpHalf->isNumber()) {
+            error = "save missing hpHalf";
+            return SaveLoadResult::Invalid;
+        }
+        if (!std::isfinite(hpHalf->number) || hpHalf->number < 1.0 || hpHalf->number > 20.0) {
+            error = "save hpHalf out of range";
+            return SaveLoadResult::Invalid;
+        }
+        const int halfValue = static_cast<int>(hpHalf->number + 0.5);
+        if (std::abs(hpHalf->number - static_cast<double>(halfValue)) > 1.0e-6) {
+            error = "save hpHalf out of range";
+            return SaveLoadResult::Invalid;
+        }
+        data.hpHalf = halfValue;
+    }
+    data.version = 2;
     data.currentScene = scene->string;
     data.checkpointId = checkpoint->string;
-    data.hp = hpValue;
     const json::Value* progress = root.find("progress");
     if (progress) {
         if (!progress->isObject()) {
@@ -189,7 +212,7 @@ bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, st
     os << "  \"version\": " << data.version << ",\n";
     os << "  \"currentScene\": \"" << escapeJson(data.currentScene) << "\",\n";
     os << "  \"checkpointId\": \"" << escapeJson(data.checkpointId) << "\",\n";
-    os << "  \"hp\": " << data.hp << ",\n";
+    os << "  \"hpHalf\": " << data.hpHalf << ",\n";
     os << "  \"progress\": {\n";
     os << "    \"solvedPuzzles\": "; writeStringArray(os, data.solvedPuzzles); os << ",\n";
     os << "    \"orbs\": "; writeStringArray(os, data.orbs); os << ",\n";

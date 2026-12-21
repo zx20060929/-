@@ -1263,7 +1263,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         SaveData sd = defaultSave();
         sd.currentScene = "scene_wind_outpost";
         sd.checkpointId = "ANCHOR_checkpoint_WindOutpost_02";
-        sd.hp = 4;
+        sd.hpHalf = 7;
         sd.solvedPuzzles.insert("wind_bells");
         sd.orbs.insert("wind");
         sd.diaries.insert("S4_diary_01");
@@ -1279,22 +1279,22 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         std::string lerr;
         const SaveLoadResult lres = loadSave(savePath, loadedData, lerr);
         const bool roundTrip = lres == SaveLoadResult::Ok && loadedData.currentScene == sd.currentScene &&
-                               loadedData.checkpointId == sd.checkpointId && loadedData.hp == sd.hp &&
-                               loadedData.solvedPuzzles == sd.solvedPuzzles && loadedData.orbs == sd.orbs &&
-                               loadedData.diaries == sd.diaries &&
+                               loadedData.checkpointId == sd.checkpointId && loadedData.hpHalf == sd.hpHalf &&
+                               loadedData.version == 2 && loadedData.solvedPuzzles == sd.solvedPuzzles &&
+                               loadedData.orbs == sd.orbs && loadedData.diaries == sd.diaries &&
                                loadedData.defeatedCaptains == sd.defeatedCaptains &&
                                loadedData.flags == sd.flags;
-        ch.check(roundTrip, "save: versioned JSON round-trip preserves scene/checkpoint/hp/progress", lerr);
+        ch.check(roundTrip, "save: versioned JSON round-trip preserves scene/checkpoint/hpHalf/progress", lerr);
 
         SaveData replacement = sd;
-        replacement.hp = 3;
+        replacement.hpHalf = 3;
         replacement.orbs.erase("wind");
         const bool overwriteWrote = writeSaveAtomic(savePath, replacement, serr);
         SaveData replacedData;
         std::string replacedErr;
         const SaveLoadResult replacedRes = loadSave(savePath, replacedData, replacedErr);
         const bool overwriteOk = overwriteWrote && replacedRes == SaveLoadResult::Ok &&
-                                 replacedData.hp == replacement.hp && replacedData.orbs == replacement.orbs &&
+                                 replacedData.hpHalf == replacement.hpHalf && replacedData.orbs == replacement.orbs &&
                                  !std::filesystem::exists(tmpPath, ec);
         ch.check(overwriteOk, "save: atomically replaces an existing save file", overwriteWrote ? replacedErr : serr);
 
@@ -1304,13 +1304,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         bool failedReplaceKeepsOld = false;
         if (saveLock != INVALID_HANDLE_VALUE) {
             SaveData blocked = replacement;
-            blocked.hp = 2;
+            blocked.hpHalf = 2;
             std::string blockedError;
             const bool replacementFailed = !writeSaveAtomic(savePath, blocked, blockedError);
             SaveData preserved;
             std::string preservedError;
             const bool oldSaveReadable = loadSave(savePath, preserved, preservedError) == SaveLoadResult::Ok &&
-                                         preserved.hp == replacement.hp && preserved.orbs == replacement.orbs;
+                                         preserved.hpHalf == replacement.hpHalf && preserved.orbs == replacement.orbs;
             failedReplaceKeepsOld = replacementFailed && !blockedError.empty() && oldSaveReadable;
             CloseHandle(saveLock);
         }
@@ -1325,17 +1325,43 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         std::string berr;
         const SaveLoadResult badRes = loadSave(tmpDir / "bad.json", badOut, berr);
         ch.check(badRes == SaveLoadResult::Invalid && !berr.empty() && badOut.currentScene == "outdoor" &&
-                     badOut.hp == 5,
+                     badOut.hpHalf == 10,
                  "save: malformed JSON falls back to default new game", berr);
 
         SaveData wrong = sd;
-        wrong.version = 2;
+        wrong.version = 3;
         writeSaveAtomic(tmpDir / "wrong.json", wrong, serr);
         SaveData wOut;
         std::string werr2;
         const SaveLoadResult wres = loadSave(tmpDir / "wrong.json", wOut, werr2);
         ch.check(wres == SaveLoadResult::Invalid && !werr2.empty(), "save: rejects unsupported version",
                  werr2);
+
+        {
+            // v1 -> v2 迁移：整数心 hp 转为半心 hpHalf
+            std::ofstream v1(tmpDir / "v1_save.json", std::ios::binary | std::ios::trunc);
+            v1 << "{\"version\": 1, \"currentScene\": \"scene_wind_outpost\", "
+                  "\"checkpointId\": \"ANCHOR_entry_WindOutpost\", \"hp\": 3, "
+                  "\"progress\": {\"orbs\": [\"wind\"]}}";
+        }
+        {
+            SaveData v1Out;
+            std::string v1Err;
+            const SaveLoadResult v1Res = loadSave(tmpDir / "v1_save.json", v1Out, v1Err);
+            ch.check(v1Res == SaveLoadResult::Ok && v1Out.version == 2 && v1Out.hpHalf == 6 &&
+                         v1Out.orbs.count("wind") == 1 && v1Out.currentScene == "scene_wind_outpost",
+                     "save: migrates v1 hp to v2 hpHalf (3 hearts -> 6 half-hearts)", v1Err);
+        }
+        {
+            SaveData odd = defaultSave();
+            odd.hpHalf = 7;
+            writeSaveAtomic(tmpDir / "v2_odd.json", odd, serr);
+            SaveData oddOut;
+            std::string oddErr;
+            const SaveLoadResult oddRes = loadSave(tmpDir / "v2_odd.json", oddOut, oddErr);
+            ch.check(oddRes == SaveLoadResult::Ok && oddOut.hpHalf == 7 && oddOut.version == 2,
+                     "save: v2 preserves odd half-heart values (3.5 hearts)", oddErr);
+        }
 
         {
             // B5 regression: 极端数值（1e300）必须在转 int 前被有限性/范围检查拒绝，不得触发 UB。
@@ -1395,6 +1421,33 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                afterSpawn.orbs.empty();
             ch.check(reset, "session: --spawn immediately overwrites old save on disk",
                      initOk ? aerr : gerr);
+        }
+
+        {
+            // 步骤4：宝珠进度 API（幂等 + 立即写档）、F2 调试宝珠、部件 setPartValue 返回值。
+            SaveData fresh = defaultSave();
+            const std::filesystem::path progPath = tmpDir / "progress.json";
+            writeSaveAtomic(progPath, fresh, serr);
+            GameSession session;
+            std::string gerr;
+            const bool initOk = session.init(assetRoot, progPath, false, false, 0.0f, 0.0f, gerr);
+            bool ok = initOk && !session.hasOrb("wind") && session.maxHpHalf() == 10 &&
+                      session.hpHalf() == 10;
+            ok = ok && session.grantOrb("wind") && session.hasOrb("wind");
+            ok = ok && !session.grantOrb("wind");   // 幂等：不重复发放
+            SaveData afterOrb;
+            std::string oerr;
+            ok = ok && loadSave(progPath, afterOrb, oerr) == SaveLoadResult::Ok &&
+                 afterOrb.orbs.count("wind") == 1 && afterOrb.hpHalf == 10;
+            session.debugGrantAllOrbs();
+            SaveData afterAll;
+            ok = ok && loadSave(progPath, afterAll, oerr) == SaveLoadResult::Ok &&
+                 afterAll.orbs.count("wind") == 1 && afterAll.orbs.count("water") == 1 &&
+                 afterAll.orbs.count("fire") == 1;
+            ok = ok && session.setPartValue("PART_Lift", 0.5f) &&
+                 !session.setPartValue("NO_SUCH_PART", 0.5f);
+            ch.check(ok, "session: grantOrb is idempotent and persists; debugGrantAllOrbs grants 3 orbs",
+                     initOk ? "" : gerr);
         }
 
         std::filesystem::remove_all(tmpDir, ec);

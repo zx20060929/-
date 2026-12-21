@@ -47,6 +47,8 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     if (!terrain_.load(terrainMeta, error)) return false;
     if (!world_.load(dataDir, error)) return false;
     if (!magicData_.load(dataDir, error)) return false;
+    if (!combatData_.load(dataDir, magicData_, error)) return false;
+    maxHpHalf_ = combatData_.player().maxHpHalf;
     parts_.init(world_);
     save_ = defaultSave();
     saveNotice_.clear();
@@ -115,16 +117,16 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
         initialIndoor_ = false;
     }
 
-    hp_ = save_.hp;
-    if (hp_ < 1) hp_ = 5;
-    if (hp_ > 5) hp_ = 5;
+    hpHalf_ = save_.hpHalf;
+    if (hpHalf_ < 1) hpHalf_ = maxHpHalf_;
+    if (hpHalf_ > maxHpHalf_) hpHalf_ = maxHpHalf_;
 
     // B1 修复：--new / --spawn 立即原子覆盖旧存档。否则玩家在户外直接退出（不进门、不踩
     // checkpoint）时旧存档仍在，下次普通启动会读回旧进度，"新游戏"失效。
     if (startNew || hasSpawn) {
         save_ = defaultSave();
         save_.currentScene = world_.outdoorSceneId();
-        save_.hp = hp_;
+        save_.hpHalf = hpHalf_;
         std::string werr;
         if (!writeSaveAtomic(savePathFs_, save_, werr)) setSaveNotice("存档写入失败：" + werr);
     }
@@ -373,7 +375,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
         save_.currentScene = activeScene_;
         save_.checkpointId.clear();
     }
-    save_.hp = hp_;
+    save_.hpHalf = hpHalf_;
 
     // B2 修复：首次进入外景也按出生朝向初始化相机，不再由 hadSceneSwitch_ 门控，
     // 否则初始相机在角色正面、而切场景返回后在背面，行为不一致。
@@ -412,13 +414,13 @@ void GameSession::beginTransition(const std::string& sceneId, const std::string&
     req.yaw = yaw;
     req.indoor = indoor;
     fade_.begin(req);
-    pendingJump_ = false;
+    input_.consumeEdges();   // 丢弃切换前的输入边沿
 }
 
 void GameSession::triggerRespawn()
 {
-    hp_ = 5;
-    save_.hp = hp_;
+    hpHalf_ = maxHpHalf_;
+    save_.hpHalf = hpHalf_;
     const SceneDef* def = world_.findScene(activeScene_);
     if (def && !def->isOutdoor()) {
         std::string anchor = checkpointId_.empty() ? def->entryAnchor : checkpointId_;
@@ -490,7 +492,7 @@ void GameSession::handleWorldTriggers()
         checkpointId_ = cp;
         save_.checkpointId = cp;
         save_.currentScene = activeScene_;
-        save_.hp = hp_;
+        save_.hpHalf = hpHalf_;
         std::string werr;
         if (writeSaveAtomic(savePathFs_, save_, werr)) {
             showToast("检查点已保存", 2.2f, 1);
@@ -606,15 +608,23 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         setCursorCaptured(window, true);
     }
 
+    // ---- 输入采样（InputState 统一轮询；边沿锁存到 consumeEdges） ----
+    input_.poll(window, true);
+
     // ---- pause toggle (Esc) ----
-    const bool escDown = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
-    if (escDown && !prevEscape_) {
+    if (input_.pressed(Action::Pause)) {
         paused_ = !paused_;
         setCursorCaptured(window, !paused_);
+        input_.consumeEdges();
     }
-    prevEscape_ = escDown;
 
     if (!paused_) {
+        // F2 调试：获得全部宝珠（M2 尚无宝珠发放流程，验收强化通道用）。
+        if (input_.pressed(Action::DebugOrbs)) {
+            debugGrantAllOrbs();
+            input_.consumeEdges();
+        }
+
         if (saveToast_ > 0.0f) {
             saveToast_ = std::max(0.0f, saveToast_ - dt);
             if (saveToast_ <= 0.0f) saveToastPriority_ = 0;
@@ -660,39 +670,32 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     transitionCooldown_ = 2.0f;
                 }
             }
-            prevSpace_ = (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
-            pendingJump_ = false;
+            input_.consumeEdges();   // 渐黑期间丢弃输入边沿
             player_.state().speed = 0.0f;
             player_.state().vel = glm::vec3(0.0f);
             updateCamera(dt);
         } else {
-            // ---- movement input (camera-relative) ----
-            glm::vec2 move(0.0f, 0.0f);
+            // ---- movement input (camera-relative, held 语义) ----
+            const glm::vec2 axis = input_.moveAxis();
             const glm::vec2 fwd(-std::cos(camYaw_), -std::sin(camYaw_));
             const glm::vec2 right(fwd.y, -fwd.x);
-            if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) move += fwd;
-            if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) move -= fwd;
-            if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) move += right;
-            if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) move -= right;
+            const glm::vec2 move = right * axis.x + fwd * axis.y;
 
-            const bool spaceDown = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
-            if (spaceDown && !prevSpace_) pendingJump_ = true;
-            prevSpace_ = spaceDown;
-
-            // ---- fixed-step simulation (60 Hz) ----
+            // ---- fixed-step simulation (60 Hz): 玩家 / 战斗运行时统一在此推进 ----
             accumulator_ += dt;
             const float kStep = 1.0f / 60.0f;
             int steps = 0;
             while (accumulator_ >= kStep && steps < 6) {
                 PlayerInput in;
                 in.move = move;
-                in.jump = pendingJump_;
-                pendingJump_ = false;
+                in.jump = input_.pressed(Action::Jump);
                 player_.step(kStep, in);
+                // 后续步骤：CombatRuntime::tick(kStep, ...) 在此推进（与玩家同一固定步长）。
+                input_.consumeEdges();   // 边沿只被第一个固定 tick 消费
                 accumulator_ -= kStep;
                 ++steps;
             }
-            if (steps >= 6) accumulator_ = 0.0f;
+            // 保留未消费的 accumulator_ 余量（dt 已 clamp 0.1s，最多 6 步，不会无限累积）。
 
             updateCamera(dt);
 
@@ -707,7 +710,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             updateActiveActors(dt);
         }
     } else {
-        prevSpace_ = (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
+        input_.consumeEdges();   // 暂停期间丢弃输入边沿，恢复时不会误触发
     }
 
     // ---- character rendering state (Nexo) ----
@@ -743,6 +746,14 @@ void GameSession::applyFrameState(FrameState& st) const
     st.partPoses = partPoses_;
     st.showEnemies = true;
     st.showCharacter = true;
+    // 游戏模式 FrameState 归属（S5）：建筑解放 / 堡垒污染 / 水位 / 外景角度由会话统一驱动，
+    // 不再取自查看器 ViewerState。
+    for (int i = 0; i < kBuildings; ++i) st.clean[i] = clean_[i];
+    for (int i = 0; i < kFortresses; ++i) st.corrupt[i] = corrupt_[i];
+    st.tideLevel = tideLevel_;
+    st.angleWindmill = angleWindmill_;
+    st.angleWatermill = angleWatermill_;
+    st.angleVane = angleVane_;
     st.nodeTints = nodeTints_;
     if (scene_) overlays_.apply(scene_->overlayNodes, st.overlayAlpha);
 
@@ -789,6 +800,70 @@ void GameSession::clearNodeStyles()
     nodeTints_.clear();
 }
 
+bool GameSession::grantOrb(const std::string& orb)
+{
+    if (orb.empty()) return false;
+    if (save_.orbs.find(orb) != save_.orbs.end()) return false;   // 幂等：不重复发放
+    save_.orbs.insert(orb);
+    std::string werr;
+    if (!saveNow(werr)) return false;
+    showToast("获得宝珠：" + orb, 2.2f, 1);
+    return true;
+}
+
+bool GameSession::hasOrb(const std::string& orb) const
+{
+    return save_.orbs.find(orb) != save_.orbs.end();
+}
+
+bool GameSession::saveNow(std::string& error)
+{
+    error.clear();
+    save_.currentScene = activeScene_;
+    save_.checkpointId = checkpointId_;
+    save_.hpHalf = hpHalf_;
+    if (writeSaveAtomic(savePathFs_, save_, error)) {
+        setSaveNotice("");
+        return true;
+    }
+    setSaveNotice("存档写入失败：" + error);
+    return false;
+}
+
+void GameSession::debugGrantAllOrbs()
+{
+    for (const SpellDef& s : magicData_.spells()) save_.orbs.insert(s.orb);
+    std::string werr;
+    if (saveNow(werr)) showToast("调试：已获得全部宝珠", 2.0f, 1);
+}
+
+bool GameSession::setPartValue(const std::string& node, float value)
+{
+    if (!parts_.setValue(node, value)) return false;
+    refreshPartPoses();   // 同步 partPoses_（渲染）与 COL_PART_*（碰撞）
+    return true;
+}
+
+bool GameSession::setPartEnabled(const std::string& partName, bool enabled)
+{
+    return collision_.setPartEnabled(partName, enabled);
+}
+
+void GameSession::setBuildingClean(int index, bool clean)
+{
+    if (index >= 0 && index < kBuildings) clean_[index] = clean;
+}
+
+void GameSession::setFortressCorrupt(int index, bool corrupt)
+{
+    if (index >= 0 && index < kFortresses) corrupt_[index] = corrupt;
+}
+
+void GameSession::setTideLevel(int level)
+{
+    tideLevel_ = std::clamp(level, 0, 4);
+}
+
 void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float& dist) const
 {
     target = camTarget_;
@@ -832,7 +907,8 @@ void GameSession::drawHud() const
     ImGui::Text("场景：%s", def ? def->name.c_str() : activeScene_.c_str());
     ImGui::Text("位置 (%.2f, %.2f, %.2f)  %s", static_cast<double>(ps.pos.x), static_cast<double>(ps.pos.y),
                 static_cast<double>(ps.pos.z), ps.grounded ? "着地" : "空中");
-    ImGui::Text("速度 %.1f m/s  生命 %d/5", static_cast<double>(ps.speed), hp_);
+    ImGui::Text("速度 %.1f m/s  生命 %d.%d / %d 心", static_cast<double>(ps.speed), hpHalf_ / 2,
+                (hpHalf_ % 2) * 5, maxHpHalf_ / 2);
     if (!checkpointId_.empty()) ImGui::Text("检查点：%s", checkpointId_.c_str());
     if (!saveNotice_.empty() && saveNoticeTime_ > 0.0f) ImGui::Text("%s", saveNotice_.c_str());
     ImGui::Separator();

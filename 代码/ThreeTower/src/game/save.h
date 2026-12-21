@@ -1,14 +1,15 @@
 // Versioned JSON save data + atomic checkpoint persistence (M1b, decision D5).
-// File layout (version 1):
+// File layout (version 2):
 // {
-//   "version": 1,
+//   "version": 2,
 //   "currentScene": "outdoor" | "scene_windmill" | ...,
 //   "checkpointId": "" | "ANCHOR_entry" | "ANCHOR_checkpoint_...",
-//   "hp": 5,
+//   "hpHalf": 10,
 //   "progress": {
 //     "solvedPuzzles": [], "orbs": [], "diaries": [], "defeatedCaptains": [], "flags": []
 //   }
 // }
+// Version 1 saves (integer "hp" in hearts) are migrated on load: hpHalf = clamp(hp * 2, 1, 10).
 #pragma once
 
 #include <filesystem>
@@ -18,10 +19,10 @@
 namespace game {
 
 struct SaveData {
-    int version = 1;
+    int version = 2;
     std::string currentScene = "outdoor";
     std::string checkpointId;
-    int hp = 5;
+    int hpHalf = 10;   // 半心单位（10 = 5 心；0.5 心伤害可精确表示）
     std::set<std::string> solvedPuzzles;
     std::set<std::string> orbs;
     std::set<std::string> diaries;
