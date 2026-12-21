@@ -5,6 +5,7 @@
 
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "game/puzzle_data.h"
@@ -21,7 +22,9 @@ struct PuzzleEffect {
 class PuzzleRuntime {
 public:
     // 载入数据与已解集合；已解谜题直接置为完成态（不重发效果，进入场景时用 restoreScene）。
-    void load(const PuzzleData& data, const std::set<std::string>& solved);
+    // counterInit：counter 谜题的计数初值（如潮闸堡水位存档值），缺省回退 goal/min。
+    void load(const PuzzleData& data, const std::set<std::string>& solved,
+              const std::unordered_map<std::string, int>* counterInit = nullptr);
     // 死亡 / 重进：未解谜题进度复位（并发出其 resetEffects）；已解保留。
     void resetUnsolved(const std::set<std::string>& solved);
     // 进入场景：对已解谜题幂等重放结束效果（由会话按 restore 模式应用）。

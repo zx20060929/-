@@ -5,7 +5,8 @@
 
 namespace game {
 
-void PuzzleRuntime::load(const PuzzleData& data, const std::set<std::string>& solved)
+void PuzzleRuntime::load(const PuzzleData& data, const std::set<std::string>& solved,
+                         const std::unordered_map<std::string, int>* counterInit)
 {
     data_ = &data;
     states_.clear();
@@ -19,7 +20,15 @@ void PuzzleRuntime::load(const PuzzleData& data, const std::set<std::string>& so
         st.solved = solved.find(def.id) != solved.end();
         st.seqIndex = st.solved ? static_cast<int>(def.steps.size()) : 0;
         st.progress = st.solved ? 1.0f : 0.0f;
-        st.counter = st.solved ? def.counterMax : def.counterMin;
+        const int goal = def.counterGoal > 0 ? def.counterGoal : def.counterMax;
+        st.counter = st.solved ? goal : def.counterMin;
+        if (def.type == "counter" && counterInit) {
+            auto it = counterInit->find(def.id);
+            if (it != counterInit->end()) {
+                st.counter = std::clamp(it->second, def.counterMin, def.counterMax);
+                if (goal > 0 && st.counter >= goal) st.solved = true;
+            }
+        }
         states_.push_back(st);
     }
     // 存档里前置已解但 chain 缺失（异常存档 / 调试钩子）时，进场景即补解，避免链式 flag 永久缺失。
@@ -168,12 +177,31 @@ void PuzzleRuntime::onReaction(const std::string& targetId, const std::string& a
             if (st.progress >= 1.0f - 1.0e-4f) solveState(st);
         } else if (def.type == "counter") {
             if (action != def.stepAction) continue;
-            if (!def.counterTarget.empty() && def.counterTarget != targetId) continue;
-            if (def.counterTarget.empty() &&
-                std::find(def.steps.begin(), def.steps.end(), targetId) == def.steps.end()) {
-                continue;
+            // 计算本次命中的增减量：counterSteps（多目标 ± 步进）优先，其次 counterTarget/counterValue。
+            int delta = 0;
+            if (!def.counterSteps.empty()) {
+                bool matched = false;
+                for (const CounterStepDef& cs : def.counterSteps) {
+                    if (cs.target == targetId) {
+                        delta = cs.value;
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) continue;   // 与本谜题无关的目标
+            } else {
+                if (!def.counterTarget.empty() && def.counterTarget != targetId) continue;
+                if (def.counterTarget.empty() &&
+                    std::find(def.steps.begin(), def.steps.end(), targetId) == def.steps.end()) {
+                    continue;
+                }
+                delta = def.counterValue;
             }
-            st.counter = std::clamp(st.counter + def.counterValue, def.counterMin, def.counterMax);
+            st.counter = std::clamp(st.counter + delta, def.counterMin, def.counterMax);
+            // M4 修复：计数达到目标值（counterGoal，默认 counterMax）即解开——
+            // 否则 counter 型谜题（水位 / 目标计数）只 clamp 计数、永远不会 solve。
+            const int goal = def.counterGoal > 0 ? def.counterGoal : def.counterMax;
+            if (st.counter >= goal) solveState(st);
         }
     }
     propagateChains();

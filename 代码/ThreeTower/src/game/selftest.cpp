@@ -1424,6 +1424,84 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
             ch.check(badRejected, "puzzles/texts: bad references rejected (step target / PART / OVERLAY / anchor / text key)",
                      badDetail);
+
+            // M4 前置修复回归：counter 谜题（多目标 ± 步进 + counterGoal）达到目标值即解开
+            {
+                const std::filesystem::path d7 = pdir / "counter";
+                copyData(d7);
+                const bool edited = replaceFileTextOnce(
+                    d7 / "puzzles.json",
+                    "\"type\": \"sequence\",\n      \"stepAction\": \"ring\",\n      \"steps\": [\"S4_bell_01\", \"S4_bell_02\", \"S4_bell_03\"],\n      \"resetOnWrong\": true,",
+                    "\"type\": \"counter\",\n      \"stepAction\": \"ring\",\n      \"counterSteps\": [{\"target\": \"S4_bell_01\", \"value\": 2}, {\"target\": \"S4_bell_02\", \"value\": -1}],\n      \"counterMin\": 0,\n      \"counterMax\": 4,\n      \"counterGoal\": 3,\n      \"resetOnWrong\": true,");
+                PuzzleData cpd;
+                std::string cerr2;
+                const bool cok = edited && cpd.load(d7, exportDir, world, combatData, magic, &td, cerr2);
+                bool counterOk = false;
+                std::string counterDetail;
+                if (cok) {
+                    PuzzleRuntime cpr;
+                    cpr.load(cpd, none);
+                    cpr.onReaction("S4_bell_01", "ring", "scene_wind_outpost", false);   // +2
+                    const bool step1 = cpr.counterOf("S4_bell_gate") == 2 && !cpr.isSolved("S4_bell_gate");
+                    cpr.onReaction("S4_bell_02", "ring", "scene_wind_outpost", false);   // -1
+                    const bool step2 = cpr.counterOf("S4_bell_gate") == 1;
+                    cpr.onReaction("S4_bell_01", "ring", "scene_wind_outpost", false);   // 达到 goal 3 → solve
+                    const bool solveOk = step1 && step2 && cpr.isSolved("S4_bell_gate") &&
+                                         cpr.counterOf("S4_bell_gate") == 3;
+                    PuzzleRuntime cpr2;
+                    cpr2.load(cpd, none);
+                    for (int i = 0; i < 5; ++i) cpr2.onReaction("S4_bell_02", "ring", "scene_wind_outpost", false);
+                    const bool clampOk = cpr2.counterOf("S4_bell_gate") == 0 && !cpr2.isSolved("S4_bell_gate");
+                    std::unordered_map<std::string, int> init{{"S4_bell_gate", 1}};
+                    PuzzleRuntime cpr3;
+                    cpr3.load(cpd, none, &init);
+                    const bool initOk = cpr3.counterOf("S4_bell_gate") == 1 && !cpr3.isSolved("S4_bell_gate");
+                    counterOk = solveOk && clampOk && initOk;
+                    counterDetail = fmt("solve=%d clamp=%d init=%d", solveOk ? 1.0 : 0.0, clampOk ? 1.0 : 0.0,
+                                        initOk ? 1.0 : 0.0);
+                } else {
+                    counterDetail = edited ? cerr2 : "replace failed";
+                }
+                ch.check(counterOk, "puzzle: counter solves at counterGoal with per-target ±steps (M4 fix)",
+                         counterDetail);
+            }
+            // 坏 stepAction / 坏 cinematic 目标 / 无来源 requiresFlag 拒绝
+            {
+                bool badRejected2 = true;
+                std::string badDetail2;
+                const std::filesystem::path d8 = pdir / "bad_action";
+                copyData(d8);
+                const bool e1 = replaceFileTextOnce(d8 / "puzzles.json", "\"stepAction\": \"ring\"",
+                                                    "\"stepAction\": \"no_such_action\"");
+                PuzzleData bad;
+                std::string berr;
+                if (!e1 || bad.load(d8, exportDir, world, combatData, magic, &td, berr) || berr.empty()) {
+                    badRejected2 = false;
+                    badDetail2 = "stepAction vocabulary";
+                }
+                const std::filesystem::path d9 = pdir / "bad_cine";
+                copyData(d9);
+                const bool e2 = replaceFileTextOnce(d9 / "puzzles.json", "{\"op\": \"hideOverlay\", \"target\": \"OVERLAY_Roots_Gate\"}",
+                                                    "{\"op\": \"cinematic\", \"target\": \"NO_SUCH_CINE\"}");
+                PuzzleData bad2;
+                std::string berr2;
+                if (!e2 || bad2.load(d9, exportDir, world, combatData, magic, &td, berr2) || berr2.empty()) {
+                    badRejected2 = false;
+                    badDetail2 = "cinematic target";
+                }
+                const std::filesystem::path d10 = pdir / "bad_flag";
+                copyData(d10);
+                const bool e3 = replaceFileTextOnce(d10 / "puzzles.json", "\"requiresFlag\": \"boss:S4_captain\"",
+                                                    "\"requiresFlag\": \"boss:nope\"");
+                PuzzleData bad3;
+                std::string berr3;
+                if (!e3 || bad3.load(d10, exportDir, world, combatData, magic, &td, berr3) || berr3.empty()) {
+                    badRejected2 = false;
+                    badDetail2 = "requiresFlag source";
+                }
+                ch.check(badRejected2, "puzzles: bad stepAction / cinematic target / flag source rejected",
+                         badDetail2);
+            }
             std::filesystem::remove_all(pdir, pec);
 
             // 演出时间线：多镜头推进 / 字幕时序 / 推近 / 跳过 / 黑边

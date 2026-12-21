@@ -282,6 +282,11 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                     error = ectx + ": text key not found in texts.json";
                     return false;
                 }
+            } else if (e.op == "cinematic") {
+                if (texts && !texts->findCinematic(e.target)) {
+                    error = ectx + ": cinematic id '" + e.target + "' not found in texts.json";
+                    return false;
+                }
             } else if (e.op == "flag") {
                 if (e.target.empty()) {
                     error = ectx + ": empty flag";
@@ -330,6 +335,16 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
             error = ctx + ": 'stepAction' must not be empty";
             return false;
         }
+        // stepAction 必须在 reactions.json 动作词表内（避免拼写错误静默失效）。
+        {
+            bool actionKnown = false;
+            for (const std::string& a : magic.actionVocabulary())
+                if (a == p.stepAction) { actionKnown = true; break; }
+            if (!actionKnown) {
+                error = ctx + ": stepAction '" + p.stepAction + "' not in reactions.json actionVocabulary";
+                return false;
+            }
+        }
         if (!readStringArray(value, "steps", p.steps, false, error, ctx) ||
             !readStringArray(value, "requires", p.requiresPuzzles, false, error, ctx)) {
             return false;
@@ -342,6 +357,8 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
             return false;
         }
         if (!readString(value, "counterTarget", p.counterTarget, false, error, ctx) ||
+            !readInt(value, "counterGoal", p.counterGoal, false, error, ctx) ||
+            !readBool(value, "drivesTide", p.drivesTide, false, error, ctx) ||
             !readString(value, "resetTextKey", p.resetTextKey, false, error, ctx) ||
             !readString(value, "completeTextKey", p.completeTextKey, false, error, ctx)) {
             return false;
@@ -353,6 +370,46 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
         if (p.counterMax < p.counterMin) {
             error = ctx + ": counterMax must be >= counterMin";
             return false;
+        }
+        if (p.counterGoal > 0 && (p.counterGoal < p.counterMin || p.counterGoal > p.counterMax)) {
+            error = ctx + ": counterGoal must be within [counterMin, counterMax]";
+            return false;
+        }
+        // counterSteps：多目标 ± 步进（目标须在 targets.json 且属于本场景）。
+        if (const json::Value* steps = value.find("counterSteps")) {
+            if (!steps->isArray()) {
+                error = ctx + ": 'counterSteps' must be an array";
+                return false;
+            }
+            int si = 0;
+            for (const json::Value& sv : steps->array) {
+                const std::string sctx = ctx + ".counterSteps[" + std::to_string(si++) + "]";
+                if (!sv.isObject()) {
+                    error = sctx + ": must be an object";
+                    return false;
+                }
+                CounterStepDef cs;
+                if (!readString(sv, "target", cs.target, true, error, sctx) ||
+                    !readInt(sv, "value", cs.value, true, error, sctx)) {
+                    return false;
+                }
+                if (cs.value == 0) {
+                    error = sctx + ": value must be non-zero";
+                    return false;
+                }
+                const TargetDef* t = nullptr;
+                for (const TargetDef& td : combat.targets())
+                    if (td.id == cs.target) t = &td;
+                if (!t) {
+                    error = sctx + ": target '" + cs.target + "' not found in targets.json";
+                    return false;
+                }
+                if (t->scene != p.scene) {
+                    error = sctx + ": target '" + cs.target + "' belongs to scene '" + t->scene + "'";
+                    return false;
+                }
+                p.counterSteps.push_back(std::move(cs));
+            }
         }
         if (p.type == "sequence" && p.steps.empty()) {
             error = ctx + ": sequence puzzle requires non-empty 'steps'";
@@ -445,6 +502,17 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
         }
     }
 
+    // flag 来源收集（供 requiresFlag 校验）：Boss defeatFlag / 谜题与交互的 flag 效果 / 演出 endEffects flag。
+    std::unordered_set<std::string> knownFlags;
+    for (const EnemyDef& ed : combat.enemies())
+        if (ed.boss.defined && !ed.boss.defeatFlag.empty()) knownFlags.insert(ed.boss.defeatFlag);
+    for (const CinematicDef& cd : (texts ? texts->cinematics() : std::vector<CinematicDef>{}))
+        for (const PuzzleEffectDef& fx : cd.endEffects)
+            if (fx.op == "flag") knownFlags.insert(fx.target);
+    for (const PuzzleDef& p : candidate.puzzles_)
+        for (const PuzzleEffectDef& fx : p.effects)
+            if (fx.op == "flag") knownFlags.insert(fx.target);
+
     // ---- interactions ----
     std::unordered_set<std::string> interactionIds;
     if (const json::Value* interValues = root.find("interactions")) {
@@ -509,6 +577,11 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                 error = ctx + ": unknown solvePuzzle '" + in.solvePuzzle + "'";
                 return false;
             }
+            if (!in.requiresFlag.empty() && knownFlags.find(in.requiresFlag) == knownFlags.end()) {
+                error = ctx + ": requiresFlag '" + in.requiresFlag +
+                        "' has no source (boss defeatFlag / puzzle or cinematic flag effect)";
+                return false;
+            }
             if (!in.grantOrb.empty() && !orbKnown(in.grantOrb)) {
                 error = ctx + ": unknown orb '" + in.grantOrb + "'";
                 return false;
@@ -527,6 +600,9 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                 !validateEffects(in.effects, in.scene, scan, ctx + ".effects")) {
                 return false;
             }
+            // 交互自身的 flag 效果计入来源（后续交互可依赖）。
+            for (const PuzzleEffectDef& fx : in.effects)
+                if (fx.op == "flag") knownFlags.insert(fx.target);
             candidate.interactions_.push_back(std::move(in));
         }
     }

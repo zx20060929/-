@@ -3,6 +3,17 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · fix: M4 前置修复（counter 谜题永不解开 / 数据校验补缺 / 硬编码 toast 迁移）
+
+M3 审查遗留问题修复，为 M4 水线铺路：
+
+- `puzzle.cpp`：修复 `onReaction` 的 counter 分支只 clamp 计数、永不 `solveState` 的问题——计数达到 `counterGoal`（默认 `counterMax`）即解开；新增 `counterSteps`（多目标 ± 步进，S5 注水阀 +1 / 排水阀 -1 用）与 `counterGoal`（水位 0..4 中达到 2 即解）支持；`PuzzleRuntime::load` 接受 `counterInit`（counter 谜题计数初值，供存档水位恢复）。
+- `puzzle_data.cpp`：引用校验补缺——`stepAction` 必须在 reactions.json 词表内、`cinematic` 效果的 target 必须是 texts.json 中的演出 id、`requiresFlag` 必须有来源（Boss defeatFlag / 谜题或演出 flag 效果）、`counterSteps` 目标须存在于 targets.json 且属同场景、`counterGoal` 须在 [min,max] 内。
+- `session.cpp`：`handleReactionEvent` 中「风轮转动 / 干草燃烧 / 火盆点燃 / 火盆熄灭 / 火势被吹动」中文 toast 迁移到 texts.json（`toast.vane_turn` 等 5 键）；新增水反应（`adjust_water_level` / `flush_mud`）最小反馈：目标处溅水花粒子 + 阀门部件转动积累（+0.34/次）。
+- `scenes.json`：`scene_watermill` / `scene_beacon` 补 `element: water` / `fire`（此前缺失，Shade 变体选择依赖）；`targets.json` 过期的「M2 最小注册表」notes 更新；`puzzles.json` 补 S1 两处日记交互（M3 审查发现 S1 日记无交互，数据修复）。
+- `--game-selftest`：新增 2 项（counter 多目标 ± 步进达到 counterGoal 解开 / clamp / counterInit 恢复；坏 stepAction / 坏 cinematic 目标 / 无来源 requiresFlag 拒绝），共 136 项。
+- 验证：全部 `src/game/*.cpp` 通过 `g++ -std=c++20 -fsyntax-only`（本机 MSBuild 被安全策略拦截，与 M3 相同）；纯逻辑谜题回归含在自检中。
+
 ## 2026-12-21 · fix: M3 审查修复（Boss 软锁 / DoT 绕门 / 存档恢复幂等）
 
 对 M3 做独立只读审查（4 个 subagent 分域 + 主 Agent 复核）后修复的问题：

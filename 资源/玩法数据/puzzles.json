@@ -134,6 +134,22 @@
       "promptKey": "prompt.door_core",
       "requiresPuzzle": "S1_crate",
       "solvePuzzle": "S1_door"
+    },
+    {
+      "id": "S1_diary_01",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_diary_01",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Windmill_01"
+    },
+    {
+      "id": "S1_diary_02",
+      "scene": "scene_windmill",
+      "anchor": "ANCHOR_diary_02",
+      "radius": 2.2,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Windmill_02"
     }
   ]
 }

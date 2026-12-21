@@ -30,6 +30,12 @@ struct LinkedPartDef {
     bool reverse = false; // 反向（齿轮交替）
 };
 
+// counter 谜题的多目标 ±步进（S5 注水阀 +1 / 排水阀 -1）。
+struct CounterStepDef {
+    std::string target;   // targets.json 目标 id
+    int value = 1;        // 命中时的增减量（可负）
+};
+
 struct PuzzleDef {
     std::string id;
     std::string scene;
@@ -42,7 +48,10 @@ struct PuzzleDef {
     int counterValue = 1;         // counter：每次命中增减值
     int counterMin = 0;
     int counterMax = 0;
+    int counterGoal = -1;         // counter：计数达到该值即解开（-1 = counterMax）
     std::string counterTarget;    // counter：对应 target id
+    std::vector<CounterStepDef> counterSteps;   // counter：多目标 ±步进（非空时优先于 counterValue）
+    bool drivesTide = false;      // counter：计数即潮闸堡水位（会话驱动浮桥 / 存档）
     std::vector<std::string> requiresPuzzles;   // chain：依赖谜题 id
     std::vector<LinkedPartDef> linkedParts;
     std::vector<PuzzleEffectDef> resetEffects;

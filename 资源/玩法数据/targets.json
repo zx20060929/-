@@ -79,8 +79,9 @@
     }
   ],
   "notes": [
-    "M2 反应演示最小注册表：仅支持幂等触发演示（重复命中同一目标结果一致），不做风铃顺序校验、不开关门、不记录序列。",
-    "风铃序列/开门、风车谜题、干草带蔓延、火盆顺序与 Boss 逻辑归 M3 的 puzzles.json 与后续玩法代码。",
-    "节点核对：PART_Bell_01..03 / PART_VaneWheel / PART_BeaconInt_HayStrip / PART_CinderRidgeInt_Brazier_01 均见资源/玩法数据/parts.json；锚点均见 export/*_export_report.txt。"
+    "反应目标注册表（M2 建表，M3 起供 puzzles.json 步骤/计数引用，M4 起含守护者护盾点）。",
+    "风铃序列/开门、风车谜题、干草带蔓延、火盆顺序与 Boss 逻辑由 puzzles.json 与 BossRuntime 驱动。",
+    "S5 阀门目标（water_container_valve）与 S2 淤泥/发光点目标（sludge，仅强化水）见对应条目。",
+    "节点核对：PART_* 引用均见资源/玩法数据/parts.json；锚点均见 export/*_export_report.txt。"
   ]
 }

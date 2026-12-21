@@ -1038,19 +1038,49 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
         if (hasPart && !isLinkedPart(e.part)) {
             setPartValue(e.part, std::min(1.0f, parts_.value(e.part) + 0.25f));
         }
-        showToast("风轮转动", 1.2f, 0);
+        showToast(texts_.get("toast.vane_turn"), 1.2f, 0);
     } else if (e.action == "burn") {
         if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.6f, 0.3f), glm::vec3(0.5f, 0.15f, 0.05f));
-        showToast("干草燃烧", 1.2f, 0);
+        showToast(texts_.get("toast.hay_burn"), 1.2f, 0);
     } else if (e.action == "light") {
         if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.8f, 0.5f), glm::vec3(0.6f, 0.25f, 0.05f));
-        showToast("火盆点燃", 1.2f, 0);
+        showToast(texts_.get("toast.brazier_lit"), 1.2f, 0);
     } else if (e.action == "extinguish") {
         if (hasPart) clearNodeStyle(e.part);
-        showToast("火盆熄灭", 1.2f, 0);
+        showToast(texts_.get("toast.brazier_out"), 1.2f, 0);
     } else if (e.action == "fan_flame") {
         if (hasPart) setNodeStyle(e.part, glm::vec3(1.0f, 0.7f, 0.4f), glm::vec3(0.4f, 0.15f, 0.03f));
-        showToast("火势被吹动", 1.2f, 0);
+        showToast(texts_.get("toast.fan_flame"), 1.2f, 0);
+    } else if (e.action == "adjust_water_level" || e.action == "flush_mud") {
+        // M4 水线：水反应最小反馈——目标处溅水花 + 阀门/水车部件转动积累。
+        if (hasPart && !isLinkedPart(e.part)) {
+            setPartValue(e.part, std::min(1.0f, parts_.value(e.part) + 0.34f));
+        }
+        glm::vec3 center(0.0f);
+        bool found = false;
+        for (const TargetDef& t : combatData_.targets()) {
+            if (t.id != e.targetId) continue;
+            if (scene_) {
+                if (const Anchor* a = scene_->findAnchor(activeSceneGroup_, t.anchor)) {
+                    center = a->world;
+                    found = true;
+                }
+            }
+            break;
+        }
+        if (found) {
+            for (int k = 0; k < 5; ++k) {
+                const float ang = (float(k) + 0.5f) * (6.2831853f / 5.0f);
+                VfxParticle p;
+                p.pos = center;
+                p.vel = glm::vec3(std::cos(ang) * 1.6f, std::sin(ang) * 1.6f, 1.4f);
+                p.life = 0.3f;
+                p.maxLife = 0.3f;
+                p.color = elementGlowColor(Element::Water);
+                p.size = 0.24f;
+                vfxParticles_.push_back(p);
+            }
+        }
     }
 }
 
