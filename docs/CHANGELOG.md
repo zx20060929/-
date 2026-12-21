@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: 演出系统（cinematic）
+
+- 新增 `cinematic.h/.cpp`：`CinematicRuntime`——多镜头时间线（pos/lookAt/moveIn 推近/hold/字幕 textDelay）、`tick` 自然结束、`skip` 跳过、`frame()` 输出 `{camPos, lookAt, subtitle, letterbox}` 纯数据。
+- `texts.h/.cpp` + `texts.json`：`cinematics[]`（id / scene / skippable / letterbox / shots / endEffects）解析与文本 key 校验；新增 `S4_captain_intro` / `S4_captain_end`（endEffects：隐藏 `OVERLAY_Crystals_Orb` + flag `boss:S4_captain`）/ `S1_millstone_intro` / `S1_millstone_end`（flag `boss:S1_millstone`）。
+- `session.h/.cpp`：`startCinematic`（解析当前场景锚点）/`finishCinematic`（应用 endEffects）；演出期间世界冻结（跳过战斗/玩家固定步）、E/空格跳过、Esc 暂停冻结时间线、禁止场景切换；`syncCamera` 按 camPos/lookAt 换算 target/yaw/pitch/dist 绕过碰撞；`cinematic` 效果 op 触发；HUD 填入 subtitle/letterbox 并在演出时清空提示与进度。
+- `--game-selftest`：新增 2 项（演出时间线推进/字幕时序/推近/跳过/黑边；cinematics 加载与机位锚点 glbscan 校验），总计 121 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 121 PASS / `0 failure(s)`。
+
 ## 2026-12-21 · feat: E 交互与 texts.json 扩展
 
 - `puzzles.json`：新增 `interactions`（`S4_orb_wind` 宝珠台 requiresFlag `boss:S4_captain` + grantOrb wind + 日记；`S4_diary_01` 日记）；`texts.json` 新增 `ui.diary_title` / `ui.bell_gate`。

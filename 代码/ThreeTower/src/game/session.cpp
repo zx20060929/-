@@ -510,7 +510,7 @@ void GameSession::triggerRespawn()
 
 void GameSession::handleWorldTriggers()
 {
-    if (!scene_ || transitionCooldown_ > 0.0f || fade_.active()) return;
+    if (!scene_ || transitionCooldown_ > 0.0f || fade_.active() || cinematic_.active()) return;
     const SceneDef* def = world_.findScene(activeScene_);
     if (!def) return;
     const glm::vec3& pos = player_.state().pos;
@@ -974,7 +974,22 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         }
 
         // ---- fade / scene switch -------------------------------------------------
-        if (fade_.active()) {
+        // ---- M3 演出：世界冻结；E / 空格 跳过（可跳时）；Esc 暂停冻结时间线（在上方处理） ----
+        if (cinematic_.active()) {
+            if (input_.pressed(Action::Interact) || input_.pressed(Action::Jump)) {
+                if (cinematic_.skippable()) {
+                    cinematic_.skip();
+                    finishCinematic();
+                }
+            } else if (cinematic_.tick(dt)) {
+                finishCinematic();
+            }
+            input_.consumeEdges();
+            player_.state().speed = 0.0f;
+            player_.state().vel = glm::vec3(0.0f);
+            promptText_.clear();
+            updateCamera(dt);
+        } else if (fade_.active()) {
             const bool switched = fade_.advance(dt);
             if (switched) {
                 std::string serr;
@@ -1101,6 +1116,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 input_.consumeEdges();   // 边沿只被第一个固定 tick 消费
                 accumulator_ -= kStep;
                 ++steps;
+                if (cinematic_.active()) break;
             }
             // 保留未消费的 accumulator_ 余量（dt 已 clamp 0.1s，最多 6 步，不会无限累积）。
 
@@ -1403,8 +1419,9 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
             std::string werr;
             saveNow(werr);
         }
+    } else if (e.op == "cinematic") {
+        if (!restore) startCinematic(e.target);
     }
-    // cinematic：演出系统步骤接入。
 }
 
 void GameSession::advancePartTweens(float dt)
@@ -1418,6 +1435,57 @@ void GameSession::advancePartTweens(float dt)
         if (k >= 1.0f) it = partTweens_.erase(it);
         else ++it;
     }
+}
+
+void GameSession::startCinematic(const std::string& id)
+{
+    if (fade_.active() || cinematic_.active()) return;
+    const CinematicDef* def = texts_.findCinematic(id);
+    if (!def) {
+        std::fprintf(stderr, "[game] cinematic %s not found\n", id.c_str());
+        return;
+    }
+    if (def->scene != activeScene_) {
+        std::fprintf(stderr, "[game] cinematic %s scene mismatch (%s != %s)\n", id.c_str(),
+                     def->scene.c_str(), activeScene_.c_str());
+        return;
+    }
+    std::vector<CinematicRuntime::Shot> shots;
+    shots.reserve(def->shots.size());
+    for (const CinematicShotDef& s : def->shots) {
+        glm::vec3 pos(0.0f), look(0.0f);
+        if (!anchorPosition(activeScene_, s.posAnchor, pos) ||
+            !anchorPosition(activeScene_, s.lookAtAnchor, look)) {
+            std::fprintf(stderr, "[game] cinematic %s: anchor missing (%s / %s)\n", id.c_str(),
+                         s.posAnchor.c_str(), s.lookAtAnchor.c_str());
+            return;
+        }
+        CinematicRuntime::Shot shot;
+        shot.pos = pos;
+        shot.lookAt = look;
+        shot.moveIn = s.moveIn;
+        shot.hold = s.hold;
+        shot.subtitle = s.textKey.empty() ? std::string() : texts_.get(s.textKey);
+        shot.textDelay = s.textDelay;
+        shots.push_back(std::move(shot));
+    }
+    cinematic_.start(def->id, shots, def->skippable, def->letterbox);
+    cinematicEndEffects_ = def->endEffects;
+    input_.consumeEdges();
+    player_.state().speed = 0.0f;
+    player_.state().vel = glm::vec3(0.0f);
+    promptText_.clear();
+}
+
+void GameSession::finishCinematic()
+{
+    const std::vector<PuzzleEffectDef> fx = cinematicEndEffects_;
+    cinematicEndEffects_.clear();
+    for (const PuzzleEffectDef& d : fx) {
+        PuzzleEffect e{d.op, d.target, d.value, d.duration};
+        applyPuzzleEffect(e, false);
+    }
+    applyPuzzleEffects(false);
 }
 
 void GameSession::debugApplyPuzzleEffect(const PuzzleEffect& e, bool restore)
@@ -1504,6 +1572,23 @@ void GameSession::updateInteractionPrompt()
 
 void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float& dist) const
 {
+    if (cinematic_.active()) {
+        // 演出机位已 authored：直接按 camPos / lookAt 换算，绕过碰撞拉近。
+        const CinematicFrame f = cinematic_.frame();
+        const glm::vec3 d = f.camPos - f.lookAt;
+        const float len = glm::length(d);
+        target = f.lookAt;
+        if (len > 1.0e-4f) {
+            yaw = std::atan2(d.y, d.x);
+            pitch = std::asin(std::clamp(d.z / len, -1.0f, 1.0f));
+            dist = len;
+        } else {
+            yaw = camYaw_;
+            pitch = camPitch_;
+            dist = camEffDist_;
+        }
+        return;
+    }
     target = camTarget_;
     yaw = camYaw_;
     pitch = camPitch_;
@@ -1552,6 +1637,13 @@ void GameSession::drawHud() const
     snap.paused = paused_;
     snap.fadeAlpha = fade_.alpha();
     snap.prompt = promptText_;
+    if (cinematic_.active()) {
+        const CinematicFrame cf = cinematic_.frame();
+        snap.subtitle = cf.subtitle;
+        snap.letterbox = cf.letterbox;
+        snap.prompt.clear();
+        snap.sequenceProgress.clear();
+    }
     if (diaryOpen_ && !diaryKey_.empty()) {
         snap.diaryTitle = texts_.get("ui.diary_title");
         snap.diaryText = texts_.get(diaryKey_);

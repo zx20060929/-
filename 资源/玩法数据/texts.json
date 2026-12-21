@@ -31,5 +31,49 @@
     "ui.bell_gate": "风铃之门",
     "hint.letterbox": ""
   },
-  "cinematics": []
+  "cinematics": [
+    {
+      "id": "S4_captain_intro",
+      "scene": "scene_wind_outpost",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_WindOutpost_boss_intro", "lookAtAnchor": "ANCHOR_enemy_captain_01", "moveIn": 1.2, "hold": 2.6, "textKey": "subtitle.outpost_intro_1", "textDelay": 0.4}
+      ]
+    },
+    {
+      "id": "S4_captain_end",
+      "scene": "scene_wind_outpost",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_WindOutpost_boss_end", "lookAtAnchor": "ANCHOR_orb", "moveIn": 0.8, "hold": 3.0, "textKey": "subtitle.outpost_end_1", "textDelay": 0.4}
+      ],
+      "endEffects": [
+        {"op": "hideOverlay", "target": "OVERLAY_Crystals_Orb"},
+        {"op": "flag", "target": "boss:S4_captain"}
+      ]
+    },
+    {
+      "id": "S1_millstone_intro",
+      "scene": "scene_windmill",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_boss_intro", "lookAtAnchor": "ANCHOR_enemy_guardian_01", "moveIn": 1.0, "hold": 3.0, "textKey": "subtitle.millstone_intro_1", "textDelay": 0.4}
+      ]
+    },
+    {
+      "id": "S1_millstone_end",
+      "scene": "scene_windmill",
+      "skippable": true,
+      "letterbox": true,
+      "shots": [
+        {"posAnchor": "ANCHOR_cam_boss_end", "lookAtAnchor": "ANCHOR_enemy_guardian_01", "moveIn": 1.2, "hold": 3.4, "textKey": "subtitle.millstone_end_1", "textDelay": 0.4}
+      ],
+      "endEffects": [
+        {"op": "flag", "target": "boss:S1_millstone"}
+      ]
+    }
+  ]
 }

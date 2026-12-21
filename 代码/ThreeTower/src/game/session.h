@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 
 #include "game/ai.h"
+#include "game/cinematic.h"
 #include "game/collision.h"
 #include "game/combat.h"
 #include "game/combat_data.h"
@@ -98,6 +99,10 @@ public:
     bool hasDiary(const std::string& key) const { return save_.diaries.count(key) > 0; }
     bool hasFlag(const std::string& flag) const { return save_.flags.count(flag) > 0; }
     bool diaryOpen() const { return diaryOpen_; }
+    // ---- M3 cinematic debug / selftest hooks ----
+    bool cinematicActive() const { return cinematic_.active(); }
+    const std::string& cinematicId() const { return cinematic_.id(); }
+    void debugStartCinematic(const std::string& id) { startCinematic(id); }
     const CombatData& combatData() const { return combatData_; }
     const MagicData& magicData() const { return magicData_; }
 
@@ -121,6 +126,9 @@ private:
     bool interactionAvailable(const InteractionDef& in) const;
     bool runInteraction(const InteractionDef& in);
     void updateInteractionPrompt();
+    // M3 演出：开始（解当前场景锚点）与结束（应用 endEffects）。
+    void startCinematic(const std::string& id);
+    void finishCinematic();
     // 构建当前场景的战斗场景（ActorSpawn + targets.json 反应目标）并重置敌人动画。
     void syncCombatScene(const SceneDef& def);
     // 消费战斗事件：敌人受击/死亡动画、反应事件驱动部件 / 着色。
@@ -238,6 +246,8 @@ private:
     std::string promptText_;                             // 当前 E 交互提示
     bool diaryOpen_ = false;                             // 日记纸张弹窗开关
     std::string diaryKey_;                               // 当前日记文本 key
+    CinematicRuntime cinematic_;                         // M3 演出时间线
+    std::vector<PuzzleEffectDef> cinematicEndEffects_;   // 当前演出结束（或跳过后）效果
 
     float camYaw_ = -1.5707963f;   // camera south of player, looking north
     float camPitch_ = 0.28f;

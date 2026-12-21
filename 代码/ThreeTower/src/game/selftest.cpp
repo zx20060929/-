@@ -2,6 +2,7 @@
 
 #include "game/actor.h"
 #include "game/ai.h"
+#include "game/cinematic.h"
 #include "game/collision.h"
 #include "game/combat.h"
 #include "game/combat_data.h"
@@ -1423,6 +1424,90 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             ch.check(badRejected, "puzzles/texts: bad references rejected (step target / PART / OVERLAY / anchor / text key)",
                      badDetail);
             std::filesystem::remove_all(pdir, pec);
+
+            // 演出时间线：多镜头推进 / 字幕时序 / 推近 / 跳过 / 黑边
+            {
+                CinematicRuntime cr;
+                std::vector<CinematicRuntime::Shot> shots;
+                CinematicRuntime::Shot s1;
+                s1.pos = glm::vec3(0.0f, 0.0f, 5.0f);
+                s1.lookAt = glm::vec3(0.0f, 0.0f, 0.0f);
+                s1.moveIn = 2.0f;
+                s1.hold = 2.0f;
+                s1.subtitle = "字幕A";
+                s1.textDelay = 0.5f;
+                CinematicRuntime::Shot s2;
+                s2.pos = glm::vec3(4.0f, 0.0f, 5.0f);
+                s2.lookAt = glm::vec3(4.0f, 0.0f, 0.0f);
+                s2.hold = 1.0f;
+                s2.subtitle = "字幕B";
+                s2.textDelay = 0.2f;
+                shots.push_back(s1);
+                shots.push_back(s2);
+                cr.start("demo", shots, true, true);
+                const bool started = cr.active() && cr.shotCount() == 2 && cr.skippable();
+                cr.tick(0.25f);
+                const CinematicFrame f0 = cr.frame();
+                const float dist0 = glm::length(f0.camPos - f0.lookAt);
+                const bool earlyOk = f0.active && f0.letterbox && f0.subtitle.empty() &&
+                                     std::fabs(dist0 - (5.0f + 2.0f * (1.0f - 0.125f))) < 0.01f;
+                cr.tick(0.5f);
+                const CinematicFrame f1 = cr.frame();
+                const bool subOk = f1.subtitle == "字幕A";
+                const bool ended1 = cr.tick(1.25f);
+                const CinematicFrame f2 = cr.frame();
+                const bool shot2Ok = !ended1 && cr.shotIndex() == 1 && f2.subtitle.empty() &&
+                                     std::fabs(f2.camPos.x - 4.0f) < 1.0e-4f;
+                cr.tick(0.3f);
+                const CinematicFrame f3 = cr.frame();
+                const bool sub2Ok = f3.subtitle == "字幕B";
+                const bool ended2 = cr.tick(0.8f);
+                const bool endOk = ended2 && !cr.active();
+                cr.start("demo2", shots, true, true);
+                cr.tick(0.1f);
+                const bool skipOk = cr.skip() && !cr.active() && !cr.skip();
+                ch.check(started && earlyOk && subOk && shot2Ok && sub2Ok && endOk && skipOk,
+                         "cinematic: multi-shot timeline, subtitle delay, moveIn dolly, letterbox and skip");
+            }
+            // 真实 cinematics 加载 + 机位锚点存在（glbscan）
+            {
+                const bool loaded = td.cinematics().size() >= 4 && td.findCinematic("S4_captain_intro") &&
+                                    td.findCinematic("S4_captain_end") &&
+                                    td.findCinematic("S1_millstone_intro");
+                bool anchorsOk = loaded;
+                std::string adetail;
+                std::unordered_map<std::string, GlbStaticInfo> cscans;
+                for (const CinematicDef& c : td.cinematics()) {
+                    const SceneDef* sd = world.findScene(c.scene);
+                    if (!sd || sd->isOutdoor()) {
+                        anchorsOk = false;
+                        adetail = "bad scene " + c.scene;
+                        continue;
+                    }
+                    auto it = cscans.find(c.scene);
+                    if (it == cscans.end()) {
+                        GlbStaticInfo info;
+                        std::string serr;
+                        if (!scanStaticGlb(exportDir / sd->file, sd->id, sd->sceneGroup,
+                                           glm::vec3(0.0f), info, serr)) {
+                            anchorsOk = false;
+                            adetail = serr;
+                            continue;
+                        }
+                        it = cscans.emplace(c.scene, std::move(info)).first;
+                    }
+                    std::unordered_set<std::string> names;
+                    for (const GlbAnchorInfo& a : it->second.anchors) names.insert(a.name);
+                    for (const CinematicShotDef& s : c.shots) {
+                        if (!names.count(s.posAnchor) || !names.count(s.lookAtAnchor)) {
+                            anchorsOk = false;
+                            adetail = c.id + " missing anchor";
+                        }
+                    }
+                }
+                ch.check(loaded && anchorsOk,
+                         "cinematic: texts.json cinematics load; shot anchors exist in scene glb", adetail);
+            }
         }
     }
 
