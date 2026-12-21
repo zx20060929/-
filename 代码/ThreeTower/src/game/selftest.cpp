@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -61,6 +62,37 @@ void addQuad(ColMesh& mesh, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d)
     mesh.tris.push_back(a);
     mesh.tris.push_back(c);
     mesh.tris.push_back(d);
+}
+
+bool copyMagicDataFiles(const std::filesystem::path& source, const std::filesystem::path& destination)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(destination, ec);
+    if (ec) return false;
+    std::filesystem::copy_file(source / "spells.json", destination / "spells.json",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) return false;
+    std::filesystem::copy_file(source / "reactions.json", destination / "reactions.json",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    return !ec;
+}
+
+bool replaceFileTextOnce(const std::filesystem::path& path, const std::string& needle,
+                         const std::string& replacement)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::ostringstream text;
+    text << in.rdbuf();
+    if (!in.good() && !in.eof()) return false;
+    std::string content = text.str();
+    const std::size_t pos = content.find(needle);
+    if (pos == std::string::npos) return false;
+    content.replace(pos, needle.size(), replacement);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    return static_cast<bool>(out);
 }
 
 } // namespace
@@ -291,6 +323,33 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                              barrierReaction->action(Element::Water, CastTier::Basic) == "wet" &&
                              barrierReaction->action(Element::Fire, CastTier::Charged) == "burn";
     ch.check(reactionsOk, "magic: reaction actions and two elemental combo rules load from data");
+
+    const std::filesystem::path magicTestRoot = std::filesystem::temp_directory_path() / "threetower_magic_selftest";
+    std::error_code magicTestEc;
+    std::filesystem::remove_all(magicTestRoot, magicTestEc);
+    const std::filesystem::path badDamageDir = magicTestRoot / "bad_basic_damage";
+    const std::filesystem::path badElementDir = magicTestRoot / "bad_status_element";
+    const bool copiedMagicData = copyMagicDataFiles(dataDir, badDamageDir) &&
+                                 copyMagicDataFiles(dataDir, badElementDir);
+    const bool badDamageEdited = copiedMagicData && replaceFileTextOnce(
+        badDamageDir / "spells.json", "\"damage\": 0.5", "\"damage\": null");
+    MagicData badBasicDamage;
+    std::string badDamageError;
+    const bool rejectsNullBasicDamage = badDamageEdited && !badBasicDamage.load(badDamageDir, badDamageError) &&
+                                        !badDamageError.empty();
+    ch.check(rejectsNullBasicDamage, "magic: rejects null basic damage while accepting charged damage null",
+             rejectsNullBasicDamage ? "" : badDamageError);
+
+    const bool badElementEdited = copiedMagicData && replaceFileTextOnce(
+        badElementDir / "spells.json", "\"appliesStatus\": \"wet\"", "\"appliesStatus\": \"burn\"");
+    MagicData badStatusElement;
+    std::string badElementError;
+    const bool rejectsMismatchedStatus = badElementEdited &&
+                                        !badStatusElement.load(badElementDir, badElementError) &&
+                                        !badElementError.empty();
+    ch.check(rejectsMismatchedStatus, "magic: rejects a status from another element",
+             rejectsMismatchedStatus ? "" : badElementError);
+    std::filesystem::remove_all(magicTestRoot, magicTestEc);
 
     int indoorScenes = 0;
     bool sceneFilesOk = true;

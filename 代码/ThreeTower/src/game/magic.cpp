@@ -164,9 +164,16 @@ bool parseCast(const json::Value& value, bool charged, const std::string& ctx,
     }
     if (!readString(value, "trigger", out.trigger, true, error, ctx) ||
         !readNumber(value, "cooldown", out.cooldown, true, error, ctx) ||
-        !readNumber(value, "range", out.range, true, error, ctx) ||
-        !readNullableNumber(value, "damage", out.hasDamage, out.damage, true, error, ctx) ||
-        !readString(value, "form", out.form, true, error, ctx) ||
+        !readNumber(value, "range", out.range, true, error, ctx)) {
+        return false;
+    }
+    if (charged) {
+        if (!readNullableNumber(value, "damage", out.hasDamage, out.damage, true, error, ctx)) return false;
+    } else {
+        if (!readNumber(value, "damage", out.damage, true, error, ctx)) return false;
+        out.hasDamage = true;
+    }
+    if (!readString(value, "form", out.form, true, error, ctx) ||
         !readStringArray(value, "effects", out.effects, true, error, ctx) ||
         !readString(value, "appliesStatus", out.appliesStatus, true, error, ctx)) {
         return false;
@@ -507,8 +514,16 @@ bool MagicData::loadInternal(const std::filesystem::path& dataDir, std::string& 
     }
 
     for (const SpellDef& spell : spells_) {
-        if (!findStatus(spell.basic.appliesStatus) || !findStatus(spell.charged.appliesStatus)) {
+        const ElementStatusDef* basicStatus = findStatus(spell.basic.appliesStatus);
+        const ElementStatusDef* chargedStatus = findStatus(spell.charged.appliesStatus);
+        if (!basicStatus || !chargedStatus) {
             error = "spells.json[" + spell.id + "]: appliesStatus must reference a reactions.json status";
+            return false;
+        }
+        Element spellElement;
+        if (!parseElement(spell.id, spellElement) || basicStatus->element != spellElement ||
+            chargedStatus->element != spellElement) {
+            error = "spells.json[" + spell.id + "]: appliesStatus element must match the spell element";
             return false;
         }
     }

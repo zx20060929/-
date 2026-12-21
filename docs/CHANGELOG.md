@@ -3,6 +3,12 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · M2 校验加强：拒绝无效法术配置
+
+- `代码/ThreeTower/src/game/magic.cpp`：基础法术伤害必须为数值（强化伤害仍可为 `null`）；法术的 `appliesStatus` 必须引用同元素状态。
+- `--game-selftest` 用临时数据副本新增 2 项负向断言：拒绝基础伤害 `null`、拒绝水法引用火状态；原始强化伤害 `null` 仍加载通过。自检总计 69 项。
+- 验证：MSBuild `Release|x64` 通过、0 警告 / 0 错误；`--game-selftest` 69 PASS / `0 failure(s)`；`--selftest selftest_shots` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · 修复：显式户外出生点越界
 
 - `代码/ThreeTower/src/game/player.cpp`：`PlayerController::resetAt` 在室外模式将 X/Y 夹取到地形安全边界并重采样高度；室内网格地面模式仍保留锚点位置。
