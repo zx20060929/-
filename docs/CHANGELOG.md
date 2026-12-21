@@ -3,6 +3,12 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · M1c 复查修复：相机避墙 / 透明排序 / 阴影
+
+- 修复室内相机靠墙时固定 0.8m 下限可能把相机推过碰撞面的情况；射线命中后按安全距离降低有效下限。
+- 透明 primitive 按静态网格局部 AABB 中心排序；对顶点半透明或覆盖层淡化的 BLEND 项跳过不透明阴影。
+- 验证：MSBuild `Release|x64` 重建通过、无编译警告；`--game-selftest` 61 PASS / `0 failure(s)`（含近墙相机距离回归）；`--selftest` 23 张截图、`0 failure(s)`，与现有基线逐像素一致。
+
 ## 2026-12-21 · M1c：渲染补齐（透明 / 逐节点覆盖层 / 室内光照 / 灯上限 16）
 
 - 透明：`scene` 读取 glTF `alphaMode`（OPAQUE / MASK / BLEND）并保存顶点 alpha；新增 `drawTransparentPass`（按距离相机由远到近排序、不写深度、`GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA`，不投影阴影）；仅当顶点 alpha < 0.999 或覆盖层透明度被调低时走透明 pass，alpha=1 的 BLEND（敌人 `M_Corrupt` 等）仍走不透明 pass，避免排序/阴影回归。

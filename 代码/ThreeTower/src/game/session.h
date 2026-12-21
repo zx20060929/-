@@ -25,6 +25,9 @@ struct GLFWwindow;
 
 namespace game {
 
+// Returns a camera distance strictly before a positive indoor ray hit.
+float cameraDistanceBeforeHit(float hitT);
+
 class GameSession {
 public:
     // CPU-only init before GL: terrain, world data (scenes.json / parts.json), save file.

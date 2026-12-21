@@ -634,6 +634,16 @@ static GLuint makeBuffer(GLenum target, const void* data, size_t bytes, std::vec
 static void buildInterleavedMesh(const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices,
                                  DrawItem& item, std::vector<GLuint>& owned)
 {
+    if (!verts.empty()) {
+        glm::vec3 boundsMin = verts.front().pos;
+        glm::vec3 boundsMax = boundsMin;
+        for (const Vertex& v : verts) {
+            boundsMin = glm::min(boundsMin, v.pos);
+            boundsMax = glm::max(boundsMax, v.pos);
+        }
+        item.boundsCenter = (boundsMin + boundsMax) * 0.5f;
+    }
+
     glGenVertexArrays(1, &item.vao);
     glBindVertexArray(item.vao);
     item.vbo = makeBuffer(GL_ARRAY_BUFFER, verts.data(), verts.size() * sizeof(Vertex), owned);
@@ -1725,10 +1735,11 @@ void SceneRenderer::drawShadowPass(Scene& scene, const FrameState& st)
     int boundSkin = -2;
     for (const DrawItem& it : scene.items) {
         if (it.kind == Kind::Grass || it.kind == Kind::Water) continue; // no grass/water shadows
-        if (it.alphaMode == AlphaMode::Blend && it.blendHasAlpha) continue; // no translucent shadows
         glm::mat4 model;
         float overlayAlpha = 1.0f;
         if (!resolveItem(scene, it, st, model, overlayAlpha)) continue;
+        if (it.alphaMode == AlphaMode::Blend && (it.blendHasAlpha || overlayAlpha < 0.999f))
+            continue; // translucent or faded items do not cast opaque shadows
         glUniformMatrix4fv(shadowU_.model, 1, GL_FALSE, &model[0][0]);
         glUniform1i(shadowU_.skinned, it.skinIndex >= 0 ? 1 : 0);
         if (it.skinIndex != boundSkin) {
@@ -1856,7 +1867,11 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
         float overlayAlpha = 1.0f;
         if (!resolveItem(scene, it, st, model, overlayAlpha)) continue;
         if (!(it.blendHasAlpha || overlayAlpha < 0.999f)) continue;   // visually opaque -> opaque pass
-        const glm::vec3 center = glm::vec3(model * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        // Static glTF meshes bake positions into vertices and keep node origins at zero, so sort
+        // them by the primitive's local AABB center. Skinned primitives use joint-space vertices;
+        // retain their root-origin approximation until posed bounds are available.
+        const glm::vec3 localCenter = it.skinIndex >= 0 ? glm::vec3(0.0f) : it.boundsCenter;
+        const glm::vec3 center = glm::vec3(model * glm::vec4(localCenter, 1.0f));
         TransparentDraw d;
         d.item = &it;
         d.model = model;

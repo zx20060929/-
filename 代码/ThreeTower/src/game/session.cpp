@@ -501,6 +501,11 @@ void GameSession::setCursorCaptured(GLFWwindow* window, bool captured)
     }
 }
 
+float cameraDistanceBeforeHit(float hitT)
+{
+    return std::max(hitT - 0.25f, hitT * 0.5f);
+}
+
 void GameSession::updateCamera(float dt)
 {
     const glm::vec3 head = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.35f);
@@ -516,6 +521,7 @@ void GameSession::updateCamera(float dt)
                         std::cos(camPitch_) * std::sin(camYaw_),
                         std::sin(camPitch_));
     float d = camDist_;
+    bool indoorHit = false;
     if (activeSceneGroup_ == 0) {
         const int kSamples = 16;
         for (int i = 1; i <= kSamples; ++i) {
@@ -529,9 +535,14 @@ void GameSession::updateCamera(float dt)
     } else if (!collision_.empty()) {
         // Indoor follow camera: pull in before hitting walls / floors (COL_* triangles).
         float hitT = 0.0f;
-        if (collision_.raycast(camTarget_, dir, camDist_, hitT)) d = std::max(hitT - 0.25f, 0.8f);
+        if (collision_.raycast(camTarget_, dir, camDist_, hitT)) {
+            // Never clamp the camera back past a nearby wall; the helper keeps its distance
+            // strictly before the hit even when the normal 0.8m minimum cannot be maintained.
+            d = cameraDistanceBeforeHit(hitT);
+            indoorHit = true;
+        }
     }
-    camEffDist_ = std::clamp(d, 0.8f, camDist_);
+    camEffDist_ = indoorHit ? d : std::clamp(d, 0.8f, camDist_);
 }
 
 void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float dt)

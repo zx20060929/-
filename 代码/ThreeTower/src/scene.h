@@ -74,6 +74,7 @@ struct DrawItem {
     int sceneGroup = 0;         // 0 = outdoor, 1..6 = indoor scenes (see scenes.json)
     AlphaMode alphaMode = AlphaMode::Opaque; // opaque / mask (discard) / blend (transparent pass)
     bool blendHasAlpha = false; // any vertex alpha < 0.999: true translucent BLEND (else visually opaque)
+    glm::vec3 boundsCenter{0.0f}; // local primitive AABB center (transparent sorting)
     int overlayNode = -1;       // index into Scene::overlayNodes for OVERLAY_* items (per-node control)
 };
 

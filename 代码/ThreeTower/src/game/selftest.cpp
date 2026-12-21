@@ -4,6 +4,7 @@
 #include "game/glbscan.h"
 #include "game/player.h"
 #include "game/save.h"
+#include "game/session.h"
 #include "game/terrain.h"
 #include "game/world.h"
 #include "scene.h"
@@ -705,6 +706,14 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       camRayAfter ? "hit" : "miss");
         ch.check(camRayBefore && std::fabs(camHitT - 2.0f) < 0.02f && !camRayAfter,
                  "collision: indoor camera raycast hits wall t=2.0 and misses lifted dynamic gate", buf);
+    }
+    {
+        const float nearHitT = 0.40f;
+        const float nearCameraDist = cameraDistanceBeforeHit(nearHitT);
+        ch.check(nearCameraDist > 0.0f && nearCameraDist < nearHitT && nearCameraDist < 0.8f,
+                 "camera: near-wall safety distance stays before hit below the preferred 0.8m minimum",
+                 fmt("hit t=%.2f -> camera d=%.2f", static_cast<double>(nearHitT),
+                     static_cast<double>(nearCameraDist)));
     }
 
     // real S1 COL: concatenated triangle count + spawn floor
