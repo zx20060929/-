@@ -12,7 +12,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 1. VS 打开 `ThreeTower.slnx`，平台选 **x64**（工具集 v145），F5 运行（1280×720 + ImGui 面板）。注意 `x64/` 被 `.gitignore` 忽略，clone 后需先构建，仓库里没有现成 exe。
 2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，106 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
 3. 游戏模式（M1c）：`ThreeTower.exe --game`（默认出生麦溪村；若存在 `saves/save.json` 则恢复存档）；`--new` 忽略存档开始新游戏；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并释放鼠标。
-4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，69 项断言，结尾应为 `0 failure(s)`。
+4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，77 项断言，结尾应为 `0 failure(s)`。
 
 ## 已实现
 
@@ -29,7 +29,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
   - `save`：版本化 JSON 存档（`saves/save.json`，`--save` 可覆盖；临时文件 + 原子替换；坏档/版本不符回退新游戏；Windows 覆盖旧档时失败不删旧文件）。
   - `glbscan`：无 GL 的 glb 元数据/锚点 extras/`COL_*` 扫描（`--game-selftest` 校验真实的 6 室内 + 6 外景入口与碰撞）。
   - `session`：60Hz 固定步长；懒加载室内场景与 0.35s 渐黑往返；checkpoint 自动存读档、坠落回最近 checkpoint；室内 7 锚点点光与光照预设、`OverlayState`/`nodeTints` 写入 `FrameState`、按场景更新 Actor（`Idle_loop`）；第三人称跟随相机（目标=头顶 1.35m，距离 6.5m 可滚轮 3–12m，室外高度图避障 / 室内 `raycast` 避墙）；`GLFW_CURSOR_DISABLED` 捕获鼠标；Esc 暂停/释放鼠标；HUD + 渐黑遮罩；复用 Nexo 蒙皮（`Idle`/`Walk`/`Run` 均为循环 clip，会话中按移动切换 `Run` 或 `Idle`）。
-  - `selftest`：`--game-selftest` 无窗口自检（69 项）。
+  - `selftest`：`--game-selftest` 无窗口自检（77 项）。
 - **主角 Nexo**：GPU 蒙皮 `Idle / Walk / Run`（加载时统一标记为循环，避免移动超过 clip 时长后停在末帧）；查看器模式下 WASD 在固定 z=10 平面移动；`--game` 模式由 `PlayerController` 驱动贴地 / 跳跃 / 相机。
 - **敌人（阶段 B 多蒙皮）**：`SkinnedInstance` 每实例独立骨架 / TBO / 播放状态；`loadSkinned()` 加载全部蒙皮网格与顶点色；`play()` 按名切 clip；`updateSkinned()` 循环 `*_loop`、一次性 clip 停末帧置 `finished`；`ANCHOR_*` 每帧随骨骼重算。
 - **ImGui 面板**：机位、显隐、建筑 / 堡垒状态、水位、光照、角色、敌人动画与覆盖层开关。
@@ -82,7 +82,7 @@ ThreeTower/
 │       ├── save.h/.cpp     版本化 JSON 存档（原子写 / 坏档回退）
 │       ├── glbscan.h/.cpp  无 GL glb 元数据/锚点 extras/COL/alphaMode 扫描（自检）
 │       ├── session.h/.cpp  游戏会话：输入、固定步长、场景切换、存档、OverlayState/tint、光照预设、跟随相机、Nexo 动画、HUD
-│       └── selftest.h/.cpp --game-selftest 无窗口自检（69 项）
+│       └── selftest.h/.cpp --game-selftest 无窗口自检（77 项）
 ├── 资源/玩法数据/     scenes.json、parts.json（55 个室内 PART_*）、spells.json、reactions.json
 ├── third_party/        GLFW 3.4、glad(GL 4.5)、GLM 1.0.1、ImGui 1.91.8、cgltf、stb
 └── x64/Release/        ThreeTower.exe + glfw3.dll + selftest_shots/

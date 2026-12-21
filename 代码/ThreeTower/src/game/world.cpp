@@ -131,11 +131,12 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
         if (!readString(sv, "file", def.file, false, error, ctx)) return false;
         double group = 0.0;
         if (!readNumber(sv, "sceneGroup", group, true, error, ctx)) return false;
-        def.sceneGroup = static_cast<int>(group + 0.5);
-        if (def.sceneGroup < 0 || def.sceneGroup > 6) {
-            error = ctx + ": sceneGroup must be in 0..6";
+        // 先校验有限性、范围与整数性再转 int，避免极端值转换的未定义行为。
+        if (!std::isfinite(group) || group < 0.0 || group > 6.0 || std::floor(group) != group) {
+            error = ctx + ": sceneGroup must be an integer in 0..6";
             return false;
         }
+        def.sceneGroup = static_cast<int>(group);
         if (!readString(sv, "entryAnchor", def.entryAnchor, false, error, ctx)) return false;
         if (!readString(sv, "exitAnchor", def.exitAnchor, false, error, ctx)) return false;
         double exitRadius = 0.7;
@@ -465,7 +466,8 @@ bool PartStates::setValue(const std::string& node, float v)
 {
     auto it = values_.find(node);
     if (it == values_.end()) return false;
-    it->second = v;
+    // 进度值统一夹紧到 [0,1]，避免越界值产生异常角度/位移。
+    it->second = std::clamp(v, 0.0f, 1.0f);
     return true;
 }
 
@@ -486,6 +488,8 @@ glm::mat4 PartStates::computeDelta(const PartDef& def, const glm::vec3& pivot, f
         return glm::translate(glm::mat4(1.0f), def.axis * (def.maxDist * value));
     }
     if (def.motion == "arc") {
+        // 约定：圆弧圆心在场景原点 XY（当前唯一 arc 部件 PART_Crate 的轨道圆心恰为 (0,0)，
+        // 由资产布局保证；若后续资产圆心不同，需在 PartDef 增加 center 字段）。
         const float a = glm::radians(def.fromDeg + (def.toDeg - def.fromDeg) * value);
         const float a0 = glm::radians(def.fromDeg);
         const glm::vec3 target(def.radius * std::cos(a), def.radius * std::sin(a), 0.0f);

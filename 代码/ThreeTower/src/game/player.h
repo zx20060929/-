@@ -25,6 +25,7 @@ struct PlayerConfig {
     float jumpHeight = 1.0f;      // m (design: jump 1.0m)
     float gravity = 20.0f;        // m/s^2
     float maxSlopeDeg = 42.0f;    // uphill slope limit
+    float maxGroundSnapDown = 0.45f; // 地形模式：单步可贴地下降的最大落差（m），超过则进入下落
     float coyoteTime = 0.10f;     // s
     float jumpBufferTime = 0.12f; // s
     float boundsMargin = 1.0f;    // keep feet inside terrain bounds by this margin (m)

@@ -79,6 +79,9 @@ private:
 
     void setCursorCaptured(GLFWwindow* window, bool captured);
     void updateCamera(float dt);
+    // 提示条与通知：notice 带 6s 超时且成功写档即清空；toast 按优先级避免死亡提示被自动存档覆盖。
+    void setSaveNotice(const std::string& text);
+    void showToast(const std::string& text, float duration, int priority);
 
     Terrain terrain_;
     World world_;
@@ -92,8 +95,10 @@ private:
     std::filesystem::path exportDir_;
     std::filesystem::path savePathFs_;
     std::string saveNotice_;
+    float saveNoticeTime_ = 0.0f;
     std::string saveToastText_;
     float saveToast_ = 0.0f;
+    int saveToastPriority_ = 0;
 
     Scene* scene_ = nullptr;
     SceneRenderer* renderer_ = nullptr;
@@ -110,12 +115,12 @@ private:
     int activeSceneGroup_ = 0;
     std::string checkpointId_;
     std::unordered_map<std::string, bool> loadedScenes_;
+    std::unordered_map<std::string, float> sceneLoadFailures_;   // sceneId -> 重试冷却秒数（防重复加载）
     std::unordered_map<std::string, int> actorSkins_;
     std::unordered_map<std::string, glm::vec3> partPivots_;
     std::vector<PartPose> partPoses_;
     OverlayState overlays_;
     std::vector<NodeTint> nodeTints_;
-    bool hadSceneSwitch_ = false;
 
     FadeController fade_;
     float transitionCooldown_ = 0.0f;

@@ -1,5 +1,7 @@
 #include "game/session.h"
 
+#include "game/glbscan.h"
+
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
 #endif
@@ -11,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <unordered_set>
 #include <vector>
 
 namespace game {
@@ -71,7 +74,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
         if (res == SaveLoadResult::Ok) {
             const SceneDef* sd = world_.findScene(loaded.currentScene);
             if (!sd) {
-                saveNotice_ = "存档场景无效，已回退新游戏：" + loaded.currentScene;
+                setSaveNotice("存档场景无效，已回退新游戏：" + loaded.currentScene);
             } else if (sd->isOutdoor()) {
                 save_ = loaded;
                 save_.currentScene = sd->id;
@@ -79,7 +82,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
                 initialScene_ = sd->id;
                 initialSpawn_ = village;
                 initialIndoor_ = false;
-                saveNotice_ = "已读取存档 · 户外";
+                setSaveNotice("已读取存档 · 户外");
             } else {
                 std::string cp = loaded.checkpointId;
                 bool cpOk = (cp == sd->entryAnchor);
@@ -94,11 +97,11 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
                 initialScene_ = sd->id;
                 initialAnchor_ = cp;
                 initialIndoor_ = true;
-                saveNotice_ = "已读取存档 · " + sd->name;
+                setSaveNotice("已读取存档 · " + sd->name);
             }
         } else if (res == SaveLoadResult::Invalid) {
             save_ = defaultSave();
-            saveNotice_ = "存档损坏，已回退新游戏：" + serr;
+            setSaveNotice("存档损坏，已回退新游戏：" + serr);
         }
     }
 
@@ -115,6 +118,16 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     hp_ = save_.hp;
     if (hp_ < 1) hp_ = 5;
     if (hp_ > 5) hp_ = 5;
+
+    // B1 修复：--new / --spawn 立即原子覆盖旧存档。否则玩家在户外直接退出（不进门、不踩
+    // checkpoint）时旧存档仍在，下次普通启动会读回旧进度，"新游戏"失效。
+    if (startNew || hasSpawn) {
+        save_ = defaultSave();
+        save_.currentScene = world_.outdoorSceneId();
+        save_.hp = hp_;
+        std::string werr;
+        if (!writeSaveAtomic(savePathFs_, save_, werr)) setSaveNotice("存档写入失败：" + werr);
+    }
     return true;
 }
 
@@ -244,24 +257,47 @@ bool GameSession::ensureSceneLoaded(const std::string& sceneId, std::string& err
         error = "cannot load scene: " + sceneId;
         return false;
     }
-    const std::filesystem::path glb = exportDir_ / def->file;
-    std::string lerr;
-    if (!renderer_->loadGlb(*scene_, def->id, def->name, glb.string(), glm::vec3(0.0f), glm::vec3(0.0f), lerr)) {
-        error = "load " + def->file + " failed: " + lerr;
+    // B4 修复：加载失败进入重试冷却，避免玩家停在门触发半径内时每帧重复 loadGlb。
+    auto fit = sceneLoadFailures_.find(sceneId);
+    if (fit != sceneLoadFailures_.end() && fit->second > 0.0f) {
+        error = "scene load recently failed, retry later: " + sceneId;
         return false;
     }
+    const std::filesystem::path glb = exportDir_ / def->file;
+
+    // B4 修复：先用无 GL 扫描做锚点预校验，校验失败不触碰 Scene（loadGlb 只追加不卸载，
+    // 先 load 后校验会把同一场景的 items/anchors/COL/GPU 缓冲重复追加）。
+    GlbStaticInfo scan;
+    std::string serr;
+    if (!scanStaticGlb(glb, def->id, def->sceneGroup, glm::vec3(0.0f), scan, serr)) {
+        sceneLoadFailures_[sceneId] = 5.0f;
+        error = "scan " + def->file + " failed: " + serr;
+        return false;
+    }
+    std::unordered_set<std::string> anchorNames;
+    anchorNames.reserve(scan.anchors.size());
+    for (const GlbAnchorInfo& a : scan.anchors) anchorNames.insert(a.name);
     std::string verr;
     if (!world_.validateAnchors(def->id,
                                 [&](const std::string& name) {
-                                    return scene_->findAnchor(def->sceneGroup, name) != nullptr;
+                                    return anchorNames.find(name) != anchorNames.end();
                                 },
                                 verr)) {
+        sceneLoadFailures_[sceneId] = 5.0f;
         error = "scene data mismatch: " + verr;
+        return false;
+    }
+
+    std::string lerr;
+    if (!renderer_->loadGlb(*scene_, def->id, def->name, glb.string(), glm::vec3(0.0f), glm::vec3(0.0f), lerr)) {
+        sceneLoadFailures_[sceneId] = 5.0f;
+        error = "load " + def->file + " failed: " + lerr;
         return false;
     }
     collectPartPivots(def->sceneGroup);
     spawnActorsForScene(*def);
     loadedScenes_[def->id] = true;
+    sceneLoadFailures_.erase(def->id);
     return true;
 }
 
@@ -307,15 +343,21 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     refreshPartPoses();
 
     if (indoor) {
+        // B4 修复：入口锚点在场景加载后解析（外景进门时场景可能尚未加载，spawn 只是占位）。
+        glm::vec3 spawn = request.spawn;
+        if (!request.anchorName.empty()) {
+            glm::vec3 anchored;
+            if (anchorPosition(def->id, request.anchorName, anchored)) spawn = anchored;
+        }
         player_.setCollision(&collision_, true);
-        float groundZ = request.spawn.z;
+        float groundZ = spawn.z;
         float supZ = groundZ;
         glm::vec3 supN(0.0f, 0.0f, 1.0f);
-        if (collision_.groundAt(request.spawn.x, request.spawn.y, request.spawn.z - 1.2f,
-                                request.spawn.z + 1.2f, supZ, supN)) {
+        if (collision_.groundAt(spawn.x, spawn.y, spawn.z - 1.2f,
+                                spawn.z + 1.2f, supZ, supN)) {
             groundZ = supZ;
         }
-        player_.resetAt(glm::vec3(request.spawn.x, request.spawn.y, groundZ), groundZ, request.yaw);
+        player_.resetAt(glm::vec3(spawn.x, spawn.y, groundZ), groundZ, request.yaw);
         checkpointId_ = request.anchorName;
         save_.currentScene = activeScene_;
         save_.checkpointId = checkpointId_;
@@ -331,21 +373,20 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     }
     save_.hp = hp_;
 
-    if (hadSceneSwitch_) {
-        camYaw_ = std::atan2(std::cos(request.yaw), -std::sin(request.yaw));
-        camPitch_ = 0.28f;
-        cameraInit_ = false;
-    }
-    hadSceneSwitch_ = true;
+    // B2 修复：首次进入外景也按出生朝向初始化相机，不再由 hadSceneSwitch_ 门控，
+    // 否则初始相机在角色正面、而切场景返回后在背面，行为不一致。
+    camYaw_ = std::atan2(std::cos(request.yaw), -std::sin(request.yaw));
+    camPitch_ = 0.28f;
+    cameraInit_ = false;
     accumulator_ = 0.0f;
 
     if (autosave) {
         std::string werr;
         if (writeSaveAtomic(savePathFs_, save_, werr)) {
-            saveToastText_ = indoor ? "检查点已保存" : "已保存";
-            saveToast_ = 2.2f;
+            showToast(indoor ? "检查点已保存" : "已保存", 2.2f, 1);
+            setSaveNotice("");
         } else {
-            saveNotice_ = "存档写入失败：" + werr;
+            setSaveNotice("存档写入失败：" + werr);
         }
     }
     transitionCooldown_ = 0.8f;
@@ -393,8 +434,8 @@ void GameSession::triggerRespawn()
             spawn = glm::vec3(lm->x, lm->y, terrain_.heightAt(lm->x, lm->y));
         beginTransition(world_.outdoorSceneId(), std::string(), spawn, kYawSouth, false);
     }
-    saveToastText_ = "倒下了 · 回到最近检查点";
-    saveToast_ = 2.5f;
+    saveToastText_.clear();
+    showToast("倒下了 · 回到最近检查点", 2.5f, 2);
 }
 
 void GameSession::handleWorldTriggers()
@@ -412,17 +453,9 @@ void GameSession::handleWorldTriggers()
             if (dist > door.radius || std::fabs(pos.z - a->world.z) > 3.5f) continue;
             const SceneDef* target = world_.findScene(door.toScene);
             if (!target) continue;
-            std::string lerr;
-            if (!ensureSceneLoaded(target->id, lerr)) {
-                saveNotice_ = lerr;
-                return;
-            }
-            glm::vec3 entryPos;
-            if (!anchorPosition(target->id, door.toEntryAnchor, entryPos)) {
-                saveNotice_ = "入口锚点缺失：" + door.toEntryAnchor;
-                return;
-            }
-            beginTransition(target->id, door.toEntryAnchor, entryPos, kYawNorth, true);
+            // B4 修复：首次加载推迟到渐黑中点（applySceneSwitch 内 ensureSceneLoaded），
+            // 用渐黑遮盖 glb/蒙皮/GPU 上传卡顿；入口锚点由 applySceneSwitch 在加载后解析。
+            beginTransition(target->id, door.toEntryAnchor, glm::vec3(0.0f), kYawNorth, true);
             return;
         }
         return;
@@ -458,10 +491,10 @@ void GameSession::handleWorldTriggers()
         save_.hp = hp_;
         std::string werr;
         if (writeSaveAtomic(savePathFs_, save_, werr)) {
-            saveToastText_ = "检查点已保存";
-            saveToast_ = 2.2f;
+            showToast("检查点已保存", 2.2f, 1);
+            setSaveNotice("");
         } else {
-            saveNotice_ = "存档写入失败：" + werr;
+            setSaveNotice("存档写入失败：" + werr);
         }
         break;
     }
@@ -481,6 +514,21 @@ void GameSession::updateActiveActors(float dt)
         in.overlayVisible = world_.actorOverlay(actor.id);
         renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
     }
+}
+
+void GameSession::setSaveNotice(const std::string& text)
+{
+    saveNotice_ = text;
+    saveNoticeTime_ = text.empty() ? 0.0f : 6.0f;
+}
+
+void GameSession::showToast(const std::string& text, float duration, int priority)
+{
+    // 高优先级提示（如死亡重生）显示期间不被低优先级提示（自动存档）覆盖。
+    if (saveToast_ > 0.0f && saveToastPriority_ > priority) return;
+    saveToastText_ = text;
+    saveToast_ = duration;
+    saveToastPriority_ = priority;
 }
 
 void GameSession::setCursorCaptured(GLFWwindow* window, bool captured)
@@ -565,7 +613,15 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     prevEscape_ = escDown;
 
     if (!paused_) {
-        if (saveToast_ > 0.0f) saveToast_ = std::max(0.0f, saveToast_ - dt);
+        if (saveToast_ > 0.0f) {
+            saveToast_ = std::max(0.0f, saveToast_ - dt);
+            if (saveToast_ <= 0.0f) saveToastPriority_ = 0;
+        }
+        if (saveNoticeTime_ > 0.0f) {
+            saveNoticeTime_ = std::max(0.0f, saveNoticeTime_ - dt);
+            if (saveNoticeTime_ <= 0.0f) saveNotice_.clear();
+        }
+        for (auto& kv : sceneLoadFailures_) kv.second = std::max(0.0f, kv.second - dt);
         if (transitionCooldown_ > 0.0f) transitionCooldown_ = std::max(0.0f, transitionCooldown_ - dt);
 
         // ---- mouse look (kept active during fade so the captured cursor stays centered) ----
@@ -598,7 +654,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 std::string serr;
                 if (!applySceneSwitch(fade_.request(), true, serr)) {
                     std::fprintf(stderr, "[game] scene switch failed: %s\n", serr.c_str());
-                    saveNotice_ = serr;
+                    setSaveNotice(serr);
+                    transitionCooldown_ = 2.0f;
                 }
             }
             prevSpace_ = (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
@@ -775,7 +832,7 @@ void GameSession::drawHud() const
                 static_cast<double>(ps.pos.z), ps.grounded ? "着地" : "空中");
     ImGui::Text("速度 %.1f m/s  生命 %d/5", static_cast<double>(ps.speed), hp_);
     if (!checkpointId_.empty()) ImGui::Text("检查点：%s", checkpointId_.c_str());
-    if (!saveNotice_.empty()) ImGui::Text("%s", saveNotice_.c_str());
+    if (!saveNotice_.empty() && saveNoticeTime_ > 0.0f) ImGui::Text("%s", saveNotice_.c_str());
     ImGui::Separator();
     ImGui::Text("WASD 移动 / 空格 跳跃 / 鼠标 视角");
     ImGui::Text("滚轮 缩放 / Esc 暂停");

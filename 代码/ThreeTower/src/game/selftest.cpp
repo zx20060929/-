@@ -258,6 +258,65 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                       std::fabs(explicitSpawnPc.state().yaw - 0.75f) < 0.001f;
     ch.check(explicitSpawnClamped, "player: resetAt clamps outdoor spawn and samples terrain height");
 
+    // ---- 5b. B14 regression: cliff walk-off falls; landing on >42deg slope cannot stand ----
+    {
+        bool cliffTested = false;
+        for (float y = -148.0f; y <= 148.0f && !cliffTested; y += 1.5f) {
+            for (float x = -148.0f; x <= 148.0f && !cliffTested; x += 1.5f) {
+                const float s = terrain.slopeDegAt(x, y);
+                if (s < 50.0f || s > 80.0f) continue;
+                const glm::vec3 n = terrain.normalAt(x, y);
+                const glm::vec2 down(n.x, n.y);   // 法线水平分量指向下坡方向
+                const float dl = glm::length(down);
+                if (dl < 1.0e-4f) continue;
+                const glm::vec2 downDir = down / dl;
+
+                PlayerController cliffPc;
+                if (!cliffPc.init(terrain, glm::vec3(x, y, 0.0f), err)) continue;
+                // 降低贴地阈值，让真实 50-80° 陡坡触发"走出悬崖"分支（默认 0.45m 仅对 >77° 陡崖生效）。
+                cliffPc.config().maxGroundSnapDown = 0.05f;
+                cliffPc.resetAt(glm::vec3(x, y, 0.0f), terrain.heightAt(x, y), 0.0f);
+                const float h0 = cliffPc.state().pos.z;
+                PlayerInput walkOff;
+                walkOff.move = downDir;
+                cliffPc.step(kStep, walkOff);
+                const float hNew = terrain.heightAt(cliffPc.state().pos.x, cliffPc.state().pos.y);
+                if (!(!cliffPc.state().grounded && cliffPc.state().pos.z > hNew + 0.02f)) continue;
+
+                cliffTested = true;
+                ch.check(std::fabs(cliffPc.state().pos.z - h0) < 0.05f,
+                         "player: walking off a cliff falls instead of snapping down",
+                         fmt("z stays %.2f vs new ground %.2f", static_cast<double>(cliffPc.state().pos.z),
+                             static_cast<double>(hNew)));
+
+                // 空中落到超限陡坡：贴坡但不落地（防止借跳跃吸附爬坡）。
+                PlayerController landPc;
+                if (landPc.init(terrain, glm::vec3(x, y, 0.0f), err)) {
+                    const float h = terrain.heightAt(x, y);
+                    landPc.resetAt(glm::vec3(x, y, 0.0f), h, 0.0f);
+                    landPc.state().grounded = false;
+                    landPc.state().pos.z = h + 0.8f;
+                    landPc.state().vel = glm::vec3(0.0f);
+                    for (int i = 0; i < 60; ++i) {
+                        PlayerInput none;
+                        landPc.step(kStep, none);
+                    }
+                    const float groundNow = terrain.heightAt(landPc.state().pos.x, landPc.state().pos.y);
+                    ch.check(!landPc.state().grounded &&
+                                 std::fabs(landPc.state().pos.z - groundNow) < 0.05f,
+                             "player: landing on a >42 deg slope cannot stand (no jump-climb)",
+                             fmt("grounded=%.0f z=%.2f ground=%.2f",
+                                 static_cast<double>(landPc.state().grounded ? 1.0 : 0.0),
+                                 static_cast<double>(landPc.state().pos.z), static_cast<double>(groundNow)));
+                }
+            }
+        }
+        if (!cliffTested) {
+            ch.check(false, "player: walking off a cliff falls instead of snapping down", "no test site found");
+            ch.check(false, "player: landing on a >42 deg slope cannot stand (no jump-climb)", "no test site found");
+        }
+    }
+
     // =====================================================================
     // M1b: world data / glb reference validation
     // =====================================================================
@@ -737,6 +796,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
     ch.check(partDeltaOk, "parts: computeDelta translates Lift +7m and rotates Bell around its pivot");
 
+    {
+        // B6 regression: PartStates::setValue 夹紧到 [0,1]。
+        PartStates clampStates;
+        clampStates.init(world);
+        clampStates.setValue("PART_Lift", 2.5f);
+        const float hi = clampStates.value("PART_Lift");
+        clampStates.setValue("PART_Lift", -1.0f);
+        const float lo = clampStates.value("PART_Lift");
+        ch.check(std::fabs(hi - 1.0f) < 1.0e-6f && std::fabs(lo) < 1.0e-6f,
+                 "parts: setValue clamps progress to [0,1]", fmt("hi=%.2f lo=%.2f", hi, lo));
+    }
+
     // =====================================================================
     // M1b: collision (synthetic + real indoor COL)
     // =====================================================================
@@ -1026,6 +1097,66 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const SaveLoadResult wres = loadSave(tmpDir / "wrong.json", wOut, werr2);
         ch.check(wres == SaveLoadResult::Invalid && !werr2.empty(), "save: rejects unsupported version",
                  werr2);
+
+        {
+            // B5 regression: 极端数值（1e300）必须在转 int 前被有限性/范围检查拒绝，不得触发 UB。
+            std::ofstream extreme(tmpDir / "extreme_version.json", std::ios::binary | std::ios::trunc);
+            extreme << "{\"version\": 1e300, \"currentScene\": \"outdoor\", \"checkpointId\": \"\", \"hp\": 5}";
+        }
+        {
+            SaveData xOut;
+            std::string xErr;
+            const SaveLoadResult xRes = loadSave(tmpDir / "extreme_version.json", xOut, xErr);
+            ch.check(xRes == SaveLoadResult::Invalid, "save: rejects extreme version without UB", xErr);
+        }
+        {
+            std::ofstream extremeHp(tmpDir / "extreme_hp.json", std::ios::binary | std::ios::trunc);
+            extremeHp << "{\"version\": 1, \"currentScene\": \"outdoor\", \"checkpointId\": \"\", \"hp\": 1e300}";
+        }
+        {
+            SaveData xOut;
+            std::string xErr;
+            const SaveLoadResult xRes = loadSave(tmpDir / "extreme_hp.json", xOut, xErr);
+            ch.check(xRes == SaveLoadResult::Invalid, "save: rejects extreme hp without UB", xErr);
+        }
+
+        // B1 regression: --new / --spawn 启动后即使不触发任何 checkpoint 也必须立即覆盖磁盘旧档。
+        {
+            SaveData old = defaultSave();
+            old.currentScene = "scene_wind_outpost";
+            old.checkpointId = "ANCHOR_checkpoint_WindOutpost_02";
+            old.orbs.insert("wind");
+            const std::filesystem::path newPath = tmpDir / "new_game.json";
+            writeSaveAtomic(newPath, old, serr);
+            GameSession session;
+            std::string gerr;
+            const bool initOk = session.init(assetRoot, newPath, true, false, 0.0f, 0.0f, gerr);
+            SaveData afterNew;
+            std::string aerr;
+            const bool reset = initOk && loadSave(newPath, afterNew, aerr) == SaveLoadResult::Ok &&
+                               afterNew.currentScene == "outdoor" && afterNew.checkpointId.empty() &&
+                               afterNew.orbs.empty();
+            ch.check(reset, "session: --new immediately overwrites old save on disk",
+                     initOk ? aerr : gerr);
+        }
+        {
+            SaveData old = defaultSave();
+            old.currentScene = "scene_wind_outpost";
+            old.checkpointId = "ANCHOR_checkpoint_WindOutpost_02";
+            old.orbs.insert("wind");
+            const std::filesystem::path spawnPath = tmpDir / "spawn_game.json";
+            writeSaveAtomic(spawnPath, old, serr);
+            GameSession session;
+            std::string gerr;
+            const bool initOk = session.init(assetRoot, spawnPath, false, true, 10.0f, 10.0f, gerr);
+            SaveData afterSpawn;
+            std::string aerr;
+            const bool reset = initOk && loadSave(spawnPath, afterSpawn, aerr) == SaveLoadResult::Ok &&
+                               afterSpawn.currentScene == "outdoor" && afterSpawn.checkpointId.empty() &&
+                               afterSpawn.orbs.empty();
+            ch.check(reset, "session: --spawn immediately overwrites old save on disk",
+                     initOk ? aerr : gerr);
+        }
 
         std::filesystem::remove_all(tmpDir, ec);
     }

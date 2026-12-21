@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · 修复：玩法基线 bug 一批（存档/相机/提示/懒加载/数值安全/地形）
+
+- `session.cpp`：`--new` / `--spawn` 启动立即原子覆盖旧存档（B1）；首次进入外景也按出生朝向初始化相机，去掉 `hadSceneSwitch_` 门控（B2）；`saveNotice_` 改为 6s 超时且成功写档即清空，toast 按优先级显示使死亡提示不被自动存档覆盖（B3）；室内场景加载推迟到渐黑中点，加载前用 `glbscan` 预校验锚点、失败进入 5s 重试冷却，杜绝重复 `loadGlb` 追加资源（B4）。
+- `save.cpp` / `world.cpp`：JSON 数值先做有限性与范围检查再转 int，拒绝 `1e300` 等极端值（B5）；`sceneGroup` 要求精确整数；`PartStates::setValue` 夹紧 `[0,1]` 并注明 arc 圆心约定（B6）。
+- `collision.cpp`：退化三角形返回最近顶点、推离方向跳过零法线（B8）。
+- `player.h/.cpp`：地形模式走出悬崖（单步落差 > 0.45m）进入下落而非瞬移贴地；空中落在 >42° 陡坡不能站立，防止借跳跃吸附爬坡（B14）。
+- 文档：修正 M4 浮桥 `+0.40m` 复制残留为 parts.json 的 `maxDist 3.32`；统一 `--game-selftest` 计数为 77 项。
+- `--game-selftest` 新增 7 项回归：悬崖下落、陡坡落地、`setValue` 夹紧、极端 version/hp 拒绝、`--new`/`--spawn` 覆盖旧档。
+- 验证：Release|x64 构建通过；`--game-selftest` 77 PASS / `0 failure(s)`；`--selftest selftest_shots_new` 23 张 / `0 failure(s)`。
+
 ## 2026-12-21 · M2 校验加强：拒绝无效法术配置
 
 - `代码/ThreeTower/src/game/magic.cpp`：基础法术伤害必须为数值（强化伤害仍可为 `null`）；法术的 `appliesStatus` 必须引用同元素状态。

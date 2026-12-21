@@ -110,7 +110,15 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& /*input*/, const
         } else {
             state_.pos.x = nx;
             state_.pos.y = ny;
-            state_.pos.z = hNext;
+            const float drop = state_.pos.z - hNext;
+            if (drop > config_.maxGroundSnapDown) {
+                // B14：走出悬崖/陡坎时保持原高度并进入下落，不再瞬移贴地。
+                state_.grounded = false;
+                state_.airTime = 0.0f;
+                state_.vel.z = 0.0f;
+            } else {
+                state_.pos.z = hNext;
+            }
             movedHorizontally = moveDist > 1.0e-6f;
         }
     } else {
@@ -141,10 +149,17 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& /*input*/, const
         state_.airTime += dt;
         const float ground = terrain_->heightAt(state_.pos.x, state_.pos.y);
         if (state_.pos.z <= ground) {
+            const glm::vec3 gn = terrain_->normalAt(state_.pos.x, state_.pos.y);
+            const float slopeDeg = glm::degrees(std::acos(glm::clamp(gn.z, 0.0f, 1.0f)));
             state_.pos.z = ground;
             state_.vel.z = 0.0f;
-            state_.grounded = true;
-            state_.airTime = 0.0f;
+            if (slopeDeg > config_.maxSlopeDeg) {
+                // B14：陡坡无法站立——贴坡面但不落地，防止借跳跃吸附爬上超限陡坡。
+                state_.grounded = false;
+            } else {
+                state_.grounded = true;
+                state_.airTime = 0.0f;
+            }
         }
     }
     if (state_.grounded) state_.vel.x = state_.vel.y = 0.0f;

@@ -13,6 +13,15 @@ glm::vec3 closestPointOnTriangle(const glm::vec3& p, const glm::vec3& a, const g
 {
     const glm::vec3 ab = b - a;
     const glm::vec3 ac = c - a;
+    // 退化三角形（面积近零）：返回离 p 最近的顶点，避免后续 1/(va+vb+vc) 除零。
+    const glm::vec3 nrm = glm::cross(ab, ac);
+    if (glm::dot(nrm, nrm) < 1.0e-12f) {
+        const glm::vec3 pa = p - a, pb = p - b, pc = p - c;
+        const float da = glm::dot(pa, pa), db = glm::dot(pb, pb), dc = glm::dot(pc, pc);
+        if (db < da && db <= dc) return b;
+        if (dc < da && dc < db) return c;
+        return a;
+    }
     const glm::vec3 ap = p - a;
     const float d1 = glm::dot(ab, ap);
     const float d2 = glm::dot(ac, ap);
@@ -241,7 +250,10 @@ bool CollisionWorld::resolveCapsule(glm::vec3& pos, float radius, float height, 
                     dist = std::sqrt(dist2);
                     normal = d / dist;
                 } else {
-                    glm::vec3 n = glm::normalize(triNormal(a, b, c));
+                    const glm::vec3 tn = triNormal(a, b, c);
+                    const float len2 = glm::dot(tn, tn);
+                    if (len2 < 1.0e-12f) continue;   // 退化三角形：无法确定推离方向
+                    glm::vec3 n = tn / std::sqrt(len2);
                     if (n.z < 0.0f) n = -n;
                     normal = n;
                     dist = 0.0f;

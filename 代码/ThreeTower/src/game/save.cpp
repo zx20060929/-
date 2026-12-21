@@ -119,8 +119,8 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
         error = "save missing numeric version";
         return SaveLoadResult::Invalid;
     }
-    const int version = static_cast<int>(ver->number + 0.5);
-    if (version != 1 || std::abs(ver->number - 1.0) > 1.0e-6) {
+    // 先做有限性与范围判断，再转换整数，避免 1e300 等有限大数转 int 的未定义行为。
+    if (!std::isfinite(ver->number) || std::abs(ver->number - 1.0) > 1.0e-6) {
         error = "unsupported save version: " + std::to_string(ver->number);
         return SaveLoadResult::Invalid;
     }
@@ -139,8 +139,12 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
         error = "save missing hp";
         return SaveLoadResult::Invalid;
     }
-    const int hpValue = static_cast<int>(hp->number + (hp->number >= 0 ? 0.5 : -0.5));
-    if (std::abs(hp->number - static_cast<double>(hpValue)) > 1.0e-6 || hpValue < 1 || hpValue > 99) {
+    if (!std::isfinite(hp->number) || hp->number < 1.0 || hp->number > 99.0) {
+        error = "save hp out of range";
+        return SaveLoadResult::Invalid;
+    }
+    const int hpValue = static_cast<int>(hp->number + 0.5);
+    if (std::abs(hp->number - static_cast<double>(hpValue)) > 1.0e-6) {
         error = "save hp out of range";
         return SaveLoadResult::Invalid;
     }
