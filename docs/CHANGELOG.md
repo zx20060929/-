@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-21 · feat: puzzles.json 底座与风铃序列门
+
+- 新增 `texts.h/.cpp` + `资源/玩法数据/texts.json`：schema 1 字符串表（谜题提示 / toast / 日记 / 字幕），`TextData::load/has/get`。
+- 新增 `puzzle_data.h/.cpp` + `资源/玩法数据/puzzles.json`：谜题（sequence / counter / progress / interact / chain）与交互 / 效果原语（partMove / hideOverlay / showOverlay / disableCol / enableCol / grantOrb / diary / toast / cinematic / flag）事务式加载；引用校验：PART/COL 经 World、steps 经 targets.json、OVERLAY 节点与交互锚点经 glbscan 扫描场景 glb、文本 key 经 texts.json、orb 经 spells。
+- 新增 `puzzle.h/.cpp`：`PuzzleRuntime`——序列错序复位（resetEffects + resetTextKey toast）、progress/counter 累计、chain requires 依赖、interact、`resetUnsolved`（死亡未解复位）、`restoreScene`（已解幂等重放效果）。
+- `session.h/.cpp`：启动加载 texts/puzzles；场景切换 `overlays_.clear()` + `puzzles_.load/restoreScene` + 效果应用（部件补间 `partTweens_` 1.2s、OVERLAY 显隐、COL 禁用、宝珠 / 日记 / flag 写档）；反应事件先交谜题运行时再应用效果；死亡 `resetUnsolved`；新增 `debugApplyPuzzleEffect/overlayHidden/partValue` 调试钩子。
+- `puzzles.json` 新增 `S4_bell_gate`（01→02→03 风铃序列 → 隐藏 `OVERLAY_Roots_Gate` + `PART_Gate_Inner` 1.2s 上提 + 禁 `COL_PART_Gate_Inner`）。
+- `--game-selftest` 新增 5 项（texts/puzzles 加载校验、序列正确/错序复位、死亡复位与 restore 幂等、会话三效果应用、坏引用拒绝），总计 118 项。
+- 验证：Release|x64 构建通过；`--game-selftest` 118 PASS / `0 failure(s)`。
+
 ## 2026-12-21 · feat: Knight 盾挡与风破盾
 
 - `combat_data.h/.cpp` + `enemies.json`：新增 `EnemyShieldDef`（`shield` 块：frontAngleDeg / blocks），Knight 正面挡 water/fire。

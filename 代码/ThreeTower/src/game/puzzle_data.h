@@ -1,0 +1,84 @@
+// puzzles.json 数据层（M3）：谜题 / 交互 / 效果的原语定义与事务式引用校验。
+// 引用校验：场景与 PART/COL 经 World、反应目标与 orb 经 CombatData/MagicData、
+//           锚点与 OVERLAY_* 节点经 glbscan 扫描对应场景 glb、文本 key 经 TextData。
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "game/combat_data.h"
+#include "game/magic.h"
+#include "game/world.h"
+
+namespace game {
+
+class TextData;
+
+// 效果原语（puzzle_data 定义与 puzzle 运行时分发共用）。
+struct PuzzleEffectDef {
+    std::string op;       // partMove | hideOverlay | showOverlay | disableCol | enableCol |
+                          // grantOrb | diary | toast | cinematic | flag
+    std::string target;   // PART 节点 / OVERLAY 节点 / part 名 / orb / 文本 key / 演出 id / flag
+    float value = 1.0f;   // partMove 目标值（0..1）
+    float duration = 0.0f;// partMove 补间时长 s（0 = 立即）
+};
+
+struct LinkedPartDef {
+    std::string node;
+    float ratio = 1.0f;   // 从风轮值换算到该部件值的比率
+    bool reverse = false; // 反向（齿轮交替）
+};
+
+struct PuzzleDef {
+    std::string id;
+    std::string scene;
+    std::string type;             // sequence | counter | progress | interact | chain
+    std::string stepAction = "ring";
+    std::vector<std::string> steps;   // sequence：期望 target id 顺序
+    bool resetOnWrong = true;
+    float stepDelta = 0.25f;      // progress：基础反应每次增量
+    float channelDelta = 0.05f;   // progress：强化通道每 tick（0.1s）增量
+    int counterValue = 1;         // counter：每次命中增减值
+    int counterMin = 0;
+    int counterMax = 0;
+    std::string counterTarget;    // counter：对应 target id
+    std::vector<std::string> requiresPuzzles;   // chain：依赖谜题 id
+    std::vector<LinkedPartDef> linkedParts;
+    std::vector<PuzzleEffectDef> resetEffects;
+    std::vector<PuzzleEffectDef> effects;
+    std::string resetTextKey;
+    std::string completeTextKey;
+};
+
+struct InteractionDef {
+    std::string id;
+    std::string scene;
+    std::string anchor;
+    float radius = 2.0f;
+    std::string promptKey;
+    std::string requiresPuzzle;   // 空 = 无依赖
+    std::string requiresFlag;
+    std::string solvePuzzle;      // 可选：交互后解开某谜题
+    std::vector<PuzzleEffectDef> effects;
+    std::string grantOrb;
+    std::string diaryKey;
+};
+
+class PuzzleData {
+public:
+    bool load(const std::filesystem::path& dataDir, const std::filesystem::path& exportDir,
+              const World& world, const CombatData& combat, const MagicData& magic,
+              const TextData* texts, std::string& error);
+
+    const std::vector<PuzzleDef>& puzzles() const { return puzzles_; }
+    const std::vector<InteractionDef>& interactions() const { return interactions_; }
+    const PuzzleDef* findPuzzle(const std::string& id) const;
+    const InteractionDef* findInteraction(const std::string& id) const;
+
+private:
+    std::vector<PuzzleDef> puzzles_;
+    std::vector<InteractionDef> interactions_;
+};
+
+} // namespace game

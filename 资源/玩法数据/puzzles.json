@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "puzzles",
+  "notes": [
+    "谜题 / 交互 / 效果原语数据表（M3 起）。效果 op：partMove | hideOverlay | showOverlay | disableCol | enableCol | grantOrb | diary | toast | cinematic | flag。",
+    "引用校验：场景与 PART/COL 经 World，steps 经 targets.json，锚点与 OVERLAY 节点经 glbscan 扫描场景 glb，文本 key 经 texts.json。"
+  ],
+  "puzzles": [
+    {
+      "id": "S4_bell_gate",
+      "scene": "scene_wind_outpost",
+      "type": "sequence",
+      "stepAction": "ring",
+      "steps": ["S4_bell_01", "S4_bell_02", "S4_bell_03"],
+      "resetOnWrong": true,
+      "resetTextKey": "toast.bell_wrong",
+      "completeTextKey": "toast.bell_gate_open",
+      "resetEffects": [
+        {"op": "partMove", "target": "PART_Bell_01", "value": 0.0},
+        {"op": "partMove", "target": "PART_Bell_02", "value": 0.0},
+        {"op": "partMove", "target": "PART_Bell_03", "value": 0.0}
+      ],
+      "effects": [
+        {"op": "hideOverlay", "target": "OVERLAY_Roots_Gate"},
+        {"op": "partMove", "target": "PART_Gate_Inner", "value": 1.0, "duration": 1.2},
+        {"op": "disableCol", "target": "PART_Gate_Inner"}
+      ]
+    }
+  ],
+  "interactions": []
+}

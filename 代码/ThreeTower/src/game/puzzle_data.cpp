@@ -1,0 +1,539 @@
+#include "game/puzzle_data.h"
+
+#include "game/glbscan.h"
+#include "game/json.h"
+#include "game/texts.h"
+
+#include <cmath>
+#include <limits>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace game {
+
+namespace {
+
+bool readString(const json::Value& obj, const char* key, std::string& out, bool required,
+                std::string& error, const std::string& ctx)
+{
+    const json::Value* value = obj.find(key);
+    if (!value) {
+        if (required) error = ctx + ": missing '" + key + "'";
+        return !required;
+    }
+    if (!value->isString()) {
+        error = ctx + ": '" + key + "' must be a string";
+        return false;
+    }
+    out = value->string;
+    if (required && out.empty()) {
+        error = ctx + ": '" + key + "' must not be empty";
+        return false;
+    }
+    return true;
+}
+
+bool readNumber(const json::Value& obj, const char* key, float& out, bool required,
+                std::string& error, const std::string& ctx)
+{
+    const json::Value* value = obj.find(key);
+    if (!value) {
+        if (required) error = ctx + ": missing '" + key + "'";
+        return !required;
+    }
+    if (!value->isNumber()) {
+        error = ctx + ": '" + key + "' must be a number";
+        return false;
+    }
+    out = static_cast<float>(value->number);
+    if (!std::isfinite(out)) {
+        error = ctx + ": '" + key + "' must be a finite float";
+        return false;
+    }
+    return true;
+}
+
+bool readInt(const json::Value& obj, const char* key, int& out, bool required, std::string& error,
+             const std::string& ctx)
+{
+    const json::Value* value = obj.find(key);
+    if (!value) {
+        if (required) error = ctx + ": missing '" + key + "'";
+        return !required;
+    }
+    if (!value->isNumber()) {
+        error = ctx + ": '" + key + "' must be an integer";
+        return false;
+    }
+    const double n = value->number;
+    if (!std::isfinite(n) || std::floor(n) != n ||
+        n < static_cast<double>(std::numeric_limits<int>::min()) ||
+        n > static_cast<double>(std::numeric_limits<int>::max())) {
+        error = ctx + ": '" + key + "' must be an integer";
+        return false;
+    }
+    out = static_cast<int>(n);
+    return true;
+}
+
+bool readBool(const json::Value& obj, const char* key, bool& out, bool required, std::string& error,
+              const std::string& ctx)
+{
+    const json::Value* value = obj.find(key);
+    if (!value) {
+        if (required) error = ctx + ": missing '" + key + "'";
+        return !required;
+    }
+    if (!value->isBool()) {
+        error = ctx + ": '" + key + "' must be a boolean";
+        return false;
+    }
+    out = value->boolean;
+    return true;
+}
+
+bool readStringArray(const json::Value& obj, const char* key, std::vector<std::string>& out,
+                     bool required, std::string& error, const std::string& ctx)
+{
+    out.clear();
+    const json::Value* value = obj.find(key);
+    if (!value) {
+        if (required) error = ctx + ": missing '" + key + "'";
+        return !required;
+    }
+    if (!value->isArray()) {
+        error = ctx + ": '" + key + "' must be an array";
+        return false;
+    }
+    for (const json::Value& v : value->array) {
+        if (!v.isString() || v.string.empty()) {
+            error = ctx + ": '" + key + "' entries must be non-empty strings";
+            return false;
+        }
+        out.push_back(v.string);
+    }
+    return true;
+}
+
+bool parseEffect(const json::Value& v, PuzzleEffectDef& out, std::string& error,
+                 const std::string& ctx)
+{
+    if (!v.isObject()) {
+        error = ctx + ": effect must be an object";
+        return false;
+    }
+    if (!readString(v, "op", out.op, true, error, ctx) ||
+        !readString(v, "target", out.target, true, error, ctx) ||
+        !readNumber(v, "value", out.value, false, error, ctx) ||
+        !readNumber(v, "duration", out.duration, false, error, ctx)) {
+        return false;
+    }
+    if (out.duration < 0.0f) {
+        error = ctx + ": effect 'duration' must be non-negative";
+        return false;
+    }
+    return true;
+}
+
+bool parseEffects(const json::Value& obj, const char* key, std::vector<PuzzleEffectDef>& out,
+                  std::string& error, const std::string& ctx)
+{
+    out.clear();
+    const json::Value* value = obj.find(key);
+    if (!value) return true;
+    if (!value->isArray()) {
+        error = ctx + ": '" + key + "' must be an array";
+        return false;
+    }
+    int index = 0;
+    for (const json::Value& v : value->array) {
+        PuzzleEffectDef e;
+        if (!parseEffect(v, e, error, ctx + "." + key + "[" + std::to_string(index) + "]")) return false;
+        out.push_back(std::move(e));
+        ++index;
+    }
+    return true;
+}
+
+} // namespace
+
+bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesystem::path& exportDir,
+                      const World& world, const CombatData& combat, const MagicData& magic,
+                      const TextData* texts, std::string& error)
+{
+    error.clear();
+    PuzzleData candidate;
+
+    json::Value root;
+    if (!json::parseFile(dataDir / "puzzles.json", root, error)) {
+        error = "puzzles.json: " + error;
+        return false;
+    }
+    if (!root.isObject()) {
+        error = "puzzles.json: root must be an object";
+        return false;
+    }
+    const json::Value* version = root.find("schema_version");
+    if (!version || !version->isNumber() || std::fabs(version->number - 1.0) > 1.0e-6) {
+        error = "puzzles.json: schema_version must be 1";
+        return false;
+    }
+    const json::Value* idValue = root.find("id");
+    if (!idValue || !idValue->isString() || idValue->string != "puzzles") {
+        error = "puzzles.json: id must be 'puzzles'";
+        return false;
+    }
+
+    // glb 扫描缓存（锚点 / OVERLAY / PART / COL 引用校验）。
+    struct SceneScan {
+        GlbStaticInfo info;
+        std::unordered_set<std::string> anchors;
+        std::unordered_set<std::string> overlays;
+        std::unordered_set<std::string> colNames;
+    };
+    std::unordered_map<std::string, SceneScan> scans;
+    auto getScan = [&](const std::string& sceneId, SceneScan*& out) -> bool {
+        auto it = scans.find(sceneId);
+        if (it != scans.end()) {
+            out = &it->second;
+            return true;
+        }
+        const SceneDef* def = world.findScene(sceneId);
+        if (!def || def->isOutdoor()) {
+            error = "puzzles.json: unknown or non-indoor scene '" + sceneId + "'";
+            return false;
+        }
+        SceneScan s;
+        std::string serr;
+        if (!scanStaticGlb(exportDir / def->file, def->id, def->sceneGroup, glm::vec3(0.0f), s.info,
+                           serr)) {
+            error = "puzzles.json: scan " + def->file + " failed: " + serr;
+            return false;
+        }
+        for (const GlbAnchorInfo& a : s.info.anchors) s.anchors.insert(a.name);
+        for (const std::string& o : s.info.overlayNodes) s.overlays.insert(o);
+        for (const ColMesh& cm : s.info.colMeshes) s.colNames.insert(cm.nodeName);
+        auto inserted = scans.emplace(sceneId, std::move(s));
+        out = &inserted.first->second;
+        return true;
+    };
+
+    auto orbKnown = [&magic](const std::string& orb) {
+        for (const SpellDef& s : magic.spells())
+            if (s.orb == orb) return true;
+        return false;
+    };
+
+    auto validateScene = [&](const std::string& sceneId, const std::string& ctx,
+                             SceneScan*& scanOut) -> bool {
+        const SceneDef* def = world.findScene(sceneId);
+        if (!def || def->isOutdoor()) {
+            error = ctx + ": unknown or non-indoor scene '" + sceneId + "'";
+            return false;
+        }
+        if (!getScan(sceneId, scanOut)) return false;
+        return true;
+    };
+
+    auto validateEffects = [&](const std::vector<PuzzleEffectDef>& effects, const std::string& sceneId,
+                               SceneScan* scan, const std::string& ctx) -> bool {
+        static const std::unordered_set<std::string> kOps = {
+            "partMove", "hideOverlay", "showOverlay", "disableCol", "enableCol",
+            "grantOrb", "diary", "toast", "cinematic", "flag"};
+        for (std::size_t i = 0; i < effects.size(); ++i) {
+            const PuzzleEffectDef& e = effects[i];
+            const std::string ectx = ctx + "[" + std::to_string(i) + "](" + e.op + ":" + e.target + ")";
+            if (kOps.find(e.op) == kOps.end()) {
+                error = ectx + ": unknown effect op '" + e.op + "'";
+                return false;
+            }
+            if (e.op == "partMove" || e.op == "disableCol" || e.op == "enableCol") {
+                const PartDef* pd = world.findPart(e.target);
+                if (!pd || pd->scene != sceneId) {
+                    error = ectx + ": unknown PART in scene '" + sceneId + "'";
+                    return false;
+                }
+                if (e.op == "partMove" && (e.value < -1.0e-4f || e.value > 1.0f + 1.0e-4f)) {
+                    error = ectx + ": partMove value must be in [0,1]";
+                    return false;
+                }
+                if (e.op != "partMove") {
+                    if (pd->col.empty()) {
+                        error = ectx + ": PART has no COL_PART_* collider";
+                        return false;
+                    }
+                    if (scan && scan->colNames.find(pd->col) == scan->colNames.end()) {
+                        error = ectx + ": missing collision node " + pd->col;
+                        return false;
+                    }
+                }
+            } else if (e.op == "hideOverlay" || e.op == "showOverlay") {
+                if (scan && scan->overlays.find(e.target) == scan->overlays.end()) {
+                    error = ectx + ": OVERLAY node not found in scene glb";
+                    return false;
+                }
+            } else if (e.op == "grantOrb") {
+                if (!orbKnown(e.target)) {
+                    error = ectx + ": unknown orb '" + e.target + "'";
+                    return false;
+                }
+            } else if (e.op == "toast" || e.op == "diary") {
+                if (texts && !texts->has(e.target)) {
+                    error = ectx + ": text key not found in texts.json";
+                    return false;
+                }
+            } else if (e.op == "flag") {
+                if (e.target.empty()) {
+                    error = ectx + ": empty flag";
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    std::unordered_set<std::string> puzzleIds;
+    const json::Value* puzzleValues = root.find("puzzles");
+    if (!puzzleValues || !puzzleValues->isArray()) {
+        error = "puzzles.json: missing 'puzzles' array";
+        return false;
+    }
+    for (const json::Value& value : puzzleValues->array) {
+        if (!value.isObject()) {
+            error = "puzzles.json: puzzle entry must be an object";
+            return false;
+        }
+        PuzzleDef p;
+        const std::string base = "puzzles.json.puzzles";
+        if (!readString(value, "id", p.id, true, error, base) ||
+            !readString(value, "scene", p.scene, true, error, base)) {
+            return false;
+        }
+        const std::string ctx = base + "[" + p.id + "]";
+        if (!puzzleIds.insert(p.id).second) {
+            error = ctx + ": duplicate puzzle id";
+            return false;
+        }
+        if (!readString(value, "type", p.type, true, error, ctx)) return false;
+        if (p.type != "sequence" && p.type != "counter" && p.type != "progress" &&
+            p.type != "interact" && p.type != "chain") {
+            error = ctx + ": unknown puzzle type '" + p.type + "'";
+            return false;
+        }
+        SceneScan* scan = nullptr;
+        if (!validateScene(p.scene, ctx, scan)) return false;
+        if (!readString(value, "stepAction", p.stepAction, false, error, ctx) ||
+            !readBool(value, "resetOnWrong", p.resetOnWrong, false, error, ctx)) {
+            return false;
+        }
+        if (p.stepAction.empty()) {
+            error = ctx + ": 'stepAction' must not be empty";
+            return false;
+        }
+        if (!readStringArray(value, "steps", p.steps, false, error, ctx) ||
+            !readStringArray(value, "requires", p.requiresPuzzles, false, error, ctx)) {
+            return false;
+        }
+        if (!readNumber(value, "stepDelta", p.stepDelta, false, error, ctx) ||
+            !readNumber(value, "channelDelta", p.channelDelta, false, error, ctx) ||
+            !readInt(value, "counterValue", p.counterValue, false, error, ctx) ||
+            !readInt(value, "counterMin", p.counterMin, false, error, ctx) ||
+            !readInt(value, "counterMax", p.counterMax, false, error, ctx)) {
+            return false;
+        }
+        if (!readString(value, "counterTarget", p.counterTarget, false, error, ctx) ||
+            !readString(value, "resetTextKey", p.resetTextKey, false, error, ctx) ||
+            !readString(value, "completeTextKey", p.completeTextKey, false, error, ctx)) {
+            return false;
+        }
+        if (p.stepDelta < 0.0f || p.channelDelta < 0.0f) {
+            error = ctx + ": stepDelta / channelDelta must be non-negative";
+            return false;
+        }
+        if (p.counterMax < p.counterMin) {
+            error = ctx + ": counterMax must be >= counterMin";
+            return false;
+        }
+        if (p.type == "sequence" && p.steps.empty()) {
+            error = ctx + ": sequence puzzle requires non-empty 'steps'";
+            return false;
+        }
+        // steps 引用反应目标（targets.json）且属于同一场景。
+        for (const std::string& step : p.steps) {
+            const TargetDef* t = nullptr;
+            for (const TargetDef& td : combat.targets())
+                if (td.id == step) t = &td;
+            if (!t) {
+                error = ctx + ": step target '" + step + "' not found in targets.json";
+                return false;
+            }
+            if (t->scene != p.scene) {
+                error = ctx + ": step target '" + step + "' belongs to scene '" + t->scene + "'";
+                return false;
+            }
+        }
+        if (p.type == "counter" && !p.counterTarget.empty()) {
+            bool found = false;
+            for (const TargetDef& td : combat.targets())
+                if (td.id == p.counterTarget) found = true;
+            if (!found) {
+                error = ctx + ": counterTarget '" + p.counterTarget + "' not found in targets.json";
+                return false;
+            }
+        }
+        if (p.type == "progress" && p.steps.empty()) {
+            // progress 谜题允许无 steps（目标由 targets.json 同名 target 驱动），不做强制校验。
+        }
+        if (p.type == "chain" && p.requiresPuzzles.empty()) {
+            error = ctx + ": chain puzzle requires non-empty 'requires'";
+            return false;
+        }
+        // linkedParts：部件必须属于本场景。
+        if (const json::Value* linked = value.find("linkedParts")) {
+            if (!linked->isArray()) {
+                error = ctx + ": 'linkedParts' must be an array";
+                return false;
+            }
+            int li = 0;
+            for (const json::Value& lv : linked->array) {
+                const std::string lctx = ctx + ".linkedParts[" + std::to_string(li++) + "]";
+                if (!lv.isObject()) {
+                    error = lctx + ": must be an object";
+                    return false;
+                }
+                LinkedPartDef lp;
+                if (!readString(lv, "node", lp.node, true, error, lctx) ||
+                    !readNumber(lv, "ratio", lp.ratio, false, error, lctx) ||
+                    !readBool(lv, "reverse", lp.reverse, false, error, lctx)) {
+                    return false;
+                }
+                const PartDef* pd = world.findPart(lp.node);
+                if (!pd || pd->scene != p.scene) {
+                    error = lctx + ": unknown PART '" + lp.node + "' in scene '" + p.scene + "'";
+                    return false;
+                }
+                p.linkedParts.push_back(std::move(lp));
+            }
+        }
+        if (!parseEffects(value, "effects", p.effects, error, ctx) ||
+            !parseEffects(value, "resetEffects", p.resetEffects, error, ctx)) {
+            return false;
+        }
+        if (!validateEffects(p.effects, p.scene, scan, ctx + ".effects") ||
+            !validateEffects(p.resetEffects, p.scene, scan, ctx + ".resetEffects")) {
+            return false;
+        }
+        if (texts) {
+            if (!p.resetTextKey.empty() && !texts->has(p.resetTextKey)) {
+                error = ctx + ": resetTextKey '" + p.resetTextKey + "' not found in texts.json";
+                return false;
+            }
+            if (!p.completeTextKey.empty() && !texts->has(p.completeTextKey)) {
+                error = ctx + ": completeTextKey '" + p.completeTextKey + "' not found in texts.json";
+                return false;
+            }
+        }
+        candidate.puzzles_.push_back(std::move(p));
+    }
+    // requires 依赖校验（需在全部 id 收集后）。
+    for (const PuzzleDef& p : candidate.puzzles_) {
+        for (const std::string& req : p.requiresPuzzles) {
+            if (puzzleIds.find(req) == puzzleIds.end()) {
+                error = "puzzles.json.puzzles[" + p.id + "]: unknown requires puzzle '" + req + "'";
+                return false;
+            }
+        }
+    }
+
+    // ---- interactions ----
+    std::unordered_set<std::string> interactionIds;
+    if (const json::Value* interValues = root.find("interactions")) {
+        if (!interValues->isArray()) {
+            error = "puzzles.json: 'interactions' must be an array";
+            return false;
+        }
+        for (const json::Value& value : interValues->array) {
+            if (!value.isObject()) {
+                error = "puzzles.json: interaction entry must be an object";
+                return false;
+            }
+            InteractionDef in;
+            const std::string base = "puzzles.json.interactions";
+            if (!readString(value, "id", in.id, true, error, base) ||
+                !readString(value, "scene", in.scene, true, error, base) ||
+                !readString(value, "anchor", in.anchor, true, error, base) ||
+                !readNumber(value, "radius", in.radius, false, error, base) ||
+                !readString(value, "promptKey", in.promptKey, true, error, base)) {
+                return false;
+            }
+            const std::string ctx = base + "[" + in.id + "]";
+            if (!interactionIds.insert(in.id).second) {
+                error = ctx + ": duplicate interaction id";
+                return false;
+            }
+            if (in.radius <= 0.0f) {
+                error = ctx + ": radius must be positive";
+                return false;
+            }
+            SceneScan* scan = nullptr;
+            if (!validateScene(in.scene, ctx, scan)) return false;
+            if (scan->anchors.find(in.anchor) == scan->anchors.end()) {
+                error = ctx + ": anchor '" + in.anchor + "' not found in scene glb";
+                return false;
+            }
+            if (!readString(value, "requiresPuzzle", in.requiresPuzzle, false, error, ctx) ||
+                !readString(value, "requiresFlag", in.requiresFlag, false, error, ctx) ||
+                !readString(value, "solvePuzzle", in.solvePuzzle, false, error, ctx) ||
+                !readString(value, "grantOrb", in.grantOrb, false, error, ctx) ||
+                !readString(value, "diaryKey", in.diaryKey, false, error, ctx)) {
+                return false;
+            }
+            if (!in.requiresPuzzle.empty() && puzzleIds.find(in.requiresPuzzle) == puzzleIds.end()) {
+                error = ctx + ": unknown requiresPuzzle '" + in.requiresPuzzle + "'";
+                return false;
+            }
+            if (!in.solvePuzzle.empty() && puzzleIds.find(in.solvePuzzle) == puzzleIds.end()) {
+                error = ctx + ": unknown solvePuzzle '" + in.solvePuzzle + "'";
+                return false;
+            }
+            if (!in.grantOrb.empty() && !orbKnown(in.grantOrb)) {
+                error = ctx + ": unknown orb '" + in.grantOrb + "'";
+                return false;
+            }
+            if (texts) {
+                if (!texts->has(in.promptKey)) {
+                    error = ctx + ": promptKey '" + in.promptKey + "' not found in texts.json";
+                    return false;
+                }
+                if (!in.diaryKey.empty() && !texts->has(in.diaryKey)) {
+                    error = ctx + ": diaryKey '" + in.diaryKey + "' not found in texts.json";
+                    return false;
+                }
+            }
+            if (!parseEffects(value, "effects", in.effects, error, ctx) ||
+                !validateEffects(in.effects, in.scene, scan, ctx + ".effects")) {
+                return false;
+            }
+            candidate.interactions_.push_back(std::move(in));
+        }
+    }
+
+    *this = std::move(candidate);
+    return true;
+}
+
+const PuzzleDef* PuzzleData::findPuzzle(const std::string& id) const
+{
+    for (const PuzzleDef& p : puzzles_)
+        if (p.id == id) return &p;
+    return nullptr;
+}
+
+const InteractionDef* PuzzleData::findInteraction(const std::string& id) const
+{
+    for (const InteractionDef& i : interactions_)
+        if (i.id == id) return &i;
+    return nullptr;
+}
+
+} // namespace game

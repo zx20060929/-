@@ -21,8 +21,11 @@
 #include "game/input.h"
 #include "game/magic.h"
 #include "game/player.h"
+#include "game/puzzle.h"
+#include "game/puzzle_data.h"
 #include "game/save.h"
 #include "game/terrain.h"
+#include "game/texts.h"
 #include "game/world.h"
 #include "scene.h"
 
@@ -87,6 +90,10 @@ public:
     void setBuildingClean(int index, bool clean);
     void setFortressCorrupt(int index, bool corrupt);
     void setTideLevel(int level);
+    // ---- M3 puzzle / interaction debug + selftest hooks ----
+    void debugApplyPuzzleEffect(const PuzzleEffect& e, bool restore = false);
+    bool overlayHidden(const std::string& node) const;
+    float partValue(const std::string& node) const { return parts_.value(node); }
     const CombatData& combatData() const { return combatData_; }
     const MagicData& magicData() const { return magicData_; }
 
@@ -102,6 +109,10 @@ private:
     void syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>& spawns);
     // 当前场景 AI 查询（碰撞 / 地面；室内外自动选择）。
     AiQuery makeAiQuery() const;
+    // M3 谜题效果应用（restore=true 时瞬间生效且不弹提示 / 演出）。
+    void applyPuzzleEffects(bool restore);
+    void applyPuzzleEffect(const PuzzleEffect& e, bool restore);
+    void advancePartTweens(float dt);
     // 构建当前场景的战斗场景（ActorSpawn + targets.json 反应目标）并重置敌人动画。
     void syncCombatScene(const SceneDef& def);
     // 消费战斗事件：敌人受击/死亡动画、反应事件驱动部件 / 着色。
@@ -123,6 +134,9 @@ private:
     World world_;
     MagicData magicData_;
     CombatData combatData_;
+    TextData texts_;
+    PuzzleData puzzleData_;
+    PuzzleRuntime puzzles_;
     CombatRuntime combat_;
     AiRuntime ai_;
     InputState input_;
@@ -201,6 +215,13 @@ private:
     bool cameraInit_ = false;
     float accumulator_ = 0.0f;
     float simTime_ = 0.0f;   // 游戏模式累计时间（Shade 飘动等程序化表现）
+    struct PartTween {
+        float from = 0.0f;
+        float to = 0.0f;
+        float elapsed = 0.0f;
+        float duration = 0.0f;
+    };
+    std::unordered_map<std::string, PartTween> partTweens_;   // 部件补间（开门等）
 
     float camYaw_ = -1.5707963f;   // camera south of player, looking north
     float camPitch_ = 0.28f;

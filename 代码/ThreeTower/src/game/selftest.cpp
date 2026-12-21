@@ -9,9 +9,12 @@
 #include "game/input.h"
 #include "game/magic.h"
 #include "game/player.h"
+#include "game/puzzle.h"
+#include "game/puzzle_data.h"
 #include "game/save.h"
 #include "game/session.h"
 #include "game/terrain.h"
+#include "game/texts.h"
 #include "game/world.h"
 #include "scene.h"
 
@@ -1207,6 +1210,181 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
     } else {
         ch.check(false, "ai: wind_stagger status required for FSM tests");
+    }
+
+    // ---- 3h. M3: texts.json / puzzles.json + 风铃序列谜题（headless）----
+    {
+        TextData td;
+        std::string terr;
+        const bool textsOk = td.load(dataDir, terr) && td.has("toast.bell_wrong") &&
+                             td.get("toast.bell_wrong") == "顺序不对，风铃复位了";
+        PuzzleData pd;
+        std::string perr;
+        const bool pdOk = pd.load(dataDir, exportDir, world, combatData, magic, &td, perr);
+        ch.check(textsOk && pdOk, "texts/puzzles: data files load and validate references",
+                 pdOk ? terr : perr);
+        if (pdOk) {
+            PuzzleRuntime pr;
+            const std::set<std::string> none;
+            pr.load(pd, none);
+            // 错序：S4_bell_02 先响 → 复位（seqIndex 0）+ resetEffects 3 个 partMove + 错序提示
+            pr.onReaction("S4_bell_02", "ring", "scene_wind_outpost", false);
+            std::vector<PuzzleEffect> evWrong = pr.drainEffects();
+            int bellMoves = 0;
+            bool toastWrong = false;
+            for (const PuzzleEffect& e : evWrong) {
+                if (e.op == "partMove" && e.value == 0.0f) ++bellMoves;
+                if (e.op == "toast" && e.target == "toast.bell_wrong") toastWrong = true;
+            }
+            const bool wrongOk = pr.sequenceIndex("S4_bell_gate") == 0 && bellMoves == 3 && toastWrong &&
+                                 !pr.isSolved("S4_bell_gate");
+            // 正确顺序 01 → 02 → 03
+            pr.onReaction("S4_bell_01", "ring", "scene_wind_outpost", false);
+            const bool midOk = pr.sequenceIndex("S4_bell_gate") == 1 && !pr.isSolved("S4_bell_gate");
+            pr.onReaction("S4_bell_02", "ring", "scene_wind_outpost", false);
+            pr.onReaction("S4_bell_03", "ring", "scene_wind_outpost", false);
+            std::vector<PuzzleEffect> evSolve = pr.drainEffects();
+            std::vector<std::string> solvedQ = pr.drainSolved();
+            bool hide = false, moveGate = false, disable = false, toastOpen = false;
+            for (const PuzzleEffect& e : evSolve) {
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_Roots_Gate") hide = true;
+                if (e.op == "partMove" && e.target == "PART_Gate_Inner" && e.value == 1.0f &&
+                    std::fabs(e.duration - 1.2f) < 1.0e-4f) {
+                    moveGate = true;
+                }
+                if (e.op == "disableCol" && e.target == "PART_Gate_Inner") disable = true;
+                if (e.op == "toast" && e.target == "toast.bell_gate_open") toastOpen = true;
+            }
+            const bool solveOk = midOk && pr.isSolved("S4_bell_gate") && hide && moveGate && disable &&
+                                 toastOpen && solvedQ.size() == 1 && solvedQ[0] == "S4_bell_gate";
+            ch.check(wrongOk && solveOk,
+                     "puzzle: bell sequence solves in order with gate effects; wrong order resets + toast");
+
+            // 死亡 / 重进：未解进度复位，已解保留
+            PuzzleRuntime pr2;
+            pr2.load(pd, none);
+            pr2.onReaction("S4_bell_01", "ring", "scene_wind_outpost", false);
+            pr2.drainEffects();
+            const bool partialOk = pr2.sequenceIndex("S4_bell_gate") == 1;
+            pr2.resetUnsolved(none);
+            const std::vector<PuzzleEffect> evReset = pr2.drainEffects();
+            const bool deathResetOk = partialOk && pr2.sequenceIndex("S4_bell_gate") == 0 && evReset.size() == 3;
+
+            // 已解集合恢复 + 进场景 restore 幂等重放
+            const std::set<std::string> solvedSet{"S4_bell_gate"};
+            PuzzleRuntime pr3;
+            pr3.load(pd, solvedSet);
+            const bool solvedLoaded = pr3.isSolved("S4_bell_gate") && pr3.sequenceIndex("S4_bell_gate") == 3;
+            pr3.resetUnsolved(solvedSet);
+            pr3.restoreScene("scene_wind_outpost");
+            const std::vector<PuzzleEffect> r1 = pr3.drainEffects();
+            pr3.restoreScene("scene_wind_outpost");
+            const std::vector<PuzzleEffect> r2 = pr3.drainEffects();
+            bool restoreSame = r1.size() == r2.size() && r1.size() >= 3;
+            for (std::size_t i = 0; i < r1.size() && i < r2.size(); ++i) {
+                if (r1[i].op != r2[i].op || r1[i].target != r2[i].target ||
+                    std::fabs(r1[i].value - r2[i].value) > 1.0e-5f) {
+                    restoreSame = false;
+                }
+            }
+            ch.check(deathResetOk && solvedLoaded && restoreSame,
+                     "puzzle: death resets unsolved progress; solved persists and restore is idempotent");
+
+            // 会话效果应用：hideOverlay + partMove + disableCol
+            const std::filesystem::path pdir = std::filesystem::temp_directory_path() / "threetower_m3_selftest";
+            std::error_code pec;
+            std::filesystem::remove_all(pdir, pec);
+            std::filesystem::create_directories(pdir, pec);
+            const std::filesystem::path ppath = pdir / "puzzle_session.json";
+            SaveData fresh = defaultSave();
+            std::string serr2;
+            writeSaveAtomic(ppath, fresh, serr2);
+            GameSession session;
+            std::string gerr;
+            const bool initOk = session.init(assetRoot, ppath, true, false, 0.0f, 0.0f, gerr);
+            session.debugApplyPuzzleEffect(PuzzleEffect{"hideOverlay", "OVERLAY_Roots_Gate", 1.0f, 0.0f});
+            session.debugApplyPuzzleEffect(PuzzleEffect{"partMove", "PART_Gate_Inner", 1.0f, 0.0f});
+            session.debugApplyPuzzleEffect(PuzzleEffect{"disableCol", "PART_Gate_Inner", 1.0f, 0.0f});
+            const bool applyOk = initOk && session.overlayHidden("OVERLAY_Roots_Gate") &&
+                                 std::fabs(session.partValue("PART_Gate_Inner") - 1.0f) < 1.0e-4f;
+            ch.check(applyOk, "session: applies hideOverlay / partMove / disableCol puzzle effects",
+                     initOk ? "" : gerr);
+
+            // 坏引用拒绝：步骤目标 / 部件 / OVERLAY / 文本 key
+            auto copyData = [&](const std::filesystem::path& dst) {
+                std::error_code ec2;
+                std::filesystem::create_directories(dst, ec2);
+                for (const char* name : {"puzzles.json", "texts.json"}) {
+                    std::filesystem::copy_file(dataDir / name, dst / name,
+                                               std::filesystem::copy_options::overwrite_existing, ec2);
+                }
+            };
+            bool badRejected = true;
+            std::string badDetail;
+            {
+                const std::filesystem::path d1 = pdir / "bad_step";
+                copyData(d1);
+                const bool edited = replaceFileTextOnce(d1 / "puzzles.json", "[\"S4_bell_01\", \"S4_bell_02\", \"S4_bell_03\"]",
+                                                        "[\"S4_no_such_target\"]");
+                PuzzleData bad;
+                std::string berr;
+                if (!edited || bad.load(d1, exportDir, world, combatData, magic, &td, berr) || berr.empty()) {
+                    badRejected = false;
+                    badDetail = "step target";
+                }
+            }
+            {
+                const std::filesystem::path d2 = pdir / "bad_part";
+                copyData(d2);
+                const bool edited = replaceFileTextOnce(d2 / "puzzles.json", "\"target\": \"PART_Gate_Inner\"",
+                                                        "\"target\": \"PART_NoSuch\"");
+                PuzzleData bad;
+                std::string berr;
+                if (!edited || bad.load(d2, exportDir, world, combatData, magic, &td, berr) || berr.empty()) {
+                    badRejected = false;
+                    badDetail = "part target";
+                }
+            }
+            {
+                const std::filesystem::path d3 = pdir / "bad_overlay";
+                copyData(d3);
+                const bool edited = replaceFileTextOnce(d3 / "puzzles.json", "\"target\": \"OVERLAY_Roots_Gate\"",
+                                                        "\"target\": \"OVERLAY_NoSuch\"");
+                PuzzleData bad;
+                std::string berr;
+                if (!edited || bad.load(d3, exportDir, world, combatData, magic, &td, berr) || berr.empty()) {
+                    badRejected = false;
+                    badDetail = "overlay target";
+                }
+            }
+            {
+                const std::filesystem::path d4 = pdir / "bad_text";
+                copyData(d4);
+                const bool edited = replaceFileTextOnce(d4 / "puzzles.json", "\"resetTextKey\": \"toast.bell_wrong\"",
+                                                        "\"resetTextKey\": \"toast.missing_key\"");
+                PuzzleData bad;
+                std::string berr;
+                if (!edited || bad.load(d4, exportDir, world, combatData, magic, &td, berr) || berr.empty()) {
+                    badRejected = false;
+                    badDetail = "text key";
+                }
+            }
+            {
+                const std::filesystem::path d5 = pdir / "bad_texts";
+                copyData(d5);
+                std::ofstream f(d5 / "texts.json", std::ios::binary | std::ios::trunc);
+                f << "{\"schema_version\":1,\"id\":\"texts\",\"strings\":{\"k\":1}}";
+                TextData badT;
+                std::string berr;
+                if (badT.load(d5, berr) || berr.empty()) {
+                    badRejected = false;
+                    badDetail = "texts non-string";
+                }
+            }
+            ch.check(badRejected, "puzzles/texts: bad references rejected (step target / PART / OVERLAY / text key)",
+                     badDetail);
+            std::filesystem::remove_all(pdir, pec);
+        }
     }
 
     int indoorScenes = 0;

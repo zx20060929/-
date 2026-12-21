@@ -60,6 +60,8 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     if (!world_.load(dataDir, error)) return false;
     if (!magicData_.load(dataDir, error)) return false;
     if (!combatData_.load(dataDir, magicData_, error)) return false;
+    if (!texts_.load(dataDir, error)) return false;
+    if (!puzzleData_.load(dataDir, exportDir_, world_, combatData_, magicData_, &texts_, error)) return false;
     maxHpHalf_ = combatData_.player().maxHpHalf;
     parts_.init(world_);
     save_ = defaultSave();
@@ -366,6 +368,8 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     collision_.clear();
     collision_.build(scene_->colMeshes, activeSceneGroup_);
     refreshPartPoses();
+    overlays_.clear();
+    partTweens_.clear();
 
     if (indoor) {
         // B4 修复：入口锚点在场景加载后解析（外景进门时场景可能尚未加载，spawn 只是占位）。
@@ -426,6 +430,10 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     actorHitFlash_.clear();
     clearNodeStyles();
     syncCombatScene(*def);
+    // M3 谜题：载入已解集合 + 幂等重放已解谜题效果（门保持开启 / OVERLAY 保持隐藏）。
+    puzzles_.load(puzzleData_, save_.solvedPuzzles);
+    puzzles_.restoreScene(activeScene_);
+    applyPuzzleEffects(true);
     updateActiveActors(0.0f);
     return true;
 }
@@ -453,6 +461,9 @@ void GameSession::triggerRespawn()
     clearNodeStyles();
     combat_.resetAfterRespawn(combatData_, magicData_);
     ai_.resetAfterRespawn();
+    puzzles_.resetUnsolved(save_.solvedPuzzles);
+    applyPuzzleEffects(true);
+    partTweens_.clear();
     // 当前场景敌人动画复位为待机（逻辑侧敌人已由 resetAfterRespawn 恢复）。
     const SceneDef* cur = world_.findScene(activeScene_);
     if (cur && scene_) {
@@ -778,10 +789,13 @@ void GameSession::handleCombatEvents()
 void GameSession::handleReactionEvent(const ReactionEvent& e)
 {
     // M2 幂等演示：只驱动部件 / 着色，不解门、不记谜题序列（序列与开门归 M3 puzzles.json）。
+    // M3：先交给谜题运行时（序列 / 进度 / 计数），再应用其效果（开门三效果等）。
+    puzzles_.onReaction(e.targetId, e.action, activeScene_, e.tier == CastTier::Charged);
+    applyPuzzleEffects(false);
     const bool hasPart = !e.part.empty() && world_.findPart(e.part) != nullptr;
     if (e.action == "ring") {
         if (hasPart) partPulses_[e.part] = PartPulse{0.35f, 0.35f};   // 摆动脉冲 0->1->0
-        showToast("风铃响了", 1.2f, 0);
+        showToast(texts_.get("toast.bell_hit"), 1.2f, 0);
     } else if (e.action == "turn") {
         if (hasPart) setPartValue(e.part, std::min(1.0f, parts_.value(e.part) + 0.25f));
         showToast("风轮转动", 1.2f, 0);
@@ -998,6 +1012,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 cin.input = &input_;
                 cin.orbMask = orbMask;
                 combat_.tick(kStep, cin, cquery);
+                // ---- M3 谜题：推进 + 应用效果 + 部件补间 ----
+                puzzles_.tick(kStep);
+                applyPuzzleEffects(false);
+                advancePartTweens(kStep);
                 // ---- M3 敌人 FSM：写回 pos/yaw，命中前摇结束时发出攻击请求 ----
                 {
                     const AiQuery aq = makeAiQuery();
@@ -1293,6 +1311,86 @@ void GameSession::setFortressCorrupt(int index, bool corrupt)
 void GameSession::setTideLevel(int level)
 {
     tideLevel_ = std::clamp(level, 0, 4);
+}
+
+void GameSession::applyPuzzleEffects(bool restore)
+{
+    for (const PuzzleEffect& e : puzzles_.drainEffects()) applyPuzzleEffect(e, restore);
+    bool newlySolved = false;
+    for (const std::string& id : puzzles_.drainSolved()) {
+        if (!restore && save_.solvedPuzzles.insert(id).second) newlySolved = true;
+    }
+    if (newlySolved) {
+        std::string werr;
+        saveNow(werr);
+    }
+}
+
+void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
+{
+    if (e.op == "partMove") {
+        if (!world_.findPart(e.target)) return;
+        if (restore || e.duration <= 1.0e-5f) {
+            partTweens_.erase(e.target);
+            partPulses_.erase(e.target);
+            setPartValue(e.target, e.value);
+        } else {
+            PartTween tw;
+            tw.from = parts_.value(e.target);
+            tw.to = e.value;
+            tw.elapsed = 0.0f;
+            tw.duration = e.duration;
+            partTweens_[e.target] = tw;
+            partPulses_.erase(e.target);
+        }
+    } else if (e.op == "hideOverlay") {
+        overlays_.setHidden(e.target, true);
+    } else if (e.op == "showOverlay") {
+        overlays_.setHidden(e.target, false);
+    } else if (e.op == "disableCol") {
+        setPartEnabled(e.target, false);
+    } else if (e.op == "enableCol") {
+        setPartEnabled(e.target, true);
+    } else if (e.op == "grantOrb") {
+        grantOrb(e.target);
+    } else if (e.op == "diary") {
+        if (save_.diaries.insert(e.target).second) {
+            if (!restore) showToast(texts_.get("toast.diary_read"), 2.0f, 1);
+            std::string werr;
+            saveNow(werr);
+        }
+    } else if (e.op == "toast") {
+        if (!restore) showToast(texts_.get(e.target), 1.6f, 0);
+    } else if (e.op == "flag") {
+        if (save_.flags.insert(e.target).second) {
+            std::string werr;
+            saveNow(werr);
+        }
+    }
+    // cinematic：演出系统步骤接入。
+}
+
+void GameSession::advancePartTweens(float dt)
+{
+    for (auto it = partTweens_.begin(); it != partTweens_.end();) {
+        PartTween& tw = it->second;
+        tw.elapsed += dt;
+        const float k = tw.duration > 1.0e-5f ? std::clamp(tw.elapsed / tw.duration, 0.0f, 1.0f) : 1.0f;
+        const float s = k * k * (3.0f - 2.0f * k);
+        setPartValue(it->first, tw.from + (tw.to - tw.from) * s);
+        if (k >= 1.0f) it = partTweens_.erase(it);
+        else ++it;
+    }
+}
+
+void GameSession::debugApplyPuzzleEffect(const PuzzleEffect& e, bool restore)
+{
+    applyPuzzleEffect(e, restore);
+}
+
+bool GameSession::overlayHidden(const std::string& node) const
+{
+    return overlays_.alphaFor(node) <= 0.0005f;
 }
 
 void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float& dist) const

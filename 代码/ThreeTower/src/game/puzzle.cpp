@@ -1,0 +1,249 @@
+#include "game/puzzle.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace game {
+
+void PuzzleRuntime::load(const PuzzleData& data, const std::set<std::string>& solved)
+{
+    data_ = &data;
+    states_.clear();
+    effects_.clear();
+    solvedQueue_.clear();
+    states_.reserve(data.puzzles().size());
+    for (int i = 0; i < static_cast<int>(data.puzzles().size()); ++i) {
+        const PuzzleDef& def = data.puzzles()[static_cast<size_t>(i)];
+        State st;
+        st.defIndex = i;
+        st.solved = solved.find(def.id) != solved.end();
+        st.seqIndex = st.solved ? static_cast<int>(def.steps.size()) : 0;
+        st.progress = st.solved ? 1.0f : 0.0f;
+        st.counter = st.solved ? def.counterMax : def.counterMin;
+        states_.push_back(st);
+    }
+}
+
+void PuzzleRuntime::resetUnsolved(const std::set<std::string>& solved)
+{
+    if (!data_) return;
+    for (State& st : states_) {
+        const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
+        const bool nowSolved = solved.find(def.id) != solved.end();
+        const bool hadProgress = st.seqIndex > 0 || st.progress > 0.0f || st.counter != def.counterMin;
+        if (nowSolved) {
+            st.solved = true;
+            st.seqIndex = static_cast<int>(def.steps.size());
+            st.progress = 1.0f;
+            st.counter = def.counterMax;
+            continue;
+        }
+        // 未解：进度复位；若之前有进度则发出 resetEffects（风铃复位等）。
+        if (hadProgress && !def.resetEffects.empty()) emitEffects(def.resetEffects);
+        st.solved = false;
+        st.seqIndex = 0;
+        st.progress = 0.0f;
+        st.counter = def.counterMin;
+    }
+}
+
+void PuzzleRuntime::restoreScene(const std::string& sceneId)
+{
+    if (!data_) return;
+    for (const State& st : states_) {
+        if (!st.solved) continue;
+        const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
+        if (def.scene != sceneId) continue;
+        emitEffects(def.effects);
+    }
+}
+
+void PuzzleRuntime::emitEffects(const std::vector<PuzzleEffectDef>& defs)
+{
+    for (const PuzzleEffectDef& d : defs) {
+        PuzzleEffect e;
+        e.op = d.op;
+        e.target = d.target;
+        e.value = d.value;
+        e.duration = d.duration;
+        effects_.push_back(std::move(e));
+    }
+}
+
+void PuzzleRuntime::solveState(State& st)
+{
+    if (st.solved) return;
+    st.solved = true;
+    const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
+    if (def.type == "sequence") st.seqIndex = static_cast<int>(def.steps.size());
+    if (def.type == "progress") st.progress = 1.0f;
+    if (def.type == "counter") st.counter = def.counterMax;
+    emitEffects(def.effects);
+    if (!def.completeTextKey.empty()) {
+        PuzzleEffect toast;
+        toast.op = "toast";
+        toast.target = def.completeTextKey;
+        effects_.push_back(std::move(toast));
+    }
+    solvedQueue_.push_back(def.id);
+}
+
+void PuzzleRuntime::propagateChains()
+{
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (State& st : states_) {
+            if (st.solved) continue;
+            const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
+            if (def.type != "chain") continue;
+            bool allOk = true;
+            for (const std::string& req : def.requiresPuzzles) {
+                const State* rs = findState(req);
+                if (!rs || !rs->solved) {
+                    allOk = false;
+                    break;
+                }
+            }
+            if (allOk) {
+                solveState(st);
+                changed = true;
+            }
+        }
+    }
+}
+
+void PuzzleRuntime::onReaction(const std::string& targetId, const std::string& action,
+                               const std::string& sceneId, bool charged)
+{
+    if (!data_) return;
+    for (State& st : states_) {
+        if (st.solved) continue;
+        const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
+        if (def.scene != sceneId) continue;
+
+        if (def.type == "sequence") {
+            if (action != def.stepAction) continue;
+            const auto it = std::find(def.steps.begin(), def.steps.end(), targetId);
+            if (it == def.steps.end()) continue;   // 与本谜题无关的目标
+            const int index = static_cast<int>(it - def.steps.begin());
+            if (index == st.seqIndex) {
+                ++st.seqIndex;
+                if (st.seqIndex >= static_cast<int>(def.steps.size())) {
+                    solveState(st);
+                }
+            } else if (def.resetOnWrong) {
+                // 错序：进度清零 + 复位效果（铃复位） + 提示。
+                st.seqIndex = 0;
+                emitEffects(def.resetEffects);
+                if (!def.resetTextKey.empty()) {
+                    PuzzleEffect toast;
+                    toast.op = "toast";
+                    toast.target = def.resetTextKey;
+                    effects_.push_back(std::move(toast));
+                }
+            }
+        } else if (def.type == "progress") {
+            if (action != def.stepAction) continue;
+            if (!def.steps.empty() &&
+                std::find(def.steps.begin(), def.steps.end(), targetId) == def.steps.end()) {
+                continue;
+            }
+            const float delta = charged ? def.channelDelta : def.stepDelta;
+            st.progress = std::clamp(st.progress + delta, 0.0f, 1.0f);
+            if (st.progress >= 1.0f - 1.0e-4f) solveState(st);
+        } else if (def.type == "counter") {
+            if (action != def.stepAction) continue;
+            if (!def.counterTarget.empty() && def.counterTarget != targetId) continue;
+            if (def.counterTarget.empty() &&
+                std::find(def.steps.begin(), def.steps.end(), targetId) == def.steps.end()) {
+                continue;
+            }
+            st.counter = std::clamp(st.counter + def.counterValue, def.counterMin, def.counterMax);
+        }
+    }
+    propagateChains();
+}
+
+bool PuzzleRuntime::onInteract(const std::string& puzzleId)
+{
+    if (!data_) return false;
+    State* st = findState(puzzleId);
+    if (!st || st->solved) return false;
+    const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st->defIndex)];
+    if (def.type != "interact") return false;
+    solveState(*st);
+    propagateChains();
+    return true;
+}
+
+void PuzzleRuntime::tick(float /*dt*/)
+{
+    // 当前由事件驱动；保留给 M4 持续进度（水位随时间等）。
+}
+
+std::vector<PuzzleEffect> PuzzleRuntime::drainEffects()
+{
+    std::vector<PuzzleEffect> out;
+    out.swap(effects_);
+    return out;
+}
+
+std::vector<std::string> PuzzleRuntime::drainSolved()
+{
+    std::vector<std::string> out;
+    out.swap(solvedQueue_);
+    return out;
+}
+
+PuzzleRuntime::State* PuzzleRuntime::findState(const std::string& id)
+{
+    if (!data_) return nullptr;
+    for (State& st : states_) {
+        if (data_->puzzles()[static_cast<size_t>(st.defIndex)].id == id) return &st;
+    }
+    return nullptr;
+}
+
+const PuzzleRuntime::State* PuzzleRuntime::findState(const std::string& id) const
+{
+    if (!data_) return nullptr;
+    for (const State& st : states_) {
+        if (data_->puzzles()[static_cast<size_t>(st.defIndex)].id == id) return &st;
+    }
+    return nullptr;
+}
+
+bool PuzzleRuntime::isSolved(const std::string& id) const
+{
+    const State* st = findState(id);
+    return st ? st->solved : false;
+}
+
+int PuzzleRuntime::sequenceIndex(const std::string& id) const
+{
+    const State* st = findState(id);
+    return st ? st->seqIndex : 0;
+}
+
+int PuzzleRuntime::sequenceLength(const std::string& id) const
+{
+    if (!data_) return 0;
+    const State* st = findState(id);
+    if (!st) return 0;
+    return static_cast<int>(data_->puzzles()[static_cast<size_t>(st->defIndex)].steps.size());
+}
+
+float PuzzleRuntime::progressOf(const std::string& id) const
+{
+    const State* st = findState(id);
+    return st ? st->progress : 0.0f;
+}
+
+int PuzzleRuntime::counterOf(const std::string& id) const
+{
+    const State* st = findState(id);
+    return st ? st->counter : 0;
+}
+
+} // namespace game
