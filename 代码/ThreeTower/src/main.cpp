@@ -156,8 +156,11 @@ struct OrbitCam {
 static fs::path findAssetRoot()
 {
     std::vector<fs::path> starts;
-    char exeBuf[MAX_PATH] = {};
-    if (GetModuleFileNameA(nullptr, exeBuf, MAX_PATH) > 0)
+    // 宽字符取 exe 路径：libstdc++ 的 fs::path(窄) 按 UTF-8 解析，GBK 路径会抛
+    // filesystem_error(Illegal byte sequence)；MSVC 的 STL 按 ACP 转换无此问题，
+    // 宽字符构造两边都正确。
+    wchar_t exeBuf[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, exeBuf, MAX_PATH) > 0)
         starts.push_back(fs::path(exeBuf).parent_path());
     std::error_code ec;
     starts.push_back(fs::current_path(ec));
