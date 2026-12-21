@@ -1,0 +1,593 @@
+#include "game/world.h"
+
+#include "game/json.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <unordered_set>
+
+namespace game {
+
+namespace {
+
+bool readString(const json::Value& obj, const char* key, std::string& out, bool required,
+                std::string& error, const std::string& ctx)
+{
+    const json::Value* v = obj.find(key);
+    if (!v) {
+        if (required) error = ctx + ": missing '" + key + "'";
+        return !required;
+    }
+    if (!v->isString()) {
+        error = ctx + ": '" + key + "' must be a string";
+        return false;
+    }
+    out = v->string;
+    return true;
+}
+
+bool readNumber(const json::Value& obj, const char* key, double& out, bool required, std::string& error,
+                const std::string& ctx)
+{
+    const json::Value* v = obj.find(key);
+    if (!v) {
+        if (required) error = ctx + ": missing '" + key + "'";
+        return !required;
+    }
+    if (!v->isNumber()) {
+        error = ctx + ": '" + key + "' must be a number";
+        return false;
+    }
+    out = v->number;
+    return true;
+}
+
+bool readBool(const json::Value& obj, const char* key, bool fallback)
+{
+    const json::Value* v = obj.find(key);
+    return v && v->isBool() ? v->boolean : fallback;
+}
+
+bool readStringArray(const json::Value& obj, const char* key, std::vector<std::string>& out,
+                     std::string& error, const std::string& ctx)
+{
+    out.clear();
+    const json::Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isArray()) {
+        error = ctx + ": '" + key + "' must be an array";
+        return false;
+    }
+    for (const json::Value& item : v->array) {
+        if (!item.isString()) {
+            error = ctx + ": '" + key + "' items must be strings";
+            return false;
+        }
+        out.push_back(item.string);
+    }
+    return true;
+}
+
+bool readVec3(const json::Value& obj, const char* key, glm::vec3& out, std::string& error,
+              const std::string& ctx)
+{
+    const json::Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isArray() || v->array.size() != 3 || !v->array[0].isNumber() || !v->array[1].isNumber() ||
+        !v->array[2].isNumber()) {
+        error = ctx + ": '" + key + "' must be [x, y, z] numbers";
+        return false;
+    }
+    out = glm::vec3(static_cast<float>(v->array[0].number), static_cast<float>(v->array[1].number),
+                    static_cast<float>(v->array[2].number));
+    return true;
+}
+
+} // namespace
+
+bool World::load(const std::filesystem::path& dataDir, std::string& error)
+{
+    error.clear();
+    scenes_.clear();
+    parts_.clear();
+    sceneIndex_.clear();
+    partIndex_.clear();
+    actorOverlay_.clear();
+
+    // ---- scenes.json ----
+    const std::filesystem::path scenesPath = dataDir / "scenes.json";
+    json::Value root;
+    if (!json::parseFile(scenesPath, root, error)) return false;
+    if (!root.isObject()) {
+        error = "scenes.json: root must be an object";
+        return false;
+    }
+    const json::Value* outdoorId = root.find("outdoorScene");
+    if (outdoorId && outdoorId->isString() && !outdoorId->string.empty()) outdoorSceneId_ = outdoorId->string;
+    const json::Value* scenesValue = root.find("scenes");
+    if (!scenesValue || !scenesValue->isArray() || scenesValue->array.empty()) {
+        error = "scenes.json: missing non-empty 'scenes' array";
+        return false;
+    }
+
+    std::unordered_set<std::string> actorIds;
+    for (const json::Value& sv : scenesValue->array) {
+        if (!sv.isObject()) {
+            error = "scenes.json: scene entry must be an object";
+            return false;
+        }
+        SceneDef def;
+        if (!readString(sv, "id", def.id, true, error, "scenes.json")) return false;
+        const std::string ctx = "scenes.json[" + def.id + "]";
+        if (!readString(sv, "name", def.name, true, error, ctx)) return false;
+        if (!readString(sv, "kind", def.kind, true, error, ctx)) return false;
+        if (def.kind != "outdoor" && def.kind != "indoor") {
+            error = ctx + ": kind must be 'outdoor' or 'indoor'";
+            return false;
+        }
+        if (!readString(sv, "file", def.file, false, error, ctx)) return false;
+        double group = 0.0;
+        if (!readNumber(sv, "sceneGroup", group, true, error, ctx)) return false;
+        def.sceneGroup = static_cast<int>(group + 0.5);
+        if (def.sceneGroup < 0 || def.sceneGroup > 6) {
+            error = ctx + ": sceneGroup must be in 0..6";
+            return false;
+        }
+        if (!readString(sv, "entryAnchor", def.entryAnchor, false, error, ctx)) return false;
+        if (!readString(sv, "exitAnchor", def.exitAnchor, false, error, ctx)) return false;
+        double exitRadius = 0.7;
+        if (!readNumber(sv, "exitRadius", exitRadius, false, error, ctx)) return false;
+        def.exitRadius = static_cast<float>(exitRadius);
+        if (!readStringArray(sv, "checkpoints", def.checkpoints, error, ctx)) return false;
+        if (!readStringArray(sv, "diaries", def.diaries, error, ctx)) return false;
+
+        const json::Value* actorsValue = sv.find("actors");
+        if (actorsValue) {
+            if (!actorsValue->isArray()) {
+                error = ctx + ": actors must be an array";
+                return false;
+            }
+            for (const json::Value& av : actorsValue->array) {
+                if (!av.isObject()) {
+                    error = ctx + ": actor must be an object";
+                    return false;
+                }
+                SceneActorDef ad;
+                if (!readString(av, "id", ad.id, true, error, ctx + ".actor")) return false;
+                const std::string actx = ctx + ".actor[" + ad.id + "]";
+                if (!actorIds.insert(ad.id).second) {
+                    error = "scenes.json: duplicate actor id: " + ad.id;
+                    return false;
+                }
+                if (!readString(av, "kind", ad.kind, true, error, actx)) return false;
+                if (!readString(av, "display", ad.display, false, error, actx)) return false;
+                if (!readString(av, "glb", ad.glb, false, error, actx)) return false;
+                if (!readString(av, "anchor", ad.anchor, true, error, actx)) return false;
+                if (!readString(av, "role", ad.role, false, error, actx)) return false;
+                if (ad.role.empty()) ad.role = "minion";
+                if (ad.role != "minion" && ad.role != "captain" && ad.role != "boss") {
+                    error = actx + ": role must be minion/captain/boss";
+                    return false;
+                }
+                if (!readStringArray(av, "patrol", ad.patrol, error, actx)) return false;
+                def.actors.push_back(std::move(ad));
+            }
+        }
+
+        const json::Value* doorsValue = sv.find("doors");
+        if (doorsValue) {
+            if (!doorsValue->isArray()) {
+                error = ctx + ": doors must be an array";
+                return false;
+            }
+            for (const json::Value& dv : doorsValue->array) {
+                if (!dv.isObject()) {
+                    error = ctx + ": door must be an object";
+                    return false;
+                }
+                DoorDef dd;
+                if (!readString(dv, "id", dd.id, true, error, ctx + ".door")) return false;
+                const std::string dctx = ctx + ".door[" + dd.id + "]";
+                if (!readString(dv, "anchor", dd.anchor, true, error, dctx)) return false;
+                if (!readString(dv, "to", dd.toScene, true, error, dctx)) return false;
+                if (!readString(dv, "toEntry", dd.toEntryAnchor, true, error, dctx)) return false;
+                if (!readString(dv, "returnAnchor", dd.returnAnchor, true, error, dctx)) return false;
+                if (!readVec3(dv, "returnOffset", dd.returnOffset, error, dctx)) return false;
+                double radius = 1.2;
+                if (!readNumber(dv, "radius", radius, false, error, dctx)) return false;
+                dd.radius = static_cast<float>(radius);
+                def.doors.push_back(std::move(dd));
+            }
+        }
+
+        // Optional per-scene lighting preset (M1c): indoor scenes lower sun/ambient/fog.
+        const json::Value* lighting = sv.find("lighting");
+        if (lighting) {
+            if (!lighting->isObject()) {
+                error = ctx + ": lighting must be an object";
+                return false;
+            }
+            double num = 1.0;
+            if (!readNumber(*lighting, "sunScale", num, false, error, ctx + ".lighting")) return false;
+            def.env.sunScale = static_cast<float>(num);
+            num = 1.0;
+            if (!readNumber(*lighting, "skyScale", num, false, error, ctx + ".lighting")) return false;
+            def.env.skyScale = static_cast<float>(num);
+            num = 1.0;
+            if (!readNumber(*lighting, "groundScale", num, false, error, ctx + ".lighting")) return false;
+            def.env.groundScale = static_cast<float>(num);
+            num = 1.0;
+            if (!readNumber(*lighting, "fogScale", num, false, error, ctx + ".lighting")) return false;
+            def.env.fogScale = static_cast<float>(num);
+            num = 0.00048;
+            if (!readNumber(*lighting, "fogDensity", num, false, error, ctx + ".lighting")) return false;
+            def.env.fogDensity = static_cast<float>(num);
+            if (const json::Value* sh = lighting->find("shadows")) {
+                if (!sh->isBool()) {
+                    error = ctx + ".lighting: shadows must be a bool";
+                    return false;
+                }
+                def.env.shadows = sh->boolean;
+            }
+        }
+
+        if (sceneIndex_.count(def.id)) {
+            error = "scenes.json: duplicate scene id: " + def.id;
+            return false;
+        }
+        sceneIndex_[def.id] = static_cast<int>(scenes_.size());
+        scenes_.push_back(std::move(def));
+    }
+
+    if (findScene(outdoorSceneId_) == nullptr) {
+        error = "scenes.json: outdoorScene '" + outdoorSceneId_ + "' not found";
+        return false;
+    }
+    if (outdoor()->kind != "outdoor") {
+        error = "scenes.json: outdoorScene must have kind 'outdoor'";
+        return false;
+    }
+    for (const SceneDef& def : scenes_) {
+        if (def.isOutdoor()) continue;
+        if (def.file.empty()) {
+            error = "scenes.json: indoor scene '" + def.id + "' missing file";
+            return false;
+        }
+        if (def.entryAnchor.empty() || def.exitAnchor.empty()) {
+            error = "scenes.json: indoor scene '" + def.id + "' needs entryAnchor and exitAnchor";
+            return false;
+        }
+    }
+    for (const DoorDef& door : outdoor()->doors) {
+        const SceneDef* target = findScene(door.toScene);
+        if (!target || target->isOutdoor()) {
+            error = "scenes.json: door '" + door.id + "' targets unknown indoor scene '" + door.toScene + "'";
+            return false;
+        }
+        if (target->entryAnchor != door.toEntryAnchor) {
+            error = "scenes.json: door '" + door.id + "' toEntry does not match target entryAnchor";
+            return false;
+        }
+    }
+
+    // ---- parts.json ----
+    const std::filesystem::path partsPath = dataDir / "parts.json";
+    json::Value proot;
+    if (!json::parseFile(partsPath, proot, error)) return false;
+    if (!proot.isObject()) {
+        error = "parts.json: root must be an object";
+        return false;
+    }
+    const json::Value* partsValue = proot.find("parts");
+    if (!partsValue || !partsValue->isArray()) {
+        error = "parts.json: missing 'parts' array";
+        return false;
+    }
+    for (const json::Value& pv : partsValue->array) {
+        if (!pv.isObject()) {
+            error = "parts.json: part entry must be an object";
+            return false;
+        }
+        PartDef pd;
+        if (!readString(pv, "scene", pd.scene, true, error, "parts.json")) return false;
+        if (!readString(pv, "node", pd.node, true, error, "parts.json")) return false;
+        const std::string pctx = "parts.json[" + pd.node + "]";
+        if (!readString(pv, "motion", pd.motion, true, error, pctx)) return false;
+        if (pd.motion != "static" && pd.motion != "rotate" && pd.motion != "translate" && pd.motion != "arc") {
+            error = pctx + ": motion must be static/rotate/translate/arc";
+            return false;
+        }
+        if (findScene(pd.scene) == nullptr) {
+            error = pctx + ": unknown scene '" + pd.scene + "'";
+            return false;
+        }
+        if (!readVec3(pv, "axis", pd.axis, error, pctx)) return false;
+        double num = 0.0;
+        if (!readNumber(pv, "maxDeg", num, false, error, pctx)) return false;
+        pd.maxDeg = static_cast<float>(num);
+        num = 0.0;
+        if (!readNumber(pv, "maxDist", num, false, error, pctx)) return false;
+        pd.maxDist = static_cast<float>(num);
+        num = 0.0;
+        if (!readNumber(pv, "radius", num, false, error, pctx)) return false;
+        pd.radius = static_cast<float>(num);
+        num = 0.0;
+        if (!readNumber(pv, "fromDeg", num, false, error, pctx)) return false;
+        pd.fromDeg = static_cast<float>(num);
+        num = 0.0;
+        if (!readNumber(pv, "toDeg", num, false, error, pctx)) return false;
+        pd.toDeg = static_cast<float>(num);
+        if (!readString(pv, "col", pd.col, false, error, pctx)) return false;
+        pd.removable = readBool(pv, "removable", false);
+        if (pd.node.rfind("PART_", 0) != 0) {
+            error = pctx + ": node must start with PART_";
+            return false;
+        }
+        if (partIndex_.count(pd.node)) {
+            error = "parts.json: duplicate node: " + pd.node;
+            return false;
+        }
+        partIndex_[pd.node] = static_cast<int>(parts_.size());
+        parts_.push_back(std::move(pd));
+    }
+
+    return true;
+}
+
+const SceneDef* World::findScene(const std::string& id) const
+{
+    auto it = sceneIndex_.find(id);
+    return it == sceneIndex_.end() ? nullptr : &scenes_[static_cast<size_t>(it->second)];
+}
+
+const SceneDef* World::outdoor() const
+{
+    return findScene(outdoorSceneId_);
+}
+
+const DoorDef* World::findDoorTo(const std::string& sceneId) const
+{
+    const SceneDef* out = outdoor();
+    if (!out) return nullptr;
+    for (const DoorDef& door : out->doors)
+        if (door.toScene == sceneId) return &door;
+    return nullptr;
+}
+
+std::vector<const PartDef*> World::partsForScene(const std::string& sceneId) const
+{
+    std::vector<const PartDef*> out;
+    for (const PartDef& pd : parts_)
+        if (pd.scene == sceneId) out.push_back(&pd);
+    return out;
+}
+
+const PartDef* World::findPart(const std::string& node) const
+{
+    auto it = partIndex_.find(node);
+    return it == partIndex_.end() ? nullptr : &parts_[static_cast<size_t>(it->second)];
+}
+
+const SceneActorDef* World::findActor(const std::string& actorId) const
+{
+    for (const SceneDef& def : scenes_) {
+        for (const SceneActorDef& actor : def.actors)
+            if (actor.id == actorId) return &actor;
+    }
+    return nullptr;
+}
+
+const SceneDef* World::sceneOfActor(const std::string& actorId) const
+{
+    for (const SceneDef& def : scenes_) {
+        for (const SceneActorDef& actor : def.actors)
+            if (actor.id == actorId) return &def;
+    }
+    return nullptr;
+}
+
+void World::setActorOverlay(const std::string& actorId, bool visible)
+{
+    if (visible)
+        actorOverlay_.erase(actorId);
+    else
+        actorOverlay_[actorId] = false;
+}
+
+bool World::actorOverlay(const std::string& actorId) const
+{
+    auto it = actorOverlay_.find(actorId);
+    return it == actorOverlay_.end() ? true : it->second;
+}
+
+bool World::validateAnchors(const std::string& sceneId, const std::function<bool(const std::string&)>& exists,
+                            std::string& error) const
+{
+    error.clear();
+    const SceneDef* def = findScene(sceneId);
+    if (!def) {
+        error = "unknown scene: " + sceneId;
+        return false;
+    }
+    std::vector<std::string> required;
+    if (def->isOutdoor()) {
+        for (const DoorDef& door : def->doors) {
+            required.push_back(door.anchor);
+            required.push_back(door.returnAnchor);
+        }
+    } else {
+        required.push_back(def->entryAnchor);
+        required.push_back(def->exitAnchor);
+        required.insert(required.end(), def->checkpoints.begin(), def->checkpoints.end());
+        required.insert(required.end(), def->diaries.begin(), def->diaries.end());
+        for (const SceneActorDef& actor : def->actors) {
+            required.push_back(actor.anchor);
+            required.insert(required.end(), actor.patrol.begin(), actor.patrol.end());
+        }
+    }
+    std::string missing;
+    for (const std::string& name : required) {
+        if (name.empty() || exists(name)) continue;
+        if (!missing.empty()) missing += ", ";
+        missing += name;
+    }
+    if (!missing.empty()) {
+        error = "scene '" + sceneId + "' missing anchors: " + missing;
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// PartStates
+// ---------------------------------------------------------------------------
+void PartStates::init(const World& world)
+{
+    values_.clear();
+    for (const PartDef& pd : world.parts()) values_[pd.node] = 0.0f;
+}
+
+void PartStates::reset()
+{
+    for (auto& kv : values_) kv.second = 0.0f;
+}
+
+float PartStates::value(const std::string& node) const
+{
+    auto it = values_.find(node);
+    return it == values_.end() ? 0.0f : it->second;
+}
+
+bool PartStates::setValue(const std::string& node, float v)
+{
+    auto it = values_.find(node);
+    if (it == values_.end()) return false;
+    it->second = v;
+    return true;
+}
+
+bool PartStates::has(const std::string& node) const
+{
+    return values_.find(node) != values_.end();
+}
+
+glm::mat4 PartStates::computeDelta(const PartDef& def, const glm::vec3& pivot, float value)
+{
+    if (def.motion == "rotate") {
+        const float angle = glm::radians(def.maxDeg * value);
+        const glm::vec3 axis = glm::length(def.axis) > 1.0e-6f ? glm::normalize(def.axis) : glm::vec3(0, 0, 1);
+        const glm::mat4 rot = glm::rotate(glm::mat4(1.0f), angle, axis);
+        return glm::translate(glm::mat4(1.0f), pivot) * rot * glm::translate(glm::mat4(1.0f), -pivot);
+    }
+    if (def.motion == "translate") {
+        return glm::translate(glm::mat4(1.0f), def.axis * (def.maxDist * value));
+    }
+    if (def.motion == "arc") {
+        const float a = glm::radians(def.fromDeg + (def.toDeg - def.fromDeg) * value);
+        const float a0 = glm::radians(def.fromDeg);
+        const glm::vec3 target(def.radius * std::cos(a), def.radius * std::sin(a), 0.0f);
+        const glm::vec3 start(def.radius * std::cos(a0), def.radius * std::sin(a0), 0.0f);
+        return glm::translate(glm::mat4(1.0f), target - start);
+    }
+    return glm::mat4(1.0f);
+}
+
+// ---------------------------------------------------------------------------
+// FadeController
+// ---------------------------------------------------------------------------
+void FadeController::begin(const TransitionRequest& request)
+{
+    request_ = request;
+    phase_ = Phase::Out;
+    timer_ = 0.0f;
+    alpha_ = 0.0f;
+}
+
+void FadeController::reset()
+{
+    phase_ = Phase::Idle;
+    timer_ = 0.0f;
+    alpha_ = 0.0f;
+    request_ = TransitionRequest{};
+}
+
+bool FadeController::advance(float dt)
+{
+    if (phase_ == Phase::Idle) return false;
+    if (dt < 0.0f) dt = 0.0f;
+    timer_ += dt;
+    bool switched = false;
+    if (phase_ == Phase::Out) {
+        alpha_ = std::min(timer_ / kDuration, 1.0f);
+        if (timer_ >= kDuration) {
+            phase_ = Phase::In;
+            timer_ = 0.0f;
+            alpha_ = 1.0f;
+            switched = true;
+        }
+    } else {
+        alpha_ = 1.0f - std::min(timer_ / kDuration, 1.0f);
+        if (timer_ >= kDuration) {
+            phase_ = Phase::Idle;
+            timer_ = 0.0f;
+            alpha_ = 0.0f;
+        }
+    }
+    return switched;
+}
+
+// ---------------------------------------------------------------------------
+// OverlayState (M1c per-node / per-prefix OVERLAY_* opacity)
+// ---------------------------------------------------------------------------
+void OverlayState::clear()
+{
+    exact_.clear();
+    prefixes_.clear();
+}
+
+void OverlayState::setHidden(const std::string& node, bool hidden)
+{
+    setAlpha(node, hidden ? 0.0f : 1.0f);
+}
+
+void OverlayState::setAlpha(const std::string& node, float alpha)
+{
+    exact_[node] = std::clamp(alpha, 0.0f, 1.0f);
+}
+
+void OverlayState::setGroupHidden(const std::string& prefix, bool hidden)
+{
+    setGroupAlpha(prefix, hidden ? 0.0f : 1.0f);
+}
+
+void OverlayState::setGroupAlpha(const std::string& prefix, float alpha)
+{
+    prefixes_[prefix] = std::clamp(alpha, 0.0f, 1.0f);
+}
+
+float OverlayState::alphaFor(const std::string& node) const
+{
+    auto exact = exact_.find(node);
+    if (exact != exact_.end()) return exact->second;
+    float best = 1.0f;
+    size_t bestLen = 0;
+    for (const auto& kv : prefixes_) {
+        if (kv.first.size() < bestLen) continue;
+        if (node.rfind(kv.first, 0) == 0 && kv.first.size() >= bestLen) {
+            bestLen = kv.first.size();
+            best = kv.second;
+        }
+    }
+    return best;
+}
+
+void OverlayState::apply(const std::vector<std::string>& overlayNodes, std::vector<float>& out) const
+{
+    out.resize(overlayNodes.size());
+    for (size_t i = 0; i < overlayNodes.size(); ++i) out[i] = alphaFor(overlayNodes[i]);
+}
+
+} // namespace game

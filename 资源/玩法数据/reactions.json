@@ -1,0 +1,190 @@
+{
+  "schema_version": 1,
+  "id": "reactions",
+  "units": {
+    "time": "s",
+    "damage": "hp",
+    "percent": "0-100"
+  },
+  "elements": ["wind", "water", "fire"],
+  "castTiers": ["basic", "charged"],
+  "statuses": [
+    {
+      "id": "wind_stagger",
+      "element": "wind",
+      "name": "破盾硬直",
+      "duration": 1.5,
+      "stagger": true,
+      "breaksShield": true,
+      "knockbackLight": true,
+      "notes": "空甲骑士盾牌被吹偏并硬直 1.5 秒；轻型敌人被击退（击退距离未规定，待实现）。"
+    },
+    {
+      "id": "wet",
+      "element": "water",
+      "name": "水湿",
+      "duration": 3.0,
+      "slowPercent": 30,
+      "blocksIgnite": true,
+      "extinguishesBurning": true,
+      "notes": "移动速度降低 30%，持续 3 秒；湿的目标不可燃，已燃目标被熄灭。"
+    },
+    {
+      "id": "burn",
+      "element": "fire",
+      "name": "灼烧",
+      "duration": 3.0,
+      "damagePerSecond": 0.5,
+      "blockedByStatus": "wet",
+      "notes": "每秒 0.5 点伤害，持续 3 秒；目标处于 wet 状态时不会被施加或刷新灼烧。"
+    }
+  ],
+  "actionVocabulary": {
+    "none": "无反应",
+    "ring": "吹响（计入序列）",
+    "turn": "吹转（进度增加）",
+    "push": "推动（沿格子/轨道）",
+    "burn": "点燃并烧毁",
+    "wet": "浇湿（不可燃、已燃熄灭）",
+    "fan_flame": "吹旺（火盆更亮，火苗向风向倾斜）",
+    "extinguish": "熄灭",
+    "light": "点亮",
+    "adjust_water_level": "注水/调水位（容器注入，阀门按类型增减）",
+    "dispel_fog": "吹散黯蚀雾（仅强化风）",
+    "flush_mud": "冲开淤泥（仅强化水）",
+    "break_roots": "吹散根须（仅强化风）",
+    "sway": "向风向倾斜",
+    "ignite_spread": "点燃并蔓延（简化干草带燃烧见 combos）"
+  },
+  "reactions": [
+    {
+      "id": "wind_bell",
+      "name": "风铃",
+      "actions": {
+        "wind": {"basic": "ring", "charged": "ring"},
+        "water": {"basic": "none", "charged": "none"},
+        "fire": {"basic": "none", "charged": "none"}
+      }
+    },
+    {
+      "id": "windmill_blade_gear",
+      "name": "风车叶片 / 齿轮",
+      "actions": {
+        "wind": {"basic": "turn", "charged": "turn"},
+        "water": {"basic": "none", "charged": "none"},
+        "fire": {"basic": "none", "charged": "none"}
+      },
+      "notes": "命中后进度增加；强化风可持续推动至锁定（见 S1 谜题）。"
+    },
+    {
+      "id": "light_crate",
+      "name": "轻型木箱",
+      "actions": {
+        "wind": {"basic": "push", "charged": "push"},
+        "water": {"basic": "none", "charged": "none"},
+        "fire": {"basic": "burn", "charged": "burn"}
+      },
+      "notes": "风推动沿格子或轨道；火点燃并烧毁。"
+    },
+    {
+      "id": "flammable_barrier",
+      "name": "木闸 / 藤蔓 / 干草",
+      "actions": {
+        "wind": {"basic": "none", "charged": "none"},
+        "water": {"basic": "wet", "charged": "wet"},
+        "fire": {"basic": "burn", "charged": "burn"}
+      },
+      "constraints": {
+        "wetBlocksIgnite": true,
+        "thickVariantRequiresChargedFire": true
+      },
+      "notes": "普通干草/藤蔓基础火可烧毁；厚藤蔓与木闸需强化火持续烧穿；被水浇湿后不可燃，已燃则熄灭。"
+    },
+    {
+      "id": "brazier_lamp",
+      "name": "火盆 / 灯座",
+      "actions": {
+        "wind": {"basic": "fan_flame", "charged": "fan_flame"},
+        "water": {"basic": "extinguish", "charged": "extinguish"},
+        "fire": {"basic": "light", "charged": "light"}
+      },
+      "notes": "风把已点燃的火吹旺并使火苗向风向倾斜；水熄灭；火点亮（强化火可隔空点亮远处，见 spells.json）。"
+    },
+    {
+      "id": "water_container_valve",
+      "name": "水槽 / 容器 / 阀门",
+      "actions": {
+        "wind": {"basic": "none", "charged": "none"},
+        "water": {"basic": "adjust_water_level", "charged": "adjust_water_level"},
+        "fire": {"basic": "none", "charged": "none"}
+      },
+      "notes": "基础水球注入容器并按阀门类型增减水位（具体 ± 步进由 puzzles.json 定义）；强化水柱大量灌注。"
+    },
+    {
+      "id": "corrupt_fog",
+      "name": "黯蚀雾",
+      "actions": {
+        "wind": {"basic": "none", "charged": "dispel_fog"},
+        "water": {"basic": "none", "charged": "none"},
+        "fire": {"basic": "none", "charged": "none"}
+      },
+      "notes": "仅强化风可吹散。"
+    },
+    {
+      "id": "sludge",
+      "name": "淤泥",
+      "actions": {
+        "wind": {"basic": "none", "charged": "none"},
+        "water": {"basic": "none", "charged": "flush_mud"},
+        "fire": {"basic": "none", "charged": "none"}
+      },
+      "notes": "仅强化水柱可冲开。"
+    },
+    {
+      "id": "corrupt_roots",
+      "name": "黯蚀根须",
+      "actions": {
+        "wind": {"basic": "none", "charged": "break_roots"},
+        "water": {"basic": "none", "charged": "none"},
+        "fire": {"basic": "none", "charged": "none"}
+      },
+      "notes": "强化风持续吹散（S1 Boss 每团根须约需 2 秒，节奏参数归 M3 谜题/Boss 配置）；S4 内院根须门由风铃序列解除，不走本反应。"
+    },
+    {
+      "id": "grass",
+      "name": "草地",
+      "actions": {
+        "wind": {"basic": "sway", "charged": "sway"},
+        "water": {"basic": "wet", "charged": "wet"},
+        "fire": {"basic": "ignite_spread", "charged": "ignite_spread"}
+      },
+      "notes": "按 D1 评审，草地 1m 网格概率火蔓延已砍；干草带脚本化燃烧由 combos 中的风+火规则与 M3 谜题配置驱动。"
+    }
+  ],
+  "combos": [
+    {
+      "id": "wind_fire_downwind",
+      "name": "风助火势",
+      "elements": ["wind", "fire"],
+      "rule": "fire_spreads_downwind",
+      "direction": "downwind",
+      "effects": ["ignite_downwind", "accelerate_spread"],
+      "burnDuration": null,
+      "spreadInterval": null,
+      "notes": "设计 §3.2：风加火，火顺风向蔓延更快。简化实现为干草带沿风向推进；燃烧时长与推进间隔文档未给值，待 M3 谜题实现时定值（null）。"
+    },
+    {
+      "id": "water_fire_douse",
+      "name": "水灭火 / 湿阻燃",
+      "elements": ["water", "fire"],
+      "rule": "wet_blocks_ignite_and_extinguishes_burn",
+      "effects": ["prevent_ignite", "extinguish_burning"],
+      "notes": "设计 §3.2：湿的目标不会被点燃，已燃烧的会被熄灭。"
+    }
+  ],
+  "pendingImplementation": [
+    "风破盾硬直/击退距离、强化通道各 effect 的具体数值未在设计或评审中给出，相关字段仅用描述性枚举。",
+    "combos.wind_fire_downwind 的 burnDuration / spreadInterval 为 null，待 M3 干草带谜题定值。",
+    "reactions[].actions 仅定义反应语义，具体部件/锚点绑定放在 puzzles.json（M3+）。"
+  ]
+}

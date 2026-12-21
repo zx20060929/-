@@ -41,7 +41,22 @@
     <ClCompile Include="src\game\terrain.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\collision.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\player.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\save.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\world.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\magic.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\glbscan.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\game\session.cpp">
@@ -91,7 +106,22 @@
     <ClInclude Include="src\game\terrain.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="src\game\collision.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="src\game\player.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\save.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\world.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\magic.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\glbscan.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\game\session.h">

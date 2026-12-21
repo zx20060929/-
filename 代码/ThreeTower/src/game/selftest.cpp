@@ -1,13 +1,36 @@
 #include "game/selftest.h"
 
+#include "game/collision.h"
+#include "game/glbscan.h"
+#include "game/magic.h"
 #include "game/player.h"
+#include "game/save.h"
+#include "game/session.h"
 #include "game/terrain.h"
+#include "game/world.h"
+#include "scene.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <glm/glm.hpp>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 namespace game {
 
@@ -31,12 +54,55 @@ std::string fmt(const char* format, double a, double b = 0.0, double c = 0.0)
     return std::string(buf);
 }
 
+void addQuad(ColMesh& mesh, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d)
+{
+    mesh.tris.push_back(a);
+    mesh.tris.push_back(b);
+    mesh.tris.push_back(c);
+    mesh.tris.push_back(a);
+    mesh.tris.push_back(c);
+    mesh.tris.push_back(d);
+}
+
+bool copyMagicDataFiles(const std::filesystem::path& source, const std::filesystem::path& destination)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(destination, ec);
+    if (ec) return false;
+    std::filesystem::copy_file(source / "spells.json", destination / "spells.json",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) return false;
+    std::filesystem::copy_file(source / "reactions.json", destination / "reactions.json",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    return !ec;
+}
+
+bool replaceFileTextOnce(const std::filesystem::path& path, const std::string& needle,
+                         const std::string& replacement)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::ostringstream text;
+    text << in.rdbuf();
+    if (!in.good() && !in.eof()) return false;
+    std::string content = text.str();
+    const std::size_t pos = content.find(needle);
+    if (pos == std::string::npos) return false;
+    content.replace(pos, needle.size(), replacement);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    return static_cast<bool>(out);
+}
+
 } // namespace
 
-int runSelfTest(const std::filesystem::path& terrainMetaPath)
+int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesystem::path& assetRoot)
 {
     Checker ch;
     const float kStep = 1.0f / 60.0f;
+    const std::filesystem::path exportDir = assetRoot / L"资源" / L"模型" / L"ThreeTowers" / L"export";
+    const std::filesystem::path dataDir = assetRoot / L"资源" / L"玩法数据";
 
     // ---- 1. terrain metadata + 16-bit heightmap ----
     Terrain terrain;
@@ -178,6 +244,791 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath)
     }
     ch.check(pc.state().pos.x <= maxAllowedX + 0.001f, "player: cannot walk past terrain bounds",
              fmt("x=%.3f (limit %.2f)", static_cast<double>(pc.state().pos.x), static_cast<double>(maxAllowedX)));
+
+    PlayerController explicitSpawnPc;
+    const bool explicitSpawnInit = explicitSpawnPc.init(terrain, spawn, err);
+    const glm::vec3 outOfBoundsSpawn(terrain.xMax() + 50.0f, terrain.yMin() - 50.0f, 123.0f);
+    explicitSpawnPc.resetAt(outOfBoundsSpawn, outOfBoundsSpawn.z, 0.75f);
+    const float maxAllowedY = terrain.yMax() - explicitSpawnPc.config().boundsMargin;
+    const float minAllowedY = terrain.yMin() + explicitSpawnPc.config().boundsMargin;
+    const bool explicitSpawnClamped = explicitSpawnInit &&
+                                      std::fabs(explicitSpawnPc.state().pos.x - maxAllowedX) < 0.001f &&
+                                      std::fabs(explicitSpawnPc.state().pos.y - minAllowedY) < 0.001f &&
+                                      std::fabs(explicitSpawnPc.state().pos.z - terrain.heightAt(maxAllowedX, minAllowedY)) < 0.001f &&
+                                      std::fabs(explicitSpawnPc.state().yaw - 0.75f) < 0.001f;
+    ch.check(explicitSpawnClamped, "player: resetAt clamps outdoor spawn and samples terrain height");
+
+    // =====================================================================
+    // M1b: world data / glb reference validation
+    // =====================================================================
+    World world;
+    std::string werr;
+    const bool worldLoaded = world.load(dataDir, werr);
+    ch.check(worldLoaded, "world: load scenes.json + parts.json", worldLoaded ? "" : werr);
+    if (!worldLoaded) {
+        std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
+        return ch.failures;
+    }
+
+    MagicData magic;
+    std::string magicError;
+    const bool magicLoaded = magic.load(dataDir, magicError);
+    ch.check(magicLoaded, "magic: load spells.json + reactions.json", magicLoaded ? "" : magicError);
+    if (!magicLoaded) {
+        std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
+        return ch.failures;
+    }
+
+    const char* elementIds[] = {"wind", "water", "fire"};
+    const float expectedCooldown[] = {0.5f, 0.6f, 0.8f};
+    const float expectedDamage[] = {0.5f, 1.0f, 1.0f};
+    const float expectedRange[] = {12.0f, 14.0f, 14.0f};
+    bool spellValuesOk = magic.spells().size() == 3;
+    for (int i = 0; i < 3; ++i) {
+        const SpellDef* spell = magic.findSpell(elementIds[i]);
+        if (!spell) {
+            spellValuesOk = false;
+            continue;
+        }
+        spellValuesOk = spellValuesOk && spell->basic.hasDamage &&
+                        std::fabs(spell->basic.cooldown - expectedCooldown[i]) < 1.0e-5f &&
+                        std::fabs(spell->basic.damage - expectedDamage[i]) < 1.0e-5f &&
+                        std::fabs(spell->basic.range - expectedRange[i]) < 1.0e-5f &&
+                        !spell->charged.hasDamage && spell->charged.requiresOrb == spell->orb &&
+                        std::fabs(spell->charged.chargeTime - 1.2f) < 1.0e-5f &&
+                        std::fabs(spell->charged.activeDuration - 2.5f) < 1.0e-5f &&
+                        std::fabs(spell->charged.tickInterval - 0.1f) < 1.0e-5f &&
+                        std::fabs(spell->charged.cooldown - 3.0f) < 1.0e-5f;
+    }
+    ch.check(spellValuesOk, "magic: three spell values, orb gates, and charged timing match M2 parameters");
+
+    const ElementStatusDef* windStagger = magic.findStatus("wind_stagger");
+    const ElementStatusDef* wet = magic.findStatus("wet");
+    const ElementStatusDef* burn = magic.findStatus("burn");
+    const bool statusesOk = windStagger && wet && burn &&
+                            std::fabs(windStagger->duration - 1.5f) < 1.0e-5f &&
+                            windStagger->breaksShield && std::fabs(wet->duration - 3.0f) < 1.0e-5f &&
+                            std::fabs(wet->slowPercent - 30.0f) < 1.0e-5f && wet->blocksIgnite &&
+                            wet->extinguishesBurning && std::fabs(burn->duration - 3.0f) < 1.0e-5f &&
+                            std::fabs(burn->damagePerSecond - 0.5f) < 1.0e-5f &&
+                            burn->blockedByStatus == "wet";
+    ch.check(statusesOk, "magic: wind/wet/burn status parameters and wet-fire rules validated");
+
+    const ReactionDef* bellReaction = magic.findReaction("wind_bell");
+    const ReactionDef* fogReaction = magic.findReaction("corrupt_fog");
+    const ReactionDef* barrierReaction = magic.findReaction("flammable_barrier");
+    const bool reactionsOk = bellReaction && fogReaction && barrierReaction && magic.combos().size() == 2 &&
+                             bellReaction->action(Element::Wind, CastTier::Basic) == "ring" &&
+                             fogReaction->action(Element::Wind, CastTier::Charged) == "dispel_fog" &&
+                             barrierReaction->action(Element::Water, CastTier::Basic) == "wet" &&
+                             barrierReaction->action(Element::Fire, CastTier::Charged) == "burn";
+    ch.check(reactionsOk, "magic: reaction actions and two elemental combo rules load from data");
+
+    const std::filesystem::path magicTestRoot = std::filesystem::temp_directory_path() / "threetower_magic_selftest";
+    std::error_code magicTestEc;
+    std::filesystem::remove_all(magicTestRoot, magicTestEc);
+    const std::filesystem::path badDamageDir = magicTestRoot / "bad_basic_damage";
+    const std::filesystem::path badElementDir = magicTestRoot / "bad_status_element";
+    const bool copiedMagicData = copyMagicDataFiles(dataDir, badDamageDir) &&
+                                 copyMagicDataFiles(dataDir, badElementDir);
+    const bool badDamageEdited = copiedMagicData && replaceFileTextOnce(
+        badDamageDir / "spells.json", "\"damage\": 0.5", "\"damage\": null");
+    MagicData badBasicDamage;
+    std::string badDamageError;
+    const bool rejectsNullBasicDamage = badDamageEdited && !badBasicDamage.load(badDamageDir, badDamageError) &&
+                                        !badDamageError.empty();
+    ch.check(rejectsNullBasicDamage, "magic: rejects null basic damage while accepting charged damage null",
+             rejectsNullBasicDamage ? "" : badDamageError);
+
+    const bool badElementEdited = copiedMagicData && replaceFileTextOnce(
+        badElementDir / "spells.json", "\"appliesStatus\": \"wet\"", "\"appliesStatus\": \"burn\"");
+    MagicData badStatusElement;
+    std::string badElementError;
+    const bool rejectsMismatchedStatus = badElementEdited &&
+                                        !badStatusElement.load(badElementDir, badElementError) &&
+                                        !badElementError.empty();
+    ch.check(rejectsMismatchedStatus, "magic: rejects a status from another element",
+             rejectsMismatchedStatus ? "" : badElementError);
+    std::filesystem::remove_all(magicTestRoot, magicTestEc);
+
+    int indoorScenes = 0;
+    bool sceneFilesOk = true;
+    bool sceneGroupsOk = true;
+    std::set<int> groups;
+    for (const SceneDef& def : world.scenes()) {
+        if (def.isOutdoor()) continue;
+        ++indoorScenes;
+        std::error_code fec;
+        if (!std::filesystem::exists(exportDir / def.file, fec)) sceneFilesOk = false;
+        if (def.sceneGroup < 1 || def.sceneGroup > 6 || !groups.insert(def.sceneGroup).second) sceneGroupsOk = false;
+    }
+    ch.check(indoorScenes == 6 && sceneFilesOk && sceneGroupsOk && world.outdoor() != nullptr,
+             "world: 1 outdoor + 6 indoor scenes with existing glb files & unique groups",
+             fmt("%.0f indoor scenes", static_cast<double>(indoorScenes)));
+    ch.check(world.parts().size() == 55, "world: parts.json lists all 55 indoor PART_* nodes",
+             fmt("%.0f parts", static_cast<double>(world.parts().size())));
+
+    bool doorsOk = world.outdoor() != nullptr && world.outdoor()->doors.size() == 6;
+    std::string doorIssue;
+    if (doorsOk) {
+        for (const DoorDef& door : world.outdoor()->doors) {
+            const SceneDef* target = world.findScene(door.toScene);
+            const DoorDef* back = world.findDoorTo(door.toScene);
+            if (!target || target->isOutdoor() || target->entryAnchor != door.toEntryAnchor || !back ||
+                back->id != door.id) {
+                doorsOk = false;
+                doorIssue = "bad mapping: " + door.id;
+                break;
+            }
+        }
+    }
+    ch.check(doorsOk, "world: 6 door/gate mappings outdoor <-> indoor (3 buildings + 3 fortresses)", doorIssue);
+
+    bool actorListsOk = true;
+    std::string actorIssue;
+    std::set<std::string> actorIds;
+    for (const SceneDef& def : world.scenes()) {
+        if (def.isOutdoor()) continue;
+        int minions = 0, captains = 0, bosses = 0;
+        for (const SceneActorDef& actor : def.actors) {
+            if (!actorIds.insert(actor.id).second) {
+                actorListsOk = false;
+                actorIssue = "duplicate actor id: " + actor.id;
+            }
+            if (actor.role == "minion") ++minions;
+            else if (actor.role == "captain") ++captains;
+            else if (actor.role == "boss") ++bosses;
+            if (!actor.glb.empty()) {
+                std::error_code fec;
+                if (!std::filesystem::exists(exportDir / actor.glb, fec)) {
+                    actorListsOk = false;
+                    actorIssue = "missing actor glb: " + actor.glb;
+                }
+            }
+        }
+        const bool bossScene = bosses == 1 && minions == 0 && captains == 0;
+        const bool captainScene = bosses == 0 && captains == 1 && minions <= 4;
+        if (!bossScene && !captainScene) {
+            actorListsOk = false;
+            actorIssue = "actor capacity rule failed in " + def.id;
+        }
+    }
+    ch.check(actorListsOk, "world: actor lists fit 4 minions + 1 captain or 1 boss (stable unique ids)", actorIssue);
+
+    world.setActorOverlay("S4_knight_01", false);
+    const bool overlayOk = !world.actorOverlay("S4_knight_01") && world.actorOverlay("S5_knight_01") &&
+                           world.findActor("S4_knight_01") != nullptr &&
+                           world.sceneOfActor("S4_knight_01") != nullptr &&
+                           world.sceneOfActor("S4_knight_01")->id == "scene_wind_outpost";
+    world.setActorOverlay("S4_knight_01", true);
+    ch.check(overlayOk, "world: actor overlay flags keyed by stable actor id (not load order)");
+
+    // ---- CPU glb scans (no GL) ----
+    std::unordered_map<std::string, GlbStaticInfo> scans;
+    bool scansOk = true;
+    std::string scanErr;
+    for (const SceneDef& def : world.scenes()) {
+        if (def.isOutdoor()) continue;
+        GlbStaticInfo info;
+        if (!scanStaticGlb(exportDir / def.file, def.id, def.sceneGroup, glm::vec3(0.0f), info, scanErr)) {
+            scansOk = false;
+            break;
+        }
+        scans[def.id] = std::move(info);
+    }
+    ch.check(scansOk, "glbscan: 6 indoor scenes parsed headless (anchors / COL / PART)", scansOk ? "" : scanErr);
+    if (!scansOk) {
+        std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
+        return ch.failures;
+    }
+
+    // indoor anchors referenced by scenes.json
+    bool anchorsOk = true;
+    std::string anchorErr;
+    for (const SceneDef& def : world.scenes()) {
+        if (def.isOutdoor()) continue;
+        const GlbStaticInfo& info = scans.at(def.id);
+        std::unordered_set<std::string> names;
+        for (const GlbAnchorInfo& a : info.anchors) names.insert(a.name);
+        std::string verr;
+        if (!world.validateAnchors(def.id, [&](const std::string& n) { return names.count(n) > 0; }, verr)) {
+            anchorsOk = false;
+            anchorErr = verr;
+            break;
+        }
+    }
+    ch.check(anchorsOk, "world: all indoor scene anchors exist in glb (entry/exit/checkpoint/diary/actors/patrol)",
+             anchorErr);
+
+    // parts completeness + dynamic COL references
+    bool partsOk = true;
+    std::string partsIssue;
+    for (const SceneDef& def : world.scenes()) {
+        if (def.isOutdoor()) continue;
+        const GlbStaticInfo& info = scans.at(def.id);
+        const std::set<std::string> glbParts(info.partNodes.begin(), info.partNodes.end());
+        const std::vector<const PartDef*> defs = world.partsForScene(def.id);
+        std::set<std::string> jsonParts;
+        for (const PartDef* pd : defs) jsonParts.insert(pd->node);
+        if (glbParts != jsonParts) {
+            partsOk = false;
+            partsIssue = def.id + ": parts.json does not match PART_* nodes in glb";
+            break;
+        }
+        std::set<std::string> colNames;
+        for (const ColMesh& cm : info.colMeshes) colNames.insert(cm.nodeName);
+        for (const PartDef* pd : defs) {
+            if (!pd->col.empty() && colNames.count(pd->col) == 0) {
+                partsOk = false;
+                partsIssue = def.id + ": missing collision node " + pd->col;
+                break;
+            }
+        }
+        if (!partsOk) break;
+    }
+    ch.check(partsOk, "parts: all 55 PART_* nodes match glb and dynamic COL_PART_* exist", partsIssue);
+
+    // outdoor door / gate anchors scanned with places
+    struct OutdoorScanDef {
+        const char* file;
+        glm::vec3 place;
+    };
+    const OutdoorScanDef kOutdoorScans[] = {
+        {"windmill.glb", {-45.0f, 25.0f, 12.0f}},
+        {"watermill.glb", {32.0f, -14.0f, 10.5f}},
+        {"beacon_tower.glb", {20.0f, 115.0f, 60.0f}},
+        {"windwatch.glb", {-110.0f, 80.0f, 32.0f}},
+        {"tidegate.glb", {78.0f, -98.0f, 6.0f}},
+        {"emberhold.glb", {55.0f, 95.0f, 36.0f}},
+    };
+    std::unordered_set<std::string> outdoorAnchorNames;
+    std::unordered_map<std::string, glm::vec3> outdoorAnchorWorld;
+    std::vector<ColMesh> outdoorColMeshes;
+    bool outdoorScanOk = true;
+    for (const OutdoorScanDef& os : kOutdoorScans) {
+        GlbStaticInfo info;
+        if (!scanStaticGlb(exportDir / os.file, os.file, 0, os.place, info, scanErr)) {
+            outdoorScanOk = false;
+            break;
+        }
+        for (const GlbAnchorInfo& a : info.anchors) {
+            outdoorAnchorNames.insert(a.name);
+            outdoorAnchorWorld[a.name] = a.world;
+        }
+        for (const ColMesh& cm : info.colMeshes) outdoorColMeshes.push_back(cm);
+    }
+    ch.check(outdoorScanOk, "glbscan: 6 outdoor door/gate glbs parsed headless", outdoorScanOk ? "" : scanErr);
+    if (outdoorScanOk) {
+        std::string verr;
+        const bool doorsExist =
+            world.validateAnchors(world.outdoorSceneId(),
+                                  [&](const std::string& n) { return outdoorAnchorNames.count(n) > 0; }, verr);
+        ch.check(doorsExist, "world: outdoor door & gate anchors exist in glbs", verr);
+        bool posOk = false;
+        auto it = outdoorAnchorWorld.find("ANCHOR_Windmill_door_enter");
+        if (it != outdoorAnchorWorld.end()) {
+            const glm::vec3 expect(-45.0f, 20.04f, 12.0f);
+            posOk = glm::length(it->second - expect) < 0.1f;
+        }
+        ch.check(posOk, "glbscan: outdoor anchor world conversion (windmill door at -45, 20.04, 12)");
+
+        // Every outdoor door/gate must be reachable by walking north from 6m south of the anchor,
+        // and the return spawn must be outside the trigger radius & clear of collision.
+        CollisionWorld outdoorWorld;
+        outdoorWorld.build(outdoorColMeshes, 0);
+        bool reachOk = doorsOk;
+        std::string reachIssue;
+        bool returnOk = true;
+        std::string returnIssue;
+        if (doorsOk) {
+            for (const DoorDef& door : world.outdoor()->doors) {
+                auto ait = outdoorAnchorWorld.find(door.anchor);
+                if (ait == outdoorAnchorWorld.end()) {
+                    reachOk = false;
+                    reachIssue = "missing anchor " + door.anchor;
+                    break;
+                }
+                const glm::vec3 anchor = ait->second;
+                const float sx = anchor.x;
+                // Start just outside the trigger radius on open ground south of the door.
+                const float startBack = std::max(1.5f, door.radius + 0.2f);
+                const float sy = anchor.y - startBack;
+                PlayerController dpc;
+                dpc.init(terrain, glm::vec3(sx, sy, terrain.heightAt(sx, sy)), err);
+                dpc.setCollision(&outdoorWorld, false);
+                dpc.resetAt(glm::vec3(sx, sy, terrain.heightAt(sx, sy)), terrain.heightAt(sx, sy), 3.14159265f);
+                bool reached = false;
+                for (int i = 0; i < 180; ++i) {
+                    PlayerInput in;
+                    in.move = glm::vec2(0.0f, 1.0f);
+                    dpc.step(kStep, in);
+                    const glm::vec3 p = dpc.state().pos;
+                    const float dist = std::sqrt((p.x - anchor.x) * (p.x - anchor.x) + (p.y - anchor.y) * (p.y - anchor.y));
+                    if (dist <= door.radius && std::fabs(p.z - anchor.z) <= 3.5f) {
+                        reached = true;
+                        break;
+                    }
+                }
+                if (!reached) {
+                    reachOk = false;
+                    reachIssue = door.id + " unreachable (stopped at y=" +
+                                 std::to_string(dpc.state().pos.y) + ", anchor y=" +
+                                 std::to_string(anchor.y) + ")";
+                    break;
+                }
+                // return spawn: outside trigger radius and not embedded in collision
+                const glm::vec3 spawn = anchor + door.returnOffset;
+                const float spawnDist = glm::length(glm::vec2(spawn.x - anchor.x, spawn.y - anchor.y));
+                if (spawnDist <= door.radius + 0.3f) {
+                    returnOk = false;
+                    returnIssue = door.id + " return spawn inside trigger radius";
+                    break;
+                }
+                glm::vec3 probe(spawn.x, spawn.y, terrain.heightAt(spawn.x, spawn.y));
+                const glm::vec3 before = probe;
+                glm::vec3 vel(0.0f);
+                bool hitCeil = false;
+                outdoorWorld.resolveCapsule(probe, 0.4f, 1.7f, vel, true, hitCeil);
+                if (glm::length(probe - before) > 0.35f) {
+                    returnOk = false;
+                    returnIssue = door.id + " return spawn collides with geometry";
+                    break;
+                }
+            }
+        }
+        ch.check(reachOk, "world: all 6 outdoor door/gate anchors reachable on foot (capsule + COL)", reachIssue);
+        ch.check(returnOk, "world: all 6 return spawns are outside trigger radius and clear of COL", returnIssue);
+    }
+
+    // anchor extras (size / color / intensity / radius) parsed for M1c/M1b triggers & lights
+    bool extrasOk = false;
+    {
+        bool sizeOk = false, lightOk = false;
+        for (const GlbAnchorInfo& a : scans.at("scene_windmill").anchors) {
+            if (a.name == "ANCHOR_exit_trigger" && a.hasSize && std::fabs(a.size.x - 2.6f) < 0.01f &&
+                std::fabs(a.size.y - 2.0f) < 0.01f && std::fabs(a.size.z - 3.2f) < 0.01f)
+                sizeOk = true;
+            if (a.name == "ANCHOR_light_02" && a.hasColor && std::fabs(a.intensity - 2.5f) < 0.01f &&
+                std::fabs(a.radius - 8.0f) < 0.01f && a.color.g > 0.15f)
+                lightOk = true;
+        }
+        extrasOk = sizeOk && lightOk;
+    }
+    ch.check(extrasOk, "glbscan: anchor extras preserved (size / color(linear) / intensity / radius)");
+
+    // ---- M1c: overlay nodes / transparent blend / anchor lights / lighting presets / light cap ----
+    {
+        int overlayTotal = 0;
+        int blendOverlayTotal = 0;
+        bool blendOk = true;
+        std::vector<std::string> allOverlays;
+        std::unordered_set<std::string> seenOverlays;
+        bool lightsOk = true;
+        int lightTotal = 0;
+        std::string lightIssue;
+        bool envOk = true;
+        std::string envIssue;
+        for (const SceneDef& def : world.scenes()) {
+            if (def.isOutdoor()) continue;
+            const GlbStaticInfo& info = scans.at(def.id);
+            overlayTotal += static_cast<int>(info.overlayNodes.size());
+            blendOverlayTotal += info.blendOverlayNodes;
+            if (info.blendOverlayNodes != static_cast<int>(info.overlayNodes.size())) {
+                blendOk = false;
+                lightIssue = def.id + ": overlay not BLEND";
+            }
+            for (const std::string& name : info.overlayNodes)
+                if (seenOverlays.insert(name).second) allOverlays.push_back(name);
+
+            int sceneLights = 0;
+            for (const GlbAnchorInfo& a : info.anchors) {
+                if (a.name.rfind("ANCHOR_light_", 0) != 0) continue;
+                ++sceneLights;
+                ++lightTotal;
+                if (!a.hasColor || a.intensity <= 0.0f || a.radius <= 0.0f) lightsOk = false;
+            }
+            if (sceneLights != 7) {
+                lightsOk = false;
+                lightIssue = def.id + ": light anchors = " + std::to_string(sceneLights);
+            }
+
+            const EnvironmentPreset& env = def.env;
+            if (!(env.sunScale < 0.95f && env.skyScale < 1.0f && env.groundScale < 1.0f &&
+                  env.fogScale < 0.95f)) {
+                envOk = false;
+                envIssue = def.id + ": lighting scales not lowered";
+            }
+            if (def.sceneGroup <= 3 && env.shadows) {
+                envOk = false;
+                envIssue = def.id + ": fully indoor scene should disable sun shadows";
+            }
+            if (def.sceneGroup >= 4 && !env.shadows) {
+                envOk = false;
+                envIssue = def.id + ": semi-open scene should keep sun shadows";
+            }
+        }
+        ch.check(overlayTotal == 53 && blendOverlayTotal == 53 && blendOk && allOverlays.size() == 53,
+                 "render: 53 indoor OVERLAY_* nodes all alphaMode=BLEND (transparent pass input)",
+                 fmt("overlays=%.0f blend=%.0f unique=%.0f", static_cast<double>(overlayTotal),
+                     static_cast<double>(blendOverlayTotal), static_cast<double>(allOverlays.size())));
+        ch.check(lightsOk && lightTotal == 42,
+                 "render: 7 ANCHOR_light_* per indoor scene (42) with color/intensity/radius extras",
+                 lightIssue.empty() ? fmt("lights=%.0f valid", static_cast<double>(lightTotal)) : lightIssue);
+        ch.check(envOk,
+                 "render: per-scene lighting presets (sun/sky/ground/fog lowered; S1-S3 shadows off)",
+                 envIssue);
+
+        // OverlayState: per-node / per-prefix hide + alpha overrides, exact beats prefix, apply()
+        OverlayState ov;
+        const bool defaultVisible = ov.alphaFor("OVERLAY_Roots_Boss_01") == 1.0f;
+        ov.setGroupHidden("OVERLAY_Roots_Boss_", true);
+        const bool groupHidden = ov.alphaFor("OVERLAY_Roots_Boss_01") == 0.0f &&
+                                 ov.alphaFor("OVERLAY_Roots_Boss_03") == 0.0f &&
+                                 ov.alphaFor("OVERLAY_Roots_Gear_01") == 1.0f;
+        ov.setAlpha("OVERLAY_Roots_Boss_02", 0.5f);
+        const bool exactAlpha = std::fabs(ov.alphaFor("OVERLAY_Roots_Boss_02") - 0.5f) < 1.0e-4f &&
+                                ov.alphaFor("OVERLAY_Roots_Boss_01") == 0.0f;
+        ov.setHidden("OVERLAY_Roots_Boss_03", false);
+        const bool individualUnhide = ov.alphaFor("OVERLAY_Roots_Boss_03") == 1.0f &&
+                                      ov.alphaFor("OVERLAY_Roots_Boss_01") == 0.0f;
+        ov.setAlpha("OVERLAY_Haze_Floor", 0.35f);
+        const bool hazeAlpha = std::fabs(ov.alphaFor("OVERLAY_Haze_Floor") - 0.35f) < 1.0e-4f;
+        std::vector<float> alphaOut;
+        ov.apply(allOverlays, alphaOut);
+        bool applyOk = alphaOut.size() == allOverlays.size();
+        for (size_t i = 0; i < alphaOut.size() && applyOk; ++i)
+            if (std::fabs(alphaOut[i] - ov.alphaFor(allOverlays[i])) > 1.0e-5f) applyOk = false;
+        ov.clear();
+        const bool clearOk = ov.alphaFor("OVERLAY_Roots_Boss_01") == 1.0f &&
+                             ov.alphaFor("OVERLAY_Roots_Boss_03") == 1.0f &&
+                             ov.alphaFor("OVERLAY_Haze_Floor") == 1.0f;
+        ch.check(defaultVisible && groupHidden && exactAlpha && individualUnhide && hazeAlpha && clearOk,
+                 "render: OverlayState per-node / per-prefix hide + alpha overrides (exact > prefix)",
+                 groupHidden && exactAlpha ? "" : "override rule failed");
+        ch.check(applyOk && allOverlays.size() == 53,
+                 "render: OverlayState::apply fills FrameState overlayAlpha for all 53 indoor nodes",
+                 fmt("entries=%.0f", static_cast<double>(alphaOut.size())));
+        ch.check(kMaxPointLights == 16, "render: point light cap raised 8 -> 16 (shader uLightPos[16])",
+                 fmt("kMaxPointLights=%.0f", static_cast<double>(kMaxPointLights)));
+    }
+
+    // ---- parts computeDelta ----
+    PartStates partStates;
+    partStates.init(world);
+    bool partDeltaOk = partStates.has("PART_Lift") && partStates.has("PART_Door_Core");
+    {
+        const PartDef* lift = world.findPart("PART_Lift");
+        if (lift) {
+            const glm::mat4 d = PartStates::computeDelta(*lift, glm::vec3(-8.0f, 0.0f, 0.0f), 1.0f);
+            const glm::vec3 moved = glm::vec3(d * glm::vec4(-8.0f, 0.0f, 0.0f, 1.0f));
+            partDeltaOk = partDeltaOk && std::fabs((moved.z - 0.0f) - 7.0f) < 1.0e-4f;
+        } else {
+            partDeltaOk = false;
+        }
+        const PartDef* bell = world.findPart("PART_Bell_01");
+        if (bell) {
+            const glm::vec3 pivot(-8.0f, 46.0f, 5.5f);
+            const glm::mat4 d = PartStates::computeDelta(*bell, pivot, 1.0f);
+            const glm::vec3 moved = glm::vec3(d * glm::vec4(pivot, 1.0f));
+            partDeltaOk = partDeltaOk && glm::length(moved - pivot) < 1.0e-3f;
+        } else {
+            partDeltaOk = false;
+        }
+    }
+    ch.check(partDeltaOk, "parts: computeDelta translates Lift +7m and rotates Bell around its pivot");
+
+    // =====================================================================
+    // M1b: collision (synthetic + real indoor COL)
+    // =====================================================================
+    std::vector<ColMesh> synthetic;
+    {
+        ColMesh floor;
+        floor.nodeName = "COL_TestFloor";
+        floor.assetId = "test";
+        floor.sceneGroup = 1;
+        addQuad(floor, {-5.0f, -5.0f, 0.0f}, {5.0f, -5.0f, 0.0f}, {5.0f, 5.0f, 0.0f}, {-5.0f, 5.0f, 0.0f});
+        synthetic.push_back(floor);
+    }
+    CollisionWorld flatWorld;
+    flatWorld.build(synthetic, 1);
+    float flatZ = 0.0f;
+    glm::vec3 flatN(0.0f);
+    const bool flatOk = flatWorld.groundAt(0.0f, 0.0f, -2.0f, 2.0f, flatZ, flatN);
+    ch.check(flatOk && std::fabs(flatZ) < 1.0e-4f && flatN.z > 0.99f, "collision: flat floor ground query",
+             fmt("z=%.3f nz=%.2f", static_cast<double>(flatZ), static_cast<double>(flatN.z)));
+
+    // sloped ramp (26.57 deg, < 42 deg limit): support height follows the slope, player walks up
+    std::vector<ColMesh> rampMeshes;
+    {
+        ColMesh ramp;
+        ramp.nodeName = "COL_TestRamp";
+        ramp.assetId = "test";
+        ramp.sceneGroup = 2;
+        addQuad(ramp, {0.0f, -2.0f, 0.0f}, {4.0f, -2.0f, 2.0f}, {4.0f, 2.0f, 2.0f}, {0.0f, 2.0f, 0.0f});
+        rampMeshes.push_back(ramp);
+    }
+    CollisionWorld rampWorld;
+    rampWorld.build(rampMeshes, 2);
+    float rampZ = 0.0f;
+    glm::vec3 rampN(0.0f);
+    const bool rampQueryOk = rampWorld.groundAt(2.0f, 0.0f, -1.0f, 3.0f, rampZ, rampN);
+    ch.check(rampQueryOk && std::fabs(rampZ - 1.0f) < 0.02f, "collision: ramp support height sampled by XY (not AABB)",
+             fmt("z=%.3f at x=2 (expect 1.0)", static_cast<double>(rampZ)));
+    PlayerController rampPc;
+    rampPc.init(terrain, glm::vec3(1.0f, 0.0f, 0.0f), err);
+    rampPc.setCollision(&rampWorld, true);
+    rampPc.resetAt(glm::vec3(1.0f, 0.0f, 0.5f), 0.5f, 0.0f);
+    for (int i = 0; i < 20; ++i) {
+        PlayerInput in;
+        in.move = glm::vec2(1.0f, 0.0f);
+        rampPc.step(kStep, in);
+    }
+    const PlayerState rps = rampPc.state();
+    const bool rampWalkOk = rps.grounded && std::fabs(rps.pos.x - 3.0f) < 0.12f &&
+                             std::fabs(rps.pos.z - rps.pos.x * 0.5f) < 0.12f;
+    ch.check(rampWalkOk, "collision: player walks up 26.6 deg ramp (mesh ground snap, grounded)",
+             fmt("pos=(%.2f, %.2f, %.2f)", static_cast<double>(rps.pos.x), static_cast<double>(rps.pos.y),
+                 static_cast<double>(rps.pos.z)));
+
+    // capsule vs wall + dynamic COL_PART_* delta
+    std::vector<ColMesh> wallMeshes;
+    {
+        ColMesh floor = synthetic[0];
+        floor.sceneGroup = 3;
+        wallMeshes.push_back(floor);
+        ColMesh gate;
+        gate.nodeName = "COL_PART_TestGate";
+        gate.assetId = "test";
+        gate.sceneGroup = 3;
+        gate.isPart = true;
+        gate.partName = "PART_TestGate";
+        gate.pivot = glm::vec3(2.0f, 0.0f, 0.0f);
+        addQuad(gate, {2.0f, -2.0f, 0.0f}, {2.0f, 2.0f, 0.0f}, {2.0f, 2.0f, 3.0f}, {2.0f, -2.0f, 3.0f});
+        wallMeshes.push_back(gate);
+    }
+    CollisionWorld wallWorld;
+    wallWorld.build(wallMeshes, 3);
+    PlayerController wallPc;
+    wallPc.init(terrain, glm::vec3(0.0f, 0.0f, 0.0f), err);
+    wallPc.setCollision(&wallWorld, true);
+    wallPc.resetAt(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f);
+    for (int i = 0; i < 60; ++i) {
+        PlayerInput in;
+        in.move = glm::vec2(1.0f, 0.0f);
+        wallPc.step(kStep, in);
+    }
+    const float xBlocked = wallPc.state().pos.x;
+    const bool blockedOk = wallPc.state().grounded && xBlocked > 1.45f && xBlocked < 1.7f;
+    float camHitT = 0.0f;
+    const bool camRayBefore = wallWorld.raycast(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f), 5.0f, camHitT);
+    const bool deltaSet = wallWorld.setPartDelta("PART_TestGate", glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 4.0f)));
+    float camMissT = 0.0f;
+    const bool camRayAfter = wallWorld.raycast(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f), 5.0f, camMissT);
+    wallPc.resetAt(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f);
+    for (int i = 0; i < 40; ++i) {
+        PlayerInput in;
+        in.move = glm::vec2(1.0f, 0.0f);
+        wallPc.step(kStep, in);
+    }
+    const float xPassed = wallPc.state().pos.x;
+    const bool passedOk = deltaSet && wallPc.state().grounded && xPassed > 3.6f && xPassed < 4.4f;
+    ch.check(blockedOk && passedOk, "collision: capsule wall blocks, dynamic COL_PART_* lifts with PART_* delta",
+             fmt("x closed=%.2f -> lifted=%.2f", static_cast<double>(xBlocked), static_cast<double>(xPassed)));
+    {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "hit t=%.2f before, after=%s", static_cast<double>(camHitT),
+                      camRayAfter ? "hit" : "miss");
+        ch.check(camRayBefore && std::fabs(camHitT - 2.0f) < 0.02f && !camRayAfter,
+                 "collision: indoor camera raycast hits wall t=2.0 and misses lifted dynamic gate", buf);
+    }
+    {
+        const float nearHitT = 0.40f;
+        const float nearCameraDist = cameraDistanceBeforeHit(nearHitT);
+        ch.check(nearCameraDist > 0.0f && nearCameraDist < nearHitT && nearCameraDist < 0.8f,
+                 "camera: near-wall safety distance stays before hit below the preferred 0.8m minimum",
+                 fmt("hit t=%.2f -> camera d=%.2f", static_cast<double>(nearHitT),
+                     static_cast<double>(nearCameraDist)));
+    }
+
+    // real S1 COL: concatenated triangle count + spawn floor
+    {
+        const GlbStaticInfo& s1 = scans.at("scene_windmill");
+        CollisionWorld s1World;
+        s1World.build(s1.colMeshes, 1);
+        float floorZ = 0.0f;
+        glm::vec3 n(0.0f);
+        const bool floorOk = s1World.groundAt(0.0f, -8.0f, -2.0f, 2.0f, floorZ, n);
+        ch.check(s1World.triangleCount() == 396 && floorOk && std::fabs(floorZ) < 0.05f,
+                 "collision: real S1 COL_* (396 tris) entry floor sampled at z=0",
+                 fmt("tris=%.0f z=%.3f", static_cast<double>(s1World.triangleCount()), static_cast<double>(floorZ)));
+    }
+
+    // real S4 stairs + corridor gate (dynamic collision sync)
+    {
+        const GlbStaticInfo& s4 = scans.at("scene_wind_outpost");
+        CollisionWorld s4World;
+        s4World.build(s4.colMeshes, 4);
+        float stairZ = 0.0f;
+        glm::vec3 n(0.0f);
+        const bool stairOk = s4World.groundAt(0.0f, 34.0f, -2.0f, 3.0f, stairZ, n);
+        ch.check(stairOk && stairZ > 0.55f && stairZ < 0.95f,
+                 "collision: real S4 stairs COL_WindOutpost_Stairs ramp sampled at y=34 (~0.75m, not AABB 1.5m)",
+                 fmt("z=%.3f", static_cast<double>(stairZ)));
+
+        PlayerController gatePc;
+        gatePc.init(terrain, glm::vec3(0.0f, 58.0f, 1.5f), err);
+        gatePc.setCollision(&s4World, true);
+        gatePc.resetAt(glm::vec3(0.0f, 58.0f, 1.5f), 1.5f, 3.14159265f);
+        for (int i = 0; i < 60; ++i) {
+            PlayerInput in;
+            in.move = glm::vec2(0.0f, 1.0f);
+            gatePc.step(kStep, in);
+        }
+        const float yClosed = gatePc.state().pos.y;
+        const bool closedBlocked = gatePc.state().grounded && yClosed > 58.5f && yClosed < 59.8f;
+        s4World.setPartDelta("PART_Gate_Inner", glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 4.5f)));
+        for (int i = 0; i < 60; ++i) {
+            PlayerInput in;
+            in.move = glm::vec2(0.0f, 1.0f);
+            gatePc.step(kStep, in);
+        }
+        const float yOpen = gatePc.state().pos.y;
+        const float zOpen = gatePc.state().pos.z;
+        const bool openPassed = gatePc.state().grounded && yOpen > 61.0f && yOpen < 66.0f && std::fabs(zOpen - 1.5f) < 0.1f;
+        ch.check(closedBlocked, "collision: real S4 closed gate COL_PART_Gate_Inner blocks the corridor",
+                 fmt("stopped y=%.2f (gate at y=60)", static_cast<double>(yClosed)));
+        ch.check(openPassed, "collision: real S4 gate collision syncs with PART_Gate_Inner +4.5m lift",
+                 fmt("passed to y=%.2f z=%.2f", static_cast<double>(yOpen), static_cast<double>(zOpen)));
+    }
+
+    // =====================================================================
+    // M1b: fade controller (0.35s out / switch / 0.35s in)
+    // =====================================================================
+    {
+        FadeController fade;
+        TransitionRequest tr;
+        tr.sceneId = "scene_windmill";
+        tr.anchorName = "ANCHOR_entry";
+        tr.spawn = glm::vec3(0.0f, -8.0f, 0.0f);
+        tr.yaw = 3.14159265f;
+        tr.indoor = true;
+        fade.begin(tr);
+        bool switched = false;
+        float alphaAtSwitch = 0.0f;
+        int stepAtSwitch = 0;
+        for (int i = 0; i < 120 && fade.active(); ++i) {
+            const bool s = fade.advance(kStep);
+            if (s && !switched) {
+                switched = true;
+                alphaAtSwitch = fade.alpha();
+                stepAtSwitch = i + 1;
+            }
+        }
+        const float tOut = static_cast<float>(stepAtSwitch) * kStep;
+        const bool phaseOk = switched && alphaAtSwitch > 0.999f && tOut > 0.30f && tOut < 0.40f &&
+                             fade.request().sceneId == "scene_windmill" &&
+                             fade.request().anchorName == "ANCHOR_entry";
+        ch.check(phaseOk, "fade: 0.35s fade-out with switch at alpha=1 midpoint",
+                 fmt("switch t=%.3f s alpha=%.2f", static_cast<double>(tOut), static_cast<double>(alphaAtSwitch)));
+        ch.check(!fade.active() && fade.alpha() < 1.0e-4f, "fade: 0.35s fade-in returns to clear",
+                 fmt("alpha=%.4f active=%.0f", static_cast<double>(fade.alpha()), fade.active() ? 1.0 : 0.0));
+    }
+
+    // =====================================================================
+    // M1b: versioned JSON save (atomic write / round-trip / bad save fallback)
+    // =====================================================================
+    {
+        std::error_code ec;
+        const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "threetower_m1b_selftest";
+        std::filesystem::remove_all(tmpDir, ec);
+        std::filesystem::create_directories(tmpDir, ec);
+        const std::filesystem::path savePath = tmpDir / "save.json";
+
+        SaveData missingOut;
+        std::string serr;
+        const SaveLoadResult missRes = loadSave(savePath, missingOut, serr);
+        ch.check(missRes == SaveLoadResult::Missing, "save: missing file returns Missing (new game)",
+                 serr);
+
+        SaveData sd = defaultSave();
+        sd.currentScene = "scene_wind_outpost";
+        sd.checkpointId = "ANCHOR_checkpoint_WindOutpost_02";
+        sd.hp = 4;
+        sd.solvedPuzzles.insert("wind_bells");
+        sd.orbs.insert("wind");
+        sd.diaries.insert("S4_diary_01");
+        sd.defeatedCaptains.insert("CaptainMessenger");
+        sd.flags.insert("intro_seen");
+        const bool wrote = writeSaveAtomic(savePath, sd, serr);
+        std::filesystem::path tmpPath = savePath;
+        tmpPath += L".tmp";
+        ch.check(wrote && std::filesystem::exists(savePath, ec) && !std::filesystem::exists(tmpPath, ec),
+                 "save: atomic write leaves only final file (temp renamed)", wrote ? "" : serr);
+
+        SaveData loadedData;
+        std::string lerr;
+        const SaveLoadResult lres = loadSave(savePath, loadedData, lerr);
+        const bool roundTrip = lres == SaveLoadResult::Ok && loadedData.currentScene == sd.currentScene &&
+                               loadedData.checkpointId == sd.checkpointId && loadedData.hp == sd.hp &&
+                               loadedData.solvedPuzzles == sd.solvedPuzzles && loadedData.orbs == sd.orbs &&
+                               loadedData.diaries == sd.diaries &&
+                               loadedData.defeatedCaptains == sd.defeatedCaptains &&
+                               loadedData.flags == sd.flags;
+        ch.check(roundTrip, "save: versioned JSON round-trip preserves scene/checkpoint/hp/progress", lerr);
+
+        SaveData replacement = sd;
+        replacement.hp = 3;
+        replacement.orbs.erase("wind");
+        const bool overwriteWrote = writeSaveAtomic(savePath, replacement, serr);
+        SaveData replacedData;
+        std::string replacedErr;
+        const SaveLoadResult replacedRes = loadSave(savePath, replacedData, replacedErr);
+        const bool overwriteOk = overwriteWrote && replacedRes == SaveLoadResult::Ok &&
+                                 replacedData.hp == replacement.hp && replacedData.orbs == replacement.orbs &&
+                                 !std::filesystem::exists(tmpPath, ec);
+        ch.check(overwriteOk, "save: atomically replaces an existing save file", overwriteWrote ? replacedErr : serr);
+
+#ifdef _WIN32
+        HANDLE saveLock = CreateFileW(savePath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+        bool failedReplaceKeepsOld = false;
+        if (saveLock != INVALID_HANDLE_VALUE) {
+            SaveData blocked = replacement;
+            blocked.hp = 2;
+            std::string blockedError;
+            const bool replacementFailed = !writeSaveAtomic(savePath, blocked, blockedError);
+            SaveData preserved;
+            std::string preservedError;
+            const bool oldSaveReadable = loadSave(savePath, preserved, preservedError) == SaveLoadResult::Ok &&
+                                         preserved.hp == replacement.hp && preserved.orbs == replacement.orbs;
+            failedReplaceKeepsOld = replacementFailed && !blockedError.empty() && oldSaveReadable;
+            CloseHandle(saveLock);
+        }
+        ch.check(failedReplaceKeepsOld, "save: failed Windows replacement preserves the previous save");
+#endif
+
+        {
+            std::ofstream bad(tmpDir / "bad.json", std::ios::binary | std::ios::trunc);
+            bad << "{ \"version\": 1, \"currentScene\": ";
+        }
+        SaveData badOut;
+        std::string berr;
+        const SaveLoadResult badRes = loadSave(tmpDir / "bad.json", badOut, berr);
+        ch.check(badRes == SaveLoadResult::Invalid && !berr.empty() && badOut.currentScene == "outdoor" &&
+                     badOut.hp == 5,
+                 "save: malformed JSON falls back to default new game", berr);
+
+        SaveData wrong = sd;
+        wrong.version = 2;
+        writeSaveAtomic(tmpDir / "wrong.json", wrong, serr);
+        SaveData wOut;
+        std::string werr2;
+        const SaveLoadResult wres = loadSave(tmpDir / "wrong.json", wOut, werr2);
+        ch.check(wres == SaveLoadResult::Invalid && !werr2.empty(), "save: rejects unsupported version",
+                 werr2);
+
+        std::filesystem::remove_all(tmpDir, ec);
+    }
 
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
     return ch.failures;

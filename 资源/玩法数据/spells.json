@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "id": "spells",
+  "units": {
+    "distance": "m",
+    "time": "s",
+    "damage": "hp"
+  },
+  "controls": {
+    "basic": "LMB",
+    "charged": "RMB_hold_release",
+    "chargedDescription": "按住鼠标右键蓄力；达到 chargeTime 后松开，在面前锥形区域持续 activeDuration，每 tickInterval 结算一次。"
+  },
+  "statusSource": "reactions.json",
+  "spells": [
+    {
+      "id": "wind",
+      "name": "风",
+      "orb": "wind",
+      "basic": {
+        "trigger": "LMB",
+        "cooldown": 0.5,
+        "damage": 0.5,
+        "range": 12.0,
+        "form": "sphere_projectile",
+        "trajectory": "straight",
+        "areaEffect": true,
+        "effects": ["knockback_light"],
+        "appliesStatus": "wind_stagger",
+        "notes": "短气流：直线射出；伤害 0.5，以击退为主。吹响风铃、吹转叶片、击退轻物等目标反应见 reactions.json。"
+      },
+      "charged": {
+        "trigger": "RMB_hold_release",
+        "requiresOrb": "wind",
+        "chargeTime": 1.2,
+        "activeDuration": 2.5,
+        "tickInterval": 0.1,
+        "cooldown": 3.0,
+        "damage": null,
+        "range": 12.0,
+        "form": "cone_channel",
+        "continuous": true,
+        "effects": [
+          "push_heavy",
+          "turn_blades",
+          "break_corrupt_roots",
+          "dispel_corrupt_fog",
+          "steer_fire_downwind"
+        ],
+        "appliesStatus": "wind_stagger",
+        "notes": "风之宝珠解锁。设计/评审未给出强化魔法直接伤害，damage 为 null（待实现前确认）；effects 为描述性枚举。"
+      }
+    },
+    {
+      "id": "water",
+      "name": "水",
+      "orb": "water",
+      "basic": {
+        "trigger": "LMB",
+        "cooldown": 0.6,
+        "damage": 1.0,
+        "range": 14.0,
+        "form": "sphere_projectile",
+        "trajectory": "straight",
+        "areaEffect": true,
+        "effects": ["splash"],
+        "appliesStatus": "wet",
+        "notes": "水球：命中后溅开，注入容器、浇灭小火并施加湿状态；目标反应见 reactions.json。"
+      },
+      "charged": {
+        "trigger": "RMB_hold_release",
+        "requiresOrb": "water",
+        "chargeTime": 1.2,
+        "activeDuration": 2.5,
+        "tickInterval": 0.1,
+        "cooldown": 3.0,
+        "damage": null,
+        "range": 14.0,
+        "form": "cone_channel",
+        "continuous": true,
+        "effects": [
+          "large_fill",
+          "flush_mud",
+          "extinguish_fire"
+        ],
+        "appliesStatus": "wet",
+        "notes": "水之宝珠解锁。设计/评审未给出强化魔法直接伤害，damage 为 null（待实现前确认）；effects 为描述性枚举。"
+      }
+    },
+    {
+      "id": "fire",
+      "name": "火",
+      "orb": "fire",
+      "basic": {
+        "trigger": "LMB",
+        "cooldown": 0.8,
+        "damage": 1.0,
+        "range": 14.0,
+        "form": "sphere_projectile",
+        "trajectory": "straight",
+        "areaEffect": true,
+        "effects": ["ignite"],
+        "appliesStatus": "burn",
+        "notes": "火球：命中后点燃可燃物，附加灼烧（0.5 点/秒，持续 3 秒，见 reactions.json）；目标反应见 reactions.json。"
+      },
+      "charged": {
+        "trigger": "RMB_hold_release",
+        "requiresOrb": "fire",
+        "chargeTime": 1.2,
+        "activeDuration": 2.5,
+        "tickInterval": 0.1,
+        "cooldown": 3.0,
+        "damage": null,
+        "range": 14.0,
+        "form": "cone_channel",
+        "continuous": true,
+        "effects": [
+          "burn_thick_vines",
+          "burn_wooden_gate",
+          "ignite_distant"
+        ],
+        "appliesStatus": "burn",
+        "notes": "火之宝珠解锁。设计/评审未给出强化魔法直接伤害，damage 为 null（待实现前确认）；effects 为描述性枚举（烧穿厚藤蔓与木闸、点燃远处）。"
+      }
+    }
+  ],
+  "pendingImplementation": [
+    "spells[].charged.damage 为 null：设计 §3.4 只给出基础魔法伤害，强化魔法直接伤害待确认。",
+    "基础投射物的弹速/碰撞半径、强化通道的锥角未在设计或评审中出现，未写入本表。",
+    "强化通道的 effects 为描述性枚举，具体分派由 reactions.json 与后续谜题/Boss 逻辑实现。"
+  ]
+}
