@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 
 #include <glm/glm.hpp>
@@ -8,6 +9,23 @@
 struct GLFWwindow;
 
 namespace game {
+
+// PT-04 / PT-05：切场景（进入室内、返回外景）或重生后短暂锁住移动，直到玩家松开全部方向键。
+// 否则按住同一个键会在相机/出生朝向重定向后被继续当作向前/向后，导致穿出出口平台或反复进出。
+struct MoveGate {
+    bool locked = false;
+    void lock() { locked = true; }
+    // 返回本帧允许使用的移动轴；松开全部方向键（轴归零）的那一帧自动解锁。
+    glm::vec2 filter(glm::vec2 axis)
+    {
+        if (!locked) return axis;
+        if (std::fabs(axis.x) < 0.5f && std::fabs(axis.y) < 0.5f) {
+            locked = false;
+            return axis;
+        }
+        return glm::vec2(0.0f);
+    }
+};
 
 enum class Action : unsigned char {
     Jump = 0,      // Space

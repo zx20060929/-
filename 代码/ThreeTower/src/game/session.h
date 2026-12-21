@@ -68,6 +68,10 @@ public:
 
     // Debug / self-test hooks.
     void debugSetPosition(glm::vec3 pos);
+    // PT-04/PT-05 自检钩子：触发一次重生（走完整 triggerRespawn → 移动锁开启）并查询锁状态。
+    void debugTriggerRespawn() { triggerRespawn(); }
+    bool debugMoveLocked() const { return moveGate_.locked; }
+    glm::vec2 debugFilterMove(glm::vec2 axis) { return moveGate_.filter(axis); }
     OverlayState& overlays() { return overlays_; }
     const OverlayState& overlays() const { return overlays_; }
     // Per-item / per-actor tint + additive emissive (key: node name, asset id or actor skin id).
@@ -189,7 +193,8 @@ private:
     void handleWorldTriggers();
     void beginTransition(const std::string& sceneId, const std::string& anchorName, glm::vec3 spawn,
                          float yaw, bool indoor);
-    void triggerRespawn();
+    // toastText 为空时用默认「倒下了 · 回到最近检查点」；落水等触发可传入专用文案。
+    void triggerRespawn(const std::string& toastText = std::string());
 
     void setCursorCaptured(GLFWwindow* window, bool captured);
     void updateCamera(float dt);
@@ -268,6 +273,9 @@ private:
 
     FadeController fade_;
     float transitionCooldown_ = 0.0f;
+    MoveGate moveGate_;                 // PT-04/PT-05：切场景/重生后松开方向键才恢复移动
+    std::string disarmDoorId_;          // PT-04：刚离开的门外景门锁存（离开触发圈后才重新可用）
+    bool disarmExit_ = false;           // PT-04：刚进入室内的出口触发锁存（离开触发圈后才重新可用）
     int hpHalf_ = 10;
     int maxHpHalf_ = 10;
 

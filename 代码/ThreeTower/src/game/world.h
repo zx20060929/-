@@ -48,6 +48,25 @@ struct EnvironmentPreset {
     bool shadows = true;
 };
 
+// 水域危险区（scenes.json "hazards"）：矩形内脚底低于水面 submerge 米时触发落水重生。
+// waterZ：byTide=false 用固定 z（外院水池）；byTide=true 用 zByTide[tideLevel]（S5 深沟 0..4）。
+struct WaterHazard {
+    std::string id;
+    std::string type;          // "water"（目前仅落水）
+    float x0 = 0.0f, x1 = 0.0f;
+    float y0 = 0.0f, y1 = 0.0f;
+    bool byTide = false;
+    float z = 0.0f;
+    float zByTide[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    float submerge = 0.35f;
+
+    float waterZ(int tideLevel) const
+    {
+        if (!byTide) return z;
+        return zByTide[static_cast<size_t>((tideLevel < 0) ? 0 : (tideLevel > 4 ? 4 : tideLevel))];
+    }
+};
+
 struct SceneDef {
     std::string id;              // "outdoor", "scene_windmill", ...
     std::string name;
@@ -66,6 +85,8 @@ struct SceneDef {
     bool hasKillZ = false;       // 室内可选：低于该高度坠落回检查点（S2 水井竖井 -4.5 / S5 深沟水池 -2.6）
     float killZ = 0.0f;
     std::vector<ColOpening> openings;   // 可选：楼板碰撞开口（升降台/浮台穿越，scenes.json "openings"）
+    std::vector<ColPatch> colPatches;   // 可选：碰撞补片（视觉存在但导出 COL 缺失的水平支撑面）
+    std::vector<WaterHazard> hazards;   // 可选：水域危险区（落水触发重生）
 
     bool isOutdoor() const { return kind == "outdoor"; }
 };
@@ -83,6 +104,9 @@ struct PartDef {
     std::string col;             // "COL_PART_..." when a dynamic collider exists (may be empty)
     bool removable = false;
 };
+
+// 是否位于任一水域危险区内（脚底低于水面 submerge 米）；用于落水重生判定（PT-03/PT-05）。
+bool waterHazardContains(const SceneDef& def, const glm::vec3& feetPos, int tideLevel);
 
 class World {
 public:

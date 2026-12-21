@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · fix: 修复试玩 P1 问题（输入法冲突 / S6 碰撞缺口 / S5 落水软锁 / 穿门输入）
+
+- `main.cpp`：PT-02 在窗口创建与重新获焦时对游戏窗口解绑 IME（`ImmAssociateContext` / `ImmAssociateContextEx`，`GLFW_EXPOSE_NATIVE_WIN32` + `glfwGetWin32Window`）；Shift 翻滚不再切换系统输入法，中文模式下 WASD/空格/F2/Esc 不再被吞。`ThreeTower.vcxproj` 补 `imm32.lib;winmm.lib`。
+- `collision.h/.cpp` + `world.h/.cpp` + `scenes.json`：新增数据化碰撞补片 `colPatches`（glb 碰撞缺口处的水平支撑面，胶囊推离跳过、仅作地面支撑）——S6 两段缓坡两侧补 4 块台地（y 9–11 z=1.0 / y 19–21 z=2.0，x ±3..20）修复 PT-01；新增水域危险区 `hazards`（矩形 + 固定水位或 `zByTide[5]` + `submerge`）——S5 深沟随水位 0..4、外院水池固定 -0.3（PT-03/PT-05）。
+- `player.cpp`：室内网格地面新增「高台立面阻挡」——新位置在当前可迈步高度（+0.26m）之上 1.3m 内仍有地面时视为台面边缘阻挡，不再走入视觉台地下的虚空。
+- `session.h/.cpp` + `input.h`：PT-04/PT-05 新增 `MoveGate`（切场景 / 重生后锁移动直到松开方向键）、门 / 出口触发锁存（离开触发圈后才重新武装）、S5 落水判定（脚底没入水面即 `triggerRespawn("落水了 · 回到最近检查点")`，先于站上水下低位浮桥，消除水位 0/1 的软锁）；`collision_.build` 传入 `colPatches`。
+- `selftest.cpp`：`--game-selftest` 171 → **178 项**，新增 7 项 PT 回归（S6 补片数据 / S5 危险区数据与规则 / 真实 S6 COL 支撑与侧向阻挡 + 中央坡道通行 / 真实 S5 水位 0 落水判定 + 水位 2 过桥 / MoveGate + 重生移动锁 / 真实 S5 外院水池落水与岸道）。
+- 验证：MinGW g++ 16.1.0 构建通过；`--game-selftest` 178 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`；`probe_ime.py` 启动 `--game` 后 `ImmGetContext(hwnd)==0`（窗口无 IME 上下文）且注入 W/LShift 后存活。
+
 ## 2026-12-22 · docs: 新增试玩测试问题汇总（7 项，未修改代码）
 
 - 测试方式：对 `f37d113` 构建的 `ThreeTower.exe` 做真实键鼠与中文输入法交互试玩（Python + Win32 `SendInput`、客户区截图、IME 状态查询、检查点临时存档）；未改动既有存档与资产。

@@ -154,6 +154,7 @@ void CollisionWorld::clear()
     partDeltas_.clear();
     partEnabled_.clear();
     sceneGroup_ = 0;
+    patchMeshIndex_ = -1;
 }
 
 int CollisionWorld::dynamicTriangleCount() const
@@ -165,7 +166,8 @@ int CollisionWorld::dynamicTriangleCount() const
 }
 
 void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup,
-                           const std::vector<ColOpening>& openings)
+                           const std::vector<ColOpening>& openings,
+                           const std::vector<ColPatch>& patches)
 {
     clear();
     sceneGroup_ = sceneGroup;
@@ -216,6 +218,30 @@ void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup,
                 t.meshIndex = meshIndex;
                 tris_.push_back(t);
             }
+        }
+    }
+
+    // 运行期碰撞补片：每块补片 = 固定高度水平矩形（两块三角面，法线朝 +Z）。
+    if (!patches.empty()) {
+        const int patchMesh = static_cast<int>(meshNames_.size());
+        patchMeshIndex_ = patchMesh;
+        meshNames_.push_back("COL_PATCH");
+        for (const ColPatch& p : patches) {
+            if (!(p.x0 < p.x1) || !(p.y0 < p.y1)) continue;
+            const glm::vec3 v0(p.x0, p.y0, p.z);
+            const glm::vec3 v1(p.x1, p.y0, p.z);
+            const glm::vec3 v2(p.x1, p.y1, p.z);
+            const glm::vec3 v3(p.x0, p.y1, p.z);
+            Tri a;
+            a.a = v0; a.b = v1; a.c = v2;
+            a.partSlot = -1;
+            a.meshIndex = patchMesh;
+            tris_.push_back(a);
+            Tri b;
+            b.a = v0; b.b = v2; b.c = v3;
+            b.partSlot = -1;
+            b.meshIndex = patchMesh;
+            tris_.push_back(b);
         }
     }
 }
@@ -448,6 +474,9 @@ bool CollisionWorld::resolveCapsule(glm::vec3& pos, float radius, float height, 
         bool any = false;
         for (const Tri& t : tris_) {
             if (!isTriEnabled(t)) continue;
+            // 碰撞补片只作地面支撑（groundAt / 落地判定）；不参与胶囊推离，避免踩在台地边缘时
+            // 被水平面法线顶起或抖动（高台边缘阻挡由 PlayerController 的台阶检查负责）。
+            if (t.meshIndex == patchMeshIndex_) continue;
             glm::vec3 a, b, c;
             worldTri(t, a, b, c);
             for (int si = 0; si < 3; ++si) {

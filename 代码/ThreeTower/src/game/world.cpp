@@ -188,6 +188,112 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
                 def.openings.push_back(std::move(op));
             }
         }
+        // 可选：碰撞补片（视觉存在但 glb COL 缺失的水平支撑面）。每项 { x:[x0,x1], y:[y0,y1], z }。
+        if (const json::Value* cpv = sv.find("colPatches")) {
+            if (!cpv->isArray()) {
+                error = ctx + ": colPatches must be an array";
+                return false;
+            }
+            int pi = 0;
+            for (const json::Value& pv : cpv->array) {
+                const std::string pctx = ctx + ".colPatches[" + std::to_string(pi++) + "]";
+                if (!pv.isObject()) {
+                    error = pctx + ": must be an object";
+                    return false;
+                }
+                const json::Value* xr = pv.find("x");
+                const json::Value* yr = pv.find("y");
+                const json::Value* zv = pv.find("z");
+                if (!xr || !xr->isArray() || xr->array.size() != 2 || !xr->array[0].isNumber() ||
+                    !xr->array[1].isNumber() || !yr || !yr->isArray() || yr->array.size() != 2 ||
+                    !yr->array[0].isNumber() || !yr->array[1].isNumber() || !zv || !zv->isNumber()) {
+                    error = pctx + ": x / y must each be an array of 2 numbers and z a number";
+                    return false;
+                }
+                ColPatch cp;
+                cp.x0 = static_cast<float>(xr->array[0].number);
+                cp.x1 = static_cast<float>(xr->array[1].number);
+                cp.y0 = static_cast<float>(yr->array[0].number);
+                cp.y1 = static_cast<float>(yr->array[1].number);
+                cp.z = static_cast<float>(zv->number);
+                if (!std::isfinite(cp.x0) || !std::isfinite(cp.x1) || !std::isfinite(cp.y0) ||
+                    !std::isfinite(cp.y1) || !std::isfinite(cp.z) || !(cp.x0 < cp.x1) || !(cp.y0 < cp.y1)) {
+                    error = pctx + ": x0<x1, y0<y1 and finite x/y/z required";
+                    return false;
+                }
+                def.colPatches.push_back(cp);
+            }
+        }
+        // 可选：水域危险区（落水触发重生）。每项 { id, type:"water", x:[x0,x1], y:[y0,y1],
+        //  z 或 zByTide:[5 个数字], submerge? }。
+        if (const json::Value* hzv = sv.find("hazards")) {
+            if (!hzv->isArray()) {
+                error = ctx + ": hazards must be an array";
+                return false;
+            }
+            int hi = 0;
+            for (const json::Value& hv : hzv->array) {
+                const std::string hctx = ctx + ".hazards[" + std::to_string(hi++) + "]";
+                if (!hv.isObject()) {
+                    error = hctx + ": must be an object";
+                    return false;
+                }
+                WaterHazard hz;
+                if (!readString(hv, "id", hz.id, true, error, hctx)) return false;
+                if (!readString(hv, "type", hz.type, true, error, hctx)) return false;
+                if (hz.type != "water") {
+                    error = hctx + ": hazard type must be 'water'";
+                    return false;
+                }
+                const json::Value* xr = hv.find("x");
+                const json::Value* yr = hv.find("y");
+                if (!xr || !xr->isArray() || xr->array.size() != 2 || !xr->array[0].isNumber() ||
+                    !xr->array[1].isNumber() || !yr || !yr->isArray() || yr->array.size() != 2 ||
+                    !yr->array[0].isNumber() || !yr->array[1].isNumber()) {
+                    error = hctx + ": x / y must each be an array of 2 numbers";
+                    return false;
+                }
+                hz.x0 = static_cast<float>(xr->array[0].number);
+                hz.x1 = static_cast<float>(xr->array[1].number);
+                hz.y0 = static_cast<float>(yr->array[0].number);
+                hz.y1 = static_cast<float>(yr->array[1].number);
+                if (!std::isfinite(hz.x0) || !std::isfinite(hz.x1) || !std::isfinite(hz.y0) ||
+                    !std::isfinite(hz.y1) || !(hz.x0 < hz.x1) || !(hz.y0 < hz.y1)) {
+                    error = hctx + ": x0<x1, y0<y1 and finite x/y required";
+                    return false;
+                }
+                const json::Value* zt = hv.find("zByTide");
+                const json::Value* zf = hv.find("z");
+                if (zt) {
+                    if (!zt->isArray() || zt->array.size() != 5) {
+                        error = hctx + ": zByTide must be an array of 5 numbers (tide level 0..4)";
+                        return false;
+                    }
+                    hz.byTide = true;
+                    for (size_t k = 0; k < 5; ++k) {
+                        if (!zt->array[k].isNumber() || !std::isfinite(zt->array[k].number)) {
+                            error = hctx + ": zByTide entries must be finite numbers";
+                            return false;
+                        }
+                        hz.zByTide[k] = static_cast<float>(zt->array[k].number);
+                    }
+                } else if (zf && zf->isNumber() && std::isfinite(zf->number)) {
+                    hz.byTide = false;
+                    hz.z = static_cast<float>(zf->number);
+                } else {
+                    error = hctx + ": requires finite z or zByTide[5]";
+                    return false;
+                }
+                double sub = 0.35;
+                if (!readNumber(hv, "submerge", sub, false, error, hctx)) return false;
+                if (!(sub > 0.0 && sub < 5.0)) {
+                    error = hctx + ": submerge must be in (0, 5)";
+                    return false;
+                }
+                hz.submerge = static_cast<float>(sub);
+                def.hazards.push_back(std::move(hz));
+            }
+        }
         if (!readStringArray(sv, "checkpoints", def.checkpoints, error, ctx)) return false;
         if (!readStringArray(sv, "diaries", def.diaries, error, ctx)) return false;
 
@@ -388,7 +494,18 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
 const SceneDef* World::findScene(const std::string& id) const
 {
     auto it = sceneIndex_.find(id);
-    return it == sceneIndex_.end() ? nullptr : &scenes_[static_cast<size_t>(it->second)];
+    if (it == sceneIndex_.end()) return nullptr;
+    return &scenes_[static_cast<size_t>(it->second)];
+}
+
+bool waterHazardContains(const SceneDef& def, const glm::vec3& feetPos, int tideLevel)
+{
+    for (const WaterHazard& h : def.hazards) {
+        if (h.type != "water") continue;
+        if (feetPos.x < h.x0 || feetPos.x > h.x1 || feetPos.y < h.y0 || feetPos.y > h.y1) continue;
+        if (feetPos.z < h.waterZ(tideLevel) - h.submerge) return true;
+    }
+    return false;
 }
 
 const SceneDef* World::outdoor() const

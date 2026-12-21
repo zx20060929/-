@@ -8,6 +8,15 @@
 
 namespace game {
 
+namespace {
+
+// 室内网格地面：当新位置在当前可迈步高度（+0.26m）之上还有地面时，视为高台立面阻挡
+// （PT-01：防止角色走入视觉台地但没有碰撞的悬空区）。上限约 1.3m，再高则是上层楼板，
+// 不影响从悬挑下方通过。
+constexpr float kLedgeBlockHeight = 1.3f;
+
+} // namespace
+
 bool PlayerController::init(const Terrain& terrain, glm::vec3 spawn, std::string& error)
 {
     error.clear();
@@ -193,11 +202,22 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
         glm::vec3 supN(0.0f, 0.0f, 1.0f);
         const bool hasSup = hasWorld && collision_->groundAt(nx, ny, oldZ - 0.40f, oldZ + 0.26f, supZ, supN);
         if (!hasSup) {
-            // Walked off a ledge: keep moving and start falling.
-            state_.pos.x = nx;
-            state_.pos.y = ny;
-            state_.grounded = false;
-            movedHorizontally = true;
+            // 高台立面阻挡：上方（≤1.3m）还有地面 => 前方是实心台面边缘，不允许走入；
+            // 否则才是真正走出平台边缘，开始下落。
+            float ledgeZ = 0.0f;
+            glm::vec3 ledgeN(0.0f, 0.0f, 1.0f);
+            const bool hasLedge =
+                hasWorld && collision_->groundAt(nx, ny, oldZ + 0.26f + 1.0e-3f, oldZ + kLedgeBlockHeight,
+                                                 ledgeZ, ledgeN);
+            if (hasLedge) {
+                state_.blockedBySlope = true;
+            } else {
+                // Walked off a ledge: keep moving and start falling.
+                state_.pos.x = nx;
+                state_.pos.y = ny;
+                state_.grounded = false;
+                movedHorizontally = true;
+            }
         } else {
             const float rise = supZ - oldZ;
             const float slopeDeg = glm::degrees(std::acos(glm::clamp(std::fabs(supN.z), 0.0f, 1.0f)));

@@ -299,6 +299,10 @@
       "element": "water",
       "sceneGroup": 5,
       "killZ": -2.6,
+      "hazards": [
+        {"id": "S5_ditch_water", "type": "water", "x": [-12.0, 12.0], "y": [44.0, 52.0], "zByTide": [-1.3, -0.3, 0.7, 1.7, 2.7], "submerge": 0.35},
+        {"id": "S5_pool_water", "type": "water", "x": [-12.0, 12.0], "y": [8.0, 26.0], "z": -0.3, "submerge": 0.35}
+      ],
       "lighting": {"sunScale": 0.85, "skyScale": 0.95, "groundScale": 0.90, "fogScale": 0.70, "fogDensity": 0.0012, "shadows": true},
       "entryAnchor": "ANCHOR_entry_TideFort",
       "exitAnchor": "ANCHOR_exit_trigger_TideFort",
@@ -398,6 +402,12 @@
       "file": "scene_cinder_ridge.glb",
       "element": "fire",
       "sceneGroup": 6,
+      "colPatches": [
+        {"x": [3.0, 20.0], "y": [9.0, 11.0], "z": 1.0},
+        {"x": [-20.0, -3.0], "y": [9.0, 11.0], "z": 1.0},
+        {"x": [3.0, 20.0], "y": [19.0, 21.0], "z": 2.0},
+        {"x": [-20.0, -3.0], "y": [19.0, 21.0], "z": 2.0}
+      ],
       "lighting": {"sunScale": 0.85, "skyScale": 0.95, "groundScale": 0.90, "fogScale": 0.70, "fogDensity": 0.0012, "shadows": true},
       "entryAnchor": "ANCHOR_entry_CinderRidge",
       "exitAnchor": "ANCHOR_exit_trigger_CinderRidge",

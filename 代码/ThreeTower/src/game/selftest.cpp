@@ -66,6 +66,15 @@ std::string fmt(const char* format, double a, double b = 0.0, double c = 0.0)
     return std::string(buf);
 }
 
+// 可变参数版本（新增回归断言用；printf 风格，参数需为 double / int / const char*）。
+template <typename... Args>
+std::string fmtv(const char* format, Args... args)
+{
+    char buf[320];
+    std::snprintf(buf, sizeof(buf), format, args...);
+    return std::string(buf);
+}
+
 void addQuad(ColMesh& mesh, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d)
 {
     mesh.tris.push_back(a);
@@ -4503,6 +4512,240 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
 
         std::filesystem::remove_all(tmpDir, ec);
+    }
+
+    // =====================================================================
+    // 试玩问题回归（PT-01 / PT-03 / PT-04 / PT-05）
+    // =====================================================================
+    {
+        const SceneDef* s6 = world.findScene("scene_cinder_ridge");
+        const SceneDef* s5 = world.findScene("scene_tide_fort");
+        // 数据：S6 四块台地碰撞补片；S5 两处水域危险区（深沟随水位 / 外院水池固定）。
+        bool dataOk = s6 && s5 && s6->colPatches.size() == 4 && s5->hazards.size() == 2;
+        const WaterHazard* ditch = nullptr;
+        const WaterHazard* pool = nullptr;
+        if (s5) {
+            for (const WaterHazard& h : s5->hazards) {
+                if (h.id == "S5_ditch_water") ditch = &h;
+                if (h.id == "S5_pool_water") pool = &h;
+            }
+        }
+        dataOk = dataOk && ditch && pool && ditch->byTide && !pool->byTide &&
+                 std::fabs(ditch->waterZ(0) + 1.3f) < 1.0e-4f && std::fabs(ditch->waterZ(1) + 0.3f) < 1.0e-4f &&
+                 std::fabs(ditch->waterZ(2) - 0.7f) < 1.0e-4f && std::fabs(ditch->waterZ(3) - 1.7f) < 1.0e-4f &&
+                 std::fabs(ditch->waterZ(4) - 2.7f) < 1.0e-4f && std::fabs(pool->z + 0.3f) < 1.0e-4f;
+        ch.check(dataOk, "PT-01/03: S6 has 4 terrace colPatches; S5 defines ditch (by tide) + pool water hazards");
+
+        // PT-03 / PT-05：危险区判定（脚底低于水面 - submerge）。
+        bool hazardRuleOk = s5 && waterHazardContains(*s5, glm::vec3(0.0f, 17.0f, 0.0f), 0) == false &&
+                            waterHazardContains(*s5, glm::vec3(0.0f, 17.0f, -0.7f), 0) &&
+                            waterHazardContains(*s5, glm::vec3(0.0f, 48.0f, -2.42f), 0) &&   // 水位 0 低位桥面在水下
+                            waterHazardContains(*s5, glm::vec3(0.0f, 48.0f, -0.76f), 1) &&   // 水位 1 桥面仍没入水中
+                            !waterHazardContains(*s5, glm::vec3(0.0f, 48.0f, 0.90f), 2) &&   // 水位 2 桥面齐平安全
+                            waterHazardContains(*s5, glm::vec3(0.0f, 48.0f, 0.90f), 3) &&    // 水位 ≥3 淹桥
+                            !waterHazardContains(*s5, glm::vec3(0.0f, 40.0f, 0.90f), 3);     // 沟外内院地面不受水位影响
+        ch.check(hazardRuleOk, "PT-03/05: water hazard triggers only when feet submerge (ditch tide 0-4 / pool)");
+
+        // PT-01：真实 S6 glb COL + 补片。两侧台地有支撑；走偏不再坠入虚空；中央坡道仍可通行。
+        if (s6) {
+            GlbStaticInfo scanS6;
+            std::string serr;
+            const bool scanned = scanStaticGlb(exportDir / s6->file, s6->id, s6->sceneGroup,
+                                               glm::vec3(0.0f), scanS6, serr);
+            CollisionWorld s6World;
+            if (scanned) s6World.build(scanS6.colMeshes, s6->sceneGroup, s6->openings, s6->colPatches);
+            float zA = 0.0f, zB = 0.0f, zC = 0.0f, zD = 0.0f;
+            glm::vec3 n(0.0f);
+            const bool supportOk = scanned &&
+                                   s6World.groundAt(3.5f, 20.0f, 1.5f, 2.5f, zA, n) && std::fabs(zA - 2.0f) < 0.05f &&
+                                   s6World.groundAt(-5.0f, 20.0f, 1.5f, 2.5f, zB, n) && std::fabs(zB - 2.0f) < 0.05f &&
+                                   s6World.groundAt(5.0f, 10.0f, 0.5f, 1.5f, zC, n) && std::fabs(zC - 1.0f) < 0.05f &&
+                                   s6World.groundAt(0.0f, 20.0f, 1.0f, 2.1f, zD, n) && std::fabs(zD - 1.5f) < 0.05f;
+            ch.check(supportOk, "PT-01: S6 colPatches give support at x=+-3.5/+-5 y=20 and y=10; center ramp unchanged",
+                     fmtv("z=%.2f/%.2f/%.2f/%.2f", static_cast<double>(zA), static_cast<double>(zB),
+                          static_cast<double>(zC), static_cast<double>(zD)));
+
+            bool walkOk = false;
+            std::string walkDetail;
+            if (scanned) {
+                // a) 沿 x=-4 向北：在 1m 高台边缘被阻挡，不再掉入虚空。
+                PlayerController pc1;
+                pc1.init(terrain, glm::vec3(-4.0f, 17.0f, 1.0f), err);
+                pc1.setCollision(&s6World, true);
+                pc1.resetAt(glm::vec3(-4.0f, 17.0f, 1.0f), 1.0f, 3.14159265f);
+                for (int i = 0; i < 120; ++i) {
+                    PlayerInput in;
+                    in.move = glm::vec2(0.0f, 1.0f);
+                    pc1.step(kStep, in);
+                }
+                const PlayerState st1 = pc1.state();
+                // b) 复现 PT-01：从检查点 1 向西北偏 ~12.4° 直走，应被台地边缘挡住（着地、不掉落）。
+                PlayerController pc2;
+                pc2.init(terrain, glm::vec3(0.0f, 4.0f, 0.0f), err);
+                pc2.setCollision(&s6World, true);
+                pc2.resetAt(glm::vec3(0.0f, 4.0f, 0.0f), 0.0f, 3.14159265f);
+                const glm::vec2 dir(static_cast<float>(-std::sin(0.216f)), static_cast<float>(std::cos(0.216f)));
+                float minZ = 99.0f;
+                for (int i = 0; i < 360; ++i) {
+                    PlayerInput in;
+                    in.move = dir;
+                    pc2.step(kStep, in);
+                    if (pc2.state().pos.y > 11.0f) minZ = std::min(minZ, pc2.state().pos.z);
+                }
+                const PlayerState st2 = pc2.state();
+                // c) 中央直走仍可从 T2 爬上坡道到达 T3。
+                PlayerController pc3;
+                pc3.init(terrain, glm::vec3(0.0f, 18.0f, 1.0f), err);
+                pc3.setCollision(&s6World, true);
+                pc3.resetAt(glm::vec3(0.0f, 18.0f, 1.0f), 1.0f, 3.14159265f);
+                for (int i = 0; i < 120; ++i) {
+                    PlayerInput in;
+                    in.move = glm::vec2(0.0f, 1.0f);
+                    pc3.step(kStep, in);
+                }
+                const PlayerState st3 = pc3.state();
+                walkOk = st1.grounded && st1.pos.y < 19.1f && std::fabs(st1.pos.z - 1.0f) < 0.08f &&
+                         st2.grounded && st2.pos.z > 0.9f && minZ > 0.85f && st2.pos.y < 20.0f &&
+                         st3.grounded && st3.pos.y > 21.5f && std::fabs(st3.pos.z - 2.0f) < 0.08f;
+                walkDetail = fmtv("side=(y=%.1f z=%.2f g=%.0f) diag=(x=%.1f y=%.1f minZ=%.2f) center=(y=%.1f z=%.2f g=%.0f)",
+                                  static_cast<double>(st1.pos.y), static_cast<double>(st1.pos.z),
+                                  static_cast<double>(st1.grounded ? 1.0 : 0.0),
+                                  static_cast<double>(st2.pos.x), static_cast<double>(st2.pos.y),
+                                  static_cast<double>(minZ), static_cast<double>(st3.pos.y),
+                                  static_cast<double>(st3.pos.z), static_cast<double>(st3.grounded ? 1.0 : 0.0));
+            }
+            ch.check(walkOk, "PT-01: S6 side ledges block walk into void; center ramp still reaches T3", walkDetail);
+        }
+
+        // PT-03：真实 S5 glb COL：水位 0 直行落入深沟会在站上低位浮桥前触发落水重生；水位 2 可正常过桥。
+        if (s5) {
+            GlbStaticInfo scanS5;
+            std::string serr;
+            const bool scanned = scanStaticGlb(exportDir / s5->file, s5->id, s5->sceneGroup,
+                                               glm::vec3(0.0f), scanS5, serr);
+            const PartDef* bridge = world.findPart("PART_TideFortInt_Bridge");
+            bool tide0Ok = false, tide2Ok = false;
+            std::string detail;
+            if (scanned && bridge) {
+                CollisionWorld w0;
+                w0.build(scanS5.colMeshes, s5->sceneGroup, s5->openings, s5->colPatches);
+                w0.setPartDelta("PART_TideFortInt_Bridge", PartStates::computeDelta(*bridge, glm::vec3(0.0f), 0.0f));
+                PlayerController pc0;
+                pc0.init(terrain, glm::vec3(0.0f, 38.0f, 0.9f), err);
+                pc0.setCollision(&w0, true);
+                pc0.resetAt(glm::vec3(0.0f, 38.0f, 0.9f), 0.9f, 3.14159265f);
+                bool triggered = false;
+                float triggerZ = 0.0f, triggerY = 0.0f;
+                for (int i = 0; i < 180; ++i) {
+                    PlayerInput in;
+                    in.move = glm::vec2(0.0f, 1.0f);
+                    pc0.step(kStep, in);
+                    if (waterHazardContains(*s5, pc0.state().pos, 0)) {
+                        triggered = true;
+                        triggerZ = pc0.state().pos.z;
+                        triggerY = pc0.state().pos.y;
+                        break;
+                    }
+                    if (pc0.state().pos.z < -3.0f) break;
+                }
+                tide0Ok = triggered && triggerZ > -1.9f && triggerY > 43.0f && triggerY < 53.0f;
+
+                CollisionWorld w2;
+                w2.build(scanS5.colMeshes, s5->sceneGroup, s5->openings, s5->colPatches);
+                w2.setPartDelta("PART_TideFortInt_Bridge", PartStates::computeDelta(*bridge, glm::vec3(0.0f), 1.0f));
+                PlayerController pc2;
+                pc2.init(terrain, glm::vec3(0.0f, 38.0f, 0.9f), err);
+                pc2.setCollision(&w2, true);
+                pc2.resetAt(glm::vec3(0.0f, 38.0f, 0.9f), 0.9f, 3.14159265f);
+                bool anyHazard2 = false;
+                float minZ2 = 99.0f;
+                for (int i = 0; i < 300; ++i) {
+                    PlayerInput in;
+                    in.move = glm::vec2(0.0f, 1.0f);
+                    pc2.step(kStep, in);
+                    if (waterHazardContains(*s5, pc2.state().pos, 2)) anyHazard2 = true;
+                    minZ2 = std::min(minZ2, pc2.state().pos.z);
+                }
+                // 桥与南北岸之间有 2cm 的碰撞接缝（glb 原样），过缝时会有一帧贴地恢复；只要不跌下、
+                // 不触发落水且能走到北岸即可。
+                tide2Ok = !anyHazard2 && minZ2 > 0.80f && pc2.state().pos.y > 53.0f;
+                detail = fmtv("t0(y=%.1f z=%.2f) t2(y=%.1f z=%.2f minZ=%.2f hz=%.0f)",
+                              static_cast<double>(triggerY), static_cast<double>(triggerZ),
+                              static_cast<double>(pc2.state().pos.y), static_cast<double>(pc2.state().pos.z),
+                              static_cast<double>(minZ2), static_cast<double>(anyHazard2 ? 1.0 : 0.0));
+            }
+            ch.check(tide0Ok && tide2Ok,
+                     "PT-03: S5 tide 0 walk into ditch triggers water respawn (no softlock); tide 2 crosses bridge",
+                     detail);
+        }
+
+        // PT-04 / PT-05：MoveGate 语义 + 重生后移动锁；S5 外院水池直行会落水（快速触发）且岸道可通行。
+        {
+            MoveGate gate;
+            gate.lock();
+            const glm::vec2 blocked = gate.filter(glm::vec2(0.0f, 1.0f));
+            const bool stillLocked = gate.locked;
+            const glm::vec2 released = gate.filter(glm::vec2(0.0f, 0.0f));
+            const glm::vec2 moving = gate.filter(glm::vec2(0.0f, 1.0f));
+            const bool gateOk = blocked.x == 0.0f && blocked.y == 0.0f && stillLocked && released.x == 0.0f &&
+                                released.y == 0.0f && std::fabs(moving.y - 1.0f) < 1.0e-6f && !gate.locked;
+
+            const std::filesystem::path lockDir = std::filesystem::temp_directory_path() / "threetower_pt_lock";
+            std::error_code lec;
+            std::filesystem::remove_all(lockDir, lec);
+            std::filesystem::create_directories(lockDir, lec);
+            GameSession lockSession;
+            std::string gerr;
+            const bool initOk = lockSession.init(assetRoot, lockDir / "lock.json", true, false, 0.0f, 0.0f, gerr);
+            lockSession.debugTriggerRespawn();
+            const bool lockedAfterRespawn = lockSession.debugMoveLocked() &&
+                                            lockSession.debugFilterMove(glm::vec2(0.0f, 1.0f)).y == 0.0f;
+            lockSession.debugFilterMove(glm::vec2(0.0f, 0.0f));
+            const bool unlockedOnRelease = !lockSession.debugMoveLocked() &&
+                                           std::fabs(lockSession.debugFilterMove(glm::vec2(1.0f, 0.0f)).x - 1.0f) < 1.0e-6f;
+            std::filesystem::remove_all(lockDir, lec);
+            ch.check(gateOk && initOk && lockedAfterRespawn && unlockedOnRelease,
+                     "PT-04/05: MoveGate holds movement until keys released; respawn locks movement");
+        }
+        if (s5) {
+            GlbStaticInfo scanS5b;
+            std::string serr;
+            const bool scanned = scanStaticGlb(exportDir / s5->file, s5->id, s5->sceneGroup,
+                                               glm::vec3(0.0f), scanS5b, serr);
+            bool poolOk = false;
+            std::string detail;
+            if (scanned) {
+                CollisionWorld w;
+                w.build(scanS5b.colMeshes, s5->sceneGroup, s5->openings, s5->colPatches);
+                PlayerController pc;
+                pc.init(terrain, glm::vec3(0.0f, 4.0f, 0.0f), err);
+                pc.setCollision(&w, true);
+                pc.resetAt(glm::vec3(0.0f, 4.0f, 0.0f), 0.0f, 3.14159265f);
+                bool triggered = false;
+                float tz = 0.0f, ty = 0.0f;
+                for (int i = 0; i < 180; ++i) {
+                    PlayerInput in;
+                    in.move = glm::vec2(0.0f, 1.0f);
+                    pc.step(kStep, in);
+                    if (waterHazardContains(*s5, pc.state().pos, 0)) {
+                        triggered = true;
+                        tz = pc.state().pos.z;
+                        ty = pc.state().pos.y;
+                        break;
+                    }
+                    if (pc.state().pos.z < -2.0f) break;
+                }
+                float walkZ = 0.0f;
+                glm::vec3 n(0.0f);
+                const bool bankOk = w.groundAt(-16.0f, 17.0f, -0.5f, 0.5f, walkZ, n) &&
+                                    std::fabs(walkZ) < 0.05f;
+                poolOk = triggered && tz > -1.3f && ty > 7.5f && ty < 26.0f && bankOk;
+                detail = fmt("pool(y=%.1f z=%.2f) bankZ=%.2f", static_cast<double>(ty), static_cast<double>(tz),
+                             static_cast<double>(walkZ));
+            }
+            ch.check(poolOk, "PT-05: S5 pool fall triggers water respawn at surface; side walkway remains solid",
+                     detail);
+        }
     }
 
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);

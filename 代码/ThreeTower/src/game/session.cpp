@@ -384,7 +384,11 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     activeSceneGroup_ = def->sceneGroup;
 
     collision_.clear();
-    collision_.build(scene_->colMeshes, activeSceneGroup_, def->openings);
+    collision_.build(scene_->colMeshes, activeSceneGroup_, def->openings, def->colPatches);
+    // PT-04：切场景后先锁住移动（直到松开方向键），并记录刚用过的门/出口触发锁存。
+    moveGate_.lock();
+    disarmDoorId_.clear();
+    disarmExit_ = false;
     // 反向部件表须在首次 refreshPartPoses 之前建好，否则反向齿轮首帧方向错误。
     reverseParts_.clear();
     for (const PuzzleDef& p : puzzleData_.puzzles()) {
@@ -428,6 +432,23 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
         checkpointId_.clear();
         save_.currentScene = activeScene_;
         save_.checkpointId.clear();
+        // PT-04：若返回点恰好仍在某扇门的触发半径内（或很近），必须先离开该门才能再次进入，
+        // 避免按住同一个键在外景/室内之间往返循环。
+        for (const DoorDef& door : def->doors) {
+            const Anchor* da = scene_->findAnchor(def->sceneGroup, door.anchor);
+            if (!da) continue;
+            if (glm::length(horizontal2(player_.state().pos, da->world)) <= door.radius + 0.6f) {
+                disarmDoorId_ = door.id;
+                break;
+            }
+        }
+    }
+    if (indoor) {
+        // PT-04：室内出口触发通常紧邻出生点（如 S1 入口 (0,-8) 与出口 (0,-8.9)）。
+        // 刚进入时先锁存出口，等玩家离开触发圈（前进/侧移）后恢复，防止冷却期内被整段跨过。
+        const Anchor* ea = scene_->findAnchor(def->sceneGroup, def->exitAnchor);
+        if (ea && glm::length(horizontal2(player_.state().pos, ea->world)) <= def->exitRadius + 0.45f)
+            disarmExit_ = true;
     }
     save_.hpHalf = hpHalf_;
     applyOrbCleanState();
@@ -501,8 +522,9 @@ void GameSession::beginTransition(const std::string& sceneId, const std::string&
     input_.consumeEdges();   // 丢弃切换前的输入边沿
 }
 
-void GameSession::triggerRespawn()
+void GameSession::triggerRespawn(const std::string& toastText)
 {
+    moveGate_.lock();   // PT-05：重生后先松开方向键，避免按住 W 连续掉进同一个水池
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
     resetPartPulses();
@@ -557,18 +579,36 @@ void GameSession::triggerRespawn()
         beginTransition(world_.outdoorSceneId(), std::string(), spawn, kYawSouth, false);
     }
     saveToastText_.clear();
-    showToast("倒下了 · 回到最近检查点", 2.5f, 2);
+    showToast(toastText.empty() ? std::string("倒下了 · 回到最近检查点") : toastText, 2.5f, 2);
 }
 
 void GameSession::handleWorldTriggers()
 {
-    if (!scene_ || transitionCooldown_ > 0.0f || fade_.active() || cinematic_.active()) return;
+    if (!scene_) return;
     const SceneDef* def = world_.findScene(activeScene_);
     if (!def) return;
     const glm::vec3& pos = player_.state().pos;
 
+    // ---- PT-04：先更新触发锁存（即使处于渐黑/冷却，也要能凭"离开触发圈"重新武装） ----
+    if (def->isOutdoor()) {
+        if (!disarmDoorId_.empty()) {
+            for (const DoorDef& door : def->doors) {
+                if (door.id != disarmDoorId_) continue;
+                const Anchor* a = scene_->findAnchor(def->sceneGroup, door.anchor);
+                if (!a || glm::length(horizontal2(pos, a->world)) > door.radius + 0.6f) disarmDoorId_.clear();
+                break;
+            }
+        }
+    } else if (disarmExit_ && !def->exitAnchor.empty()) {
+        const Anchor* ea = scene_->findAnchor(def->sceneGroup, def->exitAnchor);
+        if (!ea || glm::length(horizontal2(pos, ea->world)) > def->exitRadius + 0.45f) disarmExit_ = false;
+    }
+
+    if (transitionCooldown_ > 0.0f || fade_.active() || cinematic_.active()) return;
+
     if (def->isOutdoor()) {
         for (const DoorDef& door : def->doors) {
+            if (door.id == disarmDoorId_) continue;
             const Anchor* a = scene_->findAnchor(def->sceneGroup, door.anchor);
             if (!a) continue;
             const float dist = glm::length(horizontal2(pos, a->world));
@@ -583,14 +623,19 @@ void GameSession::handleWorldTriggers()
         return;
     }
 
-    // ---- indoor: exit trigger ----
+    // ---- indoor: water hazards (PT-03 / PT-05) ----
+    // 脚底没入水面（按当前水位）即判定落水回检查点，避免站在水下低位浮桥上被两侧高墙卡死。
+    if (waterHazardContains(*def, pos, tideLevel_)) {
+        triggerRespawn("落水了 · 回到最近检查点");
+        return;
+    }
     // 室内可选 killZ：低于该高度（如 S2 水井竖井）坠落回最近检查点，防止卡死在井底。
     if (def->hasKillZ && pos.z < def->killZ) {
         triggerRespawn();
         return;
     }
     const Anchor* exitAnchor = scene_->findAnchor(def->sceneGroup, def->exitAnchor);
-    if (exitAnchor) {
+    if (exitAnchor && !disarmExit_) {
         const float dist = glm::length(horizontal2(pos, exitAnchor->world));
         if (dist <= def->exitRadius && std::fabs(pos.z - exitAnchor->world.z) <= 3.0f) {
             const DoorDef* door = world_.findDoorTo(def->id);
@@ -1503,7 +1548,9 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             updateCamera(dt);
         } else {
             // ---- movement input (camera-relative, held 语义) ----
-            const glm::vec2 axis = input_.moveAxis();
+            // PT-04/PT-05：切场景或重生后先锁住移动，直到方向键全部松开，避免按住同一个键
+            // 在相机方向重定向后继续把人带出平台 / 穿回门口。
+            const glm::vec2 axis = moveGate_.filter(input_.moveAxis());
             const glm::vec2 fwd(-std::cos(camYaw_), -std::sin(camYaw_));
             const glm::vec2 right(fwd.y, -fwd.x);
             const glm::vec2 move = right * axis.x + fwd * axis.y;

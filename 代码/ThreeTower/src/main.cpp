@@ -10,10 +10,15 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#ifdef _WIN32
+#include <imm.h>   // PT-02：禁用游戏窗口 IME，避免中文输入法吞键 / Shift 切换输入法
+#endif
 
 #include <glad/gl.h>
 #define GLFW_INCLUDE_NONE
+#define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3.h>
+#include <GLFW/glfw3native.h>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -44,6 +49,19 @@
 namespace fs = std::filesystem;
 
 static int g_failures = 0;
+
+#ifdef _WIN32
+// PT-02：把游戏窗口的输入法上下文解绑。这样中文输入法驻留时 WASD/空格/F2/Esc 不会被吞，
+// 左 Shift（翻滚）也不会触发表情/中英切换；系统其它窗口的输入法状态不受影响。
+static void disableWindowIme(GLFWwindow* window)
+{
+    if (!window) return;
+    HWND hwnd = glfwGetWin32Window(window);
+    if (!hwnd) return;
+    ImmAssociateContext(hwnd, nullptr);
+    ImmAssociateContextEx(hwnd, nullptr, 0);
+}
+#endif
 static void check(bool ok, const char* fmt, const char* arg = nullptr)
 {
     std::printf("[%s] ", ok ? "PASS" : "FAIL");
@@ -542,6 +560,13 @@ int main(int argc, char** argv)
         return 1;
     }
     glfwMakeContextCurrent(window);
+#ifdef _WIN32
+    // PT-02：游戏窗口禁用 IME（窗口失焦/恢复时再确保一次）。
+    disableWindowIme(window);
+    glfwSetWindowFocusCallback(window, [](GLFWwindow* w, int focused) {
+        if (focused) disableWindowIme(w);
+    });
+#endif
     glfwSwapInterval(selftest ? 0 : 1);
     if (!gladLoadGL((GLADloadfunc)glfwGetProcAddress)) {
         std::fprintf(stderr, "gladLoadGL failed\n");

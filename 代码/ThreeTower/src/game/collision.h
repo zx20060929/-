@@ -32,6 +32,14 @@ struct ColOpening {
     float y0 = 0.0f, y1 = 0.0f;
 };
 
+// 场景碰撞补片（scenes.json "colPatches"）：glb 碰撞缺失但视觉上存在的水平支撑面（固定高度 z）。
+// 典型用途：S6 余烬岗外院两段缓坡两侧的台地（视觉顶面 z=1.0 / 2.0，导出 COL 只覆盖中央 6m 坡道）。
+struct ColPatch {
+    float x0 = 0.0f, x1 = 0.0f;
+    float y0 = 0.0f, y1 = 0.0f;
+    float z = 0.0f;
+};
+
 // 资源冻结修正：scene_watermill.glb 的 3 个 COL_PART_* 节点（FloatPlatform / FloatCrate / Door_Core）
 // 导出时把节点平移反向烘焙进了顶点（局部顶点 = 期望局部坐标 - 节点平移），按 glTF 标准叠加
 // 平移后会落回原点附近。载入时对这 3 个节点的平移加倍即可还原到规范 §13.4 的世界位置。
@@ -51,9 +59,11 @@ public:
     void clear();
 
     // Selects the meshes of one scene group and prepares dynamic part slots.
-    // `openings` optionally cuts axis-aligned XY holes out of the named COL meshes.
+    // `openings` optionally cuts axis-aligned XY holes out of the named COL meshes;
+    // `patches` appends flat horizontal support quads (runtime supplements for missing COL geometry).
     void build(const std::vector<ColMesh>& meshes, int sceneGroup,
-               const std::vector<ColOpening>& openings = {});
+               const std::vector<ColOpening>& openings = {},
+               const std::vector<ColPatch>& patches = {});
 
     // Updates the delta matrix of a dynamic `PART_<name>` collider (COL_PART_<name>).
     // Returns false when the current scene has no matching dynamic collider.
@@ -109,6 +119,7 @@ private:
     bool isTriEnabled(const Tri& t) const;
 
     int sceneGroup_ = 0;
+    int patchMeshIndex_ = -1;   // meshNames_ 中 COL_PATCH 的下标（胶囊推离跳过：仅作地面支撑）
     std::vector<Tri> tris_;
     std::vector<std::string> meshNames_;   // COL node names indexed by Tri::meshIndex
     std::unordered_map<std::string, int> partSlotByName_;
