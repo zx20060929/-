@@ -3,6 +3,18 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · fix: 可玩性阶段 3 审查修复（外景 Shade 元素 / 外景 AI 碰撞坡度 / 路线覆盖 / 检查点重复回血 / 实际击杀时间与真实通道回归）
+
+- **D1 外景 Shade 战斗元素**：新增 `GameSession::sceneActorElement()`，外景（`def.element` 为空）Shade 战斗元素默认 `wind`，与视觉变体一致（风 1 击 / 其他 2 击）；`syncCombatScene` 与 Shade 变体共用该函数。
+- **D1 外景 AI 碰撞与坡度**：新增 `GameSession::outdoorAiBlocked()`（地形上坡 >42° 视为阻挡 + 外景 `CollisionWorld::segmentHit`），`makeAiQuery()` 外景分支接入；自检断言平地可走、陡坡边（(4,47)→(5,47)）被挡。
+- **D1 路线覆盖**：新增 3 条路边日记（`OUT_diary_04..06`，位置 (-78,55)/(60,-70)/(42,68)）与对应文本，三条路线各 ≥2 个路边日记（共 6 条），M6 日记总数 14 → 17；D1 自检补路线象限计数与间距覆盖。
+- **D1 数据校验**：`world.cpp` actor `position` 校验有限值与外景安全边界（±149m、z -8..84），并检查可选 `anchor` 字段类型错误。
+- **D2/D3 自检补足**：新增 headless 锚点覆盖 `debugSetAnchorOverride`，D2 自检真实调用 `debugRunInteraction("S4_orb_wind")` 断言传送后坐标 = 入口锚点 + 日记模态 + 持珠；检查点逻辑抽为 `applyCheckpoint()`，同一检查点受伤后再踩也回满并写档（新增 `debugTriggerCheckpoint` 自检断言 hp 3→10、存档 hpHalf=10、重复踩回满）。
+- **B6 数值与自检**：为满足「实际击杀时间差 ≤25%」，风基础伤害 0.75→0.8、火基础冷却 0.8→0.7（Knight 3 血保持）；基础 DPS 风 1.60 / 水 1.67 / 火 1.93（差异 20.6%）；B6 自检新增 `CombatRuntime` 实际连发击杀时间（队长 12.95/11.97/10.62s，背向 Knight 1.97/1.77/2.05s，差异均 ≤25%）与数值断言。
+- **B7 真实通道回归 + AshGuard 窗口配置**：B7 自检改为真实 `CombatRuntime` 强化风通道（连续目标 S1_root_01/02 + 每 0.1s 反应转发 `boss.onRootReaction`）验证 2.5s 单通道破 2 点，再验证窗口期 4s 低频砸地；`enemies.json` 为 AshGuard 显式配置 `slam` 块（radius 3.5 / windup 1.0 / damageHalf 2 / cooldown 3.0），窗口反击使用配置参数而非默认值。
+- **改了哪些路径**：`代码/ThreeTower/src/game/{world.cpp,session.h,session.cpp,selftest.cpp}`、`资源/玩法数据/{scenes? no,puzzles.json,texts.json,enemies.json,spells.json}`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
+- **验证**：MinGW 构建通过；`--game-selftest` **248 PASS / 0 failure(s)**；`--selftest selftest_shots` 23 张截图 / 0 failure(s)。风线指标：杂兵 5.0s、队长 13.3s、老磨盘 32.2s。
+
 ## 2026-12-23 · feat: 可玩性阶段 3 — P1 节奏与奖励（D1/D2/D3/D4/B6/B7）
 
 - **D1 外景填充**：`scenes.json` outdoor 新增 6 个野外敌人（3 组：Shade+Knight，世界坐标 `position`，分别位于风语哨垒 / 潮闸堡 / 余烬岗方向的路线上）与 3 条路边日记交互（`puzzles.json` + `texts.json` `diary.Road_*`）；`SceneActorDef` 支持可选 `position`（`world.h/.cpp` 解析校验，validateAnchors 跳过位置 actor），`spawnActorsForScene` 幂等加载外景 actor（`applySceneSwitch` 外景调用），`syncCombatScene` / `syncAiScene` 支持世界坐标（外景 z 取地形）；Shade 外景默认风变体。M6 日记计数 11→14。

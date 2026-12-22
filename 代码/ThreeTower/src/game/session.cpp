@@ -292,11 +292,19 @@ bool GameSession::anchorPosition(const std::string& sceneId, const std::string& 
                                  glm::vec3& out) const
 {
     const SceneDef* def = world_.findScene(sceneId);
-    if (!def || !scene_) return false;
-    const Anchor* a = scene_->findAnchor(def->sceneGroup, anchorName);
-    if (!a) return false;
-    out = a->world;
-    return true;
+    if (def && scene_) {
+        const Anchor* a = scene_->findAnchor(def->sceneGroup, anchorName);
+        if (a) {
+            out = a->world;
+            return true;
+        }
+    }
+    auto it = debugAnchors_.find(sceneId + "/" + anchorName);
+    if (it != debugAnchors_.end()) {
+        out = it->second;
+        return true;
+    }
+    return false;
 }
 
 void GameSession::collectPartPivots(int group)
@@ -754,27 +762,38 @@ void GameSession::handleWorldTriggers()
         }
     }
 
-    // ---- indoor: checkpoint autosave ----
+    // ---- indoor: checkpoint autosave + D3 heal ----
     for (const std::string& cp : def->checkpoints) {
         const Anchor* a = scene_->findAnchor(def->sceneGroup, cp);
         if (!a) continue;
         const float dist = glm::length(horizontal2(pos, a->world));
         if (dist > kCheckpointRadius || std::fabs(pos.z - a->world.z) > 2.2f) continue;
-        if (checkpointId_ == cp) break;
-        checkpointId_ = cp;
-        save_.checkpointId = cp;
-        save_.currentScene = activeScene_;
-        healToFull();   // D3：检查点回满生命（去掉“自杀回血”）
-        std::string werr;
-        if (writeSaveAtomic(savePathFs_, save_, werr)) {
-            const std::string hkey = "toast.checkpoint_heal";
-            showToast(texts_.has(hkey) ? texts_.get(hkey) : std::string("检查点已保存"), 2.2f, 1);
-            setSaveNotice("");
-        } else {
-            setSaveNotice("存档写入失败：" + werr);
-        }
+        applyCheckpoint(cp);
         break;
     }
+}
+
+bool GameSession::applyCheckpoint(const std::string& cp)
+{
+    if (cp.empty()) return false;
+    const bool newCheckpoint = (checkpointId_ != cp);
+    const bool healed = (hpHalf_ < maxHpHalf_);
+    if (!newCheckpoint && !healed) return false;
+    if (newCheckpoint) {
+        checkpointId_ = cp;
+        save_.checkpointId = cp;
+    }
+    save_.currentScene = activeScene_;
+    healToFull();   // D3：检查点回满生命（去掉“自杀回血”；同一检查点受伤后再踩也回满）
+    std::string werr;
+    if (writeSaveAtomic(savePathFs_, save_, werr)) {
+        const std::string hkey = "toast.checkpoint_heal";
+        showToast(texts_.has(hkey) ? texts_.get(hkey) : std::string("检查点已保存"), 2.2f, 1);
+        setSaveNotice("");
+        return true;
+    }
+    setSaveNotice("存档写入失败：" + werr);
+    return false;
 }
 
 void GameSession::updateActiveActors(float dt)
@@ -1185,12 +1204,39 @@ void GameSession::applyBossEvents()
     if (visualChanged) syncSceneVisualState();
 }
 
+std::string GameSession::sceneActorElement(const SceneDef& def, const SceneActorDef& actor)
+{
+    if (!def.element.empty()) return def.element;
+    // 外景 Shade 无堡垒元素：默认风变体（视觉与战斗亲和性一致）。
+    if (actor.kind == "Shade") return "wind";
+    return std::string();
+}
+
+bool GameSession::outdoorAiBlocked(const Terrain& terrain, const CollisionWorld& collision,
+                                   const glm::vec3& a, const glm::vec3& b)
+{
+    const float dx = b.x - a.x;
+    const float dy = b.y - a.y;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len > 1.0e-4f) {
+        const float hA = terrain.heightAt(a.x, a.y);
+        const float hB = terrain.heightAt(b.x, b.y);
+        if (std::atan2(hB - hA, len) > glm::radians(42.0f)) return true;   // 与玩家一致的坡度上限
+    }
+    if (collision.empty()) return false;
+    RayHit h;
+    const glm::vec3 a2 = a + glm::vec3(0.0f, 0.0f, 0.9f);
+    const glm::vec3 b2 = b + glm::vec3(0.0f, 0.0f, 0.9f);
+    if (!collision.segmentHit(a2, b2, h)) return false;
+    return h.t < glm::length(b2 - a2) - 1.0e-3f;
+}
+
 AiQuery GameSession::makeAiQuery() const
 {
     AiQuery q;
     const bool outdoor = (activeSceneGroup_ == 0);
     q.blocked = [this, outdoor](const glm::vec3& a, const glm::vec3& b) -> bool {
-        if (outdoor) return false;
+        if (outdoor) return outdoorAiBlocked(terrain_, collision_, a, b);
         RayHit h;
         const glm::vec3 a2 = a + glm::vec3(0.0f, 0.0f, 0.9f);
         const glm::vec3 b2 = b + glm::vec3(0.0f, 0.0f, 0.9f);
@@ -1260,7 +1306,7 @@ void GameSession::syncCombatScene(const SceneDef& def)
             if (!a) continue;
             pos = a->world;
         }
-        ActorSpawn sp{actor.id, actor.kind, def.element, pos, 0.0f};
+        ActorSpawn sp{actor.id, actor.kind, sceneActorElement(def, actor), pos, 0.0f};
         sp.dormant = (actor.role == "summon") || minionDormantOnSceneLoad(def, actor, save_, combatData_);
         spawns.push_back(sp);
     }
@@ -1298,9 +1344,10 @@ void GameSession::syncCombatScene(const SceneDef& def)
         const EnemyDef* ed = combatData_.findEnemy("Shade");
         std::string variant;
         if (ed) {
-            if (def.element == "water") variant = ed->variantWater;
-            else if (def.element == "fire") variant = ed->variantFire;
-            else variant = ed->variantWind;   // 外景（element 为空）默认风变体
+            const std::string elem = sceneActorElement(def, actor);
+            if (elem == "water") variant = ed->variantWater;
+            else if (elem == "fire") variant = ed->variantFire;
+            else variant = ed->variantWind;
         }
         shadeVisuals_.push_back(ShadeVisual{"actor_" + actor.id, variant, actor.id});
         actorAnimMode_[actor.id] = 0;

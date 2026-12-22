@@ -404,10 +404,21 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
                     ad.position = glm::vec3(static_cast<float>(pv->array[0].number),
                                            static_cast<float>(pv->array[1].number),
                                            static_cast<float>(pv->array[2].number));
+                    if (!std::isfinite(ad.position.x) || !std::isfinite(ad.position.y) ||
+                        !std::isfinite(ad.position.z)) {
+                        error = actx + ": 'position' entries must be finite";
+                        return false;
+                    }
+                    if (def.isOutdoor() && (std::fabs(ad.position.x) > 149.0f ||
+                                            std::fabs(ad.position.y) > 149.0f ||
+                                            ad.position.z < -8.0f || ad.position.z > 84.0f)) {
+                        error = actx + ": outdoor 'position' out of safe bounds (±149m, z -8..84)";
+                        return false;
+                    }
                     ad.hasPosition = true;
                 }
                 if (ad.hasPosition) {
-                    readString(av, "anchor", ad.anchor, false, error, actx);
+                    if (!readString(av, "anchor", ad.anchor, false, error, actx)) return false;
                 } else if (!readString(av, "anchor", ad.anchor, true, error, actx)) {
                     return false;
                 }

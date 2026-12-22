@@ -218,6 +218,7 @@
         "shellOverlay": "OVERLAY_AshShield",
         "liberateDuration": 4.0,
         "attack": {"range": 3.2, "arcDeg": 120, "windup": 0.7, "recover": 0.5, "cooldown": 1.8, "damageHalf": 2},
+        "slam": {"radius": 3.5, "windup": 1.0, "damageHalf": 2, "cooldown": 3.0},
         "roots": {"count": 4, "exposureNeeded": 0.3, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 8.0},
         "extinguish": {"enabled": true, "cooldown": 5.0, "windup": 0.6, "recover": 0.4, "clip": "Attack_Extinguish"}
       }

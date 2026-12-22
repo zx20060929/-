@@ -550,6 +550,30 @@
       "radius": 2.4,
       "promptKey": "prompt.diary",
       "diaryKey": "diary.Road_Emberhold"
+    },
+    {
+      "id": "OUT_diary_04",
+      "scene": "outdoor",
+      "position": [-78.0, 55.0, 14.4],
+      "radius": 2.4,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Road_Windwatch_02"
+    },
+    {
+      "id": "OUT_diary_05",
+      "scene": "outdoor",
+      "position": [60.0, -70.0, 6.8],
+      "radius": 2.4,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Road_Tidegate_02"
+    },
+    {
+      "id": "OUT_diary_06",
+      "scene": "outdoor",
+      "position": [42.0, 68.0, 30.2],
+      "radius": 2.4,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Road_Emberhold_02"
     }
   ]
 }

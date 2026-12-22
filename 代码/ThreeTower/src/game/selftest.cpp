@@ -371,8 +371,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
 
     const char* elementIds[] = {"wind", "water", "fire"};
-    const float expectedCooldown[] = {0.5f, 0.6f, 0.8f};
-    const float expectedDamage[] = {0.75f, 1.0f, 1.0f};
+    const float expectedCooldown[] = {0.5f, 0.6f, 0.7f};
+    const float expectedDamage[] = {0.8f, 1.0f, 1.0f};
     const float expectedRange[] = {12.0f, 14.0f, 14.0f};
     bool spellValuesOk = magic.spells().size() == 3;
     for (int i = 0; i < 3; ++i) {
@@ -423,7 +423,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     const bool copiedMagicData = copyMagicDataFiles(dataDir, badDamageDir) &&
                                  copyMagicDataFiles(dataDir, badElementDir);
     const bool badDamageEdited = copiedMagicData && replaceFileTextOnce(
-        badDamageDir / "spells.json", "\"damage\": 0.75", "\"damage\": null");
+        badDamageDir / "spells.json", "\"damage\": 0.8", "\"damage\": null");
     MagicData badBasicDamage;
     std::string badDamageError;
     const bool rejectsNullBasicDamage = badDamageEdited && !badBasicDamage.load(badDamageDir, badDamageError) &&
@@ -1371,12 +1371,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 ev.clear();
                 fireOne(c, Element::Wind, south, dirUp, ev);
                 const bool windBreaks = ev.size() == 1 && !ev[0].blocked && c.actors().staggered(0) &&
-                                        std::fabs(c.actors().hp(0) - 2.25f) < 1.0e-3f;
+                                        std::fabs(c.actors().hp(0) - 2.2f) < 1.0e-3f;
                 // 破盾（硬直）期间正面水弹不再被挡
                 ev.clear();
                 fireOne(c, Element::Water, south, dirUp, ev);
                 const bool openAfterBreak = ev.size() == 1 && !ev[0].blocked &&
-                                            std::fabs(c.actors().hp(0) - 1.25f) < 1.0e-3f && c.actors().wet(0);
+                                            std::fabs(c.actors().hp(0) - 1.2f) < 1.0e-3f && c.actors().wet(0);
                 ch.check(blockedWater && blockedFire && windBreaks && openAfterBreak,
                          "combat: Knight shield blocks front water/fire, wind breaks shield + staggers, then unblocked");
             }
@@ -2287,7 +2287,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                     std::fabs(c.damageGateRemaining()) < 1.0e-4f;
                 c.setDamageGate(-1.0f);
                 fire(e4);
-                const bool gateOffOk = std::fabs(c.actors().hp(0) - 1.25f) < 1.0e-3f;
+                const bool gateOffOk = std::fabs(c.actors().hp(0) - 1.2f) < 1.0e-3f;
                 ch.check(gateOk && gateOffOk,
                          "combat: damage gate caps HP damage (1.0 hearts) then blocks hits until disabled");
             }
@@ -4497,11 +4497,36 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 if (!in.hasPosition || !tD1.has(in.diaryKey)) diaryOk = false;
             }
         }
+        // 每 40m 路线覆盖：三条路线（西北风语 / 东南潮闸 / 东北余烬）各 >=2 个路边日记，且间距不超 55m。
+        int quadNw = 0, quadSe = 0, quadNe = 0;
+        if (pOk) {
+            for (const InteractionDef& in : pdD1.interactions()) {
+                if (in.scene != "outdoor" || in.diaryKey.empty() || !in.hasPosition) continue;
+                if (in.position.x < 0.0f && in.position.y > 0.0f) ++quadNw;
+                else if (in.position.x > 0.0f && in.position.y < 0.0f) ++quadSe;
+                else if (in.position.x > 0.0f && in.position.y > 0.0f) ++quadNe;
+            }
+        }
+        const bool routeCoverOk = quadNw >= 2 && quadSe >= 2 && quadNe >= 2;
+        // D1：外景 Shade 战斗元素默认 wind（与视觉变体一致）；外景 AI 阻挡含 42° 坡度 + COL。
+        const SceneActorDef* outShade = nullptr;
+        if (outD) {
+            for (const SceneActorDef& a : outD->actors)
+                if (a.kind == "Shade") { outShade = &a; break; }
+        }
+        const bool shadeElemOk = outD && outShade &&
+                                 GameSession::sceneActorElement(*outD, *outShade) == "wind";
+        CollisionWorld emptyCol;
+        const bool aiBlockOk = !GameSession::outdoorAiBlocked(terrain, emptyCol, glm::vec3(0.0f, 0.0f, 0.0f),
+                                                              glm::vec3(0.0f, 1.0f, 0.0f)) &&
+                               GameSession::outdoorAiBlocked(terrain, emptyCol, glm::vec3(4.0f, 47.0f, 0.0f),
+                                                             glm::vec3(5.0f, 47.0f, 0.0f));
         const bool groupsOk = outActors >= 6 && outPosOk >= 6;
-        ch.check(actorDataOk && groupsOk && outIgn >= 5 && outDiaries >= 3 && diaryOk,
-                 "D1: outdoor has >=3 enemy groups (6 positioned actors), >=5 ignitables, >=3 road diaries with texts",
-                 fmtv("actors=%d pos=%d ign=%d diaries=%d ok=%d", outActors, outPosOk, outIgn, outDiaries,
-                      diaryOk ? 1 : 0));
+        ch.check(actorDataOk && groupsOk && outIgn >= 5 && outDiaries >= 6 && diaryOk && routeCoverOk &&
+                     shadeElemOk && aiBlockOk,
+                 "D1: outdoor 6 actors / 5 ignitables / 6 road diaries (>=2 per route); Shade element=wind; AI blocks steep slope",
+                 fmtv("actors=%d pos=%d ign=%d diaries=%d route=%d shade=%d ai=%d", outActors, outPosOk, outIgn,
+                      outDiaries, routeCoverOk ? 1 : 0, shadeElemOk ? 1 : 0, aiBlockOk ? 1 : 0));
     }
 
     // ---- D2: 取宝珠传送回入口 + 队长已败杂兵不再重生 ----
@@ -4530,10 +4555,27 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         sd.defeatedCaptains.insert("CaptainMessenger");
         const bool afterDormant = s4 && minion &&
                                   GameSession::minionDormantOnSceneLoad(*s4, *minion, sd, combatData);
-        ch.check(pOk && orbReturn == 3 && textOk && beforeDormant && afterDormant,
-                 "D2: 3 orb interactions returnToEntry; defeated captain makes fortress minions dormant on scene load",
-                 fmtv("return=%d text=%d before=%d after=%d", orbReturn, textOk ? 1 : 0,
-                      beforeDormant ? 1 : 0, afterDormant ? 1 : 0));
+        // 真实 runInteraction 路径：headless 注入入口锚点 → 取珠后传送到入口 + 打开日记模态。
+        const std::filesystem::path d2Dir = std::filesystem::temp_directory_path() / "threetower_d2_selftest";
+        std::error_code d2ec;
+        std::filesystem::remove_all(d2Dir, d2ec);
+        std::filesystem::create_directories(d2Dir, d2ec);
+        GameSession s2;
+        std::string e2;
+        const bool s2Init = s2.init(assetRoot, d2Dir / "d2.json", true, false, 0.0f, 0.0f, e2);
+        s2.debugSetActiveScene("scene_wind_outpost");
+        s2.debugSetAnchorOverride("scene_wind_outpost", "ANCHOR_entry_WindOutpost", glm::vec3(1.0f, 2.0f, 0.0f));
+        s2.debugDefeatCaptain("CaptainMessenger");
+        s2.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S4_captain", 1.0f, 0.0f});
+        const bool ranOrb = s2.debugRunInteraction("S4_orb_wind");
+        const glm::vec3 pp = s2.position();
+        const bool teleported = ranOrb && std::fabs(pp.x - 1.0f) < 1.0e-3f && std::fabs(pp.y - 2.0f) < 1.0e-3f &&
+                                s2.diaryOpen() && s2.hasOrb("wind");
+        std::filesystem::remove_all(d2Dir, d2ec);
+        ch.check(pOk && orbReturn == 3 && textOk && beforeDormant && afterDormant && teleported,
+                 "D2: 3 orb interactions returnToEntry; runInteraction teleports to entry (+diary); defeated captain -> minions dormant",
+                 fmtv("return=%d text=%d before=%d after=%d tele=%d", orbReturn, textOk ? 1 : 0,
+                      beforeDormant ? 1 : 0, afterDormant ? 1 : 0, teleported ? 1 : 0));
     }
 
     // ---- D3: 检查点回满生命（healToFull 钩子） ----
@@ -4547,13 +4589,21 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool initOk = s3.init(assetRoot, d3Dir / "d3.json", true, false, 0.0f, 0.0f, e3);
         s3.debugSetHpHalf(3);
         const bool damaged = initOk && s3.hpHalf() == 3;
-        s3.debugHealToFull();
+        const bool cp1 = s3.debugTriggerCheckpoint("ANCHOR_checkpoint_01");
         const bool healed = s3.hpHalf() == s3.maxHpHalf() && s3.hpHalf() == 10;
+        SaveData d3Disk;
+        std::string d3Err;
+        const bool saved = loadSave(d3Dir / "d3.json", d3Disk, d3Err) == SaveLoadResult::Ok &&
+                           d3Disk.hpHalf == 10 && d3Disk.checkpointId == "ANCHOR_checkpoint_01";
+        // 同一检查点再次受伤后踩回：仍应回满（不只新检查点才回血）。
+        s3.debugSetHpHalf(4);
+        const bool cp2 = s3.debugTriggerCheckpoint("ANCHOR_checkpoint_01");
+        const bool repeatHeal = cp2 && s3.hpHalf() == 10;
         std::filesystem::remove_all(d3Dir, d3ec);
-        ch.check(initOk && damaged && healed,
-                 "D3: checkpoint heal restores full HP (3 -> 10 half-hearts) and syncs combat runtime",
-                 fmtv("init=%d dmg=%d heal=%d hp=%d", initOk ? 1 : 0, damaged ? 1 : 0, healed ? 1 : 0,
-                      s3.hpHalf()));
+        ch.check(initOk && damaged && cp1 && healed && saved && repeatHeal,
+                 "D3: checkpoint trigger heals to full (3->10), persists hpHalf, and re-heals on same checkpoint",
+                 fmtv("init=%d dmg=%d heal=%d saved=%d repeat=%d", initOk ? 1 : 0, damaged ? 1 : 0,
+                      healed ? 1 : 0, saved ? 1 : 0, repeatHeal ? 1 : 0));
     }
 
     // ---- D4: 奖励时序（宝珠→sealBroken；守护者→clean；队长→corrupt=false） ----
@@ -4596,7 +4646,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const float mn = std::min({windDps, waterDps, fireDps});
         const float mx = std::max({windDps, waterDps, fireDps});
         const bool dpsOk = mn > 0.0f && (mx - mn) / mn <= 0.25f;
-        const bool valuesOk = sw && swa && sf && sw->basic.damage == 0.75f &&
+        const bool valuesOk = sw && swa && sf && std::fabs(sw->basic.damage - 0.8f) < 1.0e-5f &&
+                              std::fabs(sf->basic.cooldown - 0.7f) < 1.0e-5f &&
                               std::fabs(sw->charged.damagePerTick - 0.2f) < 1.0e-5f &&
                               std::fabs(swa->charged.damagePerTick - 0.25f) < 1.0e-5f &&
                               std::fabs(sf->charged.damagePerTick - 0.2f) < 1.0e-5f;
@@ -4614,11 +4665,49 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                              std::fabs(sd->boss.rootExposureNeeded - 1.2f) < 1.0e-5f &&
                              std::fabs(md->boss.windowDamageCap - 8.0f) < 1.0e-5f &&
                              std::fabs(ad->boss.windowDamageCap - 8.0f) < 1.0e-5f;
-        ch.check(dpsOk && valuesOk && enemyOk,
-                 "B6: elemental basic DPS spread <=25% (wind 1.5 / water 1.67 / fire 1.75); balance data values applied",
-                 fmtv("dps=%.2f/%.2f/%.2f vals=%d enemy=%d", static_cast<double>(windDps),
-                      static_cast<double>(waterDps), static_cast<double>(fireDps), valuesOk ? 1 : 0,
-                      enemyOk ? 1 : 0));
+        // 真实击杀时间（CombatRuntime 基础弹连发）：队长（无盾）与 Knight（背向避开正面盾）。
+        auto killTime = [&](const char* kind, float yaw, Element el) -> float {
+            std::vector<ActorSpawn> sp;
+            sp.push_back(ActorSpawn{"b6_target", kind, "wind", glm::vec3(0.0f, 10.0f, 0.0f), yaw});
+            CombatRuntime c;
+            c.loadScene({}, sp, combatData, magic);
+            CombatQuery cq;
+            CombatTickInput ci;
+            ci.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+            ci.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+            ci.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+            const float kDt = 1.0f / 60.0f;
+            for (int i = 0; i < 60 * 40; ++i) {
+                if (!c.actors().alive(0)) return static_cast<float>(i) * kDt;
+                if (c.snapshot().player.cooldown <= 0.0f &&
+                    c.snapshot().player.castPhase == CastPhase::Idle) {
+                    c.debugCastBasic(el, ci.aimOrigin, ci.aimDir);
+                }
+                c.tick(kDt, ci, cq);
+                c.drainEnemyHitEvents();
+                c.drainReactionEvents();
+            }
+            return 40.0f;
+        };
+        const float capW = killTime("CaptainMessenger", 0.0f, Element::Wind);
+        const float capWa = killTime("CaptainMessenger", 0.0f, Element::Water);
+        const float capF = killTime("CaptainMessenger", 0.0f, Element::Fire);
+        const float kniW = killTime("Knight", 3.14159265f, Element::Wind);
+        const float kniWa = killTime("Knight", 3.14159265f, Element::Water);
+        const float kniF = killTime("Knight", 3.14159265f, Element::Fire);
+        auto spreadOk = [](float a, float b, float c) {
+            const float mn = std::min({a, b, c});
+            const float mx = std::max({a, b, c});
+            return mn > 0.0f && mn < 39.0f && (mx - mn) / mn <= 0.25f;
+        };
+        const bool actualOk = spreadOk(capW, capWa, capF) && spreadOk(kniW, kniWa, kniF);
+        ch.check(dpsOk && valuesOk && enemyOk && actualOk,
+                 "B6: basic DPS spread <=25% and actual kill time spread <=25% (Captain + back-facing Knight); balance data applied",
+                 fmtv("dps=%.2f/%.2f/%.2f cap=%.2f/%.2f/%.2f kni=%.2f/%.2f/%.2f ok=%d",
+                      static_cast<double>(windDps), static_cast<double>(waterDps), static_cast<double>(fireDps),
+                      static_cast<double>(capW), static_cast<double>(capWa), static_cast<double>(capF),
+                      static_cast<double>(kniW), static_cast<double>(kniWa), static_cast<double>(kniF),
+                      (dpsOk && valuesOk && enemyOk && actualOk) ? 1 : 0));
     }
 
     // ---- B7: 单次强化风通道可破 2 个护盾点 + 窗口期低频反击 ----
@@ -4652,30 +4741,74 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 c.tick(1.0f / 60.0f, ci, cq);
                 boss.tick(1.0f / 60.0f, c, ci.playerPos, true, aq);
                 boss.drainEvents();
-                // 一次 2.5s 通道 = 25 tick：每 tick 对当前护盾点累积 0.1s → 1.2s/点 → 25 tick 破 2 点
-                for (int i = 0; i < 25; ++i) {
-                    boss.onRootReaction(boss.rootIndex(), 0.1f);
-                    boss.drainEvents();
+                // 真实强化风通道（CombatRuntime）：连续目标 S1_root_01/02（相隔 3m，锥外互不重叠），
+                // 每 0.1s 反应事件转发给 boss.onRootReaction(0.1s) → 2.5s 通道内破 2 点。
+                std::vector<ActorSpawn> sp2;
+                sp2.push_back(ActorSpawn{"b7_mill", "Millstone", "wind", glm::vec3(0.0f, 12.0f, 0.0f), 0.0f});
+                std::vector<ReactionTarget> tg;
+                ReactionTarget r0;
+                r0.id = "S1_root_01"; r0.reaction = "corrupt_roots"; r0.center = glm::vec3(0.0f, 5.0f, 1.0f);
+                r0.halfExtents = glm::vec3(0.5f); r0.continuous = true;
+                ReactionTarget r1;
+                r1.id = "S1_root_02"; r1.reaction = "corrupt_roots"; r1.center = glm::vec3(3.0f, 5.0f, 1.0f);
+                r1.halfExtents = glm::vec3(0.5f); r1.continuous = true;
+                tg.push_back(r0);
+                tg.push_back(r1);
+                CombatRuntime cc;
+                cc.loadScene(tg, sp2, combatData, magic);
+                BossConfig cfg2 = cfg;
+                cfg2.home = glm::vec3(0.0f, 12.0f, 0.0f);
+                BossRuntime boss2;
+                boss2.configure(cfg2);
+                cc.tick(1.0f / 60.0f, ci, cq);
+                boss2.tick(1.0f / 60.0f, cc, ci.playerPos, true, aq);
+                boss2.drainEvents();
+                cc.debugGrantOrbs(1u);
+                cc.debugBeginCharge(Element::Wind);
+                CombatTickInput chIn;
+                chIn.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                chIn.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                chIn.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                for (int i = 0; i < 72; ++i) cc.tick(1.0f / 60.0f, chIn, cq);
+                cc.debugReleaseCharge();
+                for (int i = 0; i < 150; ++i) {
+                    const int ri = boss2.rootIndex();
+                    const glm::vec3 tp = (ri == 1) ? r1.center : r0.center;
+                    glm::vec3 ad = tp - chIn.aimOrigin;
+                    const float al = glm::length(ad);
+                    if (al > 1.0e-4f) chIn.aimDir = ad / al;
+                    cc.tick(1.0f / 60.0f, chIn, cq);
+                    for (const ReactionEvent& ev : cc.drainReactionEvents()) {
+                        if (ev.action == "break_roots" && ev.targetId.rfind("S1_root_0", 0) == 0) {
+                            const int idx = std::stoi(ev.targetId.substr(9)) - 1;
+                            boss2.onRootReaction(idx, 0.1f);
+                        }
+                    }
+                    boss2.tick(1.0f / 60.0f, cc, chIn.playerPos, true, aq);
+                    boss2.drainEvents();
                 }
-                channelTwoOk = boss.rootIndex() == 2 && boss.rootHidden(0) && boss.rootHidden(1) &&
-                               !boss.rootHidden(2);
-                // 破第三点 → 打开窗口；玩家贴近 Boss 站 4.5s 应吃到一次低频砸地（hp 10 → 8）并看到 RingBurst
+                channelTwoOk = boss2.rootIndex() == 2 && boss2.rootHidden(0) && boss2.rootHidden(1) &&
+                               !boss2.rootHidden(2);
+                // 破第三点 → 打开窗口；玩家贴近 boss2（0,12）站 4.5s 应吃到一次低频砸地并看到 RingBurst
                 for (int i = 0; i < 12; ++i) {
-                    boss.onRootReaction(boss.rootIndex(), 0.1f);
-                    boss.drainEvents();
+                    boss2.onRootReaction(boss2.rootIndex(), 0.1f);
+                    boss2.drainEvents();
                 }
-                ci.playerPos = glm::vec3(0.0f, 1.0f, 0.0f);
-                c.tick(1.0f / 60.0f, ci, cq);
-                boss.tick(1.0f / 60.0f, c, ci.playerPos, true, aq);
-                boss.drainEvents();
+                CombatTickInput winIn;
+                winIn.playerPos = glm::vec3(0.0f, 13.0f, 0.0f);
+                winIn.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+                winIn.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                cc.tick(1.0f / 60.0f, winIn, cq);
+                boss2.tick(1.0f / 60.0f, cc, winIn.playerPos, true, aq);
+                boss2.drainEvents();
                 bool ringEv = false;
                 for (int i = 0; i < 270; ++i) {
-                    c.tick(1.0f / 60.0f, ci, cq);
-                    boss.tick(1.0f / 60.0f, c, ci.playerPos, true, aq);
-                    for (const BossEvent& e : boss.drainEvents())
+                    cc.tick(1.0f / 60.0f, winIn, cq);
+                    boss2.tick(1.0f / 60.0f, cc, winIn.playerPos, true, aq);
+                    for (const BossEvent& e : boss2.drainEvents())
                         if (e.type == BossEvent::Type::RingBurst) ringEv = true;
                 }
-                windowAttackOk = boss.windowOpen() && ringEv && c.snapshot().player.hpHalf < 10;
+                windowAttackOk = boss2.windowOpen() && ringEv && cc.snapshot().player.hpHalf < 10;
             }
         }
         ch.check(channelTwoOk && windowAttackOk,
@@ -9172,8 +9305,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                                              &m6Texts, m6BadErr) &&
                                           m6BadErr.find("anchor") != std::string::npos;
         ch.check(m6PuzzlesOk && dialoguesOk && narrativeOk && npcOutdoor == 4 &&
-                     diaryInteractions == 14 && diaryKeys.size() == 14 && rejectsOutdoorAnchor,
-                 "M6: dialogues/narratives/village interactions and 14 diaries (11 original + 3 outdoor) present and validated",
+                     diaryInteractions == 17 && diaryKeys.size() == 17 && rejectsOutdoorAnchor,
+                 "M6: dialogues/narratives/village interactions and 17 diaries (11 original + 6 outdoor) present and validated",
                  fmtv("dlg=%d npc=%d diaries=%d unique=%d rejectAnchor=%d",
                       static_cast<int>(m6Texts.dialogues().size()), npcOutdoor, diaryInteractions,
                       static_cast<int>(diaryKeys.size()), rejectsOutdoorAnchor ? 1 : 0));

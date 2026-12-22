@@ -185,6 +185,16 @@ public:
                                          const SaveData& save, const CombatData& data);
     void debugSetHpHalf(int half);
     void debugHealToFull() { healToFull(); }
+    // D3：检查点触发（回满 + 写档）自检入口；D2：headless 锚点覆盖（传送 / 入口测试）。
+    bool debugTriggerCheckpoint(const std::string& cp) { return applyCheckpoint(cp); }
+    void debugSetAnchorOverride(const std::string& sceneId, const std::string& anchor, const glm::vec3& world) {
+        debugAnchors_[sceneId + "/" + anchor] = world;
+    }
+    // D1：外景 actor 战斗元素（Shade 无场景元素时默认 wind，与视觉一致）。
+    static std::string sceneActorElement(const SceneDef& def, const SceneActorDef& actor);
+    // D1：外景 AI 阻挡判定（地形上坡 >42° 或外景 COL 墙体）。
+    static bool outdoorAiBlocked(const Terrain& terrain, const CollisionWorld& collision,
+                                 const glm::vec3& a, const glm::vec3& b);
     // ---- P6：元素反应瞬态 FOV / Bloom 调制（不永久覆盖用户设置）----
     float effectiveFovDeg() const;
     float bloomIntensityScale() const;
@@ -285,6 +295,8 @@ private:
     void triggerRespawn(const std::string& toastText = std::string());
     // D3：回满生命并同步战斗运行时 / 存档字段。
     void healToFull();
+    // D3：检查点回满 + 存档（checkpointId 变化写档；同一检查点受伤后再踩也回满并写档）。
+    bool applyCheckpoint(const std::string& cp);
 
     void setCursorCaptured(GLFWwindow* window, bool captured);
     void updateCamera(float dt);
@@ -466,6 +478,7 @@ private:
     bool controlsHintEnabled_ = true;                    // H 开关底部操作提示
     std::unordered_set<std::string> shownHints_;         // A5：已弹过的情境提示 id
     std::vector<std::string> hintQueue_;                 // A5：被高优先级 toast 占用时的提示排队
+    std::unordered_map<std::string, glm::vec3> debugAnchors_;   // D2 自检：无 GL 场景时的锚点覆盖
     bool hasQueuedElement_ = false;                      // C4：施法中按下的数字键排队
     Element queuedElement_ = Element::Wind;
     float landSquashTimer_ = 0.0f;                       // C1：落地压缩剩余（0.12s）
