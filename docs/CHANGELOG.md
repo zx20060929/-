@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · docs: 校准文档状态（自检计数 / 已修复问题 / 模块描述）
+
+- 统一 `--game-selftest` 计数为 **184 项**（`docs/项目现状.md`、`docs/玩法开发说明.md` §9、`代码/ThreeTower/README.md`）。
+- `代码/ThreeTower/README.md`：旧「玩法自检」章节（列的是 69 项 M1/M2 分组）重写为 184 项按能力分组的概览；`magic` 由「仅数据层，不执行实际施法」更正为「数据层，施法由 `combat` 执行」；补全 `资源/玩法数据/` 的 9 个数据文件；PT 回归编号更正为 PT-01/03/04/05/06（PT-02 输入法 / PT-07 UI 靠真实运行验证，无 headless 断言）。
+- `docs/游戏测试问题汇总.md`：抬头注明 7 项已全部修复并指向 §10；§6「未纳入问题统计的缺口」按修复后状态更新（暂停菜单 / 调试 HUD / 短音效 / VFX 贴图已落地，BGM 与 NPC 模型仍缺）；§9 标注 5 项回归验收已执行及各自证据类型（真实按键 / 真实截图 / 真实 glb headless 模拟）。
+- `docs/下一步开发计划.md`：M2 补「2026-12-22 表现层升级」记录（最小 VFX → 世界空间 VFX、音效、正式 HUD、连携与预警）；M6 标注 HUD 与暂停菜单已完成、只列剩余项；M7 回注 F3 实际为调试信息面板开关（非计划中的「传送到场景/检查点」）；M0 的 103 项标注为当时计数（现 109 项）。
+- `docs/README.md`：试玩汇总条目由「仅记录，未修复」更正为「已全部修复，见 §10」。
+- `docs/项目现状.md`：玩法底层段落标题由 M1a–M1c 更正为 M1a–M5，修正 `magic`「仅数据层」、移除重复的 `hud` 行、`glowSprites` 更正为 `FrameState.vfxSprites/vfxBeams`、相机描述更正为越肩、`selftest` 171 → 184、补 `puzzles.json` / `texts.json`；角色表与模块表状态行同步为「世界空间 VFX / 音效 / 正式 HUD / PT-01..PT-07 已修复」。
+
 ## 2026-12-22 · feat: 元素连携（蒸发 / 扩散）与敌人攻击前摇预警
 
 - **数据**：`reactions.json` 为已有 combos 追加可选参数（不新增 combo 数量）：`water_fire_douse.bonusDamage = 0.5`（水火蒸发）、`wind_fire_downwind.spreadRadius = 4.0`（风助火势扩散）；`magic.h/.cpp` 的 `ComboDef` 解析并校验 `bonusDamage` / `spreadRadius`。

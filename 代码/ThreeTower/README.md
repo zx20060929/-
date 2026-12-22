@@ -12,7 +12,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 1. VS 打开 `ThreeTower.slnx`，平台选 **x64**（工具集 v145），F5 运行（1280×720 + ImGui 面板）。注意 `x64/` 被 `.gitignore` 忽略，clone 后需先构建，仓库里没有现成 exe。
 2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，109 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
 3. 游戏模式（M1c）：`ThreeTower.exe --game`（默认出生麦溪村；若存在 `saves/save.json` 则恢复存档）；`--new` 忽略存档开始新游戏；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并打开正式菜单（继续 / 回到最近检查点 / 鼠标灵敏度 / 音效音量 / 退出）；F3 切换调试信息面板（默认隐藏）。
-4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，184 项实际执行断言（含 PT-01..PT-06 回归与 VfxSystem / 弹体终结事件 / 资源完整性），结尾应为 `0 failure(s)`。
+4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，184 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
 
 ## 已实现
 
@@ -25,14 +25,14 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
   - `collision`：`ColMesh` / `CollisionWorld`；`COL_*` 三角网格按 XY 投影做地面查询（楼梯/坡道非节点 AABB）、3 球近似胶囊推离、动态 `COL_PART_<name>` 随 `PART_<name>` 位姿同步；室内相机 `raycast` 防穿墙。
   - `player`：胶囊 r0.4×h1.7（原点=脚底）；移速 6 m/s；跳跃 1.0m（离散补偿，实测顶点 1.001m）；重力 20 m/s²；坡度上限 42°；土狼时间 0.10s、跳跃缓冲 0.12s；室外贴地形 + `COL_*` 墙体，室内网格地面（台阶/跌落/墙/天花板）。
   - `world`：`资源/玩法数据/scenes.json`（1 外景 + 6 室内、6 门/闸门映射、入口/出口/检查点/日记/Actor/巡逻锚点、每场景 `lighting` preset）、`parts.json`（55 个室内 `PART_*` + `COL_PART_*` 对应）；启动校验锚点引用；Actor 列表按稳定 id 管理覆盖层开关；`FadeController` 0.35s×2；`OverlayState`（精确节点优先于最长前缀）。
-  - `magic`：加载并校验 `spells.json` / `reactions.json`（三元素施法数值、强化宝珠 / 时序、状态、动作词表、两元素组合与状态引用）；当前是数据层，不执行实际施法。
+  - `magic`：加载并校验 `spells.json` / `reactions.json`（三元素施法数值、强化宝珠 / 时序、状态、动作词表、两元素组合与状态引用、连携 `bonusDamage` / `spreadRadius`）；本身是数据层，实际施法由 `combat` 执行。
   - `save`：版本化 JSON 存档（`saves/save.json`，`--save` 可覆盖；临时文件 + 原子替换；坏档/版本不符回退新游戏；Windows 覆盖旧档时失败不删旧文件）。
   - `glbscan`：无 GL 的 glb 元数据/锚点 extras/`COL_*` 扫描（`--game-selftest` 校验真实的 6 室内 + 6 外景入口与碰撞）。
   - `vfx`：世界空间 VFX 运行时（纯逻辑，可 headless 自检）——带纹理粒子、贴地冲击环、带状光束、伤害飘字、屏幕震动 / 命中停顿 / 全屏闪光；三系施法预设（枪口闪光、弹体拖尾、命中冲击、蓄力汇聚、强化通道流、受击 / 翻滚尘土 / 落地 / 拾取 / 蒸汽 / 水花）。
   - `audio`：轻量音效（WinMM `waveOut` 声部池 + 22kHz 单声道 WAV 自解码；22 个音效，未初始化 / 无音频设备时安全 no-op；CC0 + 1 个 CC BY 4.0，见 `资源/音效/CREDITS.md`）。
   - `hud`：正式 HUD——生命心 / 元素宝珠 + 冷却环 / 蓄力通道条 / Boss 顶部血条与阶段提示 / 敌人头顶血条与状态点 / 伤害与状态飘字 / 全屏闪光 / 受击红边 / 操作提示（约 30s 后淡出）/ 暂停菜单（可交互，含设置）；F3 调试信息面板默认隐藏。
   - `session`：60Hz 固定步长；懒加载室内场景与 0.35s 渐黑往返；checkpoint 自动存读档、坠落回最近 checkpoint；室内 7 锚点点光与光照预设、`OverlayState`/`nodeTints` 写入 `FrameState`、按场景更新 Actor（`Idle_loop`）；越肩第三人称跟随相机（目标=头顶 1.35m 向右肩偏移，室外 1.15m / 室内 0.65m，距离 4.6m 可滚轮 3–12m，室外高度图避障 / 室内 `raycast` 避墙）；施法从角色右手前方发出并收敛到屏幕准星世界瞄准点；`GLFW_CURSOR_DISABLED` 捕获鼠标；切场景 / 重生后移动锁直到松开方向键；门 / 出口触发锁存；切场景与重获焦点时解绑窗口 IME（中文输入法不再吞键）；元素连携（水火蒸发 +0.5 心清状态 / 风助火势把灼烧蔓延到 4m 内干燥敌人）与普通敌人近战前摇收缩红环预警；Esc 暂停菜单；复用 Nexo 蒙皮（`Idle`/`Walk`/`Run` 均为循环 clip，会话中按移动切换 `Run` 或 `Idle`）。
-  - `selftest`：`--game-selftest` 无窗口自检（184 项，含 M5 火线序列 / 动态 COL / AshGuard / PT-01..PT-06 回归）。
+  - `selftest`：`--game-selftest` 无窗口自检（184 项，含 M5 火线序列 / 动态 COL / AshGuard / 元素连携 / PT-01/03/04/05/06 回归）。
 - **主角 Nexo**：GPU 蒙皮 `Idle / Walk / Run`（加载时统一标记为循环，避免移动超过 clip 时长后停在末帧）；查看器模式下 WASD 在固定 z=10 平面移动；`--game` 模式由 `PlayerController` 驱动贴地 / 跳跃 / 相机。
 - **敌人（阶段 B 多蒙皮）**：`SkinnedInstance` 每实例独立骨架 / TBO / 播放状态；`loadSkinned()` 加载全部蒙皮网格与顶点色；`play()` 按名切 clip；`updateSkinned()` 循环 `*_loop`、一次性 clip 停末帧置 `finished`；`ANCHOR_*` 每帧随骨骼重算。
 - **ImGui 面板**：机位、显隐、建筑 / 堡垒状态、水位、光照、角色、敌人动画与覆盖层开关。
@@ -57,16 +57,19 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 - 角色与 7 个敌人：关节数、网格数、clip 名与时长、采样无 NaN、`Idle/Walk/Run` 循环标志与超过两个周期仍持续播放、`Idle_loop` 首尾一致、一次性 clip 停末帧、锚点随骨骼位移
 - 无 GL 错误；输出 23 张 1280×720 截图（共 109 项 PASS）
 
-## 玩法自检（`--game-selftest`，无窗口）
+## 玩法自检（`--game-selftest`，无窗口，184 项）
 
-- M1a（23 项）：`terrain_meta.json` + 16-bit 高度图加载、尺寸 1025×1025、z 范围 −4..76、7 个地标、9 个已知点高程；出生贴地、1 秒行走 ≈ 6m 且贴地、跳跃顶点 1.001m 并落回地面、>42° 上坡被阻挡、越界 `reset` / `resetAt` 出生与行走被夹紧
-- M1b（31 项）：`scenes.json` / `parts.json` 加载与引用完整性（6 室内锚点、55 `PART_*`、6 门/闸门、Actor 容量/稳定 id）、真实 6 室内 + 6 外景 glb 扫描（锚点 extras、门/闸门位置）、合成平地/斜坡/墙/动态 `COL_PART_*`、真实 S1/S4 `COL_*`（S4 楼梯坡面 0.75m、闸门关闭阻挡→抬升 4.5m 通行）、6 个外景入口可达与返回点安全、`FadeController` 0.35s×2、存档原子写/往返/坏档与版本回退
-- M1c（7 项）：53 室内 `OVERLAY_*` 均 `alphaMode=BLEND`、6 场景×7 灯锚点（42）extras 有效、每场景光照 preset、`OverlayState` 精确/前缀隐藏与 alpha 覆盖 + `apply`、灯上限 16、室内相机 `raycast` 命中墙 / 抬升后穿透
-- 复查回归（1 项）：近墙射线命中 t=0.4m 时，相机安全距离低于 0.8m 默认下限且仍在命中点之前
-- M2 数据基线（5 项）：加载 spells/reactions；数值、状态与动作映射；拒绝基础伤害 null 和跨元素状态引用（强化伤害 null 正向通过）
-- 存档覆盖（2 项）：覆盖后读回新状态；Windows 锁住旧档时替换失败且旧档仍可读
+覆盖 M1a 地形与角色控制、M1b 碰撞/场景/存档、M1c 渲染补齐、M2–M5 战斗与三线谜题/Boss，以及 PT-01/03/04/05/06 试玩问题回归：
 
-> 计数按 Windows `Release|x64` 目标记录；第二项由 `_WIN32` 条件编译，非 Windows 移植构建会少 1 项。
+- **地形与角色**：高度图尺寸 / z 范围 / 地标 / 已知点高程、出生贴地、1 秒行走 ≈ 6m、跳跃顶点 1.001m、>42° 上坡阻挡、越界夹紧
+- **碰撞与场景**：合成平地/斜坡/墙、真实 S1/S4/S5/S6 `COL_*`、动态 `COL_PART_*`、`openings` 楼板开口、`colPatches` 台地支撑、`hazards` 落水、6 室内 + 6 外景锚点与入口可达、0.35s 渐黑
+- **数据校验**：`scenes` / `parts` / `spells` / `reactions` / `enemies` / `player` / `targets` / `puzzles` / `texts` 的 schema、数值、引用与动作词表
+- **战斗**：弹体扫掠三态命中（世界 / 地形 / 敌人）、蓄力通道、元素状态与灼烧 DoT、蒸发与扩散连携、翻滚无敌 / 受击 / 死亡重生
+- **Boss 与谜题**：敌人 FSM、Knight 盾挡、队长战、守护者破盾→输出窗口→二轮→Liberate、S1–S6 谜题链与动态 COL 对齐
+- **存档**：v1→v2 迁移、原子写、坏档 / 版本不匹配回退、Windows 锁档不丢旧档
+- **PT 回归**：S6 台地支撑与侧向阻挡、S5 落水与浮桥通行、`MoveGate` 移动锁与重生锁、`VfxSystem` 生命周期与确定性、`ProjectileImpactEvent` 三态、20 贴图 + 22 音效资源完整性、音频未初始化 no-op
+
+> 断言清单以 `--game-selftest` 实际输出为准；模块职责与各项状态见 `docs/项目现状.md`。
 
 ## 目录结构
 
@@ -92,7 +95,8 @@ ThreeTower/
 │       ├── hud.h/.cpp      正式 HUD（血条 / 飘字 / 冷却环 / 暂停菜单 / F3 调试面板）
 │       ├── session.h/.cpp  游戏会话：输入、固定步长、场景切换、存档、OverlayState/tint、光照预设、越肩跟随相机、VFX/音效、Nexo 动画、HUD
 │       └── selftest.h/.cpp --game-selftest 无窗口自检（184 项）
-├── 资源/玩法数据/     scenes.json、parts.json（55 个室内 PART_*）、spells.json、reactions.json
+├── 资源/玩法数据/     scenes.json、parts.json（55 个室内 PART_*）、spells.json、reactions.json、
+│                      enemies.json、player.json、targets.json、puzzles.json、texts.json
 ├── 资源/特效/         20 张 CC0 VFX 贴图（256×256 PNG）+ CREDITS.md
 ├── 资源/音效/         22 个 WAV 音效 + CREDITS.md（含 CC BY 4.0 署名）
 ├── third_party/        GLFW 3.4、glad(GL 4.5)、GLM 1.0.1、ImGui 1.91.8、cgltf、stb
