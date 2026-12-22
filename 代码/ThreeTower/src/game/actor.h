@@ -101,6 +101,8 @@ public:
     bool staggered(int index) const;
     bool wet(int index) const;
     bool burning(int index) const;
+    // B3：最近 2s 内是否受击（供 AI 受击警觉：强制进入追击并放宽 leash）。
+    bool hitAlerted(int index) const;
     // 元素连携消耗：蒸干水湿（火蒸发）/ 熄灭灼烧（水蒸发）。
     void clearWet(int index);
     void clearBurn(int index);
@@ -124,6 +126,7 @@ private:
         glm::vec3 initialPos{0.0f};
         float initialYaw = 0.0f;
         float contactCooldown = 0.0f;
+        float hitAlertTime = 0.0f;   // B3：受击警觉剩余时间（s）
         glm::vec3 knockbackVel{0.0f};
         float knockbackTime = 0.0f;
         std::string variantNode;

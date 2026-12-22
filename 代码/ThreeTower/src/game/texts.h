@@ -40,6 +40,13 @@ struct DialogueDef {
     std::vector<DialogueOptionDef> options;
 };
 
+// A5：情境提示（id / textKey / once 只弹一次）。
+struct HintDef {
+    std::string id;
+    std::string textKey;
+    bool once = true;
+};
+
 class TextData {
 public:
     bool load(const std::filesystem::path& dataDir, std::string& error);
@@ -55,12 +62,16 @@ public:
     const DialogueDef* findDialogue(const std::string& id) const;
     // 开场 / 终章叙事行（key 列表）；未知名称返回空。
     const std::vector<std::string>& narrative(const std::string& name) const;
+    // A5：情境提示表。
+    const std::vector<HintDef>& hints() const { return hints_; }
+    const HintDef* findHint(const std::string& id) const;
 
 private:
     std::unordered_map<std::string, std::string> strings_;
     std::vector<CinematicDef> cinematics_;
     std::vector<DialogueDef> dialogues_;
     std::unordered_map<std::string, std::vector<std::string>> narratives_;
+    std::vector<HintDef> hints_;
 };
 
 } // namespace game

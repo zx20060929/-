@@ -93,6 +93,17 @@ const char* elementNameZh(Element e)
     return "";
 }
 
+// A4：罗盘 / 目标文本用 sRGB 元素色（与 HUD 元素色一致）。
+glm::vec3 elementHudColor(Element e)
+{
+    switch (e) {
+        case Element::Wind: return glm::vec3(46.0f / 255.0f, 156.0f / 255.0f, 139.0f / 255.0f);
+        case Element::Water: return glm::vec3(59.0f / 255.0f, 127.0f / 255.0f, 196.0f / 255.0f);
+        case Element::Fire: return glm::vec3(217.0f / 255.0f, 116.0f / 255.0f, 43.0f / 255.0f);
+    }
+    return glm::vec3(1.0f);
+}
+
 } // namespace
 
 bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesystem::path& savePath,
@@ -1252,6 +1263,7 @@ void GameSession::handleCombatEvents()
                            glm::vec4(0.78f, 0.82f, 0.88f, 1.0f), 0.85f, false, 0.6f);
             // 物理近战：格挡音效由 MeleeSwingEvent 统一播放一次，避免多目标重复叠加。
             if (!e.physical) audio_.play(Sfx::HitHeavy, 0.55f, 1.25f);
+            showHint("knight_shield");
             continue;
         }
         if (e.gated) {
@@ -1644,6 +1656,8 @@ void GameSession::resetCombatFeedbackState()
     prevHpHalf_ = hpHalf_;
     prevRolling_ = false;
     prevGrounded_ = true;
+    landSquashTimer_ = 0.0f;
+    deadTime_ = 0.0f;
     fallSpeed_ = 0.0f;
     rollDustTimer_ = 0.0f;
     meleeTurnTimer_ = 0.0f;
@@ -1956,6 +1970,7 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
     }
     // 落地尘土 + 音效
     const PlayerState& psNow = player_.state();
+    if (!prevGrounded_ && psNow.grounded) landSquashTimer_ = 0.12f;   // C1：落地压缩
     if (!psNow.grounded) {
         fallSpeed_ = std::max(fallSpeed_, std::max(0.0f, -psNow.vel.z));
     } else if (!prevGrounded_ && fallSpeed_ > 2.5f) {
@@ -2090,7 +2105,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         return;
     }
 
-    // ---- P2：Tab 元素轮盘（按住 Tab 打开并冻结世界；1/2/3 选元素立即提交；4 / Esc / 松开 Tab 取消）----
+    // ---- P2/C4：Tab 元素轮盘（按 Tab 打开并冻结世界，再按 Tab / 4 / Esc 取消；1/2/3 选元素立即提交）----
     auto recenterCursor = [&]() {
         if (!cursorCaptured_) return;
         int ww = 0, wh = 0;
@@ -2112,6 +2127,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         wi.slot4 = input_.pressed(Action::WheelSlot4);
         wi.esc = input_.pressed(Action::Pause);
         wi.tabHeld = input_.held(Action::Wheel);
+        wi.toggleClose = input_.pressed(Action::Wheel);   // C4：再按 Tab 关闭（无需按住）
         const WheelRuntime::Result res = wheel_.tick(wi);
         if (res == WheelRuntime::Result::Open) {
             skipMouse_ = true;   // 轮盘期间鼠标位移不计入相机；关闭时重置中心 + 跳帧
@@ -2135,6 +2151,16 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         setCursorCaptured(window, !paused_);
         input_.consumeEdges();
         audio_.play(paused_ ? Sfx::UiOpen : Sfx::UiClose, 0.7f);
+    }
+
+    // ---- C4：1 / 2 / 3 直接切换元素（非模态、不冻结世界；对话/轮盘分支优先消费数字键）----
+    if (!paused_) {
+        Element hotkeyEl = Element::Wind;
+        bool switched = false;
+        if (input_.pressed(Action::WheelSlot1) && elementFromHotkeySlot(1, hotkeyEl)) switched = true;
+        else if (input_.pressed(Action::WheelSlot2) && elementFromHotkeySlot(2, hotkeyEl)) switched = true;
+        else if (input_.pressed(Action::WheelSlot3) && elementFromHotkeySlot(3, hotkeyEl)) switched = true;
+        if (switched && combat_.selectElement(hotkeyEl)) audio_.play(Sfx::UiConfirm, 0.55f);
     }
 
     if (!paused_) {
@@ -2190,7 +2216,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 const float dy = static_cast<float>(my - cy);
                 camYaw_ -= dx * 0.0022f * mouseSensitivity_;
                 camPitch_ += dy * 0.0022f * mouseSensitivity_;
-                camPitch_ = std::clamp(camPitch_, -0.20f, 1.15f);
+                camPitch_ = std::clamp(camPitch_, -0.75f, 1.15f);   // A7：向上放宽到 ~43°（含右手前移 0.45m 后 3m 内可瞄准风铃）
             }
             if (ww > 0 && wh > 0) glfwSetCursorPos(window, cx, cy);
 
@@ -2454,6 +2480,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             } else {
                 handleWorldTriggers();
             }
+            updateContextualHints();   // A5：情境提示（事件/状态驱动，once 只弹一次）
 
             // ---- actors idle animation (active scene only) ----
             updateActiveActors(dt);
@@ -2470,8 +2497,26 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     // ---- character rendering state (Nexo) ----
     SkinnedInstance& player = scene_->skins[charSkin_];
     const PlayerState& ps = player_.state();
+    const PlayerCombatState& pcsR = combat_.snapshot().player;
+    const bool animFrozen = paused_ || fade_.active() || hitStopFrozen_;
+    if (!animFrozen) {
+        if (pcsR.dead) deadTime_ += dt;
+        else deadTime_ = 0.0f;
+        if (landSquashTimer_ > 0.0f) landSquashTimer_ = std::max(0.0f, landSquashTimer_ - dt);
+    }
+    // C1：程序化姿态（翻滚 / 跳跃拉伸 / 落地压缩 / 受击后仰 / 死亡倒地 / 蓄力通道轻微倾斜）。
+    const PlayerPoseDelta pose = computePlayerPoseDelta(
+        pcsR.rollTime, combatData_.player().rollDuration, ps.grounded, ps.airTime, ps.vel.z,
+        landSquashTimer_ > 0.0f ? landSquashTimer_ / 0.12f : 0.0f, pcsR.hurtFlash, 0.25f, pcsR.dead,
+        deadTime_, static_cast<int>(pcsR.castPhase));
+    player.animPitch = pose.pitch;
+    player.animRoll = pose.roll;
+    player.animScale = pose.scale;
+    player.animOffset = pose.offset;
     player.place = ps.pos;
-    player.yaw = ps.yaw;
+    // C1：施法期间角色面向相机瞄准方向（避免倒着跑施法）。
+    const bool castingFace = pcsR.castPhase != CastPhase::Idle || combat_.magicGesturePending();
+    player.yaw = (castingFace && !pcsR.dead) ? std::atan2(-std::cos(camYaw_), std::sin(camYaw_)) : ps.yaw;
     player.speed = 1.0f;
     int wantClip = player.findClip(ps.speed > 0.1f ? "Run" : "Idle");
     if (wantClip < 0) wantClip = 0;
@@ -2482,7 +2527,6 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     }
     player.playing = true;
     player.finished = false;
-    const bool animFrozen = paused_ || fade_.active() || hitStopFrozen_;
     renderer_->updateSkinned(player, animFrozen ? 0.0f : dt);
     if (!animFrozen && player.curClip >= 0 &&
         player.curClip < static_cast<int>(player.animationClips().size()) &&
@@ -2970,6 +3014,7 @@ bool GameSession::grantOrb(const std::string& orb)
         vfx_.orbPickup(player_.state().pos + glm::vec3(0.0f, 0.0f, 1.2f));
         audio_.play(Sfx::Orb, 1.0f);
     }
+    showHint("orb_charged");
     return true;
 }
 
@@ -3595,7 +3640,107 @@ std::string GameSession::objectiveText() const
     std::snprintf(buf, sizeof(buf), fmt.c_str(), orbCount, cleanCount);
     out += "  ";
     out += buf;
+    // A4：追加最近的未取宝珠堡垒（方向 + 距离）；headless 无场景绑定时跳过。
+    if (scene_ && orbCount < 3) {
+        const SceneDef* outDef = world_.outdoor();
+        const glm::vec3 pp = player_.state().pos;
+        const DoorDef* best = nullptr;
+        float bestD = 1.0e30f;
+        glm::vec3 bestPos(0.0f);
+        if (outDef) {
+            for (const DoorDef& door : outDef->doors) {
+                if (door.requiresOrb.empty() || hasOrb(door.requiresOrb)) continue;
+                const Anchor* a = scene_->findAnchor(0, door.anchor);
+                if (!a) continue;
+                const float dx = a->world.x - pp.x;
+                const float dy = a->world.y - pp.y;
+                const float d = std::sqrt(dx * dx + dy * dy);
+                if (d < bestD) {
+                    bestD = d;
+                    best = &door;
+                    bestPos = a->world;
+                }
+            }
+        }
+        if (best && texts_.has("ui.objective.nearest")) {
+            const std::string labelKey = "ui.compass." + doorCompassSuffix(best->id);
+            const std::string label = texts_.has(labelKey) ? texts_.get(labelKey) : best->id;
+            static const char* kDirKeys[8] = {
+                "ui.compass.north", "ui.compass.northeast", "ui.compass.east", "ui.compass.southeast",
+                "ui.compass.south", "ui.compass.southwest", "ui.compass.west", "ui.compass.northwest"};
+            const int dirIdx = compassDirectionIndex(bestPos.x - pp.x, bestPos.y - pp.y);
+            const std::string dir = texts_.has(kDirKeys[dirIdx]) ? texts_.get(kDirKeys[dirIdx]) : "";
+            char nb[256];
+            std::snprintf(nb, sizeof(nb), texts_.get("ui.objective.nearest").c_str(), label.c_str(),
+                          dir.c_str(), static_cast<int>(std::lround(bestD)));
+            out += "  ";
+            out += nb;
+        }
+    }
     return out;
+}
+
+std::string GameSession::doorCompassSuffix(const std::string& doorId)
+{
+    const std::size_t pos = doorId.find('_');
+    if (pos == std::string::npos) return doorId;
+    std::string suffix = doorId.substr(pos + 1);
+    if (suffix.rfind("door_", 0) == 0) suffix = suffix.substr(5);
+    return suffix;
+}
+
+bool GameSession::showHintOnce(const std::string& id)
+{
+    const HintDef* h = texts_.findHint(id);
+    if (!h) return false;
+    if (h->once && shownHints_.count(id) > 0) return false;
+    shownHints_.insert(id);
+    return true;
+}
+
+void GameSession::showHint(const std::string& id, float duration)
+{
+    const HintDef* h = texts_.findHint(id);
+    if (!h) return;
+    if (h->once && shownHints_.count(id) > 0) return;
+    shownHints_.insert(id);
+    showToast(texts_.get(h->textKey), duration, 1);
+}
+
+void GameSession::updateContextualHints()
+{
+    if (!scene_ || paused_ || storyActive_ || dialogueOpen_ || diaryOpen_ || cinematic_.active()) return;
+    const SceneDef* def = world_.findScene(activeScene_);
+    if (!def) return;
+    // 村庄开场：施法提示。
+    if (activeSceneGroup_ == 0 && playTime_ > 2.5f) showHint("magic_basic");
+    // 首次遇敌（12m 内有存活敌人）：翻滚提示。
+    for (int i = 0; i < combat_.actors().count(); ++i) {
+        if (!combat_.actors().alive(i) || combat_.actors().dormant(i)) continue;
+        const float d = glm::length(horizontal2(player_.state().pos, combat_.actors().spawn(i).pos));
+        if (d <= 12.0f) {
+            showHint("roll_dodge");
+            break;
+        }
+    }
+    // 首次进入室内建筑/堡垒：强化魔法提示。
+    if (!def->isOutdoor()) {
+        bool hasPuzzle = false;
+        for (const PuzzleDef& p : puzzleData_.puzzles()) {
+            if (p.scene == activeScene_ && !puzzles_.isSolved(p.id)) {
+                hasPuzzle = true;
+                break;
+            }
+        }
+        if (hasPuzzle) showHint("indoor_magic");
+    }
+    // 首次见守护者（护盾 / 窗口阶段）：破盾提示。
+    if (boss_.guardian() && (boss_.phase() == BossPhase::Shield || boss_.phase() == BossPhase::Window ||
+                             boss_.phase() == BossPhase::Phase2 || boss_.phase() == BossPhase::Window2)) {
+        showHint("guardian_shield");
+    }
+    // 首次靠近可交互物：E 提示。
+    if (!promptText_.empty()) showHint("interact");
 }
 
 void GameSession::resetProgressForNewGame()
@@ -3621,6 +3766,9 @@ void GameSession::resetProgressForNewGame()
     pendingTitleAction_ = 0;
     wheel_.reset();
     sealLockedToastCooldown_ = 0.0f;
+    shownHints_.clear();
+    landSquashTimer_ = 0.0f;
+    deadTime_ = 0.0f;
 }
 
 void GameSession::startNewGameFromTitle()
@@ -3820,6 +3968,7 @@ int GameSession::debugWheelInput(int slot, bool tabHeld)
     wi.slot3 = slot == 3;
     wi.slot4 = slot == 4;
     wi.tabHeld = tabHeld;
+    wi.toggleClose = (slot == 0 && !tabHeld);   // C4：模拟再按 Tab 关闭
     const WheelRuntime::Result res = wheel_.tick(wi);
     switch (res) {
     case WheelRuntime::Result::CommittedWind: applyWheelResult(res); return 1;
@@ -3950,6 +4099,78 @@ void GameSession::drawHud()
     snap.wheelOpen = wheel_.open();
     snap.showCrosshair = !cinematic_.active() && !storyActive_ && !dialogueOpen_ && !diaryOpen_ &&
                          !paused_ && fade_.alpha() < 0.5f;
+    // ---- A4 罗盘 / A6 NPC 可见标记（仅正常游玩、世界场景已绑定）----
+    const bool hudWorldOk = scene_ != nullptr && !cinematic_.active() && !storyActive_ && !dialogueOpen_ &&
+                            !diaryOpen_ && !paused_ && fade_.alpha() < 0.5f && !titleMenu_ && !wheel_.open();
+    if (hudWorldOk) {
+        const glm::vec3 pp = player_.state().pos;
+        if (activeSceneGroup_ == 0) {
+            snap.compassVisible = true;
+            if (const SceneDef* outDef = world_.outdoor()) {
+                for (const DoorDef& door : outDef->doors) {
+                    const Anchor* a = scene_->findAnchor(0, door.anchor);
+                    if (!a) continue;
+                    const std::string suffix = doorCompassSuffix(door.id);
+                    const std::string labelKey = "ui.compass." + suffix;
+                    const std::string label = texts_.has(labelKey) ? texts_.get(labelKey) : door.id;
+                    bool show = false;
+                    bool primary = false;
+                    Element markerEl = Element::Wind;
+                    if (!door.requiresOrb.empty()) {
+                        const int bi = door.requiresOrb == "wind" ? 0 : (door.requiresOrb == "water" ? 1 : 2);
+                        markerEl = static_cast<Element>(bi);
+                        if (hasOrb(door.requiresOrb) && !clean_[bi]) {
+                            show = true;
+                            primary = true;
+                        }
+                    } else {
+                        std::string orb;
+                        if (door.toScene == "scene_wind_outpost") { orb = "wind"; markerEl = Element::Wind; }
+                        else if (door.toScene == "scene_tide_fort") { orb = "water"; markerEl = Element::Water; }
+                        else if (door.toScene == "scene_cinder_ridge") { orb = "fire"; markerEl = Element::Fire; }
+                        if (!orb.empty() && !hasOrb(orb)) {
+                            show = true;
+                            primary = true;
+                        }
+                    }
+                    if (!show) continue;
+                    const float dx = a->world.x - pp.x;
+                    const float dy = a->world.y - pp.y;
+                    HudCompassMarker m;
+                    m.bearingDeg = compassBearingDeg(camYaw_, glm::vec2(pp.x, pp.y),
+                                                     glm::vec2(a->world.x, a->world.y));
+                    m.distance = std::sqrt(dx * dx + dy * dy);
+                    m.color = elementHudColor(markerEl);
+                    m.label = label;
+                    m.primary = primary;
+                    snap.compassMarkers.push_back(std::move(m));
+                }
+            }
+        }
+        // A6：4 个村庄 NPC（dialogueKey 交互点）30m 内显示名牌 + 地面光圈。
+        const ImVec2 dsIo = ImGui::GetIO().DisplaySize;
+        const glm::vec2 ds(dsIo.x, dsIo.y);
+        const glm::mat4 vp = hudViewProj(ds);
+        for (const ActiveInteraction& ai : sceneInteractions_) {
+            if (!ai.def || ai.def->dialogueKey.empty()) continue;
+            const float dist = glm::length(horizontal2(pp, ai.pos));
+            if (dist > 30.0f) continue;
+            glm::vec2 headScr(0.0f), feetScr(0.0f);
+            float depth = 0.0f, fdepth = 0.0f;
+            if (!projectWorldToScreen(vp, ai.pos + glm::vec3(0.0f, 0.0f, 1.9f), ds, headScr, depth))
+                continue;
+            if (!projectWorldToScreen(vp, ai.pos + glm::vec3(0.0f, 0.0f, 0.08f), ds, feetScr, fdepth))
+                feetScr = headScr;
+            HudWorldMarker m;
+            m.screenPos = headScr;
+            m.feetPos = feetScr;
+            const DialogueDef* dlg = texts_.findDialogue(ai.def->dialogueKey);
+            m.label = dlg ? texts_.get(dlg->speakerKey) : std::string("村民");
+            m.distance = dist;
+            m.visible = true;
+            snap.worldMarkers.push_back(std::move(m));
+        }
+    }
     if (diaryOpen_ && !diaryKey_.empty()) {
         snap.diaryTitle = texts_.get("ui.diary_title");
         snap.diaryText = texts_.get(diaryKey_);

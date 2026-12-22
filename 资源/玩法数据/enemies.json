@@ -11,7 +11,7 @@
       "kind": "Knight",
       "hp": 4,
       "radius": 0.55,
-      "contactDamageHalf": 2,
+      "contactDamageHalf": 1,
       "contactCooldown": 1.0,
       "knockback": 2.5,
       "shield": {
@@ -60,7 +60,7 @@
       "kind": "CaptainMessenger",
       "hp": 20,
       "radius": 0.7,
-      "contactDamageHalf": 2,
+      "contactDamageHalf": 1,
       "contactCooldown": 1.0,
       "knockback": 3.0,
       "boss": {
@@ -81,7 +81,7 @@
       "kind": "CaptainWarden",
       "hp": 20,
       "radius": 0.7,
-      "contactDamageHalf": 2,
+      "contactDamageHalf": 1,
       "contactCooldown": 1.0,
       "knockback": 3.0,
       "boss": {
@@ -106,7 +106,7 @@
       "kind": "CaptainNightwatch",
       "hp": 20,
       "radius": 0.7,
-      "contactDamageHalf": 2,
+      "contactDamageHalf": 1,
       "contactCooldown": 1.0,
       "knockback": 3.0,
       "boss": {
@@ -131,7 +131,7 @@
       "kind": "Millstone",
       "hp": 20,
       "radius": 1.0,
-      "contactDamageHalf": 2,
+      "contactDamageHalf": 0,
       "contactCooldown": 1.0,
       "knockback": 3.0,
       "boss": {
@@ -159,7 +159,7 @@
       "kind": "Sludge",
       "hp": 20,
       "radius": 1.0,
-      "contactDamageHalf": 2,
+      "contactDamageHalf": 0,
       "contactCooldown": 1.0,
       "knockback": 3.0,
       "boss": {
@@ -193,7 +193,7 @@
       "kind": "AshGuard",
       "hp": 20,
       "radius": 1.0,
-      "contactDamageHalf": 2,
+      "contactDamageHalf": 0,
       "contactCooldown": 1.0,
       "knockback": 3.0,
       "boss": {

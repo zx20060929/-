@@ -46,6 +46,24 @@ struct HudBossBar {
     bool burning = false;
 };
 
+// A4：罗盘标记（方位角相对相机：0 = 正前，+ = 右）。
+struct HudCompassMarker {
+    float bearingDeg = 0.0f;
+    float distance = 0.0f;
+    glm::vec3 color{1.0f, 1.0f, 1.0f};
+    std::string label;
+    bool primary = false;
+};
+
+// A6：世界空间标记（NPC 名牌 / 地面光圈，屏幕投影后）。
+struct HudWorldMarker {
+    glm::vec2 screenPos{0.0f};   // 名牌锚点（头顶）
+    glm::vec2 feetPos{0.0f};     // 地面光圈中心（脚底）
+    std::string label;
+    float distance = 0.0f;
+    bool visible = false;
+};
+
 // A3：准星状态（纯逻辑计算，自检可断言）。
 struct CrosshairState {
     bool visible = false;
@@ -110,6 +128,9 @@ struct HudSnapshot {
     // P2：Tab 元素轮盘（打开时只绘制轮盘 UI）
     bool wheelOpen = false;
     bool showCrosshair = false;      // A3：屏幕中心准星（标题/轮盘/暂停/叙事/对话/渐黑时隐藏）
+    bool compassVisible = false;     // A4：顶部罗盘条（仅外景正常游玩）
+    std::vector<HudCompassMarker> compassMarkers;
+    std::vector<HudWorldMarker> worldMarkers;   // A6：NPC 可见标记
     float flashAlpha = 0.0f;         // 全屏闪光强度 0..1
     glm::vec3 flashColor{1.0f, 1.0f, 1.0f};
     bool showControlsHint = true;    // 底部操作提示（开场一段时间后淡出）
@@ -129,6 +150,15 @@ struct HudSnapshot {
 
 // A3：由 HudSnapshot 计算准星状态（颜色随元素、冷却比例、蓄力进度；纯函数，自检可断言）。
 CrosshairState computeCrosshair(const HudSnapshot& snap);
+
+// A4：相机 yaw 与玩家/目标 XY → 目标相对相机前方的方位角（度；0 = 正前，+ = 右，(-180,180]）。
+// 相机前向 f = (-cos yaw, -sin yaw)，屏幕右向 right = (-sin yaw, cos yaw)。
+float compassBearingDeg(float camYaw, const glm::vec2& playerPos, const glm::vec2& targetPos);
+// A4：世界方向 8 向索引：0=N,1=NE,2=E,3=SE,4=S,5=SW,6=W,7=NW。
+int compassDirectionIndex(float dx, float dy);
+// A6：世界坐标投影到屏幕像素（返回是否在相机前方且 NDC 在范围内）。
+bool projectWorldToScreen(const glm::mat4& viewProj, const glm::vec3& world, const glm::vec2& displaySize,
+                          glm::vec2& outScreen, float& outDepth);
 
 // 用 ImGui 绘制全部 HUD（须在 ImGui::NewFrame() 之后、ImGui::Render() 之前调用）。
 // 内容：渐黑遮罩 / 全屏闪光 / 受击红边 / 生命心 / 元素宝珠 + 冷却环 / 蓄力通道条 /

@@ -60,6 +60,7 @@ void ActorRuntime::loadScene(const std::vector<ActorSpawn>& spawns, const Combat
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
         a.contactCooldown = 0.0f;
+        a.hitAlertTime = 0.0f;
         a.knockbackVel = glm::vec3(0.0f);
         a.knockbackTime = 0.0f;
         a.invulnerable = false;
@@ -90,6 +91,7 @@ void ActorRuntime::resetAfterRespawn()
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
         a.contactCooldown = 0.0f;
+        a.hitAlertTime = 0.0f;
         a.knockbackVel = glm::vec3(0.0f);
         a.knockbackTime = 0.0f;
         a.invulnerable = false;
@@ -115,6 +117,7 @@ void ActorRuntime::setDormant(int index, bool dormant)
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
         a.contactCooldown = 0.0f;
+        a.hitAlertTime = 0.0f;
         a.knockbackVel = glm::vec3(0.0f);
         a.knockbackTime = 0.0f;
         a.spawn.pos = a.initialPos;
@@ -157,6 +160,7 @@ ActorDamageResult ActorRuntime::applyHit(int index, Element element, float damag
     if (!a.alive || a.dormant || a.invulnerable) return result;
 
     result.hit = true;
+    a.hitAlertTime = 2.0f;   // B3：受击警觉 2s
     const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
 
     if (d.hitsMode) {
@@ -242,6 +246,9 @@ std::vector<int> ActorRuntime::tick(float dt, const MagicData& magic, float dotC
         if (a.contactCooldown > 0.0f) {
             a.contactCooldown = std::max(0.0f, a.contactCooldown - dt);
         }
+        if (a.hitAlertTime > 0.0f) {
+            a.hitAlertTime = std::max(0.0f, a.hitAlertTime - dt);
+        }
 
         stepTimer(a.status.staggerTime, dt);
 
@@ -293,6 +300,12 @@ std::vector<int> ActorRuntime::tick(float dt, const MagicData& magic, float dotC
     return diedByDot;
 }
 
+bool ActorRuntime::hitAlerted(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return false;
+    return actors_[index].hitAlertTime > 0.0f;
+}
+
 bool ActorRuntime::consumeContactHit(int index)
 {
     if (index < 0 || index >= static_cast<int>(actors_.size())) return false;
@@ -312,6 +325,7 @@ ActorDamageResult ActorRuntime::applyNeutralHit(int index, float damage)
     Actor& a = actors_[index];
     if (!a.alive || a.dormant || a.invulnerable) return result;
     result.hit = true;
+    a.hitAlertTime = 2.0f;   // B3：受击警觉 2s
     const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
     if (d.hitsMode) {
         // 无元素物理攻击：Shade 一律按「其他元素」计数（不要求与堡垒元素比较）。

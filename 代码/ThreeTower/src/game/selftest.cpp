@@ -4081,6 +4081,331 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       chargeOk ? 1 : 0, channelOk ? 1 : 0, hiddenPaused ? 1 : 0, hiddenFade ? 1 : 0));
     }
 
+    // ---- A4: 罗盘方位角 / 8 向方向 / 文本键 ----
+    {
+        const float yawN = -1.5707963f;
+        const float bN = compassBearingDeg(yawN, glm::vec2(0.0f, 0.0f), glm::vec2(0.0f, 10.0f));
+        const float bE = compassBearingDeg(yawN, glm::vec2(0.0f, 0.0f), glm::vec2(10.0f, 0.0f));
+        const float bW = compassBearingDeg(yawN, glm::vec2(0.0f, 0.0f), glm::vec2(-10.0f, 0.0f));
+        const bool bearingOk = std::fabs(bN) < 1.0f && std::fabs(bE - 90.0f) < 1.0f &&
+                               std::fabs(bW + 90.0f) < 1.0f;
+        const bool dirsOk = compassDirectionIndex(0.0f, 1.0f) == 0 &&
+                            compassDirectionIndex(1.0f, 1.0f) == 1 &&
+                            compassDirectionIndex(1.0f, 0.0f) == 2 &&
+                            compassDirectionIndex(1.0f, -1.0f) == 3 &&
+                            compassDirectionIndex(0.0f, -1.0f) == 4 &&
+                            compassDirectionIndex(-1.0f, -1.0f) == 5 &&
+                            compassDirectionIndex(-1.0f, 0.0f) == 6 &&
+                            compassDirectionIndex(-1.0f, 1.0f) == 7;
+        TextData tA4;
+        std::string eA4;
+        const bool tA4Ok = tA4.load(dataDir, eA4);
+        const bool keysOk = tA4Ok && tA4.has("ui.compass.windwatch") && tA4.has("ui.compass.tidegate") &&
+                            tA4.has("ui.compass.emberhold") && tA4.has("ui.compass.windmill") &&
+                            tA4.has("ui.compass.watermill") && tA4.has("ui.compass.beacon") &&
+                            tA4.has("ui.objective.nearest") && tA4.has("ui.compass.northwest");
+        const bool suffixOk = GameSession::doorCompassSuffix("door_windmill") == "windmill" &&
+                              GameSession::doorCompassSuffix("door_watermill") == "watermill" &&
+                              GameSession::doorCompassSuffix("door_beacon") == "beacon" &&
+                              GameSession::doorCompassSuffix("gate_windwatch") == "windwatch" &&
+                              GameSession::doorCompassSuffix("gate_tidegate") == "tidegate" &&
+                              GameSession::doorCompassSuffix("gate_emberhold") == "emberhold";
+        ch.check(bearingOk && dirsOk && keysOk && suffixOk,
+                 "A4: compass bearing (north=0, east=+90, west=-90), 8-way direction index, label/text keys",
+                 fmtv("bearing=%d dirs=%d keys=%d suffix=%d", bearingOk ? 1 : 0, dirsOk ? 1 : 0,
+                      keysOk ? 1 : 0, suffixOk ? 1 : 0));
+    }
+
+    // ---- A5: 情境提示数据 + 只弹一次 ----
+    {
+        TextData tA5;
+        std::string eA5;
+        const bool tA5Ok = tA5.load(dataDir, eA5);
+        const char* ids[] = {"magic_basic", "roll_dodge", "knight_shield", "orb_charged",
+                             "indoor_magic", "guardian_shield", "interact"};
+        bool allHints = tA5Ok && tA5.hints().size() >= 7;
+        for (const char* id : ids) {
+            const HintDef* h = tA5.findHint(id);
+            if (!h || !tA5.has(h->textKey) || tA5.get(h->textKey).empty()) allHints = false;
+        }
+        const std::filesystem::path a5Dir = std::filesystem::temp_directory_path() / "threetower_a5_selftest";
+        std::error_code a5ec;
+        std::filesystem::remove_all(a5Dir, a5ec);
+        std::filesystem::create_directories(a5Dir, a5ec);
+        GameSession s5;
+        std::string e5;
+        const bool init5 = s5.init(assetRoot, a5Dir / "a5.json", true, false, 0.0f, 0.0f, e5);
+        bool onceOk = init5;
+        if (init5) {
+            onceOk = onceOk && s5.debugShowHint("magic_basic") && !s5.debugShowHint("magic_basic");
+            for (const char* id : ids) {
+                if (std::string(id) == "magic_basic") continue;
+                onceOk = onceOk && s5.debugShowHint(id) && !s5.debugShowHint(id);
+            }
+            onceOk = onceOk && !s5.debugShowHint("does_not_exist");
+        }
+        std::filesystem::remove_all(a5Dir, a5ec);
+        ch.check(allHints && onceOk,
+                 "A5: texts.json hints (7 ids + text keys) and session once-only hint trigger",
+                 fmtv("data=%d once=%d", allHints ? 1 : 0, onceOk ? 1 : 0));
+    }
+
+    // ---- A6: 4 个 NPC 可见标记数据 + 世界→屏幕投影 ----
+    {
+        TextData tA6;
+        std::string eA6;
+        const bool tA6Ok = tA6.load(dataDir, eA6);
+        PuzzleData pdA6;
+        std::string ePz;
+        const bool pzOk = pdA6.load(dataDir, exportDir, world, combatData, magic, &tA6, ePz);
+        int npcCount = 0;
+        bool npcDataOk = pzOk;
+        if (pzOk) {
+            for (const InteractionDef& in : pdA6.interactions()) {
+                if (in.dialogueKey.empty()) continue;
+                ++npcCount;
+                if (!in.hasPosition) npcDataOk = false;
+                const DialogueDef* d = tA6.findDialogue(in.dialogueKey);
+                if (!d || !tA6.has(d->speakerKey)) npcDataOk = false;
+            }
+        }
+        const glm::mat4 proj = glm::perspective(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 100.0f);
+        const glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, 0.0f),
+                                           glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::vec2 scr(0.0f);
+        float dep = 0.0f;
+        const bool centerOk = projectWorldToScreen(proj * view, glm::vec3(0.0f, 0.0f, 0.0f),
+                                                   glm::vec2(1280.0f, 720.0f), scr, dep) &&
+                              std::fabs(scr.x - 640.0f) < 1.0f && std::fabs(scr.y - 360.0f) < 1.0f && dep > 0.0f;
+        const bool behindOk = !projectWorldToScreen(proj * view, glm::vec3(0.0f, 0.0f, 10.0f),
+                                                    glm::vec2(1280.0f, 720.0f), scr, dep);
+        ch.check(tA6Ok && npcDataOk && npcCount == 4 && centerOk && behindOk,
+                 "A6: 4 NPC interactions have position/dialogue/speaker for visible markers; world->screen projection",
+                 fmtv("npc=%d data=%d proj=%d behind=%d", npcCount, npcDataOk ? 1 : 0,
+                      centerOk ? 1 : 0, behindOk ? 1 : 0));
+    }
+
+    // ---- A7: 俯仰放宽后 3m 内可命中 S4_bell_01（旧 -0.20 上限打不到） ----
+    {
+        GlbStaticInfo s4i;
+        std::string s4err;
+        const bool scanOk = scanStaticGlb(exportDir / "scene_wind_outpost.glb", "scene_wind_outpost", 4,
+                                          glm::vec3(0.0f), s4i, s4err);
+        glm::vec3 bell(0.0f);
+        bool found = false;
+        for (const GlbAnchorInfo& a : s4i.anchors)
+            if (a.name == "ANCHOR_trigger_bell_01") {
+                bell = a.world;
+                found = true;
+            }
+        bool hitNew = false;
+        bool missOld = false;
+        if (found) {
+            ReactionTarget rt;
+            rt.id = "S4_bell_01";
+            rt.reaction = "wind_bell";
+            rt.center = bell;
+            rt.halfExtents = glm::vec3(0.65f);
+            auto castAtPitch = [&](float pitch) -> bool {
+                CombatRuntime c;
+                c.loadScene({rt}, {}, combatData, magic);
+                const float yaw = -1.5707963f;
+                const glm::vec3 aimDir(-std::cos(pitch) * std::cos(yaw),
+                                       -std::cos(pitch) * std::sin(yaw), -std::sin(pitch));
+                const glm::vec3 p(bell.x, bell.y - 3.0f, 1.5f);   // S4 内院地面 z=1.5，铃南 3m
+                glm::vec3 f(aimDir.x, aimDir.y, 0.0f);
+                f = glm::normalize(f);
+                const glm::vec3 r(f.y, -f.x, 0.0f);
+                const glm::vec3 origin = p + glm::vec3(0.0f, 0.0f, 1.25f) + r * 0.42f + f * 0.45f;
+                c.debugCastBasic(Element::Wind, origin, aimDir);
+                CombatQuery cq;
+                for (int i = 0; i < 90; ++i) {
+                    CombatTickInput ci;
+                    ci.playerPos = p;
+                    c.tick(1.0f / 60.0f, ci, cq);
+                    for (const ReactionEvent& ev : c.drainReactionEvents())
+                        if (ev.targetId == "S4_bell_01" && ev.action == "ring") return true;
+                }
+                return false;
+            };
+            hitNew = castAtPitch(-0.75f);
+            missOld = !castAtPitch(-0.20f);
+        }
+        ch.check(scanOk && found && hitNew && missOld,
+                 "A7: pitch -0.75 hits S4_bell_01 from 3m (old -0.20 clamp misses), bell reaction ring fires",
+                 fmtv("scan=%d found=%d new=%d oldMiss=%d", scanOk ? 1 : 0, found ? 1 : 0,
+                      hitNew ? 1 : 0, missOld ? 1 : 0));
+    }
+
+    // ---- B3: 敌人受击警觉（9m 外命中 → 0.5s 内进入 Chase） ----
+    {
+        std::vector<ActorSpawn> spawns;
+        spawns.push_back(ActorSpawn{"b3_knight", "Knight", "wind", glm::vec3(0.0f, 9.0f, 0.0f), 0.0f});
+        CombatRuntime c;
+        c.loadScene({}, spawns, combatData, magic);
+        AiRuntime ai;
+        AiActorInit aiI;
+        aiI.actorIndex = 0;
+        aiI.kind = "Knight";
+        aiI.home = glm::vec3(0.0f, 9.0f, 0.0f);
+        ai.loadScene({aiI}, combatData);
+        AiQuery aq;
+        aq.blocked = [](const glm::vec3&, const glm::vec3&) { return false; };
+        aq.ground = [](float, float, float& outZ) { outZ = 0.0f; return true; };
+        CombatQuery cq;
+        const glm::vec3 pp(0.0f, 0.0f, 0.0f);
+        ai.tick(1.0f / 60.0f, c.actors(), pp, true, aq);
+        const bool idleBefore = ai.state(0) == AiState::Idle;
+        // 用无元素物理命中（不触发风硬直打断 FSM）验证受击警觉通路：9m > detectRadius 8m。
+        c.actors().applyNeutralHit(0, 1.0f);
+        bool alerted = false;
+        bool chase = false;
+        for (int i = 0; i < 30; ++i) {
+            CombatTickInput ci;
+            ci.playerPos = pp;
+            c.tick(1.0f / 60.0f, ci, cq);
+            c.drainEnemyHitEvents();
+            c.drainReactionEvents();
+            ai.tick(1.0f / 60.0f, c.actors(), pp, true, aq);
+            ai.drainAttackEvents();
+            if (c.actors().hitAlerted(0)) alerted = true;
+            if (ai.state(0) == AiState::Chase) chase = true;
+        }
+        ch.check(idleBefore && alerted && chase,
+                 "B3: enemy hit at 9m (>8m detect radius) becomes alerted and enters Chase within 0.5s",
+                 fmtv("idle=%d alert=%d chase=%d", idleBefore ? 1 : 0, alerted ? 1 : 0, chase ? 1 : 0));
+    }
+
+    // ---- B5: 接触伤害半径 0.5->0.2 与逐敌人配置 ----
+    {
+        auto makeKnight = [&]() {
+            std::vector<ActorSpawn> sp;
+            sp.push_back(ActorSpawn{"b5_knight", "Knight", "wind", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+            return sp;
+        };
+        CombatQuery cq;
+        CombatRuntime cFar;
+        cFar.loadScene({}, makeKnight(), combatData, magic);
+        CombatTickInput ci;
+        ci.playerPos = glm::vec3(0.0f, 0.85f, 0.0f);   // radius 0.55 + 0.2 = 0.75 → 0.85 安全
+        cFar.tick(1.0f / 60.0f, ci, cq);
+        const bool safeAtRadiusPlus03 = cFar.snapshot().player.hpHalf == 10;
+        CombatRuntime cClose;
+        cClose.loadScene({}, makeKnight(), combatData, magic);
+        ci.playerPos = glm::vec3(0.0f, 0.65f, 0.0f);   // < 0.75 → 接触命中
+        cClose.tick(1.0f / 60.0f, ci, cq);
+        const bool hitClose = cClose.snapshot().player.hpHalf == 9;   // Knight 接触 0.5 心 = 1 半心
+        const EnemyDef* kd = combatData.findEnemy("Knight");
+        const EnemyDef* cd = combatData.findEnemy("CaptainMessenger");
+        const EnemyDef* md = combatData.findEnemy("Millstone");
+        const bool cfgOk = kd && cd && md && kd->contactDamageHalf == 1.0f &&
+                           cd->contactDamageHalf == 1.0f && md->contactDamageHalf == 0.0f;
+        ch.check(safeAtRadiusPlus03 && hitClose && cfgOk,
+                 "B5: contact damage extra radius 0.5->0.2 (radius+0.3 safe, close hit 1 half); Knight/Captain 1, boss 0",
+                 fmtv("safe=%d close=%d cfg=%d", safeAtRadiusPlus03 ? 1 : 0, hitClose ? 1 : 0,
+                      cfgOk ? 1 : 0));
+    }
+
+    // ---- C1: 程序化主角姿态（翻滚 / 跳跃 / 受击 / 死亡 / 施法） ----
+    {
+        const PlayerPoseDelta idle = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+                                                            false, 0.0f, 0);
+        const PlayerPoseDelta roll = computePlayerPoseDelta(0.2f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+                                                            false, 0.0f, 0);
+        const PlayerPoseDelta jump = computePlayerPoseDelta(0.0f, 0.4f, false, 0.1f, 3.0f, 0.0f, 0.0f, 0.25f,
+                                                            false, 0.0f, 0);
+        const PlayerPoseDelta hurt = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.2f, 0.25f,
+                                                            false, 0.0f, 0);
+        const PlayerPoseDelta dead = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+                                                            true, 0.8f, 0);
+        const PlayerPoseDelta cast = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+                                                            false, 0.0f, 1);
+        const bool idleOk = std::fabs(idle.pitch) < 1.0e-5f && std::fabs(idle.roll) < 1.0e-5f &&
+                            glm::length(idle.scale - glm::vec3(1.0f)) < 1.0e-5f &&
+                            glm::length(idle.offset) < 1.0e-5f;
+        const bool rollOk = std::fabs(roll.roll) > 1.0f && roll.offset.z < -0.05f;
+        const bool jumpOk = jump.scale.z > 1.03f && jump.pitch > 0.01f;
+        const bool hurtOk = hurt.pitch > 0.05f && hurt.offset.z < 0.0f;
+        const bool deadOk = dead.pitch < -1.0f && dead.offset.z < -0.05f;
+        const bool castOk = cast.pitch < -0.02f;
+        ch.check(idleOk && rollOk && jumpOk && hurtOk && deadOk && castOk,
+                 "C1: procedural player poses distinct (roll spin 360, jump stretch, hurt lean, death fall, cast tilt)",
+                 fmtv("idle=%d roll=%d jump=%d hurt=%d dead=%d cast=%d", idleOk ? 1 : 0, rollOk ? 1 : 0,
+                      jumpOk ? 1 : 0, hurtOk ? 1 : 0, deadOk ? 1 : 0, castOk ? 1 : 0));
+    }
+
+    // ---- C2: 移动加减速与朝向角速度 ----
+    {
+        PlayerController pc;
+        std::string perr;
+        const glm::vec3 sp(0.0f, 0.0f, terrain.heightAt(0.0f, 0.0f));
+        const bool initOk = pc.init(terrain, sp, perr);
+        float t90 = -1.0f;
+        for (int i = 0; i < 60 && initOk; ++i) {
+            PlayerInput in;
+            in.move = glm::vec2(0.0f, 1.0f);
+            pc.step(1.0f / 60.0f, in);
+            if (t90 < 0.0f && pc.state().speed >= 5.4f) t90 = static_cast<float>(i + 1) / 60.0f;
+        }
+        const bool accelOk = t90 >= 0.10f && t90 <= 0.20f;
+        float tStop = -1.0f;
+        for (int i = 0; i < 30 && initOk; ++i) {
+            PlayerInput in;
+            pc.step(1.0f / 60.0f, in);
+            if (tStop < 0.0f && pc.state().speed < 0.5f) tStop = static_cast<float>(i + 1) / 60.0f;
+        }
+        const bool decelOk = tStop > 0.0f && tStop < 0.25f;
+        // 朝向：先向东再向北，单帧转角不超过 720°/s * dt，且不是瞬间完成。
+        pc.reset(sp);
+        bool turnOk = initOk;
+        for (int i = 0; i < 30; ++i) {
+            PlayerInput in;
+            in.move = glm::vec2(1.0f, 0.0f);
+            pc.step(1.0f / 60.0f, in);
+        }
+        const float yawEast = pc.state().yaw;
+        {
+            PlayerInput in;
+            in.move = glm::vec2(0.0f, 1.0f);
+            pc.step(1.0f / 60.0f, in);
+        }
+        const float yawAfter1 = pc.state().yaw;
+        float d1 = yawAfter1 - yawEast;
+        d1 = std::atan2(std::sin(d1), std::cos(d1));
+        const float maxTurn = glm::radians(720.0f) / 60.0f;
+        if (!(std::fabs(d1) > 0.05f && std::fabs(d1) <= maxTurn + 1.0e-3f)) turnOk = false;
+        for (int i = 0; i < 14; ++i) {
+            PlayerInput in;
+            in.move = glm::vec2(0.0f, 1.0f);
+            pc.step(1.0f / 60.0f, in);
+        }
+        float dNorth = pc.state().yaw - 3.14159265f;
+        dNorth = std::atan2(std::sin(dNorth), std::cos(dNorth));
+        if (std::fabs(dNorth) > 0.05f) turnOk = false;
+        ch.check(initOk && accelOk && decelOk && turnOk,
+                 "C2: movement accel 0->90% in 0.1-0.2s, decel <0.25s, yaw turn rate capped at 720deg/s",
+                 fmtv("t90=%.2f tStop=%.2f accel=%d decel=%d turn=%d", static_cast<double>(t90),
+                      static_cast<double>(tStop), accelOk ? 1 : 0, decelOk ? 1 : 0, turnOk ? 1 : 0));
+    }
+
+    // ---- C4: 1/2/3 直接切换元素映射与即时切换 ----
+    {
+        Element e = Element::Wind;
+        const bool slotsOk = elementFromHotkeySlot(1, e) && e == Element::Wind &&
+                             elementFromHotkeySlot(2, e) && e == Element::Water &&
+                             elementFromHotkeySlot(3, e) && e == Element::Fire &&
+                             !elementFromHotkeySlot(0, e) && !elementFromHotkeySlot(4, e);
+        CombatRuntime c;
+        c.loadScene({}, {}, combatData, magic);
+        const bool selOk = c.selectElement(Element::Water) &&
+                           c.snapshot().player.element == Element::Water &&
+                           c.selectElement(Element::Fire) && c.snapshot().player.element == Element::Fire &&
+                           c.selectElement(Element::Wind) && c.snapshot().player.element == Element::Wind;
+        ch.check(slotsOk && selOk,
+                 "C4: hotkey slots 1/2/3 map to wind/water/fire and direct element switch works while Idle",
+                 fmtv("slots=%d sel=%d", slotsOk ? 1 : 0, selOk ? 1 : 0));
+    }
+
     bool actorListsOk = true;
     std::string actorIssue;
     std::set<std::string> actorIds;
@@ -5551,6 +5876,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     PlayerController rampPc;
     rampPc.init(terrain, glm::vec3(1.0f, 0.0f, 0.0f), err);
     rampPc.setCollision(&rampWorld, true);
+    rampPc.config().accel = 0.0f;   // C2：该用例验证坡面贴地，用旧瞬时速度语义保持 20 帧位移可比
     rampPc.resetAt(glm::vec3(1.0f, 0.0f, 0.5f), 0.5f, 0.0f);
     for (int i = 0; i < 20; ++i) {
         PlayerInput in;
@@ -6542,7 +6868,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         };
         CombatQuery noQuery;
 
-        // 1) 右键轻按：按下不发射，释放才发一次基础弹体（不进入 Charging）。
+        // 1) C3 按下即发：按下 1 帧内生成基础弹体；按住不补发；释放只结束手势。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
@@ -6558,27 +6884,28 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             ci.input = &in;
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool noImmediate = c.snapshot().projectiles.empty() && c.snapshot().player.castPhase == CastPhase::Idle;
+            const bool firedOnPress = c.snapshot().projectiles.size() == 1 && c.magicGesturePending() &&
+                                      c.snapshot().player.castPhase == CastPhase::Idle &&
+                                      c.snapshot().player.cooldown > 0.0f;
             for (int i = 0; i < 30; ++i) {
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
             }
-            const bool stillPending = c.magicGesturePending() && c.snapshot().projectiles.empty() &&
-                                      c.snapshot().player.castPhase == CastPhase::Idle;
+            const bool heldNoExtra = c.magicGesturePending() && c.snapshot().projectiles.size() <= 1 &&
+                                     c.snapshot().player.castPhase == CastPhase::Idle;
             setKey(Action::Magic, false);
             ci.input = &in;
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool oneShot = c.snapshot().projectiles.size() == 1 && !c.magicGesturePending() &&
-                                 c.snapshot().player.castPhase == CastPhase::Idle &&
-                                 c.snapshot().player.cooldown > 0.0f;
-            ch.check(noImmediate && stillPending && oneShot,
-                     "P1: RMB tap records gesture, fires exactly one basic projectile on release",
-                     fmtv("imm=%d pending=%d shot=%d", noImmediate ? 1 : 0, stillPending ? 1 : 0,
-                          oneShot ? 1 : 0));
+            const bool releasedOne = c.snapshot().projectiles.size() <= 1 && !c.magicGesturePending() &&
+                                     c.snapshot().player.castPhase == CastPhase::Idle;
+            ch.check(firedOnPress && heldNoExtra && releasedOne,
+                     "C3: RMB press fires one basic projectile within 1 tick (no release delay); release fires nothing extra",
+                     fmtv("press=%d held=%d release=%d", firedOnPress ? 1 : 0, heldNoExtra ? 1 : 0,
+                          releasedOne ? 1 : 0));
         }
 
-        // 2) 右键阈值边界：差一帧未达 chargeTime 就算有宝珠也不进入 Charging，只发基础。
+        // 2) 长按蓄力门槛：有宝珠按住 >=0.25s 进入 Charging；未蓄满松开取消（不补发基础弹）。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
@@ -6590,7 +6917,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             in.update(raw);
             CombatTickInput ci = base;
             ci.input = &in;
-            c.tick(kStep, ci, noQuery);   // press + 1 tick hold
+            c.tick(kStep, ci, noQuery);   // press
             in.consumeEdges();
             int heldTicks = 1;
             while (c.snapshot().player.castPhase == CastPhase::Idle && heldTicks < 90) {
@@ -6599,39 +6926,22 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 ++heldTicks;
             }
             const bool enteredCharge = c.snapshot().player.castPhase == CastPhase::Charging;
-            // enteredCharge 的 tick 已经达到 1.2s；下面改用独立场景验证差一帧不足。
-            CombatRuntime c2;
-            c2.loadScene({}, {}, combatData, magic);
-            c2.debugGrantOrbs(1u);
-            InputState in2;
-            std::array<bool, kActionCount> raw2{};
-            raw2[static_cast<std::size_t>(Action::Magic)] = true;
-            in2.update(raw2);
-            CombatTickInput ci2 = base;
-            ci2.input = &in2;
-            c2.tick(kStep, ci2, noQuery);
-            in2.consumeEdges();
-            for (int i = 0; i < 70; ++i) {   // 共 71 帧 ≈ 1.183s < 1.2s
-                c2.tick(kStep, ci2, noQuery);
-                in2.consumeEdges();
-            }
-            const bool underThresholdIdle = c2.snapshot().player.castPhase == CastPhase::Idle &&
-                                            c2.snapshot().projectiles.empty();
-            raw2[static_cast<std::size_t>(Action::Magic)] = false;
-            in2.update(raw2);
-            ci2.input = &in2;
-            c2.tick(kStep, ci2, noQuery);
-            in2.consumeEdges();
-            const bool boundaryBasic = c2.snapshot().projectiles.size() == 1 &&
-                                       c2.snapshot().player.castPhase == CastPhase::Idle &&
-                                       enteredCharge && std::abs(heldTicks - 72) <= 2;
-            ch.check(underThresholdIdle && boundaryBasic,
-                     "P1: RMB hold boundary - under chargeTime releases basic, reaching threshold enters Charging",
-                     fmtv("ticks=%d underIdle=%d basic=%d", heldTicks, underThresholdIdle ? 1 : 0,
-                          boundaryBasic ? 1 : 0));
+            const bool chargeStartTimely = heldTicks >= 14 && heldTicks <= 18;   // 0.25s ≈ 15 ticks
+            // 未蓄满松开：取消回 Idle，不进入 Channeling，不额外补发弹体。
+            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            in.update(raw);
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool earlyCancel = c.snapshot().player.castPhase == CastPhase::Idle &&
+                                     !c.magicGesturePending() && c.snapshot().projectiles.size() <= 1;
+            ch.check(enteredCharge && chargeStartTimely && earlyCancel,
+                     "C3: RMB hold with orb enters Charging at 0.25s; releasing before full charge cancels without extra basic",
+                     fmtv("ticks=%d charge=%d cancel=%d", heldTicks, enteredCharge ? 1 : 0,
+                          earlyCancel ? 1 : 0));
         }
 
-        // 3) 右键蓄满释放：有宝珠达到阈值进入 Charging，释放进 Channeling，全程不产出基础弹体。
+        // 3) 蓄满释放：按住到 chargeTime 满 → 松开进入 Channeling，全程只发过按下时的 1 发基础弹。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
@@ -6646,33 +6956,39 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
             bool sawCharging = false;
-            for (int i = 0; i < 90 && !sawCharging; ++i) {
+            int maxProj = static_cast<int>(c.snapshot().projectiles.size());
+            for (int i = 0; i < 120; ++i) {
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
-                sawCharging = c.snapshot().player.castPhase == CastPhase::Charging;
+                maxProj = std::max(maxProj, static_cast<int>(c.snapshot().projectiles.size()));
+                sawCharging = sawCharging || c.snapshot().player.castPhase == CastPhase::Charging;
+                if (c.snapshot().player.castPhase == CastPhase::Charging &&
+                    c.snapshot().player.chargeTime >= 1.2f - 1.0e-4f) {
+                    break;
+                }
             }
-            const bool chargingNoProj = sawCharging && c.snapshot().projectiles.empty();
+            const bool fullCharge = sawCharging && c.snapshot().player.castPhase == CastPhase::Charging &&
+                                    c.snapshot().player.chargeTime >= 1.2f - 1.0e-4f;
             raw[static_cast<std::size_t>(Action::Magic)] = false;
             in.update(raw);
             ci.input = &in;
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool channeling = c.snapshot().player.castPhase == CastPhase::Channeling &&
-                                    c.snapshot().projectiles.empty();
+            const bool channeling = c.snapshot().player.castPhase == CastPhase::Channeling;
             for (int i = 0; i < 160; ++i) {
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
             }
             const bool ended = c.snapshot().player.castPhase == CastPhase::Idle &&
                                std::fabs(c.snapshot().player.cooldownTotal - 3.0f) < 1.0e-4f &&
-                               c.snapshot().player.cooldown > 0.0f && c.snapshot().projectiles.empty();
-            ch.check(chargingNoProj && channeling && ended,
-                     "P1: RMB hold with orb enters Charging then Channeling on release, never fires basic",
-                     fmtv("charging=%d channel=%d ended=%d", sawCharging ? 1 : 0, channeling ? 1 : 0,
-                          ended ? 1 : 0));
+                               c.snapshot().player.cooldown > 0.0f;
+            ch.check(fullCharge && maxProj == 1 && channeling && ended,
+                     "C3: RMB hold with orb reaches full charge then Channeling on release (only the press basic, no extra projectile)",
+                     fmtv("full=%d maxProj=%d channel=%d ended=%d", fullCharge ? 1 : 0, maxProj,
+                          channeling ? 1 : 0, ended ? 1 : 0));
         }
 
-        // 4) 无宝珠长按：不进入 Charging/Channeling，释放只尝试一次基础弹体。
+        // 4) 无宝珠长按：按下只发 1 发基础弹，永不进入 Charging/Channeling，释放不补发。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
@@ -6683,27 +6999,31 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             in.update(raw);
             CombatTickInput ci = base;
             ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const int afterPress = static_cast<int>(c.snapshot().projectiles.size());
             bool everCharging = false;
+            int maxProj = afterPress;
             for (int i = 0; i < 90; ++i) {
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
+                maxProj = std::max(maxProj, static_cast<int>(c.snapshot().projectiles.size()));
                 everCharging = everCharging || c.snapshot().player.castPhase != CastPhase::Idle;
             }
-            const bool noAutoCast = c.snapshot().projectiles.empty();
             raw[static_cast<std::size_t>(Action::Magic)] = false;
             in.update(raw);
             ci.input = &in;
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool basicOnRelease = c.snapshot().projectiles.size() == 1 &&
-                                        c.snapshot().player.castPhase == CastPhase::Idle;
-            ch.check(!everCharging && noAutoCast && basicOnRelease,
-                     "P1: RMB hold without orb never enters Charging; release falls back to one basic",
-                     fmtv("neverCharge=%d noAuto=%d basic=%d", !everCharging ? 1 : 0, noAutoCast ? 1 : 0,
-                          basicOnRelease ? 1 : 0));
+            const bool noExtra = c.snapshot().projectiles.empty() &&
+                                 c.snapshot().player.castPhase == CastPhase::Idle;
+            ch.check(!everCharging && afterPress == 1 && maxProj <= 1 && noExtra,
+                     "C3: RMB hold without orb fires one basic on press, never enters Charging, no extra on release",
+                     fmtv("press=%d neverCharge=%d noExtra=%d", afterPress, !everCharging ? 1 : 0,
+                          noExtra ? 1 : 0));
         }
 
-        // 5) 取消语义：暂停 / 死亡 / 切场景清掉 pending gesture 且不补发基础弹体。
+        // 5) 取消语义：暂停 / 死亡 / 切场景清掉 pending gesture 且不补发额外弹体。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
@@ -6714,29 +7034,37 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             in.update(raw);
             CombatTickInput ci = base;
             ci.input = &in;
-            c.tick(kStep, ci, noQuery);
+            c.tick(kStep, ci, noQuery);   // 按下即发 1 发
             in.consumeEdges();
+            const int pressProj = static_cast<int>(c.snapshot().projectiles.size());
             // 模拟暂停：松开边沿被暂停分支 consumeEdges 吃掉，恢复时 held=false。
             raw[static_cast<std::size_t>(Action::Magic)] = false;
             in.update(raw);
             in.consumeEdges();
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool pauseCancel = !c.magicGesturePending() && c.snapshot().projectiles.empty();
+            const bool pauseCancel = !c.magicGesturePending() &&
+                                     static_cast<int>(c.snapshot().projectiles.size()) <= pressProj;
             // 死亡取消
-            raw[static_cast<std::size_t>(Action::Magic)] = true;
-            in.update(raw);
-            c.tick(kStep, ci, noQuery);
-            in.consumeEdges();
-            const bool pendingBeforeDeath = c.magicGesturePending();
-            c.debugSetHp(0);
-            raw[static_cast<std::size_t>(Action::Magic)] = false;
-            in.update(raw);
-            in.consumeEdges();
-            c.tick(kStep, ci, noQuery);
-            in.consumeEdges();
-            const bool deathCancel = pendingBeforeDeath && !c.magicGesturePending() &&
-                                     c.snapshot().projectiles.empty();
+            CombatRuntime cd;
+            cd.loadScene({}, {}, combatData, magic);
+            InputState ind;
+            std::array<bool, kActionCount> rawd{};
+            rawd[static_cast<std::size_t>(Action::Magic)] = true;
+            ind.update(rawd);
+            CombatTickInput cid = base;
+            cid.input = &ind;
+            cd.tick(kStep, cid, noQuery);
+            ind.consumeEdges();
+            const bool pendingBeforeDeath = cd.magicGesturePending();
+            cd.debugSetHp(0);
+            rawd[static_cast<std::size_t>(Action::Magic)] = false;
+            ind.update(rawd);
+            ind.consumeEdges();
+            cd.tick(kStep, cid, noQuery);
+            ind.consumeEdges();
+            const bool deathCancel = pendingBeforeDeath && !cd.magicGesturePending() &&
+                                     cd.snapshot().projectiles.size() <= 1;
             // 切场景取消
             CombatRuntime c2;
             c2.loadScene({}, {}, combatData, magic);
@@ -6757,7 +7085,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             in2.consumeEdges();
             const bool noFollowUp = c2.snapshot().projectiles.empty();
             ch.check(pauseCancel && deathCancel && sceneCancel && noFollowUp,
-                     "P1: pause/death/scene-change cancel pending RMB gesture without firing",
+                     "P1/C3: pause/death/scene-change cancel pending RMB gesture without firing extra projectiles",
                      fmtv("pause=%d death=%d scene=%d noFollow=%d", pauseCancel ? 1 : 0,
                           deathCancel ? 1 : 0, sceneCancel ? 1 : 0, noFollowUp ? 1 : 0));
         }
@@ -7199,8 +7527,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         hold.tabHeld = true;
         const bool remainsOpen = wr.tick(hold) == WheelRuntime::Result::Open && wr.open();
         WheelRuntime::Input rel = hold;
-        rel.tabHeld = false;
-        const bool releaseCancels = wr.tick(rel) == WheelRuntime::Result::Cancelled && !wr.open();
+        rel.tabHeld = false;   // C4：松开 Tab 不再取消
+        const bool releaseStaysOpen = wr.tick(rel) == WheelRuntime::Result::Open && wr.open();
+        WheelRuntime::Input toggle = hold;
+        toggle.toggleClose = true;
+        const bool releaseCancels = releaseStaysOpen && wr.tick(toggle) == WheelRuntime::Result::Cancelled && !wr.open();
         const auto tryChoice = [](WheelRuntime::Input in) -> WheelRuntime::Result {
             WheelRuntime w;
             w.tryOpen(true);
@@ -7220,7 +7551,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                              tryChoice(inReleaseSelect) == WheelRuntime::Result::CommittedWind &&
                              wr.tick(WheelRuntime::Input{}) == WheelRuntime::Result::Closed;
         ch.check(baseCan && condOk && closedTick && openOk && remainsOpen && releaseCancels && choices,
-                 "P2: wheel state machine open gating, 1/2/3 commit, 4/Esc/Tab-release cancel, selection priority",
+                 "P2/C4: wheel state machine open gating, 1/2/3 commit, 4/Esc/Tab-toggle cancel, release keeps open, selection priority",
                  fmtv("can=%d cond=%d open=%d release=%d choices=%d", baseCan ? 1 : 0, condOk ? 1 : 0,
                       openOk ? 1 : 0, releaseCancels ? 1 : 0, choices ? 1 : 0));
 
@@ -7258,7 +7589,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         std::filesystem::remove_all(p2Dir, p2ec2);
         ch.check(wheelInit && blockedByStory && blockedByDialogue && canOpen && opened && staysOpen &&
                      waterOk && fireOk && cancelKeeps && releaseKeeps && windBack,
-                 "P2: session wheel blocked by story/dialogue, commits element on 1/2/3, cancel/release keeps element",
+                 "P2/C4: session wheel blocked by story/dialogue, commits element on 1/2/3, cancel/Tab-toggle keeps element",
                  fmtv("story=%d dlg=%d open=%d stays=%d water=%d fire=%d cancel=%d rel=%d wind=%d",
                       blockedByStory ? 1 : 0, blockedByDialogue ? 1 : 0, opened ? 1 : 0,
                       staysOpen ? 1 : 0, waterOk ? 1 : 0, fireOk ? 1 : 0, cancelKeeps ? 1 : 0,

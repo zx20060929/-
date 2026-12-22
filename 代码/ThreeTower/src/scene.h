@@ -139,6 +139,12 @@ struct SkinnedInstance {
     float speed = 1.0f;
     bool playing = true;
     bool finished = false;            // one-shot clip reached its last frame
+    // C1：程序化附加姿态（主角翻滚/跳跃/受击/死亡/施法；默认单位变换不影响查看器与截图）
+    glm::vec3 animOffset{0.0f};       // 本地偏移（米，Blender 世界轴）
+    glm::vec3 animScale{1.0f};        // 本地缩放（绕脚底）
+    float animPitch = 0.0f;           // 绕本地右轴（前后倾 / 倒地），弧度
+    float animRoll = 0.0f;            // 绕本地前向轴（翻滚），弧度
+    float animPivotZ = 0.9f;          // 倾斜/翻滚枢轴高度
 
     // GPU joint matrices (texture buffer, RGBA32F, 4 texels per matrix)
     GLuint jointTbo = 0;

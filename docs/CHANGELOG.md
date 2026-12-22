@@ -3,6 +3,22 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · feat: 可玩性阶段 2 — P1 引导与手感（A4/A5/A6/A7/B3/B5/C1/C2/C3/C4）
+
+- **A4 罗盘 / 目标方向**：`hud.h/.cpp` 新增 `compassBearingDeg()`（相机前向 `(-cos yaw,-sin yaw)`，0=正前、+右）、`compassDirectionIndex()`（8 向索引）、`projectWorldToScreen()`；`HudSnapshot` 新增 `compassVisible/compassMarkers`，`drawHud` 顶部绘制罗盘条（外景三堡垒未取宝珠 / 已取宝珠后未解放建筑，方位 + 距离 + 元素色）；`objectiveText()` 追加「最近的未取宝珠堡垒：名称（方向 Nm）」；`texts.json` 新增 6 个罗盘名 + 8 个方向 + `ui.objective.nearest`。
+- **A5 情境提示系统**：`texts.json` 新增 `hints`（magic_basic / roll_dodge / knight_shield / orb_charged / indoor_magic / guardian_shield / interact 共 7 条）；`TextData` 解析并校验 id 唯一 / textKey 存在；`GameSession::showHint` / `updateContextualHints` 按状态与事件触发（村庄开场、12m 内遇敌、盾挡、得宝珠、进室内、见守护者、出现 E 提示），`once` 只弹一次；自检 `debugShowHint` 验证首次 true / 再次 false。
+- **A6 NPC 可见标记**：`HudWorldMarker` + `drawWorldMarkers`（脚底双圈 + 名牌 + 距离，30m 内）；会话在 `drawHud` 对 `dialogueKey` 交互点（4 个村庄 NPC）做 `hudViewProj` 投影填充；名牌取 `dialogues.speakerKey`。
+- **A7 俯仰下限放宽**：`camPitch_` 下限 `-0.20 → -0.75 rad`（约 43°）。**偏离方案说明**：方案建议 -0.50，但按实际施法原点（`castOrigin` 前移 0.45m、地面 z=1.5、铃盒 1.3m）计算，站在铃南 3m 时 -0.50 弹道在盒底下方，-0.75 可在 3m 命中；自检用真实 `scene_wind_outpost.glb` 锚点断言 -0.75 命中 `S4_bell_01` 发出 `ring`、旧 -0.20 未命中。相机室外高度图采样 / 室内 raycast 避障沿用既有逻辑。
+- **B3 受击警觉**：`ActorRuntime` 每个 actor 记录 `hitAlertTime=2.0s`（applyHit/applyNeutralHit 置位、tick 递减、重生清零），新增 `hitAlerted()`；`AiRuntime` 受击 2s 内强制 `canDetect=true` 且 leash ×1.5；自检 9m（>8m 探测）命中后进入 Chase（用无元素物理命中避免风硬直打断 FSM）。
+- **B5 接触伤害**：`kContactExtraRadius 0.5 → 0.2`；`enemies.json` Knight / 三队长 `contactDamageHalf 2→1`（0.5 心）、Millstone/Sludge/AshGuard `2→0`；自检 radius+0.3 不触发、近身触发 1 半心、逐敌人配置正确。
+- **C1 程序化主角动画**：`SkinnedInstance` 新增 `animOffset/animScale/animPitch/animRoll/animPivotZ`（默认单位变换；`scene.cpp` 仅在非单位时叠加，`--selftest` 23 图不变）；`player.h/.cpp` 新增纯逻辑 `computePlayerPoseDelta`（翻滚绕前向 360°+压低 0.25m、跳跃拉伸 1.08、落地压缩 0.9、受击后仰、死亡 0.8s 倒地、蓄力/通道轻倾）；会话在角色渲染处写入姿态，并在施法/手势期间让角色面向相机瞄准方向；落地时置 0.12s 压缩。
+- **C2 移动加减速 + 朝向角速度**：`PlayerConfig` 新增 `accel=50 / decel=60 / airAccel=20 / turnRateDeg=720`（`accel<=0` 回退旧瞬时行为）；`player.cpp` 水平移动改为速度逼近（地面/空中/停止用不同加速度），朝向改为最短角插值；`PlayerState.speed` 取实际速度。既有坡面贴地测试设 `accel=0` 保持原 20 帧位移可比；自检 0→90% 速度 0.12s、停止 0.10s、单帧转角 ≤720°/s 且不瞬转。
+- **C3 基础魔法按下即发**：`processMagicGesture` 改为按下（Idle、冷却结束）立即 `tryBasicCast`（1 帧内生成弹体）；按住 ≥0.25s 且有宝珠进入 Charging（`chargeTime` 延续按住时长，满蓄仍 1.2s），松开未满取消、不补发；无宝珠按住不蓄力、释放不补发。同步改写既有 5 条 P1 手势断言为新语义并新增「按下 1 帧内生成弹体」断言。
+- **C4 数字键直接切换元素 / 轮盘 Tab 开关**：新增 `elementFromHotkeySlot()`；会话正常 gameplay 下 1/2/3 立即 `selectElement`（不冻结世界，对话/轮盘分支优先消费）；`WheelRuntime::Input` 新增 `toggleClose`，松开 Tab 不再取消、再按 Tab 关闭；HUD 轮盘/暂停/底部提示文案同步。
+- **改了哪些路径**：`代码/ThreeTower/src/game/{hud.h,hud.cpp,texts.h,texts.cpp,actor.h,actor.cpp,ai.cpp,combat.h,combat.cpp,player.h,player.cpp,scene?}`（scene 在 `代码/ThreeTower/src/{scene.h,scene.cpp}`）、`代码/ThreeTower/src/game/{session.h,session.cpp,selftest.cpp}`、`资源/玩法数据/{texts.json,enemies.json}`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
+- **验证**：MinGW g++ 构建通过；`ThreeTower.exe --game-selftest` **242 PASS / 0 failure(s)**（233 → 242，新增 9 条 + 改写 C3 手势断言）；`ThreeTower.exe --selftest selftest_shots` 23 张截图 / 109 项 / `0 failure(s)`。
+- **已知验证边界**：C1 姿态与 A3/A4/A6 视觉、A5 提示节奏仅做了纯逻辑/投影/数据断言，尚未由人工实机观感确认；A7 采用 -0.75 rad（偏离方案 -0.50，理由见上）。
+
 ## 2026-12-23 · fix: 可玩性阶段 1 审查修复（A1 门口触发解析自检 / B1 预警圈半径 / B2 真实 COL 墙与跃砸撞墙回归）
 
 - **A1 集成自检**：新增 `resolveOutdoorDoorTrigger()`（`world.h/.cpp`，纯逻辑：跳过 disarmDoorId、水平 ≤ radius 且 |dz| ≤ 3.5、门控通过记 `door` / 未通过记 `lockedDoor`），`session.cpp::handleWorldTriggers` 改为统一调用该函数；自检用真实外景门锚点验证 3 扇门控 / 3 扇无门控 / disarm / 离开触发圈 / grantOrb 写档后重新读档持珠可触发。

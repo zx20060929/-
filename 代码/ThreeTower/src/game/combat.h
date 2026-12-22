@@ -128,6 +128,9 @@ struct MeleeSwingEvent {
     float yaw = 0.0f;          // 实际挥击朝向 yaw（0 = 面向 -Y）
 };
 
+// C4：数字键 1/2/3 直接切换元素（slot 1..3 → Wind/Water/Fire）；返回是否有效。
+bool elementFromHotkeySlot(int slot, Element& out);
+
 struct CombatSnapshot {
     PlayerCombatState player;
     std::vector<Projectile> projectiles;

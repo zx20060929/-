@@ -10,7 +10,7 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kEnemyCenterZ = 0.9f;          // 敌人受击球心相对脚底的高度
-constexpr float kContactExtraRadius = 0.5f;    // 接触判定在敌人半径外的额外水平距离
+constexpr float kContactExtraRadius = 0.2f;    // B5：接触判定在敌人半径外的额外水平距离（0.5 -> 0.2）
 constexpr float kContactMaxHeightDiff = 1.8f;  // 接触判定允许的最大高度差
 constexpr float kHurtFlashDuration = 0.25f;
 constexpr float kChargeEps = 1.0e-4f;          // 蓄力达标比较的浮点容差
@@ -634,11 +634,15 @@ void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in, con
         cancelPendingGesture();
         return;
     }
-    // 1) 按下：记录手势与当时元素，不立即发射。
-    if (input->pressed(Action::Magic) && !rmbPending_ && player_.castPhase == CastPhase::Idle) {
+    // C3：按下即发基础弹（1 帧内生成弹体），并记录手势以便长按继续蓄力。
+    if (input->pressed(Action::Magic) && !rmbPending_ && player_.castPhase == CastPhase::Idle &&
+        player_.cooldown <= 0.0f) {
+        const Element el = player_.element;
         rmbPending_ = true;
-        rmbElement_ = player_.element;
+        rmbElement_ = el;
         rmbHoldTime_ = 0.0f;
+        tryBasicCast(el, in.aimOrigin, in.aimDir, query);
+        return;
     }
     if (!rmbPending_) {
         // 无手势时仍要推进 debugBeginCharge / 其他路径进入的 Charging（旧自检入口）。
@@ -649,7 +653,7 @@ void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in, con
         }
         return;
     }
-    // 2) 已进入 Charging：按住继续蓄力（已到阈值），松开释放 → Channeling。
+    // 2) 已进入 Charging：按住继续蓄力（已到阈值），松开释放 → Channeling；未蓄满松开则取消。
     if (player_.castPhase == CastPhase::Charging) {
         if (input->released(Action::Magic)) {
             rmbPending_ = false;
@@ -667,12 +671,10 @@ void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in, con
         rmbHoldTime_ = 0.0f;
         return;
     }
-    // 3) 仍未达标：松开 → 释放时尝试一次基础弹体（与蓄力互斥，绝不双发）。
+    // 3) 仍未进入 Charging：松开只结束手势（基础弹已在按下时发射，不再补发）。
     if (input->released(Action::Magic)) {
-        const Element el = rmbElement_;
         rmbPending_ = false;
         rmbHoldTime_ = 0.0f;
-        tryBasicCast(el, in.aimOrigin, in.aimDir, query);
         return;
     }
     if (!input->held(Action::Magic)) {
@@ -683,12 +685,12 @@ void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in, con
     }
     rmbHoldTime_ += dt;
     const SpellDef* sp = magic_ ? magic_->findSpell(std::string(elementName(rmbElement_))) : nullptr;
-    // 4) 按住达到 chargeTime 且拥有对应宝珠（且冷却已好）→ 进入 Charging 表现。
-    if (sp && orbUnlocked(rmbElement_) && player_.cooldown <= 0.0f &&
-        rmbHoldTime_ + kChargeEps >= sp->charged.chargeTime) {
+    // 4) 按住 >= 0.25s 且拥有对应宝珠 → 进入 Charging（chargeTime 延续已按住时长，满蓄仍为 chargeTime）。
+    constexpr float kChargeHoldStart = 0.25f;
+    if (sp && orbUnlocked(rmbElement_) && rmbHoldTime_ + kChargeEps >= kChargeHoldStart) {
         player_.element = rmbElement_;
         startCharge(rmbElement_);
-        player_.chargeTime = sp->charged.chargeTime;   // 已蓄满，松开即进入通道
+        player_.chargeTime = std::min(rmbHoldTime_, sp->charged.chargeTime);
     }
 }
 
@@ -1294,6 +1296,16 @@ void CombatRuntime::debugGrantOrbs(unsigned mask)
 {
     debugOrbMask_ = mask;
     lastOrbMask_ = mask;   // 同步清除上一次 tick 遗留的有效掩码，避免 debug 路径读到过期宝珠
+}
+
+bool elementFromHotkeySlot(int slot, Element& out)
+{
+    switch (slot) {
+    case 1: out = Element::Wind; return true;
+    case 2: out = Element::Water; return true;
+    case 3: out = Element::Fire; return true;
+    default: return false;
+    }
 }
 
 bool CombatRuntime::selectElement(Element element)

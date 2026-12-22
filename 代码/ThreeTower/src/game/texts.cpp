@@ -111,6 +111,38 @@ bool TextData::load(const std::filesystem::path& dataDir, std::string& error)
         return false;
     }
 
+    // ---- hints（A5 情境提示）：id 唯一，textKey 必须存在于 strings ----
+    if (const json::Value* hintValues = root.find("hints")) {
+        if (!hintValues->isArray()) {
+            error = "texts.json: 'hints' must be an array";
+            return false;
+        }
+        std::unordered_set<std::string> ids;
+        int hi = 0;
+        for (const json::Value& hv : hintValues->array) {
+            const std::string ctx = "texts.json.hints[" + std::to_string(hi++) + "]";
+            if (!hv.isObject()) {
+                error = ctx + ": must be an object";
+                return false;
+            }
+            HintDef h;
+            if (!readStr(hv, "id", h.id, true, error, ctx) ||
+                !readStr(hv, "textKey", h.textKey, true, error, ctx)) {
+                return false;
+            }
+            if (!ids.insert(h.id).second) {
+                error = ctx + ": duplicate hint id '" + h.id + "'";
+                return false;
+            }
+            if (!readFlag(hv, "once", h.once, false, error, ctx)) return false;
+            if (candidate.strings_.find(h.textKey) == candidate.strings_.end()) {
+                error = ctx + ": text key '" + h.textKey + "' not found in strings";
+                return false;
+            }
+            candidate.hints_.push_back(std::move(h));
+        }
+    }
+
     // ---- dialogues（M6 村庄 NPC 对话）：每个对话 1..2 个选项，所有文本 key 必须在 strings 中 ----
     if (const json::Value* dlgValues = root.find("dialogues")) {
         if (!dlgValues->isArray()) {
@@ -319,6 +351,14 @@ const std::vector<std::string>& TextData::narrative(const std::string& name) con
     static const std::vector<std::string> kEmpty;
     auto it = narratives_.find(name);
     return it == narratives_.end() ? kEmpty : it->second;
+}
+
+
+const HintDef* TextData::findHint(const std::string& id) const
+{
+    for (const HintDef& h : hints_)
+        if (h.id == id) return &h;
+    return nullptr;
 }
 
 } // namespace game

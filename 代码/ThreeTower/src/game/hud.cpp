@@ -433,7 +433,7 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
         ImGui::BulletText("Shift：翻滚（带无敌帧）");
         ImGui::BulletText("鼠标左键：三段无元素近战普攻（连续点击接续连击）");
         ImGui::BulletText("鼠标右键：元素魔法——轻按释放基础弹体，按住蓄力达标松开进入强化通道");
-        ImGui::BulletText("按住 Tab：打开元素轮盘；1/2/3 选择风/水/火，4 / Esc / 松开 Tab 取消（轮盘打开时世界冻结）");
+        ImGui::BulletText("1/2/3 直接切换风/水/火（不冻结世界）；按 Tab 打开元素轮盘（打开时世界冻结），再按 Tab / 4 / Esc 取消");
         ImGui::BulletText("E：调查 / 拾取 / 对话 / 关闭手记");
         ImGui::BulletText("H：开关底部操作提示");
         ImGui::BulletText("滚轮：调整镜头距离；F3：调试信息");
@@ -876,11 +876,69 @@ void drawWheel(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
                        IM_COL32(206, 212, 224, 190), st);
         }
     }
-    const char* hint = "1 / 2 / 3 选择风 / 水 / 火并立即切换 · 4 / Esc / 松开 Tab 取消";
+    const char* hint = "1 / 2 / 3 选择风 / 水 / 火并立即切换 · 再按 Tab / 4 / Esc 取消";
     constexpr float kHintSize = 14.0f;
     const ImVec2 hs = calcTextSize(font, kHintSize, hint);
     drawTextAt(dl, font, kHintSize, ImVec2(x + (panelW - hs.x) * 0.5f, y + panelH - 30.0f),
                IM_COL32(214, 218, 226, 190), hint);
+}
+
+// A4：顶部罗盘条（外景三堡垒 / 已取宝珠后的建筑方位与距离）。
+void drawCompass(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (!snap.compassVisible || snap.compassMarkers.empty()) return;
+    const float w = std::min(520.0f, ds.x * 0.62f);
+    const float h = 38.0f;
+    const float x = (ds.x - w) * 0.5f;
+    const float y = 64.0f;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(16, 18, 24, 150), 10.0f);
+    dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(220, 226, 236, 60), 10.0f, 0, 1.2f);
+    // 中心刻度与 ±45° 刻度
+    for (int i = -2; i <= 2; ++i) {
+        const float tx = x + w * 0.5f + (static_cast<float>(i) * 45.0f / 90.0f) * (w * 0.5f - 18.0f);
+        const float len = (i == 0) ? 10.0f : 5.0f;
+        dl->AddLine(ImVec2(tx, y + 4.0f), ImVec2(tx, y + 4.0f + len),
+                    IM_COL32(230, 230, 235, i == 0 ? 190 : 90), i == 0 ? 2.0f : 1.0f);
+    }
+    for (const HudCompassMarker& m : snap.compassMarkers) {
+        const float bearing = std::clamp(m.bearingDeg, -90.0f, 90.0f);
+        const float cx = x + w * 0.5f + (bearing / 90.0f) * (w * 0.5f - 18.0f);
+        const ImU32 col = IM_COL32(static_cast<int>(std::clamp(m.color.r, 0.0f, 1.0f) * 255.0f),
+                                   static_cast<int>(std::clamp(m.color.g, 0.0f, 1.0f) * 255.0f),
+                                   static_cast<int>(std::clamp(m.color.b, 0.0f, 1.0f) * 255.0f),
+                                   m.primary ? 245 : 185);
+        const float r = m.primary ? 7.5f : 5.5f;
+        const ImVec2 c(cx, y + 19.0f);
+        dl->AddQuadFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r),
+                          ImVec2(c.x - r, c.y), col);
+        dl->AddQuad(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r),
+                    ImVec2(c.x - r, c.y), IM_COL32(12, 12, 16, 220), 1.2f);
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%s %dm", m.label.c_str(), static_cast<int>(std::lround(m.distance)));
+        const ImVec2 ts = calcTextSize(font, 11.0f, buf);
+        const float lx = std::clamp(c.x - ts.x * 0.5f, x, std::max(x, x + w - ts.x));
+        drawTextAt(dl, font, 11.0f, ImVec2(lx, y + h + 2.0f), withAlpha(col, m.primary ? 235 : 170), buf);
+    }
+}
+
+// A6：NPC 可见标记（脚底光圈 + 名牌 + 距离；30m 内显示）。
+void drawWorldMarkers(ImDrawList* dl, const HudSnapshot& snap, ImFont* font)
+{
+    for (const HudWorldMarker& m : snap.worldMarkers) {
+        if (!m.visible) continue;
+        const ImU32 col = IM_COL32(255, 224, 150, 230);
+        const ImVec2 feet(m.feetPos.x, m.feetPos.y);
+        dl->AddCircle(feet, 20.0f, IM_COL32(255, 224, 150, 110), 28, 2.0f);
+        dl->AddCircle(feet, 26.0f, IM_COL32(255, 224, 150, 55), 28, 1.2f);
+        dl->AddCircleFilled(feet, 3.5f, col, 12);
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%s · %dm", m.label.c_str(), static_cast<int>(std::lround(m.distance)));
+        const ImVec2 ts = calcTextSize(font, 13.0f, buf);
+        const ImVec2 pos(m.screenPos.x - ts.x * 0.5f, m.screenPos.y - 18.0f);
+        dl->AddRectFilled(ImVec2(pos.x - 4.0f, pos.y - 2.0f), ImVec2(pos.x + ts.x + 4.0f, pos.y + ts.y + 2.0f),
+                          IM_COL32(14, 16, 22, 145), 4.0f);
+        drawTextAt(dl, font, 13.0f, pos, col, buf);
+    }
 }
 
 // A3：屏幕中心准星（元素色圆点 + 四向短刻度；蓄力外扩进度环；冷却时暗环）。
@@ -917,6 +975,38 @@ void drawCrosshair(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds)
 }
 
 } // namespace
+
+float compassBearingDeg(float camYaw, const glm::vec2& playerPos, const glm::vec2& targetPos)
+{
+    const glm::vec2 f(-std::cos(camYaw), -std::sin(camYaw));
+    const glm::vec2 r(-std::sin(camYaw), std::cos(camYaw));
+    const glm::vec2 d = targetPos - playerPos;
+    const float fwd = glm::dot(d, f);
+    const float rgt = glm::dot(d, r);
+    return glm::degrees(std::atan2(rgt, fwd));
+}
+
+int compassDirectionIndex(float dx, float dy)
+{
+    // 0=N(+Y), 1=NE, 2=E(+X), 3=SE, 4=S(-Y), 5=SW, 6=W(-X), 7=NW
+    const float ang = std::atan2(dx, dy);   // 0 = +Y (north), + = clockwise toward east
+    float deg = glm::degrees(ang);
+    if (deg < 0.0f) deg += 360.0f;
+    int idx = static_cast<int>(std::lround(deg / 45.0f)) % 8;
+    return idx;
+}
+
+bool projectWorldToScreen(const glm::mat4& viewProj, const glm::vec3& world, const glm::vec2& displaySize,
+                          glm::vec2& outScreen, float& outDepth)
+{
+    const glm::vec4 clip = viewProj * glm::vec4(world, 1.0f);
+    if (clip.w <= 0.05f) return false;
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    if (ndc.z < -1.0f || ndc.z > 1.0f) return false;
+    outScreen = glm::vec2((ndc.x * 0.5f + 0.5f) * displaySize.x, (1.0f - (ndc.y * 0.5f + 0.5f)) * displaySize.y);
+    outDepth = clip.w;
+    return true;
+}
 
 CrosshairState computeCrosshair(const HudSnapshot& snap)
 {
@@ -976,6 +1066,8 @@ void drawHud(HudSnapshot& snap)
     drawCastBar(dl, snap, ds, font, currentElementColor);           // 6
     drawInfoPanel(snap);                                            // 7（F3 调试信息，默认隐藏）
     drawObjective(dl, snap, ds, font);                              // 15 当前目标
+    drawCompass(dl, snap, ds, font);                                // A4 顶部罗盘
+    drawWorldMarkers(dl, snap, font);                               // A6 NPC 可见标记
     drawSequenceProgress(dl, snap, ds, font);                       // 11b
     drawToast(dl, snap, ds, font);                                  // 8
     drawFloatTexts(dl, snap, font);                                 // 12 伤害/状态飘字

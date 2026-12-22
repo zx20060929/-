@@ -164,6 +164,10 @@ public:
     std::string objectiveText() const;
     bool controlsHintEnabled() const { return controlsHintEnabled_; }
     void debugToggleControlsHint() { controlsHintEnabled_ = !controlsHintEnabled_; }
+    // A5：情境提示自检钩子（首次 true，once 提示第二次 false）。
+    bool debugShowHint(const std::string& id) { return showHintOnce(id); }
+    // A4/A6：罗盘标签（door id → texts 后缀）。
+    static std::string doorCompassSuffix(const std::string& doorId);
     // ---- P6：元素反应瞬态 FOV / Bloom 调制（不永久覆盖用户设置）----
     float effectiveFovDeg() const;
     float bloomIntensityScale() const;
@@ -236,6 +240,10 @@ private:
     void beginStory(const std::string& name);
     void advanceStory(float dt);
     void updateEndingTrigger();
+    // A5：情境提示（texts.json hints；once 只弹一次）。
+    bool showHintOnce(const std::string& id);
+    void showHint(const std::string& id, float duration = 4.0f);
+    void updateContextualHints();
     // 已彻底解放的建筑数（clean_[i] 且其守护者 defeatFlag 已写入）；目标与终章共用同一完成条件。
     int liberatedBuildingCount() const;
     void openDialogue(const std::string& id);
@@ -435,6 +443,9 @@ private:
     std::string dialogueId_;
     int dialogueReplyOption_ = -1;                       // -1 选选项；>=0 显示 reply
     bool controlsHintEnabled_ = true;                    // H 开关底部操作提示
+    std::unordered_set<std::string> shownHints_;         // A5：已弹过的情境提示 id
+    float landSquashTimer_ = 0.0f;                       // C1：落地压缩剩余（0.12s）
+    float deadTime_ = 0.0f;                              // C1：死亡演出已时长
     WheelRuntime wheel_;                                 // P2 Tab 元素轮盘（打开时冻结世界）
     CinematicRuntime cinematic_;                         // M3 演出时间线
     std::vector<PuzzleEffectDef> cinematicEndEffects_;   // 当前演出结束（或跳过后）效果

@@ -222,11 +222,14 @@ void AiRuntime::tick(float dt, ActorRuntime& actors, const glm::vec3& playerPos,
             const float speedMul = std::max(0.0f, actors.speedMultiplier(i));
             const float moveSpeed = d->ai.moveSpeed * speedMul;
             const float patrolSpeed = d->ai.patrolSpeed * speedMul;
-            const bool canDetect = playerAlive && dist <= d->ai.detectRadius;
+            // B3：受击警觉（2s 内）强制进入追击，并把 leash 放宽到 1.5×。
+            const bool alerted = actors.hitAlerted(i);
+            const bool canDetect = playerAlive && (dist <= d->ai.detectRadius || alerted);
+            const float leash = alerted ? d->ai.leashRadius * 1.5f : d->ai.leashRadius;
 
             // 脱战（离出生点超 leash）：放弃追击回巡逻（先回出生点方向）。
             if (e.state != AiState::Patrol && e.state != AiState::Attack &&
-                homeDist > d->ai.leashRadius) {
+                homeDist > leash) {
                 e.state = AiState::Patrol;
                 e.stateTime = 0.0f;
                 e.patrolIndex = 0;
@@ -245,13 +248,13 @@ void AiRuntime::tick(float dt, ActorRuntime& actors, const glm::vec3& playerPos,
                     break;
                 }
                 case AiState::Patrol: {
-                    if (canDetect && homeDist <= d->ai.leashRadius) {
+                    if (canDetect && homeDist <= leash) {
                         e.state = AiState::Chase;
                         e.stateTime = 0.0f;
                         break;
                     }
                     //  leash 外：先向 home 走；回到 leash 内再沿巡逻点循环。
-                    if (homeDist > d->ai.leashRadius * 0.9f) {
+                    if (homeDist > leash * 0.9f) {
                         e.moving = moveToward(e, actors, e.home, patrolSpeed, 0.5f, query, dt);
                         break;
                     }

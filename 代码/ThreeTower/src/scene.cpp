@@ -834,8 +834,22 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
     if (it.skinIndex >= 0) {
         const SkinnedInstance& in = scene.skins[it.skinIndex];
         // joint matrices already place vertices in glTF scene space; baseModel is the glTF->Blender conversion
-        model = glm::translate(glm::mat4(1.0f), in.place) *
-                glm::rotate(glm::mat4(1.0f), in.yaw, glm::vec3(0, 0, 1)) * model;
+        glm::mat4 root = glm::translate(glm::mat4(1.0f), in.place) *
+                         glm::rotate(glm::mat4(1.0f), in.yaw, glm::vec3(0, 0, 1));
+        // C1：仅当附加姿态非单位变换时应用（查看器 / --selftest 默认路径矩阵不变）。
+        const bool hasPose = in.animPitch != 0.0f || in.animRoll != 0.0f ||
+                             in.animOffset != glm::vec3(0.0f) || in.animScale != glm::vec3(1.0f);
+        if (hasPose) {
+            const glm::mat4 local =
+                glm::translate(glm::mat4(1.0f), in.animOffset) *
+                glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, in.animPivotZ)) *
+                glm::rotate(glm::mat4(1.0f), in.animRoll, glm::vec3(0.0f, -1.0f, 0.0f)) *
+                glm::rotate(glm::mat4(1.0f), in.animPitch, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -in.animPivotZ)) *
+                glm::scale(glm::mat4(1.0f), in.animScale);
+            root = root * local;
+        }
+        model = root * model;
         return true;
     }
     // M3: 静态 item 世界位姿覆盖（移动 Shade 等；围绕原 baseModel 平移点旋转）。

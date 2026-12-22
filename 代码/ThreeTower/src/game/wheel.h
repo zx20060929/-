@@ -1,4 +1,4 @@
-// P2：Tab 元素轮盘纯逻辑状态机（按住 Tab 打开、1/2/3 选择风/水/火并立即提交、4/Esc/松开 Tab 取消）。
+// P2/C4：Tab 元素轮盘纯逻辑状态机（按 Tab 打开/再按 Tab 关闭、1/2/3 选择风/水/火并立即提交、4/Esc 取消）。
 // 不含 GL / GLFW / ImGui 依赖，可 headless 自检。轮盘只含 风/水/火/取消 四个槽：
 // 左键普攻与右键元素魔法不进入轮盘。
 #pragma once
@@ -39,7 +39,8 @@ public:
         bool slot3 = false;     // 3 pressed：火
         bool slot4 = false;     // 4 pressed：取消
         bool esc = false;       // Esc pressed：取消
-        bool tabHeld = false;   // Tab 当前是否仍按住（松开且未选择 → 取消）
+        bool tabHeld = false;   // 兼容旧字段（C4 起不再因松开 Tab 取消）
+        bool toggleClose = false; // C4：轮盘打开时再按 Tab → 取消关闭
     };
 
     // allowed 来自 canOpenWheel；已打开或不允许时返回 false。
@@ -48,7 +49,7 @@ public:
     bool open() const { return open_; }
 
     // 仅在打开状态处理输入；关闭态返回 Result::Closed。
-    // 优先级：1/2/3 选择提交 > 4 取消 > Esc 取消 > Tab 松开取消 > 保持打开。
+    // 优先级：1/2/3 选择提交 > 4 取消 > Esc 取消 > Tab 再按关闭 > 保持打开。
     Result tick(const Input& in);
 
 private:

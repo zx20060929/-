@@ -15,7 +15,67 @@ namespace {
 // 不影响从悬挑下方通过。
 constexpr float kLedgeBlockHeight = 1.3f;
 
+// C2：最短角插值（朝目标 yaw 最多转 maxStep 弧度）。
+float turnTowardYaw(float cur, float target, float maxStep)
+{
+    float d = target - cur;
+    d = std::atan2(std::sin(d), std::cos(d));
+    if (std::fabs(d) <= maxStep || maxStep <= 0.0f) return target;
+    return cur + std::copysign(maxStep, d);
+}
+
 } // namespace
+
+PlayerPoseDelta computePlayerPoseDelta(float rollTime, float rollDuration, bool grounded, float airTime,
+                                       float velZ, float landSquash, float hurtFlash,
+                                       float hurtFlashDuration, bool dead, float deadTime, int castPhase)
+{
+    PlayerPoseDelta p;
+    const float kPi = 3.14159265358979323846f;
+    if (dead) {
+        // 死亡：0.8s 内倒地（绕本地右轴 90°），身体略下沉。
+        const float t = std::clamp(deadTime / 0.8f, 0.0f, 1.0f);
+        const float s = t * t * (3.0f - 2.0f * t);
+        p.pitch = -s * kPi * 0.5f;
+        p.offset.z = -0.12f * s;
+        p.scale = glm::vec3(1.0f, 1.0f, 1.0f - 0.04f * s);
+        return p;
+    }
+    // 翻滚：绕前向轴 360°，压低 0.25m。
+    if (rollTime > 0.0f && rollDuration > 1.0e-4f) {
+        const float prog = std::clamp(1.0f - rollTime / rollDuration, 0.0f, 1.0f);
+        p.roll = prog * 2.0f * kPi;
+        p.offset.z = -0.25f * std::sin(prog * kPi);
+    }
+    // 跳跃 / 空中：起跳拉伸，下落轻微拉伸。
+    if (!grounded) {
+        const float stretch = velZ > 0.0f ? 1.08f : 1.04f;
+        p.scale = glm::vec3(1.0f / std::sqrt(stretch), 1.0f / std::sqrt(stretch), stretch);
+        p.pitch += 0.05f;
+    }
+    // 落地压缩（0.12s 内由强到弱）。
+    if (landSquash > 0.0f) {
+        const float s = std::clamp(landSquash, 0.0f, 1.0f);
+        p.scale = glm::vec3(1.0f + 0.07f * s, 1.0f + 0.07f * s, 1.0f - 0.12f * s);
+        p.offset.z -= 0.05f * s;
+    }
+    // 受击：后仰 + 轻微下沉。
+    if (hurtFlash > 0.0f && hurtFlashDuration > 1.0e-4f) {
+        const float s = std::clamp(hurtFlash / hurtFlashDuration, 0.0f, 1.0f);
+        p.pitch += 0.22f * s;
+        p.offset.z -= 0.03f * s;
+    }
+    // 施法：蓄力后仰 / 通道前倾（轻微，不抢动作）。
+    if (castPhase == 1) {
+        p.pitch -= 0.06f;
+        p.scale.z *= 1.02f;
+    } else if (castPhase == 2) {
+        p.pitch -= 0.09f;
+        p.offset.z += 0.02f;
+    }
+    (void)airTime;
+    return p;
+}
 
 bool PlayerController::init(const Terrain& terrain, glm::vec3 spawn, std::string& error)
 {
@@ -99,9 +159,23 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm
     const float g = config_.gravity;
     const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
 
+    // ---- horizontal velocity (C2：加减速；speedOverride 翻滚保持瞬时) ----
+    glm::vec2 curVel(state_.vel.x, state_.vel.y);
+    const glm::vec2 targetVel = dir * (inLen > 1.0e-5f ? speed : 0.0f);
+    if (input.speedOverride > 0.0f || config_.accel <= 0.0f) {
+        curVel = targetVel;
+    } else {
+        const float accel = state_.grounded ? (inLen > 1.0e-5f ? config_.accel : config_.decel) : config_.airAccel;
+        const glm::vec2 delta = targetVel - curVel;
+        const float dl = glm::length(delta);
+        const float maxDelta = std::max(0.0f, accel) * dt;
+        if (dl > maxDelta && dl > 1.0e-6f) curVel += delta / dl * maxDelta;
+        else curVel = targetVel;
+    }
+
     // ---- horizontal movement ----
-    float nx = state_.pos.x + dir.x * speed * dt + input.externalDisplacement.x;
-    float ny = state_.pos.y + dir.y * speed * dt + input.externalDisplacement.y;
+    float nx = state_.pos.x + curVel.x * dt + input.externalDisplacement.x;
+    float ny = state_.pos.y + curVel.y * dt + input.externalDisplacement.y;
     const float margin = config_.boundsMargin;
     nx = std::clamp(nx, terrain_->xMin() + margin, terrain_->xMax() - margin);
     ny = std::clamp(ny, terrain_->yMin() + margin, terrain_->yMax() - margin);
@@ -117,6 +191,7 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm
             state_.blockedBySlope = true;
             nx = state_.pos.x;
             ny = state_.pos.y;
+            curVel = glm::vec2(0.0f);
         } else {
             state_.pos.x = nx;
             state_.pos.y = ny;
@@ -136,8 +211,14 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm
         state_.pos.y = ny;
         movedHorizontally = moveDist > 1.0e-6f;
     }
-    if (inLen > 1.0e-5f) state_.yaw = std::atan2(dir.x, -dir.y);
-    state_.speed = (inLen > 1.0e-5f && (state_.grounded ? movedHorizontally : true)) ? speed : 0.0f;
+    if (inLen > 1.0e-5f) {
+        const float targetYaw = std::atan2(dir.x, -dir.y);
+        const float maxStep = config_.turnRateDeg > 0.0f ? glm::radians(config_.turnRateDeg) * dt : 1.0e9f;
+        state_.yaw = turnTowardYaw(state_.yaw, targetYaw, maxStep);
+    }
+    state_.vel.x = curVel.x;
+    state_.vel.y = curVel.y;
+    state_.speed = (state_.grounded ? movedHorizontally : true) ? glm::length(curVel) : 0.0f;
 
     // ---- vertical movement ----
     if (state_.grounded) {
@@ -172,8 +253,6 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm
             }
         }
     }
-    if (state_.grounded) state_.vel.x = state_.vel.y = 0.0f;
-
     // ---- building / fortress COL_* walls (M1b); no-op for M1a when no collision world is bound ----
     if (collision_ && !collision_->empty()) {
         bool hitCeiling = false;
@@ -192,9 +271,23 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
     const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
     const bool hasWorld = collision_ && !collision_->empty();
 
+    // ---- horizontal velocity (C2：加减速；speedOverride 翻滚保持瞬时) ----
+    glm::vec2 curVel(state_.vel.x, state_.vel.y);
+    const glm::vec2 targetVel = dir * (inLen > 1.0e-5f ? speed : 0.0f);
+    if (input.speedOverride > 0.0f || config_.accel <= 0.0f) {
+        curVel = targetVel;
+    } else {
+        const float accel = state_.grounded ? (inLen > 1.0e-5f ? config_.accel : config_.decel) : config_.airAccel;
+        const glm::vec2 delta = targetVel - curVel;
+        const float dl = glm::length(delta);
+        const float maxDelta = std::max(0.0f, accel) * dt;
+        if (dl > maxDelta && dl > 1.0e-6f) curVel += delta / dl * maxDelta;
+        else curVel = targetVel;
+    }
+
     // ---- horizontal movement on mesh ground ----
-    const float nx = state_.pos.x + dir.x * speed * dt + input.externalDisplacement.x;
-    const float ny = state_.pos.y + dir.y * speed * dt + input.externalDisplacement.y;
+    const float nx = state_.pos.x + curVel.x * dt + input.externalDisplacement.x;
+    const float ny = state_.pos.y + curVel.y * dt + input.externalDisplacement.y;
     bool movedHorizontally = false;
     if (state_.grounded) {
         const float oldZ = state_.pos.z;
@@ -211,6 +304,7 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
                                                  ledgeZ, ledgeN);
             if (hasLedge) {
                 state_.blockedBySlope = true;
+                curVel = glm::vec2(0.0f);
             } else {
                 // Walked off a ledge: keep moving and start falling.
                 state_.pos.x = nx;
@@ -223,6 +317,7 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
             const float slopeDeg = glm::degrees(std::acos(glm::clamp(std::fabs(supN.z), 0.0f, 1.0f)));
             if (rise > 0.02f && slopeDeg > config_.maxSlopeDeg) {
                 state_.blockedBySlope = true;
+                curVel = glm::vec2(0.0f);
             } else {
                 state_.pos.x = nx;
                 state_.pos.y = ny;
@@ -235,8 +330,14 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
         state_.pos.y = ny;
         movedHorizontally = true;
     }
-    if (inLen > 1.0e-5f) state_.yaw = std::atan2(dir.x, -dir.y);
-    state_.speed = (inLen > 1.0e-5f && (state_.grounded ? movedHorizontally : true)) ? speed : 0.0f;
+    if (inLen > 1.0e-5f) {
+        const float targetYaw = std::atan2(dir.x, -dir.y);
+        const float maxStep = config_.turnRateDeg > 0.0f ? glm::radians(config_.turnRateDeg) * dt : 1.0e9f;
+        state_.yaw = turnTowardYaw(state_.yaw, targetYaw, maxStep);
+    }
+    state_.vel.x = curVel.x;
+    state_.vel.y = curVel.y;
+    state_.speed = (state_.grounded ? movedHorizontally : true) ? glm::length(curVel) : 0.0f;
 
     // ---- wall / ceiling push-out ----
     if (hasWorld) {
@@ -280,7 +381,6 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
                                        state_.grounded, hitCeiling);
         }
     }
-    if (state_.grounded) state_.vel.x = state_.vel.y = 0.0f;
 }
 
 } // namespace game

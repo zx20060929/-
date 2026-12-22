@@ -31,7 +31,7 @@ WheelRuntime::Result WheelRuntime::tick(const Input& in)
         open_ = false;
         return Result::CommittedFire;
     }
-    if (in.slot4 || in.esc || !in.tabHeld) {
+    if (in.slot4 || in.esc || in.toggleClose) {
         open_ = false;
         return Result::Cancelled;
     }
