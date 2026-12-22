@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · fix: P6 审查修复与 P7 集成验收（双向构建 / 自检 / 性能 / 文档校准）
+
+- **P6 审查修复**：`aimRayHitsReactionTarget` 增加 `projectileRadius` —— 敌人首命中判定改用实际弹体碰撞半径 `def->radius + p.radius`（新增擦边敌人回归到 P4 自检）；P6 自检补充物理死亡（`physical=true`）中性色断言；`effectiveFovDeg` 注明当前产品 FOV 基准固定 45°（无用户 FOV 设置项，天花/归零即回基准；Bloom 返回用户当前 slider 值）。
+- **VFX 扩展自检（P6）**：新增 2 项（`--game-selftest` 222 → **224 项**）：敌人死亡元素爆散/双环/20s 焦痕上限 16 与到期/燃烧与水湿环境粒子/破盾碎片/物理死亡中性色；反应 FOV +3°/Bloom ×1.5 峰值→平滑回落精确回到 45°/1.0、冷却期忽略叠加、冷却后强度覆盖、重生零残留。
+- **P7 集成 / 兼容验证**：
+  - MSVC Visual Studio 2026 `ThreeTower.slnx` `Release|x64` 完整构建通过（`wheel/ignitable/vfx_textures` 等新源均已登记 `.vcxproj`）。
+  - MinGW-w64 g++ 16.1 `x64/build_gcc.ps1`（glob 收集 `src/*.cpp`、`src/game/*.cpp`）完整构建通过。
+  - MSVC 与 MinGW 构建的 `--game-selftest` 均 **224 PASS / `0 failure(s)`**；`--selftest` 均 **23 张截图 / 109 PASS / `0 failure(s)`**；与升级前基线逐像素对比 22/23 完全一致，仅 `view_ui.png` 因动态 FPS 文本 meanAbs=0.0093。
+  - 性能（当前机器 / 1280×720 / 当前画质，`--fpslog`）：室外村庄稳态 **165.0–165.1 FPS / 6.06 ms**（maxMs ≤8.13ms）；S4 风语哨垒室内稳态 **165.0 FPS / 6.06 ms**（maxMs ≤6.80ms）；与升级前基线一致，无持续卡顿。
+  - 真实窗口键鼠/截图验证（临时存档、未触碰 `saves/save.json`）：标题主菜单（新游戏/继续禁用与可用）、开场 3 句字幕与跳过、继续恢复、村庄村长对话（1/2 选择 + reply + E 关闭）、H 提示开关、Tab 元素轮盘（四槽/数字/高亮/宝珠与冷却状态/3 切火/松开取消）、右键轻按基础弹、按住蓄满蓄力条与双层法阵+手前 glyph、松开进入通道光束、近战连击不崩、无 GL 错误日志。
+  - 文档：`docs/项目现状.md`、`docs/玩法开发说明.md`、`代码/ThreeTower/README.md`、`docs/CHANGELOG.md` 同步 P1–P7 状态、控件新语义、224/227 自检计数与验证边界。
+- **已知验证边界（诚实记录）**：未由人工完成 M5/M6 全流程实机通关走图、未在实机窗口用真实输入驱动敌人进入 S4 `S4_barrel_01` 2.5m 燃烧区；上述由 headless 自动化与真实窗口局部验证覆盖。工作区存在非本任务未跟踪文档 `.trae/documents/试玩测试与问题排查计划.md`（未修改、未提交）。未修改任何 `export/*.glb`、`ThreeTowers.blend` 或 `scripts/*.py`。
+
 ## 2026-12-22 · feat: P6 扩展 VFX（死亡/状态/破盾碎片 + 反应 FOV/Bloom 瞬态，含 P3/P4/P5 审查修复）
 
 - **死亡表现**：`VfxSystem::enemyDeath` —— 元素色粒子爆散（18+8，物理击杀中性色）+ 外扩环 + 内收环 + 元素补充粒子 + 轻闪光 + 约 20s 渐淡贴地焦痕（`scorchMark` 独立 `SmokeRing` 贴花，上限 16 回收最旧、寿命到期清除，不计入 900 粒子上限）；会话 `EnemyHitEvent.died` 改调 `enemyDeath`，保持击破飘字/顿帧/震屏/音效。

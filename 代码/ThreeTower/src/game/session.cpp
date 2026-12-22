@@ -1641,6 +1641,8 @@ float GameSession::reactionPunchEnvelope() const
 
 float GameSession::effectiveFovDeg() const
 {
+    // 当前产品相机 FOV 固定基准 45°（无用户 FOV 设置项）；反应瞬态于此基准上 +3° 后平滑归零。
+    // 若未来在暂停菜单新增 FOV 设置，应将该基准替换为用户设置值。
     return 45.0f + kFovPunchDeg * reactionPunchEnvelope();
 }
 

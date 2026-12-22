@@ -435,7 +435,8 @@ bool CombatRuntime::tryBasicCast(Element element, const glm::vec3& origin, const
 }
 
 bool CombatRuntime::aimRayHitsReactionTarget(const glm::vec3& origin, const glm::vec3& dir,
-                                             float range, const CombatQuery& query) const
+                                             float range, const CombatQuery& query,
+                                             float projectileRadius) const
 {
     // P4 审查修复：只有 ReactionTarget 是瞄准射线上的实际首个命中（未被世界/地形遮挡）才优先。
     const glm::vec3 end = origin + dir * range;
@@ -454,7 +455,7 @@ bool CombatRuntime::aimRayHitsReactionTarget(const glm::vec3& origin, const glm:
         if (!def) continue;
         float t = 0.0f;
         if (sweepSphere(origin, end, actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ),
-                        def->radius, t))
+                        def->radius + projectileRadius, t))
             limit = std::min(limit, t * range);
     }
     for (int k = 0; k < ignitables_.count(); ++k) {
@@ -543,7 +544,7 @@ void CombatRuntime::spawnBasicProjectile(Element element, const SpellCastDef& ba
     p.homingTurnRadPerSec = basic.homingTurnRadPerSec;
     // P4：基础弹体自动追踪；原始瞄准射线直接命中 ReactionTarget 时手动目标优先，不抢瞄。
     if (basic.homing && basic.homingTurnRadPerSec > 0.0f &&
-        !aimRayHitsReactionTarget(origin, p.dir, basic.range, query)) {
+        !aimRayHitsReactionTarget(origin, p.dir, basic.range, query, basic.projectileRadius)) {
         int kind = 0;
         std::string id;
         glm::vec3 tpos(0.0f);

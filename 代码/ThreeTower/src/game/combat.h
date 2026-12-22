@@ -204,7 +204,7 @@ private:
     void spawnBasicProjectile(Element element, const SpellCastDef& basic, const glm::vec3& origin,
                               const glm::vec3& dir, const CombatQuery& query);
     bool aimRayHitsReactionTarget(const glm::vec3& origin, const glm::vec3& dir, float range,
-                                  const CombatQuery& query) const;
+                                  const CombatQuery& query, float projectileRadius) const;
     bool findHomingTarget(Element element, const SpellCastDef& basic, const glm::vec3& origin,
                           const glm::vec3& dir, const CombatQuery& query, int& outKind,
                           std::string& outId, glm::vec3& outPos) const;

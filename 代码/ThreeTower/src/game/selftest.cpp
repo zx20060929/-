@@ -6588,13 +6588,22 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const bool enemyFirstAllowsHoming =
                 !c3c.snapshot().projectiles.empty() && c3c.snapshot().projectiles[0].homing &&
                 c3c.snapshot().projectiles[0].homingId == "enemy_before_wall";
+            // P6 审查修复：擦边敌人（中心线在 def.radius 外但在 def.radius+弹体半径内）也算首命中。
+            ActorSpawn grazing = enemySpawn("enemy_grazing", glm::vec3(0.9f, 3.0f, 0.0f));
+            CombatRuntime c3d;
+            c3d.loadScene({rt}, {grazing}, combatData, magic, {}, &p4Data);
+            c3d.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
+            const bool grazingAllowsHoming =
+                !c3d.snapshot().projectiles.empty() && c3d.snapshot().projectiles[0].homing &&
+                c3d.snapshot().projectiles[0].homingId == "enemy_grazing";
             manualOk = noLock && hitManual && enemyUntouched && locksEnemy && blockedManualDoesNotSuppress &&
-                       enemyFirstAllowsHoming;
+                       enemyFirstAllowsHoming && grazingAllowsHoming;
             ch.check(manualOk,
-                     "P4: direct aim ray at ReactionTarget wins; off-ray/wall-blocked/enemy-first allows homing",
-                     fmtv("noLock=%d hitManual=%d enemyUntouched=%d offRayHom=%d blockedStillHoming=%d enemyFirstHoming=%d",
+                     "P4: direct aim ray at ReactionTarget wins; off-ray/wall-blocked/enemy-first/grazing allows homing",
+                     fmtv("noLock=%d hitManual=%d enemyUntouched=%d offRayHom=%d blockedStillHoming=%d enemyFirstHoming=%d grazingHoming=%d",
                           noLock ? 1 : 0, hitManual ? 1 : 0, enemyUntouched ? 1 : 0, locksEnemy ? 1 : 0,
-                          blockedManualDoesNotSuppress ? 1 : 0, enemyFirstAllowsHoming ? 1 : 0));
+                          blockedManualDoesNotSuppress ? 1 : 0, enemyFirstAllowsHoming ? 1 : 0,
+                          grazingAllowsHoming ? 1 : 0));
         }
 
         // 5) 转向：每 tick 最大角速度 6 rad/s；速度与最大射程不变；最终命中追踪目标；
@@ -6929,7 +6938,19 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         vf.shieldFragments(glm::vec3(0.0f), glm::vec4(0.7f, 0.32f, 1.1f, 0.95f));
         const int fragParticles = vf.particleCount();
         const bool statusOk = burnAmbient >= 8 && wetAmbient >= 6 && fragParticles >= 20;
-        ch.check(deathOk && scorchCapOk && scorchExpire && statusOk,
+        // 物理死亡（physical=true）使用中性色而非当前元素色（水元素蓝色不应占主导）。
+        VfxSystem vphys;
+        vphys.enemyDeath(Element::Water, glm::vec3(0.0f), true);
+        std::vector<VfxSprite> psp; std::vector<VfxBeam> pbm; std::vector<VfxGlyph> pgl; std::vector<VfxRibbon> prb;
+        vphys.buildFrame(psp, pbm, pgl, prb);
+        float bestLum = -1.0f;
+        glm::vec4 bestCol(0.0f);
+        for (const VfxSprite& s : psp) {
+            const float lum = s.color.r + s.color.g + s.color.b;
+            if (s.additive && lum > bestLum) { bestLum = lum; bestCol = s.color; }
+        }
+        const bool physicalNeutral = bestLum > 0.5f && bestCol.r > bestCol.b && bestCol.g > bestCol.b * 0.85f;
+        ch.check(deathOk && scorchCapOk && scorchExpire && statusOk && physicalNeutral,
                  "P6: enemy death burst/two rings/20s scorch cap+expiry; burn/wet ambient particles; shield fragments",
                  fmtv("death=%d(cap=%d scorch=%d rings=%d) scorchCap=%d expire=%d burn=%d wet=%d frag=%d",
                       deathOk ? 1 : 0, deathParticles, deathScorch, flatRings, scorchCapOk ? 1 : 0,
