@@ -369,6 +369,8 @@ struct FrameState {
     std::vector<GlowSprite> glowSprites;   // M2 additive glow sprites (empty = none)
     std::vector<game::VfxSprite> vfxSprites;   // 世界空间纹理公告板特效（默认空，不影响 viewer/selftest）
     std::vector<game::VfxBeam> vfxBeams;       // 世界空间带状光束特效（默认空）
+    std::vector<game::VfxGlyph> vfxGlyphs;     // P5：法阵 glyph（4 层 512×512 独立纹理数组；默认空）
+    std::vector<game::VfxRibbon> vfxRibbons;   // P5：世界空间折线 Ribbon（默认空）
     std::vector<ItemVisual> itemVisuals;   // M2 static item visibility / alpha overrides
     std::vector<WaterPlane> waterPlanes;   // M4 procedural water surfaces (empty = none)
 
@@ -408,6 +410,8 @@ public:
 
     // 加载 资源/特效/ 下 14 张世界空间特效贴图（CC0）为 2D 纹理数组；缺失的文件用程序化光斑兜底。
     bool loadVfxTextures(const std::string& dir, std::string& err);
+    // P5：生成并上传 4 层 512×512 程序化法阵 glyph 纹理数组（独立于 256×256 VFX 数组）。
+    bool loadGlyphTextures(std::string& err);
 
     // Clips / posing
     static void play(SkinnedInstance& in, const std::string& clipName, bool restart = false);
@@ -442,6 +446,8 @@ private:
     void drawScenePass(Scene& scene, const FrameState& st, bool shadowOn);
     void drawTransparentPass(Scene& scene, const FrameState& st, bool shadowOn);
     void drawVfxPass(const FrameState& st);
+    void drawRibbonPass(const FrameState& st);
+    void drawGlyphPass(const FrameState& st);
     void drawGlowPass(const FrameState& st);
     const SkinnedAsset* getSkinnedAsset(const std::string& path, std::string& err);
 
@@ -464,6 +470,7 @@ private:
     // 世界空间 VFX：纹理数组 + 动态四边形缓冲
     GLuint vfxTexArray_ = 0;
     GLuint vfxVao_ = 0, vfxVbo_ = 0;
+    GLuint glyphTexArray_ = 0;
     VfxUniforms vfxU_;
     // M4 water plane unit quad (XY plane, scaled/translated per WaterPlane)
     GLuint waterVao_ = 0, waterVbo_ = 0, waterEbo_ = 0;

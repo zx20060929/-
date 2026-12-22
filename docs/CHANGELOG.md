@@ -3,6 +3,21 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: P5 VFX 核心（法阵 glyph / Ribbon / 施法-弹体-命中编排，含 P4 审查修复）
+
+- **CPU 法阵纹理**：新增 `src/game/vfx_textures.h/.cpp`（登记 vcxproj）：`generateGlyphTextures` 确定性生成 4 层 512×512 RGBA8 纯几何符文（0 符文环 / 1 六芒星多边形 / 2 符号环 / 3 核心星芒；无字体/GLB，约 1px 抗锯齿边）；自检校验尺寸、确定性、逐层覆盖率与非零半透明、四层哈希互异。
+- **渲染（`scene.h/.cpp`, `main.cpp`）**：`SceneRenderer::loadGlyphTextures` 上传独立 `GL_TEXTURE_2D_ARRAY`(512×512×4, mipmap + linear/clamp)，GL 错误检查并失败清理；`shutdown()` 释放；`--selftest`/查看器不调用，旧 20×256 VFX 数组与 23 张截图不变；`FrameState` 新增 `vfxGlyphs` / `vfxRibbons`；`drawGlyphPass`（平面/公告板四边形，4 层）与 `drawRibbonPass`（面向相机折线，外层+核心高光，taper）复用 VFX 着色器与缓冲；游戏模式启动加载 glyph 数组。
+- **VfxSystem**：新增 `VfxGlyph` / `VfxRibbon` 数据、`glyph()`（上限 16 回收最旧、spin/寿命淡出）、`ribbon()`（点上限 24 等距重采样、活跃上限 32 回收最旧；宽度 taper / 双色层）、`projectileRibbon()`（三系弹体方向拖尾 Ribbon）、`glint()`；`buildFrame(sprites, beams, glyphs, ribbons)` 四参重载（保留旧两参兼容），最坏顶点预算 32×23段×2层×6=8832。
+- **施法与近战编排（`session.cpp`）**：
+  - 蓄力：脚下双层法阵（RuneRing + GlyphRing，随 charge 进度展开/旋转）+ 手前公告板星芒；起手 glyph 闪 + glint + 音效。
+  - 基础释放：手前法阵闪 + glint + muzzle + 弹体方向 Ribbon（固定 tick 内逐弹体发射）；追踪锁定：目标位置脉动小星芒 glyph（glint 锁定指示）。
+  - 强化通道起手：手前星环/符文 glyph 闪 + 原通道光束/末端火花。
+  - 命中：`projectileImpact` 增加内环快环 + 爆点 glyph（外层元素环/粒子/闪光保留）→ 双环/粒子/flash。
+  - LMB 近战弧光：`meleeSlash` 改用 Ribbon（弧线 9/12 点，外层冷白/金 + 核心高光，第三段更宽更亮），保留火花/终结环/顿帧。
+- **P4 审查修复**：`aimRayHitsReactionTarget` 现在与 worldSweep/terrainSweep 比较最近命中距离，仅当 ReactionTarget 是射线实际首个命中才抑制追踪（被墙/地形遮挡不再误关追踪；新增自检）；180° 锥角使用 `cos= -1`（不再把 179.99° 放宽为全球）；正后方反向目标转向使用稳定正交轴退化处理。P4 自检仍 6 项全过。
+- **自检**：`--game-selftest` 217 → **222 项**（新增 5 项：glyph 4×512² 确定性/覆盖率/互异；glyph 上限/旋转/淡出/到期/字段；Ribbon 24 点上限/32 活跃上限/淡出/到期；近战弧 Ribbon/弹体 Ribbon/命中双环+glyph/glint/clear；Ribbon 顶点预算上界）。`--selftest` 23 图 / 109 项不变。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 222 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`；真实窗口截图验证蓄力双层法阵 + 手前星芒、通道起手 glyph、基础弹释放（无 GL 错误日志）。
+
 ## 2026-12-22 · feat: P4 基础弹体自动追踪
 
 - **数据**：`spells.json` 三系 `basic` 新增必填 `homing=true`、`homingTurnRadPerSec=6.0`、`homingConeDeg=60.0`；`SpellCastDef` 增加对应字段，`MagicData::parseCast` 校验 `homing` 布尔、`turn ∈ (0,60]`、`cone ∈ (0,180]`（`homing=false` 合法；缺失/坏值拒绝）。

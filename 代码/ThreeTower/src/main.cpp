@@ -605,6 +605,9 @@ int main(int argc, char** argv)
         const std::string vfxDir = game::narrowPathAcp(root / L"资源" / L"特效");
         if (!renderer.loadVfxTextures(vfxDir, vfxErr) && !vfxErr.empty())
             std::printf("[vfx] %s\n", vfxErr.c_str());
+        std::string glyphErr;
+        if (!renderer.loadGlyphTextures(glyphErr))
+            std::printf("[vfx] glyph: %s\n", glyphErr.c_str());
     }
 
     Scene scene;

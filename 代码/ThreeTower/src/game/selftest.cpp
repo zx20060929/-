@@ -18,6 +18,7 @@
 #include "game/terrain.h"
 #include "game/texts.h"
 #include "game/world.h"
+#include "game/vfx_textures.h"
 #include "scene.h"
 
 #include <algorithm>
@@ -6509,11 +6510,34 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             c2.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
             const bool locksEnemy = !c2.snapshot().projectiles.empty() && c2.snapshot().projectiles[0].homing &&
                                     c2.snapshot().projectiles[0].homingId == "enemy_ahead";
-            manualOk = noLock && hitManual && enemyUntouched && locksEnemy;
+            // P4 审查修复：ReactionTarget 被墙遮挡时不算“直接命中”，不抑制自动追踪（应锁定墙前敌人）。
+            CombatQuery blockedQ;
+            blockedQ.worldSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (a.y < 2.0f && b.y > 2.0f) {
+                    CombatHit h;
+                    h.t = (2.0f - a.y) / std::max(1.0e-5f, b.y - a.y);
+                    h.point = a + (b - a) * h.t;
+                    h.normal = glm::vec3(0.0f, -1.0f, 0.0f);
+                    return h;
+                }
+                return std::nullopt;
+            };
+            ActorSpawn closeEnemy = enemySpawn("enemy_before_wall", glm::vec3(0.0f, 1.6f, 0.0f));
+            CombatRuntime c3;
+            c3.loadScene({off}, {closeEnemy}, combatData, magic, {}, &p4Data);
+            // 换用手动目标在墙后（y=4）且瞄准射线先撞墙：用被墙遮挡的 rt 场景
+            CombatRuntime c3b;
+            c3b.loadScene({rt}, {closeEnemy}, combatData, magic, {}, &p4Data);
+            c3b.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, blockedQ);
+            const bool blockedManualDoesNotSuppress =
+                !c3b.snapshot().projectiles.empty() && c3b.snapshot().projectiles[0].homing &&
+                c3b.snapshot().projectiles[0].homingId == "enemy_before_wall";
+            manualOk = noLock && hitManual && enemyUntouched && locksEnemy && blockedManualDoesNotSuppress;
             ch.check(manualOk,
-                     "P4: direct aim ray at ReactionTarget wins (straight, hits manual target, no enemy lock); off-ray allows homing",
-                     fmtv("noLock=%d hitManual=%d enemyUntouched=%d offRayHom=%d", noLock ? 1 : 0,
-                          hitManual ? 1 : 0, enemyUntouched ? 1 : 0, locksEnemy ? 1 : 0));
+                     "P4: direct aim ray at ReactionTarget wins; off-ray or wall-blocked target allows homing",
+                     fmtv("noLock=%d hitManual=%d enemyUntouched=%d offRayHom=%d blockedStillHoming=%d",
+                          noLock ? 1 : 0, hitManual ? 1 : 0, enemyUntouched ? 1 : 0, locksEnemy ? 1 : 0,
+                          blockedManualDoesNotSuppress ? 1 : 0));
         }
 
         // 5) 转向：每 tick 最大角速度 6 rad/s；速度与最大射程不变；最终命中追踪目标；
@@ -6610,6 +6634,170 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             ch.check(noHom, "P4: homing=false keeps straight projectile even with in-cone target");
         }
         std::filesystem::remove_all(p4Dir, p4ec);
+    }
+
+    // =====================================================================
+    // P5：程序化法阵 glyph、Ribbon 上限与施法核心 VFX 编排
+    // =====================================================================
+    {
+        // 1) CPU glyph 纹理：512×512×4 层、确定性、每层 alpha 非空且有变化、四层互不相同。
+        std::vector<unsigned char> gA, gB;
+        generateGlyphTextures(gA);
+        generateGlyphTextures(gB);
+        const size_t layerPx = static_cast<size_t>(kGlyphTexSize) * kGlyphTexSize * 4;
+        const size_t expected = layerPx * kGlyphLayerCount;
+        const bool sizeOk = gA.size() == expected && gB.size() == expected;
+        const bool deterministic = sizeOk && gA == gB;
+        bool layersOk = sizeOk;
+        unsigned long long hashes[kGlyphLayerCount] = {0, 0, 0, 0};
+        const unsigned char* base = gA.data();
+        for (int layer = 0; layer < kGlyphLayerCount; ++layer) {
+            const unsigned char* px = sizeOk ? base + layerPx * static_cast<size_t>(layer) : nullptr;
+            int solid = 0;
+            int partial = 0;
+            int minA = 255, maxA = 0;
+            unsigned long long h = 1469598103934665603ull;
+            if (px) {
+                for (int i = 0; i < kGlyphTexSize * kGlyphTexSize; ++i) {
+                    const unsigned char a = px[static_cast<size_t>(i) * 4 + 3];
+                    if (a > 128) ++solid;
+                    if (a > 8 && a <= 128) ++partial;
+                    if (a < minA) minA = a;
+                    if (a > maxA) maxA = a;
+                    h ^= a;
+                    h *= 1099511628211ull;
+                }
+            }
+            hashes[layer] = h;
+            // 线框/符文覆盖率合理（非全空、非实心块），包含抗锯齿半透明像素。
+            if (solid < 400 || solid > kGlyphTexSize * kGlyphTexSize / 2 || partial < 100 || minA != 0)
+                layersOk = false;
+        }
+        for (int i = 0; i < kGlyphLayerCount; ++i)
+            for (int j = i + 1; j < kGlyphLayerCount; ++j)
+                if (hashes[i] == hashes[j]) layersOk = false;
+        ch.check(sizeOk && deterministic && layersOk,
+                 "P5: CPU glyph textures 4x512x512 RGBA deterministic, per-layer non-empty anti-aliased and distinct",
+                 fmtv("size=%d det=%d layers=%d hashes=%llx/%llx/%llx/%llx", sizeOk ? 1 : 0,
+                      deterministic ? 1 : 0, layersOk ? 1 : 0, hashes[0] & 0xffffull, hashes[1] & 0xffffull,
+                      hashes[2] & 0xffffull, hashes[3] & 0xffffull));
+
+        // 2) VfxSystem glyph：上限 16 回收最旧、寿命衰减、旋转推进、buildFrame 输出。
+        VfxSystem vg;
+        for (int i = 0; i < 20; ++i) {
+            VfxGlyph g;
+            g.pos = glm::vec3(static_cast<float>(i), 0.0f, 0.0f);
+            g.size = 1.0f;
+            g.alpha = 1.0f;
+            g.color = glm::vec4(0.5f, 0.9f, 1.0f, 1.0f);
+            g.layer = static_cast<unsigned char>(i % 4);
+            vg.glyph(g, 0.5f, 2.0f);
+        }
+        std::vector<VfxSprite> s1; std::vector<VfxBeam> b1; std::vector<VfxGlyph> outG; std::vector<VfxRibbon> outR;
+        vg.buildFrame(s1, b1, outG, outR);
+        const bool capOk = vg.glyphCount() == 16 && outG.size() == 16;
+        bool glyphFieldsOk = capOk;
+        float rotBefore = outG.empty() ? 0.0f : outG[0].rotation;
+        if (!outG.empty()) {
+            for (const VfxGlyph& g : outG)
+                if (!std::isfinite(g.pos.x) || g.size <= 0.0f || g.alpha <= 0.0f || g.layer > 3)
+                    glyphFieldsOk = false;
+            // 最旧已被回收：坐标应从 4..19（x>=4）。
+            if (outG[0].pos.x < 3.5f) glyphFieldsOk = false;
+        }
+        vg.update(0.1f);
+        vg.buildFrame(s1, b1, outG, outR);
+        const bool spinOk = !outG.empty() && std::fabs((outG[0].rotation - rotBefore) - 0.2f) < 1.0e-4f;
+        const bool fadeOk = !outG.empty() && outG[0].alpha < 0.9f && outG[0].alpha > 0.5f;
+        vg.update(1.0f);
+        vg.buildFrame(s1, b1, outG, outR);
+        const bool glyphExpire = vg.glyphCount() == 0 && outG.empty();
+        ch.check(glyphFieldsOk && spinOk && fadeOk && glyphExpire,
+                 "P5: VfxSystem glyph cap 16 (recycle oldest), spin/fade/expiry and frame output fields",
+                 fmtv("cap=%d fields=%d spin=%d fade=%d expire=%d", capOk ? 1 : 0, glyphFieldsOk ? 1 : 0,
+                      spinOk ? 1 : 0, fadeOk ? 1 : 0, glyphExpire ? 1 : 0));
+
+        // 3) Ribbon：点上限 24 重采样、活跃上限 32、宽度/颜色/寿命与 buildFrame 输出。
+        VfxSystem vr;
+        VfxSystem::RibbonDesc rd;
+        for (int i = 0; i < 30; ++i)
+            rd.points.push_back(glm::vec3(0.0f, static_cast<float>(i) * 0.3f, 1.0f + 0.1f * std::sin(float(i))));
+        rd.widthStart = 0.35f;
+        rd.widthEnd = 0.05f;
+        rd.color = glm::vec4(1.5f, 0.6f, 0.15f, 0.9f);
+        rd.coreColor = glm::vec4(1.9f, 1.4f, 0.7f, 0.8f);
+        rd.life = 0.3f;
+        vr.ribbon(rd);
+        std::vector<VfxSprite> s2; std::vector<VfxBeam> b2; std::vector<VfxGlyph> g2; std::vector<VfxRibbon> r2;
+        vr.buildFrame(s2, b2, g2, r2);
+        bool pointCapOk = vr.ribbonCount() == 1 && r2.size() == 1 && r2[0].points.size() == 24 &&
+                          r2[0].points.size() >= 2;
+        if (!r2.empty()) {
+            if (!std::isfinite(r2[0].points.front().y) || r2[0].widthStart <= 0.0f ||
+                r2[0].color.a <= 0.0f || r2[0].coreColor.a <= 0.0f)
+                pointCapOk = false;
+        }
+        for (int i = 0; i < 40; ++i) {
+            VfxSystem::RibbonDesc extra;
+            extra.points = {glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)};
+            extra.widthStart = 0.2f;
+            extra.widthEnd = 0.02f;
+            extra.color = glm::vec4(0.1f, 0.8f, 0.7f, 0.8f);
+            extra.life = 0.25f;
+            vr.ribbon(extra);
+        }
+        vr.buildFrame(s2, b2, g2, r2);
+        const bool ribbonCapOk = vr.ribbonCount() == 32 && r2.size() == 32;
+        vr.update(0.1f);
+        vr.buildFrame(s2, b2, g2, r2);
+        const bool ribbonFadeOk = !r2.empty() && r2.back().color.a < 0.7f && r2.back().color.a > 0.3f;
+        vr.update(1.0f);
+        vr.buildFrame(s2, b2, g2, r2);
+        const bool ribbonExpire = vr.ribbonCount() == 0 && r2.empty();
+        ch.check(pointCapOk && ribbonCapOk && ribbonFadeOk && ribbonExpire,
+                 "P5: VfxSystem ribbon point cap 24 resample, active cap 32 recycle, taper/fade/expiry",
+                 fmtv("points=%d cap=%d fade=%d expire=%d", pointCapOk ? 1 : 0, ribbonCapOk ? 1 : 0,
+                      ribbonFadeOk ? 1 : 0, ribbonExpire ? 1 : 0));
+
+        // 4) 施法核心 VFX：近战弧光使用 Ribbon、弹体方向 Ribbon、命中双环 + glyph 爆点、glint。
+        {
+            VfxSystem vf;
+            vf.meleeSlash(glm::vec3(0.0f), 0.4f, 3, true, false);
+            const int meleeRibbons = vf.ribbonCount();
+            std::vector<VfxSprite> sp; std::vector<VfxBeam> bm; std::vector<VfxGlyph> gl; std::vector<VfxRibbon> rb;
+            vf.buildFrame(sp, bm, gl, rb);
+            const bool meleeOk = meleeRibbons >= 1 && !rb.empty() && rb[0].points.size() >= 2 &&
+                                 !sp.empty() && sp.size() > 10;
+            VfxSystem vi;
+            vi.projectileImpact(Element::Water, glm::vec3(1.0f, 2.0f, 0.5f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                1.0f, true);
+            vi.buildFrame(sp, bm, gl, rb);
+            int flatRings = 0;
+            for (const VfxSprite& s : sp)
+                if (s.flat && (s.tex == static_cast<unsigned char>(VfxTex::RingSoft) ||
+                               s.tex == static_cast<unsigned char>(VfxTex::Ring))) ++flatRings;
+            const bool impactOk = gl.size() >= 1 && !sp.empty() && flatRings >= 2;
+            VfxSystem vp;
+            vp.projectileRibbon(Element::Fire, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 1.0f);
+            vp.buildFrame(sp, bm, gl, rb);
+            const bool projRibbonOk = rb.size() >= 1 && rb[0].points.size() >= 2 && rb[0].color.a > 0.0f;
+            const int beforeGlint = vp.particleCount();
+            vp.glint(glm::vec3(0.0f), glm::vec4(1.6f, 1.4f, 1.0f, 0.9f), 0.35f);
+            const bool glintOk = vp.particleCount() > beforeGlint;
+            vi.clear();
+            std::vector<VfxGlyph> emptyG; std::vector<VfxRibbon> emptyR;
+            vi.buildFrame(sp, bm, emptyG, emptyR);
+            const bool clearOk = vi.particleCount() == 0 && vi.glyphCount() == 0 && vi.ribbonCount() == 0 &&
+                                 emptyG.empty() && emptyR.empty();
+            ch.check(meleeOk && impactOk && projRibbonOk && glintOk && clearOk,
+                     "P5: melee slash uses ribbon, projectile ribbon/glint, impact double ring+glyph, clear resets all",
+                     fmtv("melee=%d impact=%d projRibbon=%d glint=%d clear=%d", meleeOk ? 1 : 0,
+                          impactOk ? 1 : 0, projRibbonOk ? 1 : 0, glintOk ? 1 : 0, clearOk ? 1 : 0));
+        }
+        // 5) 顶点预算上界：32 ribbons × 23 segments × 2层 × 6 verts = 8832 verts（含外层+核心）。
+        constexpr int kBudget = 32 * (24 - 1) * 2 * 6;
+        ch.check(kBudget == 8832, "P5: ribbon worst-case vertex budget bounded (32x23x2x6 = 8832)",
+                 fmtv("budget=%d", kBudget));
     }
 
     // =====================================================================

@@ -9,6 +9,9 @@ namespace {
 
 constexpr float kTwoPi = 6.28318530718f;
 constexpr std::size_t kMaxParticles = 900;
+constexpr std::size_t kMaxGlyphs = 16;
+constexpr std::size_t kMaxRibbons = 32;
+constexpr std::size_t kMaxRibbonPoints = 24;
 
 // 方块图标（HUD 伤害飘字）用：与 VFX 同一套元素主色。
 glm::vec4 withAlpha(const glm::vec4& c, float a)
@@ -53,6 +56,8 @@ void VfxSystem::clear()
     particles_.clear();
     beams_.clear();
     texts_.clear();
+    glyphs_.clear();
+    ribbons_.clear();
     hitStop_ = 0.0f;
     shakeTime_ = 0.0f;
     shakeDur_ = 0.0f;
@@ -100,6 +105,18 @@ void VfxSystem::update(float dt)
     texts_.erase(std::remove_if(texts_.begin(), texts_.end(),
                                 [](const VfxFloatText& t) { return t.life <= 0.0f; }),
                  texts_.end());
+
+    for (GlyphFx& g : glyphs_) {
+        g.life = std::max(0.0f, g.life - dt);
+        g.g.rotation += g.spin * dt;
+    }
+    glyphs_.erase(std::remove_if(glyphs_.begin(), glyphs_.end(),
+                                 [](const GlyphFx& g) { return g.life <= 0.0f; }),
+                  glyphs_.end());
+    for (RibbonFx& r : ribbons_) r.life = std::max(0.0f, r.life - dt);
+    ribbons_.erase(std::remove_if(ribbons_.begin(), ribbons_.end(),
+                                  [](const RibbonFx& r) { return r.life <= 0.0f; }),
+                   ribbons_.end());
 }
 
 void VfxSystem::spawn(const ParticleDesc& d)
@@ -242,10 +259,95 @@ glm::vec2 VfxSystem::shakeAngles() const
                      (std::sin(t * 131.0f + 1.3f) + 0.5f * std::sin(t * 83.0f)) * amp * 0.75f);
 }
 
+void VfxSystem::glyph(const VfxGlyph& desc, float life, float spin)
+{
+    if (!enabled_ || life <= 0.0f) return;
+    if (glyphs_.size() >= kMaxGlyphs) glyphs_.erase(glyphs_.begin());
+    GlyphFx fx;
+    fx.g = desc;
+    fx.g.layer = static_cast<unsigned char>(std::min<unsigned>(desc.layer, 3u));
+    fx.life = std::max(0.01f, life);
+    fx.maxLife = fx.life;
+    fx.spin = spin;
+    glyphs_.push_back(fx);
+}
+
+void VfxSystem::ribbon(const RibbonDesc& desc)
+{
+    if (!enabled_ || desc.points.size() < 2 || desc.life <= 0.0f) return;
+    if (ribbons_.size() >= kMaxRibbons) ribbons_.erase(ribbons_.begin());
+    RibbonFx fx;
+    fx.d = desc;
+    fx.d.life = std::max(0.01f, desc.life);
+    fx.d.widthStart = std::max(0.0f, desc.widthStart);
+    fx.d.widthEnd = std::max(0.0f, desc.widthEnd);
+    if (fx.d.points.size() > kMaxRibbonPoints) {
+        // 等距重采样到固定上限，保留整段形状。
+        std::vector<glm::vec3> resampled;
+        resampled.reserve(kMaxRibbonPoints);
+        const float n = static_cast<float>(fx.d.points.size() - 1);
+        for (std::size_t i = 0; i < kMaxRibbonPoints; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(kMaxRibbonPoints - 1);
+            const std::size_t idx =
+                std::min(fx.d.points.size() - 1, static_cast<std::size_t>(std::lround(t * n)));
+            resampled.push_back(fx.d.points[idx]);
+        }
+        fx.d.points.swap(resampled);
+    }
+    fx.life = fx.d.life;
+    fx.maxLife = fx.d.life;
+    ribbons_.push_back(std::move(fx));
+}
+
+void VfxSystem::glint(const glm::vec3& pos, const glm::vec4& color, float size)
+{
+    if (!enabled_ || size <= 0.0f) return;
+    ParticleDesc d;
+    d.pos = pos;
+    d.size0 = glm::vec2(size * 0.5f, size * 0.5f);
+    d.size1 = glm::vec2(size * 2.2f, size * 2.2f);
+    d.rot = rand01() * kTwoPi;
+    d.rotVel = 2.6f;
+    d.color0 = color;
+    d.color1 = glm::vec4(color.r * 0.6f, color.g * 0.6f, color.b * 0.6f, 0.0f);
+    d.tex = VfxTex::StarSparkle;
+    d.additive = true;
+    d.life = 0.20f;
+    spawn(d);
+}
+
+void VfxSystem::projectileRibbon(Element element, const glm::vec3& pos, const glm::vec3& dir, float dt)
+{
+    if (!enabled_ || !(dt > 0.0f)) return;
+    if (rand01() > std::clamp(dt * 36.0f, 0.0f, 1.0f)) return;
+    const glm::vec3 d = glm::length(dir) > 1.0e-5f ? glm::normalize(dir) : glm::vec3(0.0f, 1.0f, 0.0f);
+    RibbonDesc rd;
+    rd.points = {pos - d * 0.72f, pos - d * 0.36f, pos};
+    rd.widthStart = element == Element::Fire ? 0.30f : 0.26f;
+    rd.widthEnd = 0.05f;
+    const glm::vec4 col = elementColor(element, 0.85f);
+    rd.color = col;
+    rd.coreColor = glm::vec4(col.r * 1.35f + 0.12f, col.g * 1.35f + 0.12f, col.b * 1.35f + 0.12f, 0.78f);
+    rd.tex = VfxTex::Streak;
+    rd.additive = true;
+    rd.life = 0.18f;
+    ribbon(rd);
+}
+
 void VfxSystem::buildFrame(std::vector<VfxSprite>& sprites, std::vector<VfxBeam>& beams) const
+{
+    std::vector<VfxGlyph> glyphs;
+    std::vector<VfxRibbon> ribbons;
+    buildFrame(sprites, beams, glyphs, ribbons);
+}
+
+void VfxSystem::buildFrame(std::vector<VfxSprite>& sprites, std::vector<VfxBeam>& beams,
+                           std::vector<VfxGlyph>& glyphs, std::vector<VfxRibbon>& ribbons) const
 {
     sprites.clear();
     beams.clear();
+    glyphs.clear();
+    ribbons.clear();
     if (!enabled_) return;
     sprites.reserve(particles_.size());
     for (const Particle& p : particles_) {
@@ -269,6 +371,28 @@ void VfxSystem::buildFrame(std::vector<VfxSprite>& sprites, std::vector<VfxBeam>
         out.widthA = b.b.widthA * (0.4f + 0.6f * k);
         out.widthB = b.b.widthB * (0.4f + 0.6f * k);
         beams.push_back(out);
+    }
+    glyphs.reserve(glyphs_.size());
+    for (const GlyphFx& g : glyphs_) {
+        const float k = std::clamp(g.life / std::max(0.01f, g.maxLife), 0.0f, 1.0f);
+        VfxGlyph out = g.g;
+        out.alpha = g.g.alpha * k;
+        glyphs.push_back(out);
+    }
+    ribbons.reserve(ribbons_.size());
+    for (const RibbonFx& r : ribbons_) {
+        const float k = std::clamp(r.life / std::max(0.01f, r.maxLife), 0.0f, 1.0f);
+        VfxRibbon out;
+        out.points = r.d.points;
+        out.widthStart = r.d.widthStart * (0.45f + 0.55f * k);
+        out.widthEnd = r.d.widthEnd * (0.45f + 0.55f * k);
+        out.color = r.d.color;
+        out.color.a *= k;
+        out.coreColor = r.d.coreColor;
+        out.coreColor.a *= k;
+        out.tex = static_cast<unsigned char>(r.d.tex);
+        out.additive = r.d.additive;
+        ribbons.push_back(std::move(out));
     }
 }
 
@@ -363,6 +487,22 @@ void VfxSystem::projectileImpact(Element element, const glm::vec3& pos, const gl
     const glm::vec4 col = elementColor(element);
     const float nz = std::abs(normal.z);
     const glm::vec3 ringPos = nz > 0.45f ? pos : glm::vec3(pos.x, pos.y, pos.z - 0.05f);
+
+    // P5：命中内环（快）+ 法阵 glyph 爆点（外层元素环在各系分支内保留）→ 双环/粒子/flash。
+    ring(ringPos, 0.15f, 0.95f * s, 0.20f, withAlpha(col, 0.85f), VfxTex::Ring);
+    {
+        VfxGlyph ig;
+        ig.pos = pos;
+        ig.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+        ig.size = 1.25f * s;
+        ig.rotation = rand01() * kTwoPi;
+        ig.progress = 1.0f;
+        ig.alpha = 0.85f;
+        ig.color = withAlpha(col, 0.9f);
+        ig.layer = 3;
+        ig.billboard = true;
+        glyph(ig, 0.22f, 3.0f);
+    }
 
     // 中心闪光（三系通用）
     {
@@ -483,6 +623,7 @@ void VfxSystem::channelCharge(Element element, const glm::vec3& origin, float ag
         d.life = 0.26f + 0.1f * std::min(age, 1.2f);
         spawn(d);
     }
+    if (rand01() < std::clamp(dt * 5.0f, 0.0f, 1.0f)) glint(origin, withAlpha(col, 0.72f), 0.30f);
 }
 
 void VfxSystem::channelRelease(Element element, const glm::vec3& origin, const glm::vec3& dir, float range)
@@ -644,14 +785,24 @@ void VfxSystem::meleeSlash(const glm::vec3& origin, float yaw, int stage, bool h
                                   : (hit ? (finisher ? glm::vec4(1.8f, 1.35f, 0.7f, 0.95f)
                                                      : glm::vec4(1.35f, 1.45f, 1.5f, 0.85f))
                                          : glm::vec4(0.9f, 0.98f, 1.05f, 0.55f));
-    const int segs = finisher ? 7 : 5;
-    glm::vec3 prev = center + facing * radius + right * (-std::sin(-halfArc) * radius);
-    for (int i = 1; i <= segs; ++i) {
+    const int segs = finisher ? 12 : 9;
+    std::vector<glm::vec3> arcPts;
+    arcPts.reserve(static_cast<std::size_t>(segs) + 1);
+    for (int i = 0; i <= segs; ++i) {
         const float a = -halfArc + (2.0f * halfArc) * static_cast<float>(i) / static_cast<float>(segs);
-        const glm::vec3 p = center + (facing * std::cos(a) + right * std::sin(a)) * radius;
-        beam(prev, p, 0.14f, 0.09f, col, 0.16f, VfxTex::Streak);
-        prev = p;
+        arcPts.push_back(center + (facing * std::cos(a) + right * std::sin(a)) * radius);
     }
+    // P5：左键近战弧光改用 Ribbon 体系（外层元素中性冷白 + 内层高光；第三段更宽更亮）。
+    RibbonDesc rd;
+    rd.points = arcPts;
+    rd.widthStart = finisher ? 0.22f : 0.15f;
+    rd.widthEnd = finisher ? 0.34f : 0.22f;
+    rd.color = col;
+    rd.coreColor = glm::vec4(1.75f, 1.7f, 1.55f, hit ? 0.9f : 0.45f);
+    rd.tex = VfxTex::Streak;
+    rd.additive = true;
+    rd.life = finisher ? 0.2f : 0.16f;
+    ribbon(rd);
     // 弧光前缘的星屑 / 命中火花
     const glm::vec3 tip = center + facing * radius;
     burst(tip, col, hit ? (finisher ? 10 : 6) : 3, hit ? 3.6f : 1.8f, hit ? 0.26f : 0.18f,

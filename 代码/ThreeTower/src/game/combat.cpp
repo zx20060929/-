@@ -433,14 +433,24 @@ bool CombatRuntime::tryBasicCast(Element element, const glm::vec3& origin, const
 }
 
 bool CombatRuntime::aimRayHitsReactionTarget(const glm::vec3& origin, const glm::vec3& dir,
-                                             float range) const
+                                             float range, const CombatQuery& query) const
 {
+    // P4 审查修复：只有 ReactionTarget 是瞄准射线上的实际首个命中（未被世界/地形遮挡）才优先。
     const glm::vec3 end = origin + dir * range;
+    float limit = range;
+    auto considerBlock = [&](const std::optional<CombatHit>& opt) {
+        if (!opt) return;
+        const ResolvedSweep r = resolveSweep(opt, origin, end, dir, range);
+        if (r.hit) limit = std::min(limit, r.dist);
+    };
+    if (query.worldSweep) considerBlock(query.worldSweep(origin, end));
+    if (query.terrainSweep) considerBlock(query.terrainSweep(origin, end));
     for (const ReactionTarget& target : targets_) {
         const glm::vec3 mn = target.center - target.halfExtents;
         const glm::vec3 mx = target.center + target.halfExtents;
         float t = 0.0f;
-        if (sweepAabb(origin, end, mn, mx, t)) return true;
+        if (!sweepAabb(origin, end, mn, mx, t)) continue;
+        if (t * range <= limit + 1.0e-4f) return true;
     }
     return false;
 }
@@ -452,7 +462,7 @@ bool CombatRuntime::findHomingTarget(Element element, const SpellCastDef& basic,
     const glm::vec3 dirN = normalizeOr(dir, glm::vec3(0.0f, 1.0f, 0.0f));
     const float range = basic.range;
     const float coneDeg = std::clamp(basic.homingConeDeg, 0.0f, 180.0f);
-    const float cosCone = coneDeg >= 179.99f ? -2.0f : std::cos(coneDeg * kPi / 180.0f);
+    const float cosCone = std::cos(coneDeg * kPi / 180.0f);   // 180° 时 cos=-1：完整球面
     bool have = false;
     float bestScore = -1.0e9f;
     std::string bestKey;
@@ -462,7 +472,7 @@ bool CombatRuntime::findHomingTarget(Element element, const SpellCastDef& basic,
         if (d <= 1.0e-4f) return;
         if (d > range + radius) return;   // 基础弹射程内
         const float c = glm::dot(delta / d, dirN);
-        if (cosCone > -1.5f && c < cosCone) return;   // 初始方向 ±homingConeDeg 锥内
+        if (c < cosCone) return;   // 初始方向 ±homingConeDeg 锥内
         if (!channelPathClear(origin, center, radius, query)) return;   // 无碰撞/地形遮挡
         // 评分：s = c - d / (range * 4)；同分按稳定 actor/id 顺序。
         const float score = c - d / std::max(0.001f, range * 4.0f);
@@ -513,7 +523,7 @@ void CombatRuntime::spawnBasicProjectile(Element element, const SpellCastDef& ba
     p.homingTurnRadPerSec = basic.homingTurnRadPerSec;
     // P4：基础弹体自动追踪；原始瞄准射线直接命中 ReactionTarget 时手动目标优先，不抢瞄。
     if (basic.homing && basic.homingTurnRadPerSec > 0.0f &&
-        !aimRayHitsReactionTarget(origin, p.dir, basic.range)) {
+        !aimRayHitsReactionTarget(origin, p.dir, basic.range, query)) {
         int kind = 0;
         std::string id;
         glm::vec3 tpos(0.0f);
@@ -945,13 +955,19 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
                 } else {
                     const glm::vec3 axis = glm::cross(cur, desired);
                     const float al = glm::length(axis);
+                    glm::vec3 n(0.0f);
                     if (al > 1.0e-6f) {
-                        const glm::vec3 n = axis / al;
-                        const float s = std::sin(maxTurn);
-                        const float c = std::cos(maxTurn);
-                        glm::vec3 nd = cur * c + glm::cross(n, cur) * s + n * glm::dot(n, cur) * (1.0f - c);
-                        p.dir = normalizeOr(nd, cur);
+                        n = axis / al;
+                    } else {
+                        // 共线：同向已在 angle 分支处理；反向（如 180° 锥正后方目标）选稳定正交轴。
+                        const glm::vec3 ref = std::fabs(cur.z) < 0.9f ? glm::vec3(0.0f, 0.0f, 1.0f)
+                                                                       : glm::vec3(1.0f, 0.0f, 0.0f);
+                        n = glm::normalize(glm::cross(cur, ref));
                     }
+                    const float s = std::sin(maxTurn);
+                    const float c = std::cos(maxTurn);
+                    const glm::vec3 nd = cur * c + glm::cross(n, cur) * s + n * glm::dot(n, cur) * (1.0f - c);
+                    p.dir = normalizeOr(nd, cur);
                 }
             } else {
                 p.homing = false;

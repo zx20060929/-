@@ -62,6 +62,31 @@ struct VfxBeam {
     bool additive = true;
 };
 
+// P5：程序化法阵 glyph（世界空间平面 / 公告板；独立 4 层 512×512 纹理数组）。
+struct VfxGlyph {
+    glm::vec3 pos{0.0f};
+    glm::vec3 normal{0.0f, 0.0f, 1.0f};  // 平面法线（billboard=false 时生效）
+    float size = 1.0f;                    // 世界尺寸（正方形边长 m）
+    float rotation = 0.0f;                // 平面内旋转弧度
+    float progress = 0.0f;                // 0..1 展开进度（法阵绘制 / 蓄力）
+    float alpha = 1.0f;
+    glm::vec4 color{1.0f};                // 线性 HDR 着色
+    unsigned char layer = 0;              // 0 RuneRing / 1 StarPolygon / 2 GlyphRing / 3 CoreStarburst
+    bool billboard = false;               // true：面向相机；false：按 normal 定向平面
+    bool additive = true;
+};
+
+// P5：世界空间带状折线 Ribbon（定长采样；宽度 taper / 元素渐变 / 寿命淡出）。
+struct VfxRibbon {
+    std::vector<glm::vec3> points;        // 2..24 个世界坐标采样点（尾→头）
+    float widthStart = 0.25f;             // 尾部宽度（最旧点）m
+    float widthEnd = 0.06f;               // 头部宽度（最新点）m
+    glm::vec4 color{1.0f};                // 外层颜色（alpha 已乘寿命）
+    glm::vec4 coreColor{1.0f, 1.0f, 1.0f, 0.8f};  // 内层高光颜色
+    unsigned char tex = 0;                // VfxTex 层号
+    bool additive = true;
+};
+
 // 世界坐标飘字（伤害数字 / 状态提示）；HUD 投影到屏幕绘制。
 struct VfxFloatText {
     glm::vec3 worldPos{0.0f};
@@ -129,6 +154,26 @@ public:
     void meleeSlash(const glm::vec3& origin, float yaw, int stage, bool hit, bool blocked);
     // P3：可燃点环境表现（state: 1 Burning / 2 Ember / 3 Scorched；按 dt 概率发射火焰/烟/余烬）。
     void ignitableAmbient(const glm::vec3& pos, float radius, int state, float dt);
+
+    // ---- P5：法阵 glyph 与 Ribbon ----
+    // 生成一次性 glyph（life 内淡出，rotation += spin*dt）；上限 kMaxGlyphs，超出回收最旧。
+    void glyph(const VfxGlyph& desc, float life, float spin = 0.0f);
+    struct RibbonDesc {
+        std::vector<glm::vec3> points;
+        float widthStart = 0.25f;
+        float widthEnd = 0.06f;
+        glm::vec4 color{1.0f};
+        glm::vec4 coreColor{1.0f, 1.0f, 1.0f, 0.8f};
+        VfxTex tex = VfxTex::Streak;
+        bool additive = true;
+        float life = 0.25f;
+    };
+    // 生成折线 Ribbon（点上限 24，自动重采样；活跃 Ribbon 上限 32，超出回收最旧）。
+    void ribbon(const RibbonDesc& desc);
+    // 基础弹体方向 Ribbon 拖尾（按 dt 概率发射短段；配合三系弹体核心）。
+    void projectileRibbon(Element element, const glm::vec3& pos, const glm::vec3& dir, float dt);
+    // 小额锁定 / 释放 glint 闪光。
+    void glint(const glm::vec3& pos, const glm::vec4& color, float size);
     void enemyStatusBurst(Element element, const glm::vec3& pos);
     void playerHurt(const glm::vec3& pos, float yaw);
     void rollDust(const glm::vec3& pos, const glm::vec3& dir);
@@ -139,6 +184,8 @@ public:
 
     // ---- 帧输出与状态 ----
     void buildFrame(std::vector<VfxSprite>& sprites, std::vector<VfxBeam>& beams) const;
+    void buildFrame(std::vector<VfxSprite>& sprites, std::vector<VfxBeam>& beams,
+                    std::vector<VfxGlyph>& glyphs, std::vector<VfxRibbon>& ribbons) const;
     const std::vector<VfxFloatText>& floatTexts() const { return texts_; }
     glm::vec2 shakeAngles() const;
     float flashStrength() const;
@@ -149,6 +196,8 @@ public:
     int particleCount() const { return static_cast<int>(particles_.size()); }
     int beamCount() const { return static_cast<int>(beams_.size()); }
     int textCount() const { return static_cast<int>(texts_.size()); }
+    int glyphCount() const { return static_cast<int>(glyphs_.size()); }
+    int ribbonCount() const { return static_cast<int>(ribbons_.size()); }
     // 元素主色（线性 HDR，供 HUD / 会话着色复用）。
     static glm::vec4 elementColor(Element element, float alpha = 1.0f);
 
@@ -167,9 +216,22 @@ private:
     glm::vec3 randDir();
     void shakeDir(float duration);
 
+    struct GlyphFx {
+        VfxGlyph g;
+        float life = 0.0f;
+        float maxLife = 0.0f;
+        float spin = 0.0f;
+    };
+    struct RibbonFx {
+        RibbonDesc d;
+        float life = 0.0f;
+        float maxLife = 0.0f;
+    };
     std::vector<Particle> particles_;
     std::vector<BeamFx> beams_;
     std::vector<VfxFloatText> texts_;
+    std::vector<GlyphFx> glyphs_;
+    std::vector<RibbonFx> ribbons_;
 
     float hitStop_ = 0.0f;
     float shakeTime_ = 0.0f;

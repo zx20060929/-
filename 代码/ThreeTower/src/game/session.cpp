@@ -1776,13 +1776,35 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
 
     const bool wasCharging = prevCastPhase_ == CastPhase::Charging;
     const bool wasChanneling = prevCastPhase_ == CastPhase::Channeling;
+    const glm::vec4 elemCol = VfxSystem::elementColor(pcs.element, 1.0f);
     if (!wasCharging && pcs.castPhase == CastPhase::Charging) {
         audio_.play(Sfx::Charge, 0.75f, 1.0f);
         vfx_.ring(player_.state().pos, 0.4f, 1.1f, 0.3f, VfxSystem::elementColor(pcs.element, 0.5f));
+        VfxGlyph g;
+        g.pos = origin;
+        g.size = 0.85f;
+        g.layer = 3;
+        g.billboard = true;
+        g.alpha = 0.8f;
+        g.color = elemCol;
+        vfx_.glyph(g, 0.24f, 5.0f);
+        vfx_.glint(origin, VfxSystem::elementColor(pcs.element, 0.75f), 0.32f);
     }
     if (!wasChanneling && pcs.castPhase == CastPhase::Channeling) {
         vfx_.channelRelease(pcs.element, origin, aimDir, range);
         audio_.play(elementCastSfx(pcs.element), 0.95f, 0.9f);
+        VfxGlyph g;
+        g.pos = origin;
+        g.size = 1.35f;
+        g.layer = 1;
+        g.billboard = true;
+        g.alpha = 0.85f;
+        g.color = elemCol;
+        vfx_.glyph(g, 0.34f, 6.0f);
+        VfxGlyph g2 = g;
+        g2.layer = 0;
+        g2.size = 0.95f;
+        vfx_.glyph(g2, 0.26f, -4.0f);
     }
     if (pcs.castPhase == CastPhase::Charging) {
         vfx_.channelCharge(pcs.element, origin, pcs.chargeTime, step);
@@ -1803,6 +1825,16 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
         vfx_.muzzle(pcs.element, origin, aimDir);
         audio_.play(elementCastSfx(pcs.element), 0.8f, 1.02f);
         vfx_.addShake(0.012f, 0.1f);
+        // P5：基础弹体释放瞬间的手前法阵闪 + glint。
+        VfxGlyph g;
+        g.pos = origin + aimDir * 0.15f;
+        g.size = 1.0f;
+        g.layer = 3;
+        g.billboard = true;
+        g.alpha = 0.85f;
+        g.color = elemCol;
+        vfx_.glyph(g, 0.22f, 8.0f);
+        vfx_.glint(origin + aimDir * 0.3f, VfxSystem::elementColor(pcs.element, 0.85f), 0.36f);
     }
     // 玩家受击：扣血边沿 → 粒子 / 震动 / 音效 / 顿帧
     if (pcs.hpHalf < prevHpHalf_) {
@@ -2164,8 +2196,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 // ---- VFX：弹体拖尾 + 基础弹体命中/消散事件 ----
                 {
                     const CombatSnapshot& csNow = combat_.snapshot();
-                    for (const Projectile& pr : csNow.projectiles)
+                    for (const Projectile& pr : csNow.projectiles) {
                         vfx_.projectileTrail(pr.element, pr.pos, pr.dir, kStep);
+                        vfx_.projectileRibbon(pr.element, pr.pos, pr.dir, kStep);
+                    }
                 }
                 handleProjectileImpactEvents();
                 // ---- M3 谜题：推进 + 应用效果 + 部件补间 ----
@@ -2430,7 +2464,7 @@ void GameSession::applyFrameState(FrameState& st) const
     st.glowSprites.clear();
     st.vfxSprites.clear();
     st.vfxBeams.clear();
-    vfx_.buildFrame(st.vfxSprites, st.vfxBeams);
+    vfx_.buildFrame(st.vfxSprites, st.vfxBeams, st.vfxGlyphs, st.vfxRibbons);
 
     const CombatSnapshot& cs = combat_.snapshot();
     const float tNow = simTime_;
@@ -2444,6 +2478,21 @@ void GameSession::applyFrameState(FrameState& st) const
     // 基础弹体：三系可辨识的发光核心（加法混合 + Bloom 泛光），不再是几乎看不见的小光点。
     for (const Projectile& p : cs.projectiles) {
         const float spin = p.traveled * 6.0f;
+        // P5：锁定 glint —— 对已锁定自动追踪目标的弹体在目标位置显示脉动小法阵星芒。
+        if (p.homing) {
+            const glm::vec4 lockCol = VfxSystem::elementColor(p.element, 1.0f);
+            const float pulse = 0.5f + 0.5f * std::sin(tNow * 13.0f);
+            VfxGlyph lg;
+            lg.pos = p.homingLastPos;
+            lg.size = 0.55f + 0.18f * pulse;
+            lg.rotation = tNow * 2.2f;
+            lg.progress = 1.0f;
+            lg.alpha = 0.42f + 0.28f * pulse;
+            lg.color = lockCol;
+            lg.layer = 3;
+            lg.billboard = true;
+            st.vfxGlyphs.push_back(lg);
+        }
         if (p.element == Element::Fire) {
             // 非加色底衬：在明亮草地/天空前也能保持橙红色饱和度。
             st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.15f, 1.15f), spin * 0.2f,
@@ -2513,6 +2562,32 @@ void GameSession::applyFrameState(FrameState& st) const
                                           tNow * 3.0f, ringCol,
                                           static_cast<unsigned char>(full ? VfxTex::Star : VfxTex::Glow), true,
                                           false});
+        // P5：蓄力法阵（脚下 XY 平面符文环 + 符号环 + 手前公告板星芒，进度随蓄力展开）。
+        const glm::vec4 glyphCol = full ? glm::vec4(1.0f, 0.88f, 0.5f, 1.0f) : glm::vec4(ec.r, ec.g, ec.b, 1.0f);
+        VfxGlyph g0;
+        g0.pos = glm::vec3(feet.x, feet.y, feet.z + 0.03f);
+        g0.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+        g0.size = 2.5f + 0.7f * ratio;
+        g0.rotation = tNow * 0.65f;
+        g0.progress = ratio;
+        g0.alpha = 0.42f + 0.38f * ratio;
+        g0.color = glyphCol;
+        g0.layer = 0;
+        g0.billboard = false;
+        g0.additive = true;
+        st.vfxGlyphs.push_back(g0);
+        g0.layer = 2;
+        g0.size = 1.7f + 0.45f * ratio;
+        g0.rotation = -tNow * 1.05f;
+        g0.alpha *= 0.82f;
+        st.vfxGlyphs.push_back(g0);
+        g0.pos = feet + glm::vec3(0.0f, 0.0f, 1.34f);
+        g0.layer = 3;
+        g0.billboard = true;
+        g0.size = 0.62f + 0.42f * ratio;
+        g0.rotation = tNow * 2.4f;
+        g0.alpha = 0.45f + 0.45f * ratio;
+        st.vfxGlyphs.push_back(g0);
     }
 
     // 强化通道：手前到命中点的带状光束 + 沿束元素精灵 + 末端闪光 + 脚下光环

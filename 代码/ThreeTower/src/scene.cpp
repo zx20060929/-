@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "game/vfx_textures.h"
 
 #include "game/json.h"
 
@@ -1152,6 +1153,8 @@ void SceneRenderer::shutdown()
     vfxVao_ = 0;
     if (vfxTexArray_) glDeleteTextures(1, &vfxTexArray_);
     vfxTexArray_ = 0;
+    if (glyphTexArray_) glDeleteTextures(1, &glyphTexArray_);
+    glyphTexArray_ = 0;
     if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
     shadowFbo_ = 0;
     if (shadowTex_) glDeleteTextures(1, &shadowTex_);
@@ -1974,6 +1977,43 @@ bool SceneRenderer::loadVfxTextures(const std::string& dir, std::string& err)
     return missing == 0;
 }
 
+bool SceneRenderer::loadGlyphTextures(std::string& err)
+{
+    err.clear();
+    std::vector<unsigned char> pixels;
+    game::generateGlyphTextures(pixels);
+    const size_t expected = static_cast<size_t>(game::kGlyphTexSize) * game::kGlyphTexSize * 4 *
+                            game::kGlyphLayerCount;
+    if (pixels.size() != expected) {
+        err = "glyph texture generator returned unexpected size";
+        return false;
+    }
+    // 清理此前残留错误，确保下面的错误检测只针对本次上传。
+    while (glGetError() != GL_NO_ERROR) {}
+    if (!glyphTexArray_) glGenTextures(1, &glyphTexArray_);
+    if (!glyphTexArray_) {
+        err = "glyph texture array allocation returned 0";
+        return false;
+    }
+    glBindTexture(GL_TEXTURE_2D_ARRAY, glyphTexArray_);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, game::kGlyphTexSize, game::kGlyphTexSize,
+                 game::kGlyphLayerCount, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    const GLenum glErr = glGetError();
+    if (glErr != GL_NO_ERROR) {
+        glDeleteTextures(1, &glyphTexArray_);
+        glyphTexArray_ = 0;
+        err = "glyph texture upload GL error 0x" + std::to_string(static_cast<unsigned>(glErr));
+        return false;
+    }
+    return true;
+}
+
 void SceneRenderer::draw(Scene& scene, const FrameState& st)
 {
     if (programs_.size() < 5) return;
@@ -1985,6 +2025,8 @@ void SceneRenderer::draw(Scene& scene, const FrameState& st)
     drawScenePass(scene, st, st.shadowsEnabled);
     drawTransparentPass(scene, st, st.shadowsEnabled);
     drawVfxPass(st);
+    drawRibbonPass(st);
+    drawGlyphPass(st);
     drawGlowPass(st);
 
     glActiveTexture(GL_TEXTURE2);
@@ -2353,6 +2395,175 @@ void SceneRenderer::drawVfxPass(const FrameState& st)
     if (total > alphaEnd) {
         glBlendFunc(GL_ONE, GL_ONE);
         glDrawArrays(GL_TRIANGLES, static_cast<GLsizei>(alphaEnd), static_cast<GLsizei>(total - alphaEnd));
+    }
+    glBindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
+// P5：折线 Ribbon（外层 + 内层高光；宽度 taper；寿命 alpha 已由 VfxSystem 计算）。
+void SceneRenderer::drawRibbonPass(const FrameState& st)
+{
+    if (st.vfxRibbons.empty() || !vfxVao_ || !vfxTexArray_ || programs_.size() < 5) return;
+    const glm::mat4 invVP = glm::inverse(st.viewProj);
+    const glm::vec3 camRight = glm::normalize(glm::vec3(invVP[0]));
+    const glm::vec3 camPos = glm::vec3(invVP[3]);
+
+    std::vector<VfxVert> verts;
+    auto pushQuad = [&verts](const glm::vec3& p0, const glm::vec2& uv0, const glm::vec3& p1,
+                             const glm::vec2& uv1, const glm::vec3& p2, const glm::vec2& uv2,
+                             const glm::vec3& p3, const glm::vec2& uv3, const glm::vec4& color, float layer) {
+        verts.push_back(VfxVert{p0, uv0, color, layer});
+        verts.push_back(VfxVert{p1, uv1, color, layer});
+        verts.push_back(VfxVert{p2, uv2, color, layer});
+        verts.push_back(VfxVert{p0, uv0, color, layer});
+        verts.push_back(VfxVert{p2, uv2, color, layer});
+        verts.push_back(VfxVert{p3, uv3, color, layer});
+    };
+    size_t alphaEnd = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool wantAdd = (pass == 1);
+        for (const game::VfxRibbon& rb : st.vfxRibbons) {
+            if (rb.additive != wantAdd) continue;
+            const int n = static_cast<int>(rb.points.size());
+            if (n < 2) continue;
+            const float layer = static_cast<float>(rb.tex);
+            for (int i = 0; i + 1 < n; ++i) {
+                const glm::vec3 p0 = rb.points[static_cast<size_t>(i)];
+                const glm::vec3 p1 = rb.points[static_cast<size_t>(i + 1)];
+                const glm::vec3 seg = p1 - p0;
+                const float len = glm::length(seg);
+                if (len < 1.0e-5f) continue;
+                const glm::vec3 segDir = seg / len;
+                const glm::vec3 mid = (p0 + p1) * 0.5f;
+                glm::vec3 toCam = camPos - mid;
+                const float cl = glm::length(toCam);
+                toCam = cl > 1.0e-4f ? toCam / cl : glm::vec3(0.0f, 0.0f, 1.0f);
+                glm::vec3 side = glm::cross(segDir, toCam);
+                const float sl = glm::length(side);
+                side = sl > 1.0e-4f ? side / sl : camRight;
+                const float t0 = static_cast<float>(i) / static_cast<float>(n - 1);
+                const float t1 = static_cast<float>(i + 1) / static_cast<float>(n - 1);
+                const float w0 = glm::mix(rb.widthStart, rb.widthEnd, t0) * 0.5f;
+                const float w1 = glm::mix(rb.widthStart, rb.widthEnd, t1) * 0.5f;
+                pushQuad(p0 - side * w0, {0.0f, t0}, p0 + side * w0, {1.0f, t0},
+                         p1 + side * w1, {1.0f, t1}, p1 - side * w1, {0.0f, t1}, rb.color, layer);
+                if (rb.coreColor.a > 0.005f) {
+                    const float cw0 = w0 * 0.42f;
+                    const float cw1 = w1 * 0.42f;
+                    pushQuad(p0 - side * cw0, {0.0f, t0}, p0 + side * cw0, {1.0f, t0},
+                             p1 + side * cw1, {1.0f, t1}, p1 - side * cw1, {0.0f, t1}, rb.coreColor,
+                             layer);
+                }
+            }
+        }
+        if (pass == 0) alphaEnd = verts.size();
+    }
+    if (verts.empty()) return;
+    const size_t total = verts.size();
+    glUseProgram(programs_[4]);
+    glUniformMatrix4fv(vfxU_.viewProj, 1, GL_FALSE, &st.viewProj[0][0]);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, vfxTexArray_);
+    glBindBuffer(GL_ARRAY_BUFFER, vfxVbo_);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(VfxVert)), verts.data(),
+                 GL_DYNAMIC_DRAW);
+    glEnable(GL_BLEND);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glBindVertexArray(vfxVao_);
+    if (alphaEnd > 0) {
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(alphaEnd));
+    }
+    if (total > alphaEnd) {
+        glBlendFunc(GL_ONE, GL_ONE);
+        glDrawArrays(GL_TRIANGLES, static_cast<GLsizei>(alphaEnd),
+                     static_cast<GLsizei>(total - alphaEnd));
+    }
+    glBindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
+// P5：法阵 glyph（独立 512×512×4 纹理数组；平面/公告板四边形）。
+void SceneRenderer::drawGlyphPass(const FrameState& st)
+{
+    if (st.vfxGlyphs.empty() || !vfxVao_ || !glyphTexArray_ || programs_.size() < 5) return;
+    const glm::mat4 invVP = glm::inverse(st.viewProj);
+    const glm::vec3 camRight = glm::normalize(glm::vec3(invVP[0]));
+    const glm::vec3 camUp = glm::normalize(glm::vec3(invVP[1]));
+
+    std::vector<VfxVert> verts;
+    auto pushQuad = [&verts](const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2,
+                             const glm::vec3& p3, const glm::vec4& color, float layer) {
+        verts.push_back(VfxVert{p0, {0.0f, 1.0f}, color, layer});
+        verts.push_back(VfxVert{p1, {1.0f, 1.0f}, color, layer});
+        verts.push_back(VfxVert{p2, {1.0f, 0.0f}, color, layer});
+        verts.push_back(VfxVert{p0, {0.0f, 1.0f}, color, layer});
+        verts.push_back(VfxVert{p2, {1.0f, 0.0f}, color, layer});
+        verts.push_back(VfxVert{p3, {0.0f, 0.0f}, color, layer});
+    };
+    size_t alphaEnd = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool wantAdd = (pass == 1);
+        for (const game::VfxGlyph& g : st.vfxGlyphs) {
+            if (g.additive != wantAdd) continue;
+            const float alpha = std::clamp(g.alpha, 0.0f, 1.0f) * std::clamp(g.color.a, 0.0f, 1.0f);
+            if (alpha <= 0.003f || g.size <= 0.001f) continue;
+            glm::vec3 axisX, axisY;
+            if (g.billboard) {
+                axisX = camRight;
+                axisY = camUp;
+            } else {
+                const glm::vec3 n = glm::length(g.normal) > 1.0e-5f ? glm::normalize(g.normal)
+                                                                    : glm::vec3(0.0f, 0.0f, 1.0f);
+                if (std::fabs(n.z) > 0.95f) {
+                    axisX = glm::vec3(1.0f, 0.0f, 0.0f);
+                    axisY = glm::vec3(0.0f, 1.0f, 0.0f);
+                } else {
+                    const glm::vec3 ref(0.0f, 0.0f, 1.0f);
+                    axisX = glm::normalize(glm::cross(ref, n));
+                    axisY = glm::normalize(glm::cross(n, axisX));
+                }
+            }
+            const float rot = g.rotation;
+            const glm::vec3 X = axisX * std::cos(rot) + axisY * std::sin(rot);
+            const glm::vec3 Y = -axisX * std::sin(rot) + axisY * std::cos(rot);
+            const float prog = std::clamp(g.progress, 0.0f, 1.0f);
+            const float half = g.size * 0.5f * (0.9f + 0.1f * prog);
+            const glm::vec4 col(g.color.r, g.color.g, g.color.b, alpha);
+            const float layer = static_cast<float>(std::min<unsigned>(g.layer, 3u));
+            pushQuad(g.pos - X * half - Y * half, g.pos + X * half - Y * half,
+                     g.pos + X * half + Y * half, g.pos - X * half + Y * half, col, layer);
+        }
+        if (pass == 0) alphaEnd = verts.size();
+    }
+    if (verts.empty()) return;
+    const size_t total = verts.size();
+    glUseProgram(programs_[4]);
+    glUniformMatrix4fv(vfxU_.viewProj, 1, GL_FALSE, &st.viewProj[0][0]);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, glyphTexArray_);
+    glBindBuffer(GL_ARRAY_BUFFER, vfxVbo_);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(VfxVert)), verts.data(),
+                 GL_DYNAMIC_DRAW);
+    glEnable(GL_BLEND);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glBindVertexArray(vfxVao_);
+    if (alphaEnd > 0) {
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(alphaEnd));
+    }
+    if (total > alphaEnd) {
+        glBlendFunc(GL_ONE, GL_ONE);
+        glDrawArrays(GL_TRIANGLES, static_cast<GLsizei>(alphaEnd),
+                     static_cast<GLsizei>(total - alphaEnd));
     }
     glBindVertexArray(0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
