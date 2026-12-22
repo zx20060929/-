@@ -17,6 +17,8 @@
 
 namespace game {
 
+struct SceneDef;
+
 struct DoorDef {
     std::string id;
     std::string anchor;          // outdoor anchor where the player enters
@@ -30,6 +32,18 @@ struct DoorDef {
 
 // A1：门宝珠门控判定（纯逻辑，供会话与自检共用）：requiresOrb 为空或已持有对应宝珠时放行。
 bool doorOrbGateOpen(const DoorDef& door, bool hasWind, bool hasWater, bool hasFire);
+
+// A1：外景门口触发解析（纯逻辑，会话 handleWorldTriggers 与自检共用）：
+// 遍历 doors，跳过 disarmDoorId；命中触发半径（水平 <= radius 且 |dz| <= 3.5）时：
+// 门控通过记入 door，未通过记入 lockedDoor（供“封印未破”提示节流）。
+struct DoorTriggerHit {
+    const DoorDef* door = nullptr;
+    const DoorDef* lockedDoor = nullptr;
+};
+DoorTriggerHit resolveOutdoorDoorTrigger(
+    const SceneDef& outdoor, const glm::vec3& pos, const std::string& disarmDoorId, bool hasWind,
+    bool hasWater, bool hasFire,
+    const std::function<bool(const DoorDef&, glm::vec3&)>& resolveAnchor);
 
 struct SceneActorDef {
     std::string id;              // stable id, unique across all scenes (e.g. "S4_knight_01")

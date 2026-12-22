@@ -617,6 +617,28 @@ bool doorOrbGateOpen(const DoorDef& door, bool hasWind, bool hasWater, bool hasF
     return false;   // 未知 requiresOrb：保守拒绝（数据校验已拒绝非法值）
 }
 
+DoorTriggerHit resolveOutdoorDoorTrigger(
+    const SceneDef& outdoor, const glm::vec3& pos, const std::string& disarmDoorId, bool hasWind,
+    bool hasWater, bool hasFire, const std::function<bool(const DoorDef&, glm::vec3&)>& resolveAnchor)
+{
+    DoorTriggerHit hit;
+    for (const DoorDef& door : outdoor.doors) {
+        if (door.id == disarmDoorId) continue;
+        glm::vec3 anchor(0.0f);
+        if (!resolveAnchor || !resolveAnchor(door, anchor)) continue;
+        const float dx = pos.x - anchor.x;
+        const float dy = pos.y - anchor.y;
+        if (std::sqrt(dx * dx + dy * dy) > door.radius) continue;
+        if (std::fabs(pos.z - anchor.z) > 3.5f) continue;
+        if (!doorOrbGateOpen(door, hasWind, hasWater, hasFire)) {
+            if (!hit.lockedDoor) hit.lockedDoor = &door;
+            continue;
+        }
+        if (!hit.door) hit.door = &door;
+    }
+    return hit;
+}
+
 std::vector<const PartDef*> World::partsForScene(const std::string& sceneId) const
 {
     std::vector<const PartDef*> out;

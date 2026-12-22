@@ -677,29 +677,30 @@ void GameSession::handleWorldTriggers()
     if (transitionCooldown_ > 0.0f || fade_.active() || cinematic_.active()) return;
 
     if (def->isOutdoor()) {
-        for (const DoorDef& door : def->doors) {
-            if (door.id == disarmDoorId_) continue;
-            const Anchor* a = scene_->findAnchor(def->sceneGroup, door.anchor);
-            if (!a) continue;
-            const float dist = glm::length(horizontal2(pos, a->world));
-            if (dist > door.radius || std::fabs(pos.z - a->world.z) > 3.5f) continue;
-            // A1：建筑门宝珠门控——未持有对应宝珠时不传送，每 2s 提示一次“封印未破”。
-            if (!doorOrbGateOpen(door, hasOrb("wind"), hasOrb("water"), hasOrb("fire"))) {
-                if (sealLockedToastCooldown_ <= 0.0f) {
-                    const std::string key = "toast.seal_locked_" + door.requiresOrb;
-                    showToast(texts_.has(key) ? texts_.get(key)
-                                             : ("封印未破：需要" + door.requiresOrb + "之宝珠"),
-                              2.0f, 1);
-                    sealLockedToastCooldown_ = 2.0f;
-                }
-                continue;
+        // A1：统一走纯逻辑门触发解析（含宝珠门控 / disarm 锁存 / 提示节流）。
+        const DoorTriggerHit hit = resolveOutdoorDoorTrigger(
+            *def, pos, disarmDoorId_, hasOrb("wind"), hasOrb("water"), hasOrb("fire"),
+            [&](const DoorDef& door, glm::vec3& out) {
+                const Anchor* a = scene_->findAnchor(def->sceneGroup, door.anchor);
+                if (!a) return false;
+                out = a->world;
+                return true;
+            });
+        if (hit.door) {
+            const SceneDef* target = world_.findScene(hit.door->toScene);
+            if (target) {
+                // B4 修复：首次加载推迟到渐黑中点（applySceneSwitch 内 ensureSceneLoaded），
+                // 用渐黑遮盖 glb/蒙皮/GPU 上传卡顿；入口锚点由 applySceneSwitch 在加载后解析。
+                beginTransition(target->id, hit.door->toEntryAnchor, glm::vec3(0.0f), kYawNorth, true);
+                return;
             }
-            const SceneDef* target = world_.findScene(door.toScene);
-            if (!target) continue;
-            // B4 修复：首次加载推迟到渐黑中点（applySceneSwitch 内 ensureSceneLoaded），
-            // 用渐黑遮盖 glb/蒙皮/GPU 上传卡顿；入口锚点由 applySceneSwitch 在加载后解析。
-            beginTransition(target->id, door.toEntryAnchor, glm::vec3(0.0f), kYawNorth, true);
-            return;
+        }
+        if (hit.lockedDoor && sealLockedToastCooldown_ <= 0.0f) {
+            const std::string key = "toast.seal_locked_" + hit.lockedDoor->requiresOrb;
+            showToast(texts_.has(key) ? texts_.get(key)
+                                     : ("封印未破：需要" + hit.lockedDoor->requiresOrb + "之宝珠"),
+                      2.0f, 1);
+            sealLockedToastCooldown_ = 2.0f;
         }
         return;
     }
@@ -2332,8 +2333,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                             const EnemyDef* edef = combat_.actors().def(i);
                             const ActorSpawn& sp = combat_.actors().spawn(i);
                             if (edef && edef->ai.attackDamageHalf > 0.0f && edef->ai.attackWindup > 0.05f) {
-                                // B1：预警圈半径 = 实际命中距离（圈 = 危险区，不再 +0.4）。
-                                vfx_.ring(sp.pos, edef->ai.attackRange, 0.25f,
+                                // B1：预警圈半径 = 实际命中距离（range + 0.35 容差；圈 = 危险区）。
+                                vfx_.ring(sp.pos, edef->ai.attackRange + 0.35f, 0.25f,
                                           std::min(0.85f, edef->ai.attackWindup),
                                           glm::vec4(1.6f, 0.28f, 0.14f, 0.55f), VfxTex::Ring);
                                 audio_.play(Sfx::Charge, 0.28f, 0.8f);

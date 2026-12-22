@@ -3811,27 +3811,31 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         aiI.kind = "Knight";
         aiI.home = glm::vec3(0.0f, 0.0f, 0.0f);
         ai.loadScene({aiI}, combatData);
+        // 真实 CollisionWorld 墙体（x=3，y∈[-1.2,1.2]，z∈[0,3]）与 session makeAiQuery 同款 segmentHit 判定。
+        ColMesh wallMesh;
+        wallMesh.nodeName = "COL_TestWall";
+        wallMesh.assetId = "test";
+        wallMesh.sceneGroup = 0;
+        addQuad(wallMesh, glm::vec3(3.0f, -1.2f, 0.0f), glm::vec3(3.0f, 1.2f, 0.0f),
+                glm::vec3(3.0f, 1.2f, 3.0f), glm::vec3(3.0f, -1.2f, 3.0f));
+        CollisionWorld wallWorld;
+        wallWorld.build({wallMesh}, 0);
         AiQuery aq;
-        aq.blocked = [](const glm::vec3& a, const glm::vec3& b) {
-            // 墙 x=3（|y|<=1.2）：只阻挡“从左侧跨到右侧或反向跨回”的线段；
-            // 贴着墙（x≈2.99）平行滑动不算跨越（与真实 COL 三角面的贴墙滑动一致）。
-            const bool aLeft = a.x < 3.0f;
-            const bool bLeft = b.x < 3.0f;
-            if (aLeft == bLeft) return false;
-            if (std::fabs(b.x - a.x) < 1.0e-6f) return false;
-            const float t = (3.0f - a.x) / (b.x - a.x);
-            if (t < 0.0f || t > 1.0f) return false;
-            const float y = a.y + (b.y - a.y) * t;
-            return std::fabs(y) <= 1.2f;
+        aq.blocked = [&wallWorld](const glm::vec3& a, const glm::vec3& b) {
+            RayHit h;
+            const glm::vec3 a2 = a + glm::vec3(0.0f, 0.0f, 0.9f);
+            const glm::vec3 b2 = b + glm::vec3(0.0f, 0.0f, 0.9f);
+            if (!wallWorld.segmentHit(a2, b2, h)) return false;
+            return h.t < glm::length(b2 - a2) - 1.0e-3f;
         };
         aq.ground = [](float, float, float& outZ) { outZ = 0.0f; return true; };
         CombatQuery cq;
         const glm::vec3 playerPos(6.0f, 0.0f, 0.0f);
         float minDist = 1.0e9f;
-        bool monotonicMostly = true;
+        float reachTime = -1.0f;
         float prevDist = 6.0f;
         int worseCount = 0;
-        for (int i = 0; i < 60 * 6; ++i) {
+        for (int i = 0; i < 60 * 4; ++i) {
             CombatTickInput ci;
             ci.playerPos = playerPos;
             c.tick(1.0f / 60.0f, ci, cq);
@@ -3839,10 +3843,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const glm::vec3 p = c.actors().spawn(0).pos;
             const float d = std::sqrt((p.x - playerPos.x) * (p.x - playerPos.x) + (p.y - playerPos.y) * (p.y - playerPos.y));
             minDist = std::min(minDist, d);
+            if (reachTime < 0.0f && d <= 2.55f) reachTime = static_cast<float>(i + 1) / 60.0f;
             if (d > prevDist + 0.05f) ++worseCount;
             prevDist = d;
         }
-        const bool slideOk = minDist <= 2.7f && worseCount < 180;
+        const bool slideOk = minDist <= 2.55f && reachTime > 0.0f && reachTime <= 4.0f && worseCount < 60;
         const glm::vec3 slideEndPos = c.actors().spawn(0).pos;
         const AiState slideEndState = ai.state(0);
         // 2) 无地面拒绝：非飞行单位不能越过 x>2（无地面），飞行单位可通过。
@@ -3913,12 +3918,78 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 bossStunOk = noMove && noHit && telegraphs <= 1 && boss.phase() == BossPhase::Combat;
             }
         }
-        ch.check(slideOk && noGroundBlocked && flyingCrosses && bossStunOk,
-                 "B2/B4: enemy slides+detours around wall, refuses no-ground cells unless flying, boss charge wall-stuns without hit",
-                 fmtv("slide=%d(minD=%.1f,pos=%.1f,%.1f,st=%d,worse=%d) noground=%d flying=%d boss=%d", slideOk ? 1 : 0,
-                      static_cast<double>(minDist), static_cast<double>(slideEndPos.x),
-                      static_cast<double>(slideEndPos.y), static_cast<int>(slideEndState), worseCount,
-                      noGroundBlocked ? 1 : 0, flyingCrosses ? 1 : 0, bossStunOk ? 1 : 0));
+        // 4) 守护者跃砸撞墙：不产生 LeapSplash / 落点 AoE（Sludge phase2 rollAoE）。
+        bool sludgeLeapOk = false;
+        if (const EnemyDef* slDef = combatData.findEnemy("Sludge")) {
+            if (slDef->boss.defined) {
+                std::vector<ActorSpawn> ss;
+                ss.push_back(ActorSpawn{"sludge", "Sludge", "water", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+                ActorSpawn sm1{"sludge_s1", "Shade", "water", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f};
+                sm1.dormant = true;
+                ss.push_back(sm1);
+                ActorSpawn sm2{"sludge_s2", "Shade", "water", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f};
+                sm2.dormant = true;
+                ss.push_back(sm2);
+                CombatRuntime sc;
+                sc.loadScene({}, ss, combatData, magic);
+                BossConfig cfg;
+                cfg.actorId = "sludge";
+                cfg.kind = "Sludge";
+                cfg.actorIndex = 0;
+                cfg.def = slDef->boss;
+                cfg.def.introCinematic.clear();
+                cfg.def.endCinematic.clear();
+                cfg.home = glm::vec3(0.0f, 0.0f, 0.0f);
+                cfg.hasTrigger = true;
+                cfg.triggerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                cfg.summonIndices = {1, 2};
+                cfg.summonSpawn = {glm::vec3(-3.0f, -3.0f, 0.0f), glm::vec3(3.0f, -3.0f, 0.0f)};
+                BossRuntime sb;
+                sb.configure(cfg);
+                AiQuery wallQ;
+                wallQ.blocked = [](const glm::vec3&, const glm::vec3&) { return true; };
+                wallQ.ground = [](float, float, float& outZ) { outZ = 0.0f; return true; };
+                glm::vec3 pPos(0.0f, 4.0f, 0.0f);   // 触发圈内（<=5）但远离接触/近战
+                CombatTickInput ci;
+                ci.playerPos = pPos;
+                sc.tick(1.0f / 60.0f, ci, cq);
+                sb.tick(1.0f / 60.0f, sc, pPos, true, wallQ);
+                sb.drainEvents();
+                // 破 3 个护盾点 → 窗口（玩家远离，避免接触伤害）→ 10s 后进入二轮（leap 可用）
+                for (int r = 0; r < 3; ++r) {
+                    for (int i = 0; i < 40; ++i) sb.onRootReaction(r, 0.1f);
+                    sb.drainEvents();
+                }
+                pPos = glm::vec3(100.0f, 100.0f, 0.0f);
+                ci.playerPos = pPos;
+                bool phase2Reached = false;
+                for (int i = 0; i < 60 * 14 && !phase2Reached; ++i) {
+                    sc.tick(1.0f / 60.0f, ci, cq);
+                    sb.tick(1.0f / 60.0f, sc, pPos, true, wallQ);
+                    sb.drainEvents();
+                    phase2Reached = sb.phase2();
+                }
+                pPos = glm::vec3(0.0f, 6.0f, 0.0f);   // 3.2 < 6 <= 9：触发跃砸
+                ci.playerPos = pPos;
+                bool leapSplash = false;
+                for (int i = 0; i < 60 * 4; ++i) {
+                    sc.tick(1.0f / 60.0f, ci, cq);
+                    sb.tick(1.0f / 60.0f, sc, pPos, true, wallQ);
+                    for (const BossEvent& e : sb.drainEvents())
+                        if (e.type == BossEvent::Type::LeapSplash) leapSplash = true;
+                }
+                const glm::vec3 sp = sc.actors().spawn(0).pos;
+                sludgeLeapOk = phase2Reached && !leapSplash && sc.snapshot().player.hpHalf == 10 &&
+                               std::fabs(sp.x) < 1.0e-4f && std::fabs(sp.y) < 1.0e-4f;
+            }
+        }
+        ch.check(slideOk && noGroundBlocked && flyingCrosses && bossStunOk && sludgeLeapOk,
+                 "B2/B4: enemy slides+detours around real COL wall in <=4s, refuses no-ground cells unless flying, boss charge/leap wall-stuns without hit/AoE",
+                 fmtv("slide=%d(t=%.1f,minD=%.1f,pos=%.1f,%.1f,st=%d,worse=%d) noground=%d flying=%d boss=%d leap=%d",
+                      slideOk ? 1 : 0, static_cast<double>(reachTime), static_cast<double>(minDist),
+                      static_cast<double>(slideEndPos.x), static_cast<double>(slideEndPos.y),
+                      static_cast<int>(slideEndState), worseCount, noGroundBlocked ? 1 : 0,
+                      flyingCrosses ? 1 : 0, bossStunOk ? 1 : 0, sludgeLeapOk ? 1 : 0));
     }
 
     // ---- A2: 护盾期命中事件带 gated 标记（0 伤害）----
@@ -4560,6 +4631,74 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             ch.check(walkOk,
                      "E1: real PlayerController walks BFS path from village to all 6 doors/gates (no stuck)",
                      walkDetail);
+
+            // ---- A1 集成（纯逻辑门口触发解析）：真实外景锚点 + 无宝珠/持珠/disarm/读档 ----
+            {
+                auto resolveAnchor = [&](const DoorDef& d, glm::vec3& out) -> bool {
+                    auto it = outdoorAnchorWorld.find(d.anchor);
+                    if (it == outdoorAnchorWorld.end()) return false;
+                    out = it->second;
+                    return true;
+                };
+                bool triggerOk = world.outdoor() != nullptr;
+                int gatedCount = 0;
+                for (const DoorDef& d : world.outdoor()->doors) {
+                    auto it = outdoorAnchorWorld.find(d.anchor);
+                    if (it == outdoorAnchorWorld.end()) { triggerOk = false; continue; }
+                    const glm::vec3 a = it->second;
+                    const DoorTriggerHit hNone = resolveOutdoorDoorTrigger(*world.outdoor(), a, "", false, false,
+                                                                           false, resolveAnchor);
+                    if (d.requiresOrb.empty()) {
+                        if (hNone.door != &d || hNone.lockedDoor != nullptr) triggerOk = false;
+                    } else {
+                        ++gatedCount;
+                        if (hNone.door != nullptr || hNone.lockedDoor != &d) triggerOk = false;
+                    }
+                    const bool hw = d.requiresOrb == "wind";
+                    const bool hwa = d.requiresOrb == "water";
+                    const bool hf = d.requiresOrb == "fire";
+                    const DoorTriggerHit hOrb = resolveOutdoorDoorTrigger(*world.outdoor(), a, "", hw, hwa, hf,
+                                                                          resolveAnchor);
+                    if (hOrb.door != &d || hOrb.lockedDoor != nullptr) triggerOk = false;
+                    const DoorTriggerHit hDis = resolveOutdoorDoorTrigger(*world.outdoor(), a, d.id, true, true,
+                                                                          true, resolveAnchor);
+                    if (hDis.door != nullptr || hDis.lockedDoor != nullptr) triggerOk = false;
+                    // 离开触发圈（门南 3m）不应触发任何门。
+                    const glm::vec3 away(a.x, a.y - std::max(3.0f, d.radius + 1.0f), a.z);
+                    const DoorTriggerHit hAway = resolveOutdoorDoorTrigger(*world.outdoor(), away, "", true, true,
+                                                                           true, resolveAnchor);
+                    if (hAway.door != nullptr || hAway.lockedDoor != nullptr) triggerOk = false;
+                }
+                // 读档持珠：grantOrb 写档 → 重新 init 读取 → 风车门可触发。
+                const std::filesystem::path a1d = std::filesystem::temp_directory_path() / "threetower_a1_trigger";
+                std::error_code a1ec;
+                std::filesystem::remove_all(a1d, a1ec);
+                std::filesystem::create_directories(a1d, a1ec);
+                bool reloadOrbOk = false;
+                {
+                    GameSession s1;
+                    std::string e1;
+                    const bool i1 = s1.init(assetRoot, a1d / "a1.json", true, false, 0.0f, 0.0f, e1);
+                    const bool g1 = i1 && s1.grantOrb("wind");
+                    GameSession s2;
+                    std::string e2;
+                    const bool i2 = s2.init(assetRoot, a1d / "a1.json", false, false, 0.0f, 0.0f, e2);
+                    const DoorDef* wd = world.findDoorTo("scene_windmill");
+                    if (g1 && i2 && wd) {
+                        auto ait = outdoorAnchorWorld.find(wd->anchor);
+                        if (ait != outdoorAnchorWorld.end()) {
+                            const DoorTriggerHit hr = resolveOutdoorDoorTrigger(
+                                *world.outdoor(), ait->second, "", s2.hasOrb("wind"), s2.hasOrb("water"),
+                                s2.hasOrb("fire"), resolveAnchor);
+                            reloadOrbOk = s2.hasOrb("wind") && hr.door == wd && hr.lockedDoor == nullptr;
+                        }
+                    }
+                }
+                std::filesystem::remove_all(a1d, a1ec);
+                ch.check(triggerOk && gatedCount == 3 && reloadOrbOk,
+                         "A1: outdoor door trigger resolution uses orb gate (3 gated / 3 ungated / disarm / away / reload-with-orb)",
+                         fmtv("trig=%d gated=%d reload=%d", triggerOk ? 1 : 0, gatedCount, reloadOrbOk ? 1 : 0));
+            }
 
             // ---- E1: 风线全流程脚本 Agent（真实 InputState + PlayerController + CombatRuntime/AI/Boss/Puzzle）----
             // 覆盖：村庄步行到门 → S4 4 杂兵 → 风铃门 → 队长 → 取风之宝珠 → S1 谜题链 → 老磨盘 → flag。

@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · fix: 可玩性阶段 1 审查修复（A1 门口触发解析自检 / B1 预警圈半径 / B2 真实 COL 墙与跃砸撞墙回归）
+
+- **A1 集成自检**：新增 `resolveOutdoorDoorTrigger()`（`world.h/.cpp`，纯逻辑：跳过 disarmDoorId、水平 ≤ radius 且 |dz| ≤ 3.5、门控通过记 `door` / 未通过记 `lockedDoor`），`session.cpp::handleWorldTriggers` 改为统一调用该函数；自检用真实外景门锚点验证 3 扇门控 / 3 扇无门控 / disarm / 离开触发圈 / grantOrb 写档后重新读档持珠可触发。
+- **B1 预警圈**：红环半径改为 `attackRange + 0.35`，与 `meleeHitTest` 的 extraRange 一致（圈 = 危险区）。
+- **B2/B4 自检加强**：绕墙测试改用真实 `CollisionWorld::segmentHit`（与 session `makeAiQuery` 同款查询），断言 4s 内到达 `attackRange + 0.35` 且距离变差 tick < 60；新增 Sludge 二阶段跃砸撞墙回归：不产生 `LeapSplash`、无位移、玩家满血。
+- **改了哪些路径**：`代码/ThreeTower/src/game/{world.h,world.cpp,session.cpp,selftest.cpp}`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
+- **验证**：MinGW 构建通过；`--game-selftest` **233 PASS / 0 failure(s)**（232 → 233）；`--selftest selftest_shots` 23 张截图 / 0 failure(s)。
+
 ## 2026-12-23 · feat: 可玩性阶段 1 — P0 阻断修复（A1 门控 / B1 近战判定 / B2 绕障 / A2 护盾反馈 / A3 准星，含 B4）
 
 - **A1 建筑门宝珠门控**：`scenes.json` 的 `door_windmill / door_watermill / door_beacon` 增加 `requiresOrb`（wind/water/fire），三座堡垒门不设门控；`world.h/.cpp` 新增 `DoorDef::requiresOrb`、`doorOrbGateOpen()` 与非法值拒绝；`session.cpp::handleWorldTriggers` 未持对应宝珠时不传送并每 2s 提示 `toast.seal_locked_*`，室内以无宝珠状态进入守护者场景时开场提示 `toast.need_orb_*`；`texts.json` 新增 6 条文本。自检断言数据/纯逻辑/文本/会话状态（无宝珠三建筑门关闭、风宝珠仅开风车、全宝珠全开）与非法 `requiresOrb` 拒绝。
