@@ -131,6 +131,16 @@ struct EnemyDef {
     BossDef boss;                // 队长 / Boss 参数（enemies.json "boss" 块）
 };
 
+struct MeleeDef {
+    float range = 2.2f;                          // m
+    float arcAngleDeg = 120.0f;                  // 扇形全角（度）
+    float comboWindow = 0.45f;                   // 连击窗口 s
+    float baseDamageScaleVsFireBasic = 0.333333f; // 单段伤害 = 火基础伤害 × 此比例
+    float finisherMultiplier = 1.6f;             // 第三段伤害倍率
+    float finisherKnockbackMultiplier = 1.5f;    // 第三段击退倍率
+    float hitStopSeconds[3] = {0.06f, 0.06f, 0.09f}; // 三段命中停顿（秒）
+};
+
 struct PlayerDef {
     int maxHpHalf = 10;          // 10 = 5 心（必须为正偶数）
     float rollDistance = 4.0f;
@@ -140,6 +150,7 @@ struct PlayerDef {
     float hurtInvulnerable = 1.0f;
     float knockbackSpeed = 6.0f;
     float knockbackDuration = 0.2f;
+    MeleeDef melee;              // P1：左边三段无元素普攻
 };
 
 // Transactional loader for enemies.json / player.json / targets.json.

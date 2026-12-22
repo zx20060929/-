@@ -613,18 +613,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     {
         InputState in;
         std::array<bool, kActionCount> raw{};
-        raw[static_cast<std::size_t>(Action::Basic)] = true;
+        raw[static_cast<std::size_t>(Action::Melee)] = true;
         in.update(raw);
-        const bool pressed = in.pressed(Action::Basic) && in.held(Action::Basic);
+        const bool pressed = in.pressed(Action::Melee) && in.held(Action::Melee);
         in.update(raw);   // 同状态再次更新：边沿锁存不丢（高刷新率下本帧未跑 tick 也不丢点击）
-        const bool latched = in.pressed(Action::Basic);
+        const bool latched = in.pressed(Action::Melee);
         in.consumeEdges();
-        const bool consumed = !in.pressed(Action::Basic) && in.held(Action::Basic);
-        raw[static_cast<std::size_t>(Action::Basic)] = false;
+        const bool consumed = !in.pressed(Action::Melee) && in.held(Action::Melee);
+        raw[static_cast<std::size_t>(Action::Melee)] = false;
         in.update(raw);
-        const bool released = in.released(Action::Basic) && !in.held(Action::Basic);
+        const bool released = in.released(Action::Melee) && !in.held(Action::Melee);
         in.consumeEdges();
-        const bool releasedConsumed = !in.released(Action::Basic);
+        const bool releasedConsumed = !in.released(Action::Melee);
         ch.check(pressed && latched && consumed && released && releasedConsumed,
                  "input: pressed latches across updates until consumed, released on key-up");
     }
@@ -4973,6 +4973,679 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ch.check(texCount == kVfxTexCount && wavCount == kSfxCount && noDeviceNoop,
                  "PT-06: 20 VFX textures + 22 WAV sfx present; audio no-op before init",
                  fmtv("tex=%d wav=%d", texCount, wavCount));
+    }
+
+    // =====================================================================
+    // P1：输入重映射、右键手势、左键三段物理近战与击退
+    // =====================================================================
+    {
+        const float kPiF = 3.14159265359f;
+        const MeleeDef& md = combatData.player().melee;
+        const bool meleeDefaultsOk =
+            std::fabs(md.range - 2.2f) < 1.0e-4f && std::fabs(md.arcAngleDeg - 120.0f) < 1.0e-3f &&
+            std::fabs(md.comboWindow - 0.45f) < 1.0e-5f &&
+            std::fabs(md.baseDamageScaleVsFireBasic - 0.333333f) < 1.0e-5f &&
+            std::fabs(md.finisherMultiplier - 1.6f) < 1.0e-5f &&
+            std::fabs(md.finisherKnockbackMultiplier - 1.5f) < 1.0e-5f &&
+            std::fabs(md.hitStopSeconds[0] - 0.06f) < 1.0e-5f &&
+            std::fabs(md.hitStopSeconds[1] - 0.06f) < 1.0e-5f &&
+            std::fabs(md.hitStopSeconds[2] - 0.09f) < 1.0e-5f;
+        // 负向数据校验：melee 非法取值 / hitStopSeconds 长度错误必须拒绝。
+        const std::filesystem::path p1Dir = std::filesystem::temp_directory_path() /
+                                            "threetower_p1_selftest";
+        std::error_code p1ec;
+        std::filesystem::remove_all(p1Dir, p1ec);
+        std::filesystem::create_directories(p1Dir, p1ec);
+        bool badMeleeRejected = false;
+        bool badHitStopRejected = false;
+        {
+            std::filesystem::copy_file(dataDir / "enemies.json", p1Dir / "enemies.json",
+                                       std::filesystem::copy_options::overwrite_existing, p1ec);
+            std::filesystem::copy_file(dataDir / "targets.json", p1Dir / "targets.json",
+                                       std::filesystem::copy_options::overwrite_existing, p1ec);
+            std::filesystem::copy_file(dataDir / "player.json", p1Dir / "player.json",
+                                       std::filesystem::copy_options::overwrite_existing, p1ec);
+            const bool m1 = replaceFileTextOnce(p1Dir / "player.json", "\"arcAngleDeg\": 120.0",
+                                                "\"arcAngleDeg\": -5.0");
+            CombatData bad;
+            std::string berr;
+            badMeleeRejected = m1 && !bad.load(p1Dir, magic, berr) && !berr.empty();
+            std::filesystem::copy_file(dataDir / "player.json", p1Dir / "player.json",
+                                       std::filesystem::copy_options::overwrite_existing, p1ec);
+            const bool m2 = replaceFileTextOnce(p1Dir / "player.json",
+                                                "\"hitStopSeconds\": [0.06, 0.06, 0.09]",
+                                                "\"hitStopSeconds\": [0.06, 0.06]");
+            CombatData bad2;
+            std::string berr2;
+            badHitStopRejected = m2 && !bad2.load(p1Dir, magic, berr2) && !berr2.empty();
+            std::filesystem::remove_all(p1Dir, p1ec);
+        }
+        ch.check(meleeDefaultsOk && badMeleeRejected && badHitStopRejected,
+                 "P1: player.json melee values validated and invalid melee/hitStopSeconds rejected",
+                 fmtv("defaults=%d badArc=%d badStops=%d", meleeDefaultsOk ? 1 : 0, badMeleeRejected ? 1 : 0,
+                      badHitStopRejected ? 1 : 0));
+
+        const float kFireBasicDamage = 1.0f;
+        const float kMeleeDmg = kFireBasicDamage * md.baseDamageScaleVsFireBasic;
+
+        auto makeBase = []() {
+            CombatTickInput b;
+            b.playerPos = glm::vec3(0.0f);
+            b.playerYaw = 0.0f;
+            b.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+            b.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+            b.moveDir = glm::vec2(0.0f);
+            return b;
+        };
+        CombatQuery noQuery;
+
+        // 1) 右键轻按：按下不发射，释放才发一次基础弹体（不进入 Charging）。
+        {
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            auto setKey = [&](Action a, bool down) {
+                raw[static_cast<std::size_t>(a)] = down;
+                in.update(raw);
+            };
+            setKey(Action::Magic, true);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool noImmediate = c.snapshot().projectiles.empty() && c.snapshot().player.castPhase == CastPhase::Idle;
+            for (int i = 0; i < 30; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const bool stillPending = c.magicGesturePending() && c.snapshot().projectiles.empty() &&
+                                      c.snapshot().player.castPhase == CastPhase::Idle;
+            setKey(Action::Magic, false);
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool oneShot = c.snapshot().projectiles.size() == 1 && !c.magicGesturePending() &&
+                                 c.snapshot().player.castPhase == CastPhase::Idle &&
+                                 c.snapshot().player.cooldown > 0.0f;
+            ch.check(noImmediate && stillPending && oneShot,
+                     "P1: RMB tap records gesture, fires exactly one basic projectile on release",
+                     fmtv("imm=%d pending=%d shot=%d", noImmediate ? 1 : 0, stillPending ? 1 : 0,
+                          oneShot ? 1 : 0));
+        }
+
+        // 2) 右键阈值边界：差一帧未达 chargeTime 就算有宝珠也不进入 Charging，只发基础。
+        {
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic);
+            c.debugGrantOrbs(1u);   // 风之宝珠
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            in.update(raw);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);   // press + 1 tick hold
+            in.consumeEdges();
+            int heldTicks = 1;
+            while (c.snapshot().player.castPhase == CastPhase::Idle && heldTicks < 90) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                ++heldTicks;
+            }
+            const bool enteredCharge = c.snapshot().player.castPhase == CastPhase::Charging;
+            // enteredCharge 的 tick 已经达到 1.2s；下面改用独立场景验证差一帧不足。
+            CombatRuntime c2;
+            c2.loadScene({}, {}, combatData, magic);
+            c2.debugGrantOrbs(1u);
+            InputState in2;
+            std::array<bool, kActionCount> raw2{};
+            raw2[static_cast<std::size_t>(Action::Magic)] = true;
+            in2.update(raw2);
+            CombatTickInput ci2 = base;
+            ci2.input = &in2;
+            c2.tick(kStep, ci2, noQuery);
+            in2.consumeEdges();
+            for (int i = 0; i < 70; ++i) {   // 共 71 帧 ≈ 1.183s < 1.2s
+                c2.tick(kStep, ci2, noQuery);
+                in2.consumeEdges();
+            }
+            const bool underThresholdIdle = c2.snapshot().player.castPhase == CastPhase::Idle &&
+                                            c2.snapshot().projectiles.empty();
+            raw2[static_cast<std::size_t>(Action::Magic)] = false;
+            in2.update(raw2);
+            ci2.input = &in2;
+            c2.tick(kStep, ci2, noQuery);
+            in2.consumeEdges();
+            const bool boundaryBasic = c2.snapshot().projectiles.size() == 1 &&
+                                       c2.snapshot().player.castPhase == CastPhase::Idle &&
+                                       enteredCharge && std::abs(heldTicks - 72) <= 2;
+            ch.check(underThresholdIdle && boundaryBasic,
+                     "P1: RMB hold boundary - under chargeTime releases basic, reaching threshold enters Charging",
+                     fmtv("ticks=%d underIdle=%d basic=%d", heldTicks, underThresholdIdle ? 1 : 0,
+                          boundaryBasic ? 1 : 0));
+        }
+
+        // 3) 右键蓄满释放：有宝珠达到阈值进入 Charging，释放进 Channeling，全程不产出基础弹体。
+        {
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic);
+            c.debugGrantOrbs(1u);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            in.update(raw);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            bool sawCharging = false;
+            for (int i = 0; i < 90 && !sawCharging; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                sawCharging = c.snapshot().player.castPhase == CastPhase::Charging;
+            }
+            const bool chargingNoProj = sawCharging && c.snapshot().projectiles.empty();
+            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            in.update(raw);
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool channeling = c.snapshot().player.castPhase == CastPhase::Channeling &&
+                                    c.snapshot().projectiles.empty();
+            for (int i = 0; i < 160; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const bool ended = c.snapshot().player.castPhase == CastPhase::Idle &&
+                               std::fabs(c.snapshot().player.cooldownTotal - 3.0f) < 1.0e-4f &&
+                               c.snapshot().player.cooldown > 0.0f && c.snapshot().projectiles.empty();
+            ch.check(chargingNoProj && channeling && ended,
+                     "P1: RMB hold with orb enters Charging then Channeling on release, never fires basic",
+                     fmtv("charging=%d channel=%d ended=%d", sawCharging ? 1 : 0, channeling ? 1 : 0,
+                          ended ? 1 : 0));
+        }
+
+        // 4) 无宝珠长按：不进入 Charging/Channeling，释放只尝试一次基础弹体。
+        {
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            in.update(raw);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            bool everCharging = false;
+            for (int i = 0; i < 90; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                everCharging = everCharging || c.snapshot().player.castPhase != CastPhase::Idle;
+            }
+            const bool noAutoCast = c.snapshot().projectiles.empty();
+            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            in.update(raw);
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool basicOnRelease = c.snapshot().projectiles.size() == 1 &&
+                                        c.snapshot().player.castPhase == CastPhase::Idle;
+            ch.check(!everCharging && noAutoCast && basicOnRelease,
+                     "P1: RMB hold without orb never enters Charging; release falls back to one basic",
+                     fmtv("neverCharge=%d noAuto=%d basic=%d", !everCharging ? 1 : 0, noAutoCast ? 1 : 0,
+                          basicOnRelease ? 1 : 0));
+        }
+
+        // 5) 取消语义：暂停 / 死亡 / 切场景清掉 pending gesture 且不补发基础弹体。
+        {
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            in.update(raw);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            // 模拟暂停：松开边沿被暂停分支 consumeEdges 吃掉，恢复时 held=false。
+            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            in.update(raw);
+            in.consumeEdges();
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool pauseCancel = !c.magicGesturePending() && c.snapshot().projectiles.empty();
+            // 死亡取消
+            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            in.update(raw);
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool pendingBeforeDeath = c.magicGesturePending();
+            c.debugSetHp(0);
+            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            in.update(raw);
+            in.consumeEdges();
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool deathCancel = pendingBeforeDeath && !c.magicGesturePending() &&
+                                     c.snapshot().projectiles.empty();
+            // 切场景取消
+            CombatRuntime c2;
+            c2.loadScene({}, {}, combatData, magic);
+            InputState in2;
+            std::array<bool, kActionCount> raw2{};
+            raw2[static_cast<std::size_t>(Action::Magic)] = true;
+            in2.update(raw2);
+            CombatTickInput ci2 = base;
+            ci2.input = &in2;
+            c2.tick(kStep, ci2, noQuery);
+            in2.consumeEdges();
+            c2.loadScene({}, {}, combatData, magic);
+            const bool sceneCancel = !c2.magicGesturePending();
+            raw2[static_cast<std::size_t>(Action::Magic)] = false;
+            in2.update(raw2);
+            ci2.input = &in2;
+            c2.tick(kStep, ci2, noQuery);
+            in2.consumeEdges();
+            const bool noFollowUp = c2.snapshot().projectiles.empty();
+            ch.check(pauseCancel && deathCancel && sceneCancel && noFollowUp,
+                     "P1: pause/death/scene-change cancel pending RMB gesture without firing",
+                     fmtv("pause=%d death=%d scene=%d noFollow=%d", pauseCancel ? 1 : 0,
+                          deathCancel ? 1 : 0, sceneCancel ? 1 : 0, noFollowUp ? 1 : 0));
+        }
+
+        // 6) 左键近战：单击一段、按住不连打、连续点击 1→2→3、第四下重置、超时重置。
+        {
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            CombatTickInput ci = base;
+            ci.input = &in;
+            auto swingOnce = [&]() -> int {
+                raw[static_cast<std::size_t>(Action::Melee)] = true;
+                in.update(raw);
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                int stage = 0;
+                for (const MeleeSwingEvent& ev : c.drainMeleeSwingEvents()) stage = ev.stage;
+                raw[static_cast<std::size_t>(Action::Melee)] = false;
+                in.update(raw);
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                c.drainMeleeSwingEvents();
+                return stage;
+            };
+            // 按住不重复
+            raw[static_cast<std::size_t>(Action::Melee)] = true;
+            in.update(raw);
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            int heldEvents = static_cast<int>(c.drainMeleeSwingEvents().size());
+            for (int i = 0; i < 40; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                heldEvents += static_cast<int>(c.drainMeleeSwingEvents().size());
+            }
+            const bool noAutoRepeat = heldEvents == 1;
+            raw[static_cast<std::size_t>(Action::Melee)] = false;
+            in.update(raw);
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            // 超时重置（0.45s 窗口）
+            for (int i = 0; i < 30; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const int s1 = swingOnce();
+            const int s2 = swingOnce();
+            const int s3 = swingOnce();
+            const int s4 = swingOnce();   // 第三段后立即再点 → 重置为 1
+            const bool comboOk = s1 == 1 && s2 == 2 && s3 == 3 && s4 == 1;
+            // 超时后回到 1
+            const int sTimeoutBase = swingOnce();   // stage 1
+            (void)sTimeoutBase;
+            for (int i = 0; i < 30; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const int sAfterTimeout = swingOnce();
+            ch.check(noAutoRepeat && comboOk && sAfterTimeout == 1,
+                     "P1: LMB single press swings once, held never repeats, combo 1-2-3 resets after finisher/timeout",
+                     fmtv("heldEvents=%d combo=%d/%d/%d/%d afterTimeout=%d", heldEvents, s1, s2, s3, s4,
+                          sAfterTimeout));
+        }
+
+        // 7) 左键近战：弧内命中 / 背后与超距排除 / LOS 墙体阻挡 / 单段不重复结算。
+        {
+            std::vector<ActorSpawn> spawns;
+            ActorSpawn front;
+            front.id = "front";
+            front.kind = "CaptainMessenger";
+            front.element = "wind";
+            front.pos = glm::vec3(0.0f, -1.5f, 0.0f);
+            spawns.push_back(front);
+            ActorSpawn behind = front;
+            behind.id = "behind";
+            behind.pos = glm::vec3(0.0f, 1.5f, 0.0f);
+            spawns.push_back(behind);
+            ActorSpawn farEnemy = front;
+            farEnemy.id = "far";
+            farEnemy.pos = glm::vec3(0.0f, -4.5f, 0.0f);
+            spawns.push_back(farEnemy);
+            CombatRuntime c;
+            c.loadScene({}, spawns, combatData, magic);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::Melee)] = true;
+            in.update(raw);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const std::vector<MeleeSwingEvent> swings = c.drainMeleeSwingEvents();
+            const std::vector<EnemyHitEvent> hits = c.drainEnemyHitEvents();
+            for (int i = 0; i < 12; ++i) {   // 按住多帧仍不重复
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                c.drainMeleeSwingEvents();
+                c.drainEnemyHitEvents();
+            }
+            const float frontHp = c.actors().hp(0);
+            const float behindHp = c.actors().hp(1);
+            const float farHp = c.actors().hp(2);
+            bool physEvent = false;
+            for (const EnemyHitEvent& e : hits)
+                if (e.actorIndex == 0 && e.physical && e.meleeStage == 1)
+                    physEvent = std::fabs(e.damage - kMeleeDmg) < 1.0e-3f;
+            const bool arcOk = swings.size() == 1 && swings[0].hitCount == 1 && physEvent &&
+                               std::fabs((20.0f - frontHp) - kMeleeDmg) < 1.0e-3f &&
+                               std::fabs(behindHp - 20.0f) < 1.0e-6f && std::fabs(farHp - 20.0f) < 1.0e-6f &&
+                               !c.actors().wet(0) && !c.actors().burning(0) && !c.actors().staggered(0);
+            // 墙体阻挡：玩家→敌人中心被墙截断则不得命中。
+            CombatRuntime cWall;
+            cWall.loadScene({}, {spawns[0]}, combatData, magic);
+            InputState inW;
+            std::array<bool, kActionCount> rawW{};
+            rawW[static_cast<std::size_t>(Action::Melee)] = true;
+            inW.update(rawW);
+            CombatTickInput ciW = base;
+            ciW.input = &inW;
+            CombatQuery wallQ;
+            wallQ.worldSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (a.y > -0.5f && b.y < -0.5f) {
+                    CombatHit h;
+                    h.t = 0.0f;
+                    h.point = glm::vec3(a.x, -0.5f, a.z);
+                    h.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                    return h;
+                }
+                return std::nullopt;
+            };
+            cWall.tick(kStep, ciW, wallQ);
+            inW.consumeEdges();
+            const bool wallBlocked = std::fabs(cWall.actors().hp(0) - 20.0f) < 1.0e-6f &&
+                                     cWall.drainMeleeSwingEvents().size() == 1 &&
+                                     cWall.drainEnemyHitEvents().empty();
+            ch.check(arcOk && wallBlocked,
+                     "P1: melee arc hits front only, excludes behind/far, wall blocks, no statuses, once per swing",
+                     fmtv("frontHp=%.3f behind=%.1f far=%.1f wall=%d", static_cast<double>(frontHp),
+                          static_cast<double>(behindHp), static_cast<double>(farHp), wallBlocked ? 1 : 0));
+        }
+
+        // 8) 自动转向：挥击弧内最近敌人决定朝向；无目标沿当前朝向。
+        {
+            ActorSpawn t;
+            t.id = "turn_target";
+            t.kind = "CaptainMessenger";
+            t.element = "wind";
+            t.pos = glm::vec3(1.5f, -1.0f, 0.0f);
+            CombatRuntime c;
+            c.loadScene({}, {t}, combatData, magic);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::Melee)] = true;
+            in.update(raw);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const std::vector<MeleeSwingEvent> evs = c.drainMeleeSwingEvents();
+            const float expectYaw = std::atan2(1.5f, 1.0f);
+            const bool turned = evs.size() == 1 && std::fabs(evs[0].yaw - expectYaw) < 1.0e-3f &&
+                                evs[0].hitCount == 1;
+            CombatRuntime c2;
+            c2.loadScene({}, {}, combatData, magic);
+            InputState in2;
+            std::array<bool, kActionCount> raw2{};
+            raw2[static_cast<std::size_t>(Action::Melee)] = true;
+            in2.update(raw2);
+            CombatTickInput ci2 = base;
+            ci2.input = &in2;
+            c2.tick(kStep, ci2, noQuery);
+            in2.consumeEdges();
+            const std::vector<MeleeSwingEvent> evs2 = c2.drainMeleeSwingEvents();
+            const bool keptYaw = evs2.size() == 1 && std::fabs(evs2[0].yaw - base.playerYaw) < 1.0e-6f &&
+                                 evs2[0].hitCount == 0 && std::fabs(evs2[0].knockbackSpeed) < 1.0e-6f;
+            ch.check(turned && keptYaw,
+                     "P1: melee auto-turns toward nearest in-arc enemy; no target keeps facing and whiffs",
+                     fmtv("turned=%d hit=%d kept=%d", turned ? 1 : 0,
+                          evs.empty() ? 0 : evs[0].hitCount, keptYaw ? 1 : 0));
+        }
+
+        // 9) Knight 正面盾挡物理普攻；背后命中；硬直后不再格挡。
+        {
+            ActorSpawn k;
+            k.id = "knight";
+            k.kind = "Knight";
+            k.element = "wind";
+            k.pos = glm::vec3(0.0f, -1.5f, 0.0f);
+            k.yaw = kPiF;   // 面向 +Y（朝玩家）
+            auto swing = [&](CombatRuntime& c, InputState& in, std::array<bool, kActionCount>& raw,
+                             const CombatTickInput& base) {
+                raw[static_cast<std::size_t>(Action::Melee)] = true;
+                in.update(raw);
+                CombatTickInput ci = base;
+                ci.input = &in;
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                raw[static_cast<std::size_t>(Action::Melee)] = false;
+                in.update(raw);
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            };
+            CombatRuntime c;
+            c.loadScene({}, {k}, combatData, magic);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            swing(c, in, raw, base);
+            const auto blockedHits = c.drainEnemyHitEvents();
+            const auto blockedSwings = c.drainMeleeSwingEvents();
+            bool blockedFlag = false;
+            for (const EnemyHitEvent& e : blockedHits) blockedFlag = blockedFlag || (e.blocked && e.physical);
+            const bool frontBlocked = blockedFlag && blockedSwings.size() == 1 &&
+                                      blockedSwings[0].blockedCount == 1 && blockedSwings[0].hitCount == 0 &&
+                                      std::fabs(c.actors().hp(0) - 4.0f) < 1.0e-6f;
+            // 背后攻击（敌人背对玩家）→ 命中
+            CombatRuntime cBack;
+            ActorSpawn kb = k;
+            kb.yaw = 0.0f;   // 面向 -Y（背对玩家）
+            cBack.loadScene({}, {kb}, combatData, magic);
+            InputState inB;
+            std::array<bool, kActionCount> rawB{};
+            swing(cBack, inB, rawB, base);
+            cBack.drainEnemyHitEvents();
+            const bool backHit = std::fabs(cBack.actors().hp(0) - (4.0f - kMeleeDmg)) < 1.0e-3f;
+            // 硬直（破盾）后正面不再格挡
+            CombatRuntime cStag;
+            cStag.loadScene({}, {k}, combatData, magic);
+            if (const ElementStatusDef* st = magic.findStatus("wind_stagger"))
+                cStag.actors().applyStatus(0, *st);
+            InputState inS;
+            std::array<bool, kActionCount> rawS{};
+            swing(cStag, inS, rawS, base);
+            cStag.drainEnemyHitEvents();
+            const bool staggeredHit = std::fabs(cStag.actors().hp(0) - (4.0f - kMeleeDmg)) < 1.0e-3f;
+            ch.check(frontBlocked && backHit && staggeredHit,
+                     "P1: Knight front shield blocks physical melee; back hit and staggered hit apply damage",
+                     fmtv("front=%d back=%d staggered=%d", frontBlocked ? 1 : 0, backHit ? 1 : 0,
+                          staggeredHit ? 1 : 0));
+        }
+
+        // 10) Shade 一律计 otherElementHits（同堡垒元素也不计 same）；两击消散。
+        {
+            ActorSpawn s;
+            s.id = "shade";
+            s.kind = "Shade";
+            s.element = "fire";   // 与玩家当前 element 无关：物理一律 other
+            s.pos = glm::vec3(0.0f, -1.5f, 0.0f);
+            CombatRuntime c;
+            c.loadScene({}, {s}, combatData, magic);
+            CombatTickInput base = makeBase();
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            bool lastDied = false;
+            auto swing = [&]() {
+                raw[static_cast<std::size_t>(Action::Melee)] = true;
+                in.update(raw);
+                CombatTickInput ci = base;
+                ci.input = &in;
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                const std::vector<EnemyHitEvent> evs = c.drainEnemyHitEvents();
+                lastDied = false;
+                for (const EnemyHitEvent& e : evs) lastDied = lastDied || e.died;
+                raw[static_cast<std::size_t>(Action::Melee)] = false;
+                in.update(raw);
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                return evs.size();
+            };
+            const size_t h1 = swing();
+            const bool firstOther = h1 == 1 && c.actors().sameHitsTaken(0) == 0 &&
+                                    c.actors().otherHitsTaken(0) == 1 && c.actors().alive(0) && !lastDied;
+            const size_t h2 = swing();
+            const bool secondKills = h2 == 1 && c.actors().sameHitsTaken(0) == 0 &&
+                                     c.actors().otherHitsTaken(0) == 2 && !c.actors().alive(0) && lastDied;
+            ch.check(firstOther && secondKills,
+                     "P1: melee counts Shade under otherElementHits only and kills on second hit",
+                     fmtv("hit1=%d other1=%d dead2=%d", static_cast<int>(h1),
+                          static_cast<int>(c.actors().otherHitsTaken(0)), secondKills ? 1 : 0));
+        }
+
+        // 11) 无敌 / 休眠 / 伤害门 / 第三段增伤与击退 / 蓄力通道不被普攻打断。
+        {
+            ActorSpawn t;
+            t.id = "dummy";
+            t.kind = "CaptainMessenger";
+            t.element = "wind";
+            t.pos = glm::vec3(0.0f, -1.5f, 0.0f);
+            CombatTickInput base = makeBase();
+            auto pressMelee = [&](CombatRuntime& c, InputState& in, std::array<bool, kActionCount>& raw) {
+                raw[static_cast<std::size_t>(Action::Melee)] = true;
+                in.update(raw);
+                CombatTickInput ci = base;
+                ci.input = &in;
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                raw[static_cast<std::size_t>(Action::Melee)] = false;
+                in.update(raw);
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            };
+            // 无敌：不伤害
+            CombatRuntime cInv;
+            cInv.loadScene({}, {t}, combatData, magic);
+            cInv.actors().setInvulnerable(0, true);
+            InputState inI;
+            std::array<bool, kActionCount> rawI{};
+            pressMelee(cInv, inI, rawI);
+            const bool invOk = std::fabs(cInv.actors().hp(0) - 20.0f) < 1.0e-6f &&
+                               cInv.drainEnemyHitEvents().empty();
+            // 休眠：不伤害
+            CombatRuntime cDor;
+            ActorSpawn td = t;
+            td.dormant = true;
+            cDor.loadScene({}, {td}, combatData, magic);
+            InputState inD;
+            std::array<bool, kActionCount> rawD{};
+            pressMelee(cDor, inD, rawD);
+            const bool dormOk = cDor.drainEnemyHitEvents().empty() && !cDor.actors().alive(0);
+            // 伤害门：cap 0.1 只扣 0.1；额度用尽后下一击 0 伤害
+            CombatRuntime cGate;
+            cGate.loadScene({}, {t}, combatData, magic);
+            cGate.setDamageGate(0.1f);
+            InputState inG;
+            std::array<bool, kActionCount> rawG{};
+            pressMelee(cGate, inG, rawG);
+            cGate.drainEnemyHitEvents();
+            const float gatedHp = cGate.actors().hp(0);
+            const bool gateOk1 = std::fabs((20.0f - gatedHp) - 0.1f) < 1.0e-4f;
+            pressMelee(cGate, inG, rawG);
+            cGate.drainEnemyHitEvents();
+            const bool gateOk2 = std::fabs(cGate.actors().hp(0) - gatedHp) < 1.0e-6f;
+            // 第三段：伤害 ×1.6、击退速度 ×1.5；击退位移在 tickKnockback 后生效
+            CombatRuntime cCombo;
+            ActorSpawn tc = t;
+            tc.pos = glm::vec3(0.0f, -1.2f, 0.0f);
+            cCombo.loadScene({}, {tc}, combatData, magic);
+            InputState inC;
+            std::array<bool, kActionCount> rawC{};
+            std::vector<MeleeSwingEvent> swings;
+            std::vector<EnemyHitEvent> hitEvs;
+            for (int i = 0; i < 3; ++i) {
+                pressMelee(cCombo, inC, rawC);
+                for (const MeleeSwingEvent& ev : cCombo.drainMeleeSwingEvents()) swings.push_back(ev);
+                for (const EnemyHitEvent& e : cCombo.drainEnemyHitEvents()) hitEvs.push_back(e);
+            }
+            const float expectFinisher = kMeleeDmg * md.finisherMultiplier;
+            bool finisherDmg = false, finisherKb = false, normalKb = false;
+            if (!hitEvs.empty() && hitEvs.size() >= 3) {
+                finisherDmg = std::fabs(hitEvs[2].damage - expectFinisher) < 1.0e-3f;
+                normalKb = swings.size() == 3 && std::fabs(swings[0].knockbackSpeed - 3.0f) < 1.0e-4f;
+                finisherKb = swings.size() == 3 && std::fabs(swings[2].knockbackSpeed - 4.5f) < 1.0e-4f;
+            }
+            const glm::vec3 beforeKb = cCombo.actors().spawn(0).pos;
+            cCombo.actors().tickKnockback(0.09f);
+            const glm::vec3 afterKb = cCombo.actors().spawn(0).pos;
+            const bool kbMoved = (afterKb.y - beforeKb.y) < -0.2f;   // 被向后（-Y）推开
+            // 蓄力/通道中按左键不打断
+            CombatRuntime cCh;
+            cCh.loadScene({}, {}, combatData, magic);
+            cCh.debugGrantOrbs(4u);   // 火之宝珠
+            cCh.debugBeginCharge(Element::Fire);
+            for (int i = 0; i < 90; ++i) cCh.tick(kStep, base, noQuery);   // input null 累积蓄力
+            cCh.debugReleaseCharge();
+            const bool channelingBefore = cCh.snapshot().player.castPhase == CastPhase::Channeling;
+            InputState inCh;
+            std::array<bool, kActionCount> rawCh{};
+            rawCh[static_cast<std::size_t>(Action::Melee)] = true;
+            inCh.update(rawCh);
+            CombatTickInput ciCh = base;
+            ciCh.input = &inCh;
+            cCh.tick(kStep, ciCh, noQuery);
+            inCh.consumeEdges();
+            const bool channelNotInterrupted = channelingBefore &&
+                                               cCh.snapshot().player.castPhase == CastPhase::Channeling &&
+                                               cCh.drainMeleeSwingEvents().empty();
+            ch.check(invOk && dormOk && gateOk1 && gateOk2 && finisherDmg && normalKb && finisherKb &&
+                         kbMoved && channelNotInterrupted,
+                     "P1: melee respects invulnerable/dormant/damage gate, finisher dmg+knockback, not interrupting channel",
+                     fmtv("inv=%d dorm=%d gate=%d finDmg=%d kb=%.1f/%.1f moved=%d chan=%d", invOk ? 1 : 0,
+                          dormOk ? 1 : 0, (gateOk1 && gateOk2) ? 1 : 0, finisherDmg ? 1 : 0,
+                          swings.size() == 3 ? static_cast<double>(swings[0].knockbackSpeed) : 0.0,
+                          swings.size() == 3 ? static_cast<double>(swings[2].knockbackSpeed) : 0.0,
+                          kbMoved ? 1 : 0, channelNotInterrupted ? 1 : 0));
+        }
     }
 
     // =====================================================================

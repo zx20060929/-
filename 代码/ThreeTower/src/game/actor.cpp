@@ -60,6 +60,8 @@ void ActorRuntime::loadScene(const std::vector<ActorSpawn>& spawns, const Combat
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
         a.contactCooldown = 0.0f;
+        a.knockbackVel = glm::vec3(0.0f);
+        a.knockbackTime = 0.0f;
         a.invulnerable = false;
         a.variantNode.clear();
         if (a.def->hitsMode) {
@@ -88,6 +90,8 @@ void ActorRuntime::resetAfterRespawn()
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
         a.contactCooldown = 0.0f;
+        a.knockbackVel = glm::vec3(0.0f);
+        a.knockbackTime = 0.0f;
         a.invulnerable = false;
     }
 }
@@ -111,6 +115,8 @@ void ActorRuntime::setDormant(int index, bool dormant)
         a.otherHitsTaken = 0;
         a.status = ActorStatus{};
         a.contactCooldown = 0.0f;
+        a.knockbackVel = glm::vec3(0.0f);
+        a.knockbackTime = 0.0f;
         a.spawn.pos = a.initialPos;
         a.spawn.yaw = a.initialYaw;
     }
@@ -297,6 +303,67 @@ bool ActorRuntime::consumeContactHit(int index)
     if (a.contactCooldown > 0.0f) return false;
     a.contactCooldown = d.contactCooldown;
     return true;
+}
+
+ActorDamageResult ActorRuntime::applyNeutralHit(int index, float damage)
+{
+    ActorDamageResult result;
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return result;
+    Actor& a = actors_[index];
+    if (!a.alive || a.dormant || a.invulnerable) return result;
+    result.hit = true;
+    const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
+    if (d.hitsMode) {
+        // 无元素物理攻击：Shade 一律按「其他元素」计数（不要求与堡垒元素比较）。
+        ++a.otherHitsTaken;
+        if (a.otherHitsTaken >= d.otherElementHits) {
+            a.alive = false;
+            result.died = true;
+        }
+        result.damageDealt = 0.0f;
+        return result;
+    }
+    if (damage > 0.0f) {
+        const float dealt = std::min(damage, std::max(a.hp, 0.0f));
+        a.hp = std::max(0.0f, a.hp - damage);
+        result.damageDealt = dealt;
+        if (a.hp <= 0.0f) {
+            a.alive = false;
+            result.died = true;
+        }
+    }
+    return result;
+}
+
+void ActorRuntime::applyKnockback(int index, const glm::vec3& dir, float speed, float duration)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    Actor& a = actors_[index];
+    if (!a.alive || a.dormant || a.invulnerable) return;
+    if (speed <= 0.0f || duration <= 0.0f) return;
+    glm::vec2 h(dir.x, dir.y);
+    const float len = glm::length(h);
+    if (len < 1.0e-5f) return;
+    h /= len;
+    a.knockbackVel = glm::vec3(h.x, h.y, 0.0f) * speed;
+    a.knockbackTime = std::max(a.knockbackTime, duration);
+}
+
+void ActorRuntime::tickKnockback(float dt)
+{
+    if (!(dt > 0.0f)) return;
+    for (Actor& a : actors_) {
+        if (a.knockbackTime <= 0.0f) continue;
+        if (!a.alive || a.dormant) {
+            a.knockbackTime = 0.0f;
+            a.knockbackVel = glm::vec3(0.0f);
+            continue;
+        }
+        const float step = std::min(dt, a.knockbackTime);
+        a.spawn.pos += a.knockbackVel * step;
+        a.knockbackTime = std::max(0.0f, a.knockbackTime - dt);
+        if (a.knockbackTime <= 0.0f) a.knockbackVel = glm::vec3(0.0f);
+    }
 }
 
 bool ActorRuntime::alive(int index) const

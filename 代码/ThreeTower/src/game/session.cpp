@@ -1275,7 +1275,9 @@ void GameSession::handleCombatEvents()
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.35f), "击破！",
                            glm::vec4(1.0f, 0.88f, 0.45f, 1.0f), 1.35f, true, 1.15f);
             vfx_.projectileImpact(e.element, center, glm::vec3(0.0f, 0.0f, 1.0f), 1.25f, true);
-            vfx_.ring(sp.pos, 0.4f, 2.6f, 0.45f, VfxSystem::elementColor(e.element, 0.8f));
+            vfx_.ring(sp.pos, 0.4f, 2.6f, 0.45f,
+                      e.physical ? glm::vec4(1.45f, 1.25f, 0.8f, 0.8f)
+                                 : VfxSystem::elementColor(e.element, 0.8f));
             vfx_.addHitstop(0.075f);
             vfx_.addShake(0.08f, 0.26f);
             audio_.play(Sfx::EnemyHurt, 0.85f, 0.95f);
@@ -1287,22 +1289,31 @@ void GameSession::handleCombatEvents()
             else
                 std::snprintf(buf, sizeof(buf), "-%.1f", static_cast<double>(e.damage));
             const bool big = e.damage >= 1.0f;
-            const glm::vec4 col = e.element == Element::Fire ? glm::vec4(1.0f, 0.74f, 0.4f, 1.0f)
+            const glm::vec4 col = e.physical ? glm::vec4(0.96f, 0.93f, 0.84f, 1.0f)
+                                  : e.element == Element::Fire ? glm::vec4(1.0f, 0.74f, 0.4f, 1.0f)
                                   : e.element == Element::Water ? glm::vec4(0.62f, 0.85f, 1.0f, 1.0f)
                                                                 : glm::vec4(0.72f, 1.0f, 0.92f, 1.0f);
             vfx_.floatText(head, buf, col, big ? 1.15f : 0.95f, big, 0.85f);
             if (!charged) {
-                const float heavy = big ? 1.0f : 0.6f;
-                vfx_.addHitstop(0.028f + 0.022f * heavy);
-                vfx_.addShake(0.018f + 0.022f * heavy, 0.16f);
-                audio_.play(elementHitSfx(e.element), 0.55f, 0.95f + 0.1f * heavy);
-                audio_.play(Sfx::HitBody, 0.42f, 1.05f);
+                if (e.physical) {
+                    // 物理普攻：顿帧 / 震屏由 MeleeSwingEvent 统一结算；这里只补命中音效。
+                    audio_.play(Sfx::HitBody, 0.42f, 0.95f + 0.05f * e.meleeStage);
+                } else {
+                    const float heavy = big ? 1.0f : 0.6f;
+                    vfx_.addHitstop(0.028f + 0.022f * heavy);
+                    vfx_.addShake(0.018f + 0.022f * heavy, 0.16f);
+                    audio_.play(elementHitSfx(e.element), 0.55f, 0.95f + 0.1f * heavy);
+                    audio_.play(Sfx::HitBody, 0.42f, 1.05f);
+                }
             } else {
                 vfx_.addShake(0.008f, 0.1f);
             }
         } else if (!charged) {
-            vfx_.floatText(head, "命中", glm::vec4(0.92f, 0.92f, 0.88f, 1.0f), 0.85f, false, 0.6f);
-            audio_.play(elementHitSfx(e.element), 0.5f, 1.0f);
+            vfx_.floatText(head, "命中",
+                           e.physical ? glm::vec4(0.96f, 0.93f, 0.84f, 1.0f)
+                                      : glm::vec4(0.92f, 0.92f, 0.88f, 1.0f),
+                           0.85f, false, 0.6f);
+            audio_.play(e.physical ? Sfx::HitBody : elementHitSfx(e.element), 0.5f, 1.0f);
         }
         auto it = actorSkins_.find(aid);
         if (e.died) {
@@ -1328,6 +1339,7 @@ void GameSession::handleCombatEvents()
             }
         }
     }
+    handleMeleeSwingEvents();
     for (const ReactionEvent& e : combat_.drainReactionEvents()) handleReactionEvent(e);
 }
 
@@ -1583,7 +1595,40 @@ void GameSession::resetCombatFeedbackState()
     prevGrounded_ = true;
     fallSpeed_ = 0.0f;
     rollDustTimer_ = 0.0f;
+    meleeTurnTimer_ = 0.0f;
+    meleeTurnFromYaw_ = 0.0f;
+    meleeTurnToYaw_ = 0.0f;
     hitStopFrozen_ = false;
+}
+
+void GameSession::handleMeleeSwingEvents()
+{
+    const MeleeDef& m = combatData_.player().melee;
+    for (const MeleeSwingEvent& ev : combat_.drainMeleeSwingEvents()) {
+        const int idx = std::clamp(ev.stage - 1, 0, 2);
+        const bool hitAny = ev.hitCount > 0 || ev.blockedCount > 0;
+        const bool blockedOnly = ev.blockedCount > 0 && ev.hitCount == 0;
+        vfx_.meleeSlash(ev.origin, ev.yaw, ev.stage, hitAny, blockedOnly);
+        // 自动转向：记录最短角差，后续固定步平滑转到 ev.yaw。
+        const float from = player_.state().yaw;
+        float d = ev.yaw - from;
+        while (d > kPi) d -= 2.0f * kPi;
+        while (d < -kPi) d += 2.0f * kPi;
+        if (std::fabs(d) > 0.01f) {
+            meleeTurnTimer_ = 0.10f;
+            meleeTurnFromYaw_ = from;
+            meleeTurnToYaw_ = from + d;
+        }
+        if (hitAny) {
+            vfx_.addHitstop(m.hitStopSeconds[idx]);
+            vfx_.addShake(ev.finisher ? 0.055f : 0.028f, ev.finisher ? 0.24f : 0.16f);
+            audio_.play(ev.finisher ? Sfx::HitHeavy : Sfx::HitBody, ev.finisher ? 0.62f : 0.48f, 1.0f);
+        } else {
+            // 挥空：轻量反馈，不产生击退 / 伤害 / 重顿帧。
+            vfx_.addShake(0.008f, 0.08f);
+            audio_.play(Sfx::CastWind, 0.22f, 1.25f);
+        }
+    }
 }
 
 glm::vec3 GameSession::castOrigin(const glm::vec3& aimDir) const
@@ -1773,8 +1818,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     if (dialogueOpen_) {
         if (dialogueReplyOption_ < 0) {
             int choice = -1;
-            if (input_.pressed(Action::Wind)) choice = 0;        // 数字键 1
-            else if (input_.pressed(Action::Water)) choice = 1;  // 数字键 2
+            if (input_.pressed(Action::WheelSlot1)) choice = 0;        // 数字键 1
+            else if (input_.pressed(Action::WheelSlot2)) choice = 1;  // 数字键 2
             if (choice >= 0) chooseDialogueOption(choice);
             else if (input_.pressed(Action::Pause) || input_.pressed(Action::Interact))
                 closeDialogue();
@@ -2021,6 +2066,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     boss_.tick(kStep, combat_, player_.state().pos,
                                !combat_.snapshot().player.dead, aq);
                     applyBossEvents();
+                    // P1：敌人击退位移（在 AI / Boss 写回位姿后应用，避免被覆盖）。
+                    combat_.actors().tickKnockback(kStep);
                 }
                 // 部件摆动脉冲（风铃 ring）：值随剩余时间线性衰减回 0。
                 for (auto pit = partPulses_.begin(); pit != partPulses_.end();) {
@@ -2047,6 +2094,13 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     in.externalDisplacement = glm::vec2(pcs.knockbackVel.x, pcs.knockbackVel.y) * kStep;
                 }
                 player_.step(kStep, in);
+                if (meleeTurnTimer_ > 0.0f) {
+                    // P1：近战自动转向短促平滑（0.10s 过渡回朝向目标）。
+                    meleeTurnTimer_ = std::max(0.0f, meleeTurnTimer_ - kStep);
+                    const float k = 1.0f - meleeTurnTimer_ / 0.10f;
+                    player_.state().yaw = meleeTurnFromYaw_ + (meleeTurnToYaw_ - meleeTurnFromYaw_) * k;
+                    if (meleeTurnTimer_ <= 0.0f) player_.state().yaw = meleeTurnToYaw_;
+                }
                 hpHalf_ = pcs.hpHalf;
                 handleCombatEvents();
                 processCombatTransitions(pcs, castDir, kStep);

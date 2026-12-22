@@ -367,7 +367,7 @@ void drawControlsHint(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont
     const float alpha = std::clamp(snap.controlsHintAlpha, 0.0f, 1.0f);
     if (alpha <= 0.01f) return;
     static const char* const kHint =
-        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 左键施法 · 右键蓄力 · 1/2/3 元素 · E 交互 · H 隐藏提示 · Esc 暂停";
+        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 左键普攻 · 右键元素魔法（轻按基础/按住蓄力） · E 交互 · H 隐藏提示 · Esc 暂停";
 
     float fontSize = 14.0f;
     ImVec2 size = calcTextSize(font, fontSize, kHint);
@@ -433,9 +433,8 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
         ImGui::BulletText("W A S D：移动");
         ImGui::BulletText("空格：跳跃");
         ImGui::BulletText("Shift：翻滚（带无敌帧）");
-        ImGui::BulletText("鼠标左键：基础魔法（风 / 水 / 火）");
-        ImGui::BulletText("按住鼠标右键：蓄力；蓄满松开进入强化通道");
-        ImGui::BulletText("1 / 2 / 3：切换风 / 水 / 火元素");
+        ImGui::BulletText("鼠标左键：三段无元素近战普攻（连续点击接续连击）");
+        ImGui::BulletText("鼠标右键：元素魔法——轻按释放基础弹体，按住蓄力达标松开进入强化通道");
         ImGui::BulletText("E：调查 / 拾取 / 对话 / 关闭手记");
         ImGui::BulletText("H：开关底部操作提示");
         ImGui::BulletText("滚轮：调整镜头距离；F3：调试信息");

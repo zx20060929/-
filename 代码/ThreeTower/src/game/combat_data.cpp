@@ -535,6 +535,40 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
         !readPositive(*knockback, "duration", player_.knockbackDuration, true, error, kctx)) {
         return false;
     }
+    // P1：左边三段无元素普攻参数（melee 块，全部必填并严格校验）。
+    const json::Value* melee = playerRoot.find("melee");
+    if (!melee || !melee->isObject()) {
+        error = "player.json: missing 'melee' object";
+        return false;
+    }
+    const std::string mctx = "player.json.melee";
+    if (!readPositive(*melee, "range", player_.melee.range, true, error, mctx) ||
+        !readPositive(*melee, "arcAngleDeg", player_.melee.arcAngleDeg, true, error, mctx) ||
+        !readPositive(*melee, "comboWindow", player_.melee.comboWindow, true, error, mctx) ||
+        !readPositive(*melee, "baseDamageScaleVsFireBasic", player_.melee.baseDamageScaleVsFireBasic, true,
+                      error, mctx) ||
+        !readPositive(*melee, "finisherMultiplier", player_.melee.finisherMultiplier, true, error, mctx) ||
+        !readPositive(*melee, "finisherKnockbackMultiplier", player_.melee.finisherKnockbackMultiplier, true,
+                      error, mctx)) {
+        return false;
+    }
+    if (player_.melee.arcAngleDeg <= 0.0f || player_.melee.arcAngleDeg > 360.0f) {
+        error = mctx + ": 'arcAngleDeg' must be in (0, 360]";
+        return false;
+    }
+    const json::Value* hitStops = melee->find("hitStopSeconds");
+    if (!hitStops || !hitStops->isArray() || hitStops->array.size() != 3) {
+        error = mctx + ": 'hitStopSeconds' must be an array of exactly 3 numbers";
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        const json::Value& v = hitStops->array[static_cast<size_t>(i)];
+        if (!v.isNumber() || !std::isfinite(v.number) || v.number < 0.0 || v.number > 1.0) {
+            error = mctx + ": 'hitStopSeconds' entries must be finite numbers in [0, 1]";
+            return false;
+        }
+        player_.melee.hitStopSeconds[i] = static_cast<float>(v.number);
+    }
 
     // ---- targets.json ----
     json::Value targetRoot;

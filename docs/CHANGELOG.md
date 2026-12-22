@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: P1 输入重映射、RMB 手势与左键三段物理近战
+
+- **输入重映射**：`input.h/.cpp` 移除 `Basic/Charge/Wind/Water/Fire` 常驻动作，改为 `Melee`(LMB) / `Magic`(RMB) / `Wheel`(Tab) / `WheelSlot1..4`(1–4，仅轮盘/对话模态使用) 共 15 个 Action；不再有常驻 1/2/3 元素切换（P2 轮盘接入）。会话对话选项改用 `WheelSlot1/2`。
+- **右键手势**（`combat.h/.cpp`）：`Magic` 按下仅记录手势与当时元素不发射；释放时若未达 `chargeTime`/无宝珠/冷却允许则只发一次该元素基础弹体；按住达 `chargeTime` 且持有对应宝珠进入 `Charging`，松开进入现有 `Channeling`（走原冷却与通道数值，不新增 burst / 冷却池）；无宝珠长按不会进入 Charging；暂停（边沿被清）/死亡/切场景取消手势且不补发。
+- **左键三段普攻**：`player.json` 新增 `melee` 块（`range=2.2`、`arcAngleDeg=120`、`comboWindow=0.45`、`baseDamageScaleVsFireBasic=0.333333`、`finisherMultiplier=1.6`、`finisherKnockbackMultiplier=1.5`、`hitStopSeconds=[0.06,0.06,0.09]`）；`CombatData` 必填并严格校验（含负向自检）。`CombatRuntime::tryMeleeSwing`：仅 `CastPhase::Idle` 响应，按住不连打、连续点击 1→2→3、第三段后/超时重置；扇形身前判定 + LOS/地形阻挡；对弧内最近有效敌人自动转向（`MeleeSwingEvent.yaw`，会话 0.10s 平滑转身）；无元素物理伤害（`ActorRuntime::applyNeutralHit`），不施加任何元素状态；Shade 一律计 `otherElementHits`；Knight 正面未破盾同样格挡物理；Boss 无敌/休眠/守护者伤害门生效；第三段伤害 ×1.6 并施加 `enemy.knockback × 1.5` 击退（`ActorRuntime::applyKnockback/tickKnockback`，会话在 AI/Boss 写位姿后推进）。
+- **反馈**：`MeleeSwingEvent` 驱动 `VfxSystem::meleeSlash` 弧光/火花/终结环、命中顿帧（数据化三段秒数）与震屏/音效；`EnemyHitEvent` 新增 `physical/meleeStage`，会话用中性色飘字与音效；挥空仅轻量反馈、不产生伤害/击退。
+- **自检**：`--game-selftest` 188 → **200 项**（新增 12 项：melee 数据校验与负向坏值拒绝；RMB tap 单发；阈值边界（72 帧触发 Charging、差帧只发基础）；有宝珠蓄满→通道、全程无基础弹体；无宝珠长按不蓄力、释放只发基础；暂停/死亡/切场景取消不补发；左键单次/按住不连发/1-2-3 连段与重置；弧内命中/背后超距排除/墙体阻挡/单段不重复/无状态；自动转向与无目标挥空；Knight 正面盾挡/背击/硬直后命中；Shade 仅计 other 两击消散；无敌/休眠/伤害门/第三段伤害与击退/通道不被打断）。`--selftest` 23 图 / 109 项不变。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 200 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`；真实键鼠测试：S4 读档继续后左键连击不崩、右键轻按发基础弹、按住 1.5s 蓄满显示蓄力条、松开进入通道光束（截图记录）。
+
 ## 2026-12-22 · chore: 性能基线与 `--fpslog` 日志开关（升级前基线）
 
 - `main.cpp` 新增可选 `--fpslog`：游戏模式每 2s stdout 输出 `[fps] avg=… avgMs=… maxMs=… frames=…`（仅调试/测性能，不影响玩法与既有开关）。

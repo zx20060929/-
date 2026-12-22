@@ -19,9 +19,19 @@
     "speed": 6.0,
     "duration": 0.2
   },
+  "melee": {
+    "range": 2.2,
+    "arcAngleDeg": 120.0,
+    "comboWindow": 0.45,
+    "baseDamageScaleVsFireBasic": 0.333333,
+    "finisherMultiplier": 1.6,
+    "finisherKnockbackMultiplier": 1.5,
+    "hitStopSeconds": [0.06, 0.06, 0.09]
+  },
   "notes": [
     "生命 5 心 = maxHpHalf 10（半心单位）。",
     "翻滚：位移 4m / 持续 0.4s / 起始无敌 0.4s / 冷却 0.8s（docs/开工前评审纪要.md D4）。",
-    "受击无敌 1s（D4）；受击击退速度 6 m/s、持续 0.2s 为默认数值（可调）。"
+    "受击无敌 1s（D4）；受击击退速度 6 m/s、持续 0.2s 为默认数值（可调）。",
+    "普攻（P1）：左键三段无元素 physical 攻击；单段伤害 = 火基础伤害 × baseDamageScaleVsFireBasic；第三段 × finisherMultiplier 与 finisherKnockbackMultiplier。初值可调。"
   ]
 }

@@ -100,10 +100,26 @@ struct EnemyHitEvent {
     bool wet = false;
     bool burning = false;
     bool blocked = false;   // M3: 被 Knight 正面盾挡下（免伤免状态，供火花 VFX）
+    // P1：无元素物理普攻（左边三段）——不施加元素状态；Shade 计 otherHits；命中/格挡事件供会话反馈。
+    bool physical = false;
+    int meleeStage = 0;     // 1..3；非近战为 0
     // M6 元素连携：0 无 / 1 蒸发（水火，附带 bonusDamage）/ 2 扩散（风助火势，灼烧蔓延）
     int combo = 0;
     int spreadTargets = 0;  // combo==2 时被蔓延点燃的邻近敌人数
     glm::vec3 pos{0.0f};
+};
+
+// P1：左键近战每次挥击产生一个事件（命中 / 格挡 / 挥空均发）供会话播 VFX/音效/顿帧。
+struct MeleeSwingEvent {
+    int stage = 1;             // 1..3
+    bool finisher = false;     // stage == 3
+    int hitCount = 0;          // 造成伤害/计数的敌人数量
+    int blockedCount = 0;      // 被正面盾挡下的数量
+    float knockbackSpeed = 0.0f; // 本次命中使用的最大击退速度（0 = 未击退）
+    glm::vec3 origin{0.0f};    // 玩家脚底位置
+    glm::vec3 dir{0.0f, 1.0f, 0.0f}; // 实际挥击朝向（自动转向后）
+    float yaw = 0.0f;          // 实际挥击朝向 yaw（0 = 面向 -Y）
+    glm::vec3 targetPos{0.0f}; // 自动选中的最近目标脚底（无则 origin + dir*range）
 };
 
 struct CombatSnapshot {
@@ -133,6 +149,11 @@ public:
     std::vector<ReactionEvent> drainReactionEvents();
     std::vector<EnemyHitEvent> drainEnemyHitEvents();
     std::vector<ProjectileImpactEvent> drainProjectileImpactEvents();
+    std::vector<MeleeSwingEvent> drainMeleeSwingEvents();
+    // P1：右键手势状态（轻按释放基础 / 按住达标且有宝珠进入蓄力）；取消不补发。
+    bool magicGesturePending() const { return rmbPending_; }
+    Element magicGestureElement() const { return rmbElement_; }
+    void cancelPendingGesture();
 
     // M3 敌人 AI 命中入口：走玩家受击无敌 / 击退 / 死亡判定；返回是否实际造成伤害。
     // halfDamage 为半心单位（四舍五入）；dir 为击退方向（水平）；knockbackSpeed<=0 用 player.json 默认值。
@@ -162,13 +183,17 @@ private:
     void syncSnapshot();
     const SpellDef* currentSpell() const;
     bool orbUnlocked(Element element) const;
-    bool tryBasicCast(const glm::vec3& origin, const glm::vec3& dir);
+    bool tryBasicCast(Element element, const glm::vec3& origin, const glm::vec3& dir);
     void spawnBasicProjectile(Element element, const SpellCastDef& basic, const glm::vec3& origin,
                               const glm::vec3& dir);
     bool tryBeginCharge(Element element);
     void startCharge(Element element);
     void releaseCharge();
     void cancelCasting();
+    // P1：左键三段无元素近战与右键手势。
+    float meleeBaseDamage() const;
+    void tryMeleeSwing(const CombatTickInput& in, const CombatQuery& query);
+    void processMagicGesture(float dt, const CombatTickInput& in);
     void updateChannel(float dt, const CombatTickInput& in, const CombatQuery& query);
     void settleChannelTick(const SpellCastDef& charged, const glm::vec3& origin, const glm::vec3& dir,
                            const CombatQuery& query);
@@ -202,6 +227,13 @@ private:
     std::vector<ReactionEvent> reactionEvents_;
     std::vector<EnemyHitEvent> enemyHitEvents_;
     std::vector<ProjectileImpactEvent> projectileImpactEvents_;
+    std::vector<MeleeSwingEvent> meleeSwingEvents_;
+    // P1：右键 pending gesture 与左键连击状态。
+    bool rmbPending_ = false;
+    Element rmbElement_ = Element::Wind;
+    float rmbHoldTime_ = 0.0f;
+    int meleeStage_ = 0;        // 上一段 1..3（0 = 无连击记录）
+    float meleeComboTimer_ = 0.0f; // 剩余连击窗口秒数
 };
 
 } // namespace game

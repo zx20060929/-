@@ -250,6 +250,8 @@ private:
     // 固定步长内检测施法 / 受击 / 翻滚 / 落地边沿，并消费弹体终结事件。
     void processCombatTransitions(const PlayerCombatState& pcs, const glm::vec3& aimDir, float step);
     void handleProjectileImpactEvents();
+    // P1：左键近战挥击事件反馈（VFX / 音效 / 顿帧 / 自动转向平滑）。
+    void handleMeleeSwingEvents();
     void resetCombatFeedbackState();
     // 提示条与通知：notice 带 6s 超时且成功写档即清空；toast 按优先级避免死亡提示被自动存档覆盖。
     void setSaveNotice(const std::string& text);
@@ -317,6 +319,10 @@ private:
     bool prevGrounded_ = true;
     float fallSpeed_ = 0.0f;
     float rollDustTimer_ = 0.0f;
+    // P1：近战自动转向短促平滑过渡
+    float meleeTurnTimer_ = 0.0f;
+    float meleeTurnFromYaw_ = 0.0f;
+    float meleeTurnToYaw_ = 0.0f;
     bool channelActive_ = false;
     glm::vec3 channelOrigin_{0.0f};
     glm::vec3 channelDir_{0.0f, 1.0f, 0.0f};

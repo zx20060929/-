@@ -21,16 +21,20 @@ bool readRaw(GLFWwindow* window, Action action)
         return glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS;
     case Action::Interact:
         return glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
-    case Action::Basic:
+    case Action::Melee:
         return glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-    case Action::Charge:
+    case Action::Magic:
         return glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-    case Action::Wind:
+    case Action::Wheel:
+        return glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS;
+    case Action::WheelSlot1:
         return glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS;
-    case Action::Water:
+    case Action::WheelSlot2:
         return glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS;
-    case Action::Fire:
+    case Action::WheelSlot3:
         return glfwGetKey(window, GLFW_KEY_3) == GLFW_PRESS;
+    case Action::WheelSlot4:
+        return glfwGetKey(window, GLFW_KEY_4) == GLFW_PRESS;
     case Action::Pause:
         return glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
     case Action::DebugOrbs:

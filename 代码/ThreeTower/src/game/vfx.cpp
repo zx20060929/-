@@ -630,6 +630,47 @@ void VfxSystem::blockSpark(const glm::vec3& pos, const glm::vec3& facing)
     (void)tangent;
 }
 
+void VfxSystem::meleeSlash(const glm::vec3& origin, float yaw, int stage, bool hit, bool blocked)
+{
+    if (!enabled_) return;
+    const int st = std::clamp(stage, 1, 3);
+    const bool finisher = st == 3;
+    const glm::vec3 facing(std::sin(yaw), -std::cos(yaw), 0.0f);
+    const glm::vec3 right(std::cos(yaw), std::sin(yaw), 0.0f);
+    const float radius = finisher ? 1.9f : (st == 2 ? 1.7f : 1.55f);
+    const float halfArc = finisher ? 1.25f : 0.95f;   // 弧度（视觉弧）
+    const glm::vec3 center = origin + glm::vec3(0.0f, 0.0f, 1.05f);
+    const glm::vec4 col = blocked ? glm::vec4(1.5f, 1.35f, 0.9f, 0.9f)
+                                  : (hit ? (finisher ? glm::vec4(1.8f, 1.35f, 0.7f, 0.95f)
+                                                     : glm::vec4(1.35f, 1.45f, 1.5f, 0.85f))
+                                         : glm::vec4(0.9f, 0.98f, 1.05f, 0.55f));
+    const int segs = finisher ? 7 : 5;
+    glm::vec3 prev = center + facing * radius + right * (-std::sin(-halfArc) * radius);
+    for (int i = 1; i <= segs; ++i) {
+        const float a = -halfArc + (2.0f * halfArc) * static_cast<float>(i) / static_cast<float>(segs);
+        const glm::vec3 p = center + (facing * std::cos(a) + right * std::sin(a)) * radius;
+        beam(prev, p, 0.14f, 0.09f, col, 0.16f, VfxTex::Streak);
+        prev = p;
+    }
+    // 弧光前缘的星屑 / 命中火花
+    const glm::vec3 tip = center + facing * radius;
+    burst(tip, col, hit ? (finisher ? 10 : 6) : 3, hit ? 3.6f : 1.8f, hit ? 0.26f : 0.18f,
+          hit ? VfxTex::Sparkle : VfxTex::StarFour, 0.24f, 1.6f, 0.3f, 2.2f);
+    if (hit) {
+        ParticleDesc f;
+        f.pos = tip;
+        f.size0 = glm::vec2(0.45f, 0.45f);
+        f.size1 = glm::vec2(finisher ? 1.5f : 1.0f, finisher ? 1.5f : 1.0f);
+        f.rot = rand01() * kTwoPi;
+        f.color0 = col;
+        f.color1 = glm::vec4(col.r * 0.5f, col.g * 0.5f, col.b * 0.5f, 0.0f);
+        f.tex = VfxTex::Flash;
+        f.life = 0.16f;
+        spawn(f);
+        if (finisher) ring(origin, 0.5f, 2.2f, 0.34f, glm::vec4(1.5f, 1.25f, 0.75f, 0.65f));
+    }
+}
+
 void VfxSystem::enemyStatusBurst(Element element, const glm::vec3& pos)
 {
     if (!enabled_) return;

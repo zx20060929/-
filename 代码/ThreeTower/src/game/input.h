@@ -31,11 +31,13 @@ enum class Action : unsigned char {
     Jump = 0,      // Space
     Roll,          // Left Shift
     Interact,      // E
-    Basic,         // Mouse left button
-    Charge,        // Mouse right button
-    Wind,          // 1
-    Water,         // 2
-    Fire,          // 3
+    Melee,         // Mouse left button（P1：左边三段普攻）
+    Magic,         // Mouse right button（P1：元素魔法轻按基础 / 按住蓄力）
+    Wheel,         // Tab（P2：按住打开元素轮盘）
+    WheelSlot1,    // 1
+    WheelSlot2,    // 2
+    WheelSlot3,    // 3
+    WheelSlot4,    // 4
     Pause,         // Escape
     DebugOrbs,     // F2
     DebugHud,      // F3（切换调试信息面板）

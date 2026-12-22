@@ -86,6 +86,12 @@ public:
     // 则把 contactCooldown 设为 def->contactCooldown 并返回 true（调用方据此扣玩家血与击退）。
     bool consumeContactHit(int index);
 
+    // P1 近战：无元素 physical 命中（Shade 一律计入 otherElementHits）。
+    ActorDamageResult applyNeutralHit(int index, float damage);
+    // 击退：速度 m/s（水平方向），持续时间 s；由会话在 AI/Boss 写位姿后每帧 tickKnockback。
+    void applyKnockback(int index, const glm::vec3& dir, float speed, float duration);
+    void tickKnockback(float dt);
+
     // 查询
     bool alive(int index) const;
     float hp(int index) const;              // 普通敌人剩余心数；hitsMode 返回 0
@@ -118,6 +124,8 @@ private:
         glm::vec3 initialPos{0.0f};
         float initialYaw = 0.0f;
         float contactCooldown = 0.0f;
+        glm::vec3 knockbackVel{0.0f};
+        float knockbackTime = 0.0f;
         std::string variantNode;
     };
     std::vector<Actor> actors_;

@@ -151,10 +151,13 @@ void CombatRuntime::loadScene(const std::vector<ReactionTarget>& targets,
     actors_.loadScene(actorSpawns, data);
 
     projectiles_.clear();
-    cancelCasting();   // 清蓄力 / 通道状态与通道已触发记录
+    cancelCasting();   // 清蓄力 / 通道状态与通道已触发记录（含 pending RMB 手势）
+    meleeStage_ = 0;
+    meleeComboTimer_ = 0.0f;
     reactionEvents_.clear();
     enemyHitEvents_.clear();
     projectileImpactEvents_.clear();
+    meleeSwingEvents_.clear();
     damageGateRemaining_ = -1.0f;
 
     // 保留玩家状态（血 / 冷却 / 元素 / 宝珠 / 无敌与翻滚计时），仅按新数据校正上限。
@@ -193,6 +196,9 @@ void CombatRuntime::resetAfterRespawn(const CombatData& data, const MagicData& m
     knockbackTime_ = 0.0f;
     cancelCasting();
     projectiles_.clear();
+    meleeStage_ = 0;
+    meleeComboTimer_ = 0.0f;
+    meleeSwingEvents_.clear();
     damageGateRemaining_ = -1.0f;
 
     actors_.resetAfterRespawn();
@@ -213,6 +219,10 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
     }
 
     lastOrbMask_ = in.orbMask | debugOrbMask_;
+    if (meleeComboTimer_ > 0.0f) {
+        meleeComboTimer_ = std::max(0.0f, meleeComboTimer_ - dt);
+        if (meleeComboTimer_ <= 0.0f) meleeStage_ = 0;
+    }
 
     // ---- 1a. 玩家计时递减 ----
     player_.hurtFlash = std::max(0.0f, player_.hurtFlash - dt);
@@ -229,17 +239,10 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
         }
     }
 
-    // ---- 1b. 输入处理（死亡后不响应）----
+    // ---- 1b. 输入处理（死后不响应）----
     if (!player_.dead) {
         const PlayerDef& pd = data_->player();
         const InputState* input = in.input;
-
-        // 元素切换：仅 Idle 可切；蓄力 / 通道中不切
-        if (input != nullptr && player_.castPhase == CastPhase::Idle) {
-            if (input->pressed(Action::Wind)) player_.element = Element::Wind;
-            if (input->pressed(Action::Water)) player_.element = Element::Water;
-            if (input->pressed(Action::Fire)) player_.element = Element::Fire;
-        }
 
         // 翻滚（Shift pressed）
         if (input != nullptr && input->pressed(Action::Roll) && player_.rollCooldown <= 0.0f &&
@@ -259,30 +262,14 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
             rollInvuln_ = std::max(rollInvuln_, pd.rollInvulnerable);
         }
 
-        // 基础施法（Basic pressed）
-        if (input != nullptr && input->pressed(Action::Basic)) {
-            tryBasicCast(in.aimOrigin, in.aimDir);
+        // P1：左键三段无元素近战（仅 CastPhase::Idle；蓄力/通道不被普攻打断）。
+        if (input != nullptr && input->pressed(Action::Melee) && player_.castPhase == CastPhase::Idle) {
+            tryMeleeSwing(in, query);
         }
 
-        // 强化蓄力（Charge pressed / held / released）
-        if (input != nullptr) {
-            if (player_.castPhase == CastPhase::Idle) {
-                if (input->pressed(Action::Charge)) tryBeginCharge(player_.element);
-            }
-            if (player_.castPhase == CastPhase::Charging) {
-                if (input->released(Action::Charge)) {
-                    releaseCharge();
-                } else if (input->held(Action::Charge)) {
-                    player_.chargeTime += dt;
-                } else {
-                    // 边沿已被清（暂停 / 渐黑）→ 取消蓄力，避免卡在 Charging
-                    cancelCasting();
-                }
-            }
-        } else if (player_.castPhase == CastPhase::Charging) {
-            // headless（input == nullptr）：debugBeginCharge 之后持续累积蓄力
-            player_.chargeTime += dt;
-        }
+        // P1：右键手势（轻按释放基础弹体 / 按住达到 chargeTime 且有宝珠进入 Charging）。
+        if (input != nullptr) processMagicGesture(dt, in);
+        else if (player_.castPhase == CastPhase::Charging) player_.chargeTime += dt;
 
         // 强化通道推进
         if (player_.castPhase == CastPhase::Channeling) updateChannel(dt, in, query);
@@ -348,6 +335,8 @@ void CombatRuntime::onPlayerDied()
 {
     player_.dead = true;
     cancelCasting();
+    meleeStage_ = 0;
+    meleeComboTimer_ = 0.0f;
     player_.rollTime = 0.0f;
     player_.rolling = false;
     rollInvuln_ = 0.0f;
@@ -410,12 +399,13 @@ bool CombatRuntime::orbUnlocked(Element element) const
     return (mask & (1u << static_cast<unsigned>(element))) != 0u;
 }
 
-bool CombatRuntime::tryBasicCast(const glm::vec3& origin, const glm::vec3& dir)
+bool CombatRuntime::tryBasicCast(Element element, const glm::vec3& origin, const glm::vec3& dir)
 {
     if (player_.dead || player_.castPhase != CastPhase::Idle || player_.cooldown > 0.0f) return false;
+    player_.element = element;
     const SpellDef* spell = currentSpell();
     if (!spell || !spell->basic.hasDamage) return false;
-    spawnBasicProjectile(player_.element, spell->basic, origin, dir);
+    spawnBasicProjectile(element, spell->basic, origin, dir);
     return true;
 }
 
@@ -486,6 +476,230 @@ void CombatRuntime::cancelCasting()
     player_.channelTime = 0.0f;
     channelTickAccum_ = 0.0f;
     channelTriggered_.clear();
+    rmbPending_ = false;
+    rmbHoldTime_ = 0.0f;
+}
+
+void CombatRuntime::cancelPendingGesture()
+{
+    if (!rmbPending_ && player_.castPhase != CastPhase::Charging) return;
+    cancelCasting();
+}
+
+float CombatRuntime::meleeBaseDamage() const
+{
+    if (!data_ || !magic_) return 0.0f;
+    const SpellDef* fire = magic_->findSpell("fire");
+    if (!fire) return 0.0f;
+    return std::max(0.0f, fire->basic.damage * data_->player().melee.baseDamageScaleVsFireBasic);
+}
+
+void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in)
+{
+    const InputState* input = in.input;
+    if (!input) return;
+    if (player_.dead) {
+        cancelPendingGesture();
+        return;
+    }
+    // 1) 按下：记录手势与当时元素，不立即发射。
+    if (input->pressed(Action::Magic) && !rmbPending_ && player_.castPhase == CastPhase::Idle) {
+        rmbPending_ = true;
+        rmbElement_ = player_.element;
+        rmbHoldTime_ = 0.0f;
+    }
+    if (!rmbPending_) {
+        // 无手势时仍要推进 debugBeginCharge / 其他路径进入的 Charging（旧自检入口）。
+        if (player_.castPhase == CastPhase::Charging) {
+            if (input->released(Action::Magic)) releaseCharge();
+            else if (input->held(Action::Magic)) player_.chargeTime += dt;
+            else cancelCasting();
+        }
+        return;
+    }
+    // 2) 已进入 Charging：按住继续蓄力（已到阈值），松开释放 → Channeling。
+    if (player_.castPhase == CastPhase::Charging) {
+        if (input->released(Action::Magic)) {
+            rmbPending_ = false;
+            rmbHoldTime_ = 0.0f;
+            releaseCharge();
+        } else if (input->held(Action::Magic)) {
+            player_.chargeTime += dt;
+        } else {
+            cancelCasting();   // 边沿被清（暂停/渐黑/切场景）→ 不残留 Charging
+        }
+        return;
+    }
+    if (player_.castPhase != CastPhase::Idle) {
+        rmbPending_ = false;
+        rmbHoldTime_ = 0.0f;
+        return;
+    }
+    // 3) 仍未达标：松开 → 释放时尝试一次基础弹体（与蓄力互斥，绝不双发）。
+    if (input->released(Action::Magic)) {
+        const Element el = rmbElement_;
+        rmbPending_ = false;
+        rmbHoldTime_ = 0.0f;
+        tryBasicCast(el, in.aimOrigin, in.aimDir);
+        return;
+    }
+    if (!input->held(Action::Magic)) {
+        // 暂停 / 渐黑 / 场景切换导致按下或松开边沿丢失：直接取消，不补发。
+        rmbPending_ = false;
+        rmbHoldTime_ = 0.0f;
+        return;
+    }
+    rmbHoldTime_ += dt;
+    const SpellDef* sp = magic_ ? magic_->findSpell(std::string(elementName(rmbElement_))) : nullptr;
+    // 4) 按住达到 chargeTime 且拥有对应宝珠（且冷却已好）→ 进入 Charging 表现。
+    if (sp && orbUnlocked(rmbElement_) && player_.cooldown <= 0.0f &&
+        rmbHoldTime_ + kChargeEps >= sp->charged.chargeTime) {
+        player_.element = rmbElement_;
+        startCharge(rmbElement_);
+        player_.chargeTime = sp->charged.chargeTime;   // 已蓄满，松开即进入通道
+    }
+}
+
+void CombatRuntime::tryMeleeSwing(const CombatTickInput& in, const CombatQuery& query)
+{
+    if (!data_ || !magic_ || player_.dead || player_.castPhase != CastPhase::Idle) return;
+    const MeleeDef& m = data_->player().melee;
+    const int stage = (meleeComboTimer_ > 0.0f && meleeStage_ >= 1 && meleeStage_ < 3) ? meleeStage_ + 1 : 1;
+    meleeStage_ = stage;
+    meleeComboTimer_ = m.comboWindow;
+    const bool finisher = (stage == 3);
+
+    const glm::vec3 origin = in.playerPos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
+    const float baseYaw = in.playerYaw;
+    const glm::vec3 baseFacing(std::sin(baseYaw), -std::cos(baseYaw), 0.0f);
+    const float arcHalf = glm::radians(std::clamp(m.arcAngleDeg, 1.0f, 360.0f) * 0.5f);
+    const float cosHalf = std::cos(arcHalf);
+    const float range = m.range;
+
+    auto enemyCenter = [this](int i) { return actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ); };
+    auto horizontalDist = [this, &in](int i) {
+        const ActorSpawn& sp = actors_.spawn(i);
+        const float dx = sp.pos.x - in.playerPos.x;
+        const float dy = sp.pos.y - in.playerPos.y;
+        return std::sqrt(dx * dx + dy * dy);
+    };
+    // 挥击前：对攻击弧内最近的有效敌人短促平滑转向；无合适目标时沿当前朝向。
+    int targetIndex = -1;
+    float bestD = 1.0e9f;
+    for (int i = 0; i < actors_.count(); ++i) {
+        if (!actors_.alive(i) || actors_.invulnerable(i)) continue;
+        const EnemyDef* def = actors_.def(i);
+        if (!def) continue;
+        const ActorSpawn& sp = actors_.spawn(i);
+        const float hd = horizontalDist(i);
+        if (hd > range + def->radius) continue;
+        if (std::fabs(sp.pos.z - in.playerPos.z) > 2.2f) continue;
+        if (hd > 1.0e-4f) {
+            const glm::vec3 d2((sp.pos.x - in.playerPos.x) / hd, (sp.pos.y - in.playerPos.y) / hd, 0.0f);
+            if (glm::dot(d2, baseFacing) < cosHalf) continue;
+        }
+        if (!channelPathClear(origin, enemyCenter(i), def->radius, query)) continue;
+        if (hd < bestD) {
+            bestD = hd;
+            targetIndex = i;
+        }
+    }
+    float swingYaw = baseYaw;
+    if (targetIndex >= 0) {
+        const ActorSpawn& tsp = actors_.spawn(targetIndex);
+        const float dx = tsp.pos.x - in.playerPos.x;
+        const float dy = tsp.pos.y - in.playerPos.y;
+        if (dx * dx + dy * dy > 1.0e-6f) swingYaw = std::atan2(dx, -dy);
+    }
+    const glm::vec3 facing(std::sin(swingYaw), -std::cos(swingYaw), 0.0f);
+
+    const float baseDamage = meleeBaseDamage() * (finisher ? m.finisherMultiplier : 1.0f);
+    MeleeSwingEvent mev;
+    mev.stage = stage;
+    mev.finisher = finisher;
+    mev.origin = in.playerPos;
+    mev.dir = facing;
+    mev.yaw = swingYaw;
+    mev.targetPos = targetIndex >= 0 ? actors_.spawn(targetIndex).pos : in.playerPos + facing * range;
+
+    // 身前扇形：每个敌人每段只结算一次（LOS / 世界墙体阻挡不可穿透）。
+    for (int i = 0; i < actors_.count(); ++i) {
+        if (!actors_.alive(i) || actors_.invulnerable(i)) continue;
+        const EnemyDef* def = actors_.def(i);
+        if (!def) continue;
+        const ActorSpawn& sp = actors_.spawn(i);
+        const float hd = horizontalDist(i);
+        if (hd > range + def->radius) continue;
+        if (std::fabs(sp.pos.z - in.playerPos.z) > 2.2f) continue;
+        const float dx = sp.pos.x - in.playerPos.x;
+        const float dy = sp.pos.y - in.playerPos.y;
+        if (hd > 1.0e-4f) {
+            const glm::vec3 d2(dx / hd, dy / hd, 0.0f);
+            if (glm::dot(d2, facing) < cosHalf) continue;
+        }
+        if (!channelPathClear(origin, enemyCenter(i), def->radius, query)) continue;
+        // Knight 正面盾未破时物理普攻也被盾挡（免伤、无击退）。
+        if (def->shield.enabled && !actors_.staggered(i)) {
+            const glm::vec3 eface(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
+            glm::vec3 toAttacker = hd > 1.0e-4f ? glm::vec3(-dx / hd, -dy / hd, 0.0f) : -facing;
+            const float cosLim = std::cos(def->shield.frontAngleDeg * kPi / 180.0f);
+            if (glm::dot(eface, toAttacker) >= cosLim) {
+                ++mev.blockedCount;
+                EnemyHitEvent ev;
+                ev.actorIndex = i;
+                ev.element = player_.element;
+                ev.tier = CastTier::Basic;
+                ev.damage = 0.0f;
+                ev.blocked = true;
+                ev.physical = true;
+                ev.meleeStage = stage;
+                ev.died = false;
+                ev.staggered = actors_.staggered(i);
+                ev.wet = actors_.wet(i);
+                ev.burning = actors_.burning(i);
+                ev.pos = sp.pos;
+                enemyHitEvents_.push_back(std::move(ev));
+                continue;
+            }
+        }
+        // 伤害：baseDamage = 火基础伤害 × baseDamageScaleVsFireBasic；第三段 × finisherMultiplier。
+        // 伤害门与灼烧 DoT 共享额度；Shade（hitsMode）不受限。
+        const bool hitsMode = def->hitsMode;
+        float dmg = baseDamage;
+        bool applyDamage = dmg > 0.0f;
+        const bool gated = damageGateRemaining_ >= 0.0f && !hitsMode;
+        if (applyDamage && gated) {
+            dmg = std::min(dmg, std::max(0.0f, damageGateRemaining_));
+            if (dmg <= 1.0e-5f) {
+                applyDamage = false;
+                dmg = 0.0f;
+            }
+        }
+        const ActorDamageResult res = actors_.applyNeutralHit(i, applyDamage ? dmg : 0.0f);
+        if (!res.hit) continue;
+        if (applyDamage && gated) damageGateRemaining_ = std::max(0.0f, damageGateRemaining_ - res.damageDealt);
+        ++mev.hitCount;
+        if (!hitsMode && applyDamage && def->knockback > 0.0f) {
+            const float speed = def->knockback * (finisher ? m.finisherKnockbackMultiplier : 1.0f);
+            glm::vec3 kb = hd > 1.0e-4f ? glm::vec3(dx / hd, dy / hd, 0.0f) : facing;
+            actors_.applyKnockback(i, kb, speed, 0.18f);
+            mev.knockbackSpeed = std::max(mev.knockbackSpeed, speed);
+        }
+        EnemyHitEvent ev;
+        ev.actorIndex = i;
+        ev.element = player_.element;
+        ev.tier = CastTier::Basic;
+        ev.damage = (applyDamage && !hitsMode) ? res.damageDealt : 0.0f;
+        ev.died = res.died;
+        ev.staggered = actors_.staggered(i);
+        ev.wet = actors_.wet(i);
+        ev.burning = actors_.burning(i);
+        ev.physical = true;
+        ev.meleeStage = stage;
+        ev.pos = sp.pos;
+        enemyHitEvents_.push_back(std::move(ev));
+    }
+    meleeSwingEvents_.push_back(std::move(mev));
 }
 
 void CombatRuntime::updateChannel(float dt, const CombatTickInput& in, const CombatQuery& query)
@@ -880,7 +1094,7 @@ void CombatRuntime::debugCastBasic(Element element, const glm::vec3& origin, con
 {
     if (player_.dead || player_.castPhase != CastPhase::Idle) return;
     player_.element = element;
-    tryBasicCast(origin, dir);
+    tryBasicCast(element, origin, dir);
     syncSnapshot();
 }
 
@@ -919,6 +1133,13 @@ std::vector<ProjectileImpactEvent> CombatRuntime::drainProjectileImpactEvents()
 {
     std::vector<ProjectileImpactEvent> out;
     out.swap(projectileImpactEvents_);
+    return out;
+}
+
+std::vector<MeleeSwingEvent> CombatRuntime::drainMeleeSwingEvents()
+{
+    std::vector<MeleeSwingEvent> out;
+    out.swap(meleeSwingEvents_);
     return out;
 }
 
