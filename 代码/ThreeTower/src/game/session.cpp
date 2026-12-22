@@ -198,6 +198,10 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     hpHalf_ = save_.hpHalf;
     if (hpHalf_ < 1) hpHalf_ = maxHpHalf_;
     if (hpHalf_ > maxHpHalf_) hpHalf_ = maxHpHalf_;
+    // C7：读取用户设置（旧档缺省用默认值）。
+    mouseSensitivity_ = std::clamp(save_.sensitivity, 0.3f, 2.5f);
+    fovDeg_ = std::clamp(save_.fovDeg, 30.0f, 75.0f);
+    invertY_ = save_.invertY;
     // 潮闸堡水位（S5）：init 即从存档恢复（headless 自检不走 bind / applySceneSwitch）。
     tideLevel_ = std::clamp(save_.tideLevel, 0, 4);
 
@@ -281,7 +285,7 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
     combat_.debugSetHp(hpHalf_);   // 读档血量同步到战斗运行时
     // 轻量音效（资源缺失 / 无音频设备时自动降级静音，不影响游戏）。
     audio_.init(assetRoot_ / L"资源" / L"音效");
-    audio_.setMasterVolume(0.8f);
+    audio_.setMasterVolume(std::clamp(save_.masterVolume, 0.0f, 1.0f));
     std::printf("[audio] sfx loaded %d/%d, ready=%d\n", audio_.loadedCount(), kSfxCount,
                 audio_.ready() ? 1 : 0);
     std::fflush(stdout);
@@ -621,8 +625,60 @@ void GameSession::beginTransition(const std::string& sceneId, const std::string&
     input_.consumeEdges();   // 丢弃切换前的输入边沿
 }
 
+void GameSession::startDeathSequence(const std::string& toastText)
+{
+    if (deathSequenceActive_) return;
+    deathSequenceActive_ = true;
+    deathTimer_ = 0.8f;
+    deathToast_ = toastText;
+    ++deathCount_;
+    wheel_.reset();
+    combat_.cancelPendingGesture();
+    promptText_.clear();
+}
+
+bool GameSession::debugAdvanceDeathSequence(float dt)
+{
+    if (!deathSequenceActive_) return false;
+    deathTimer_ -= dt;
+    if (deathTimer_ <= 0.0f) {
+        deathSequenceActive_ = false;
+        triggerRespawn(deathToast_);
+        return true;
+    }
+    return false;
+}
+
+void GameSession::debugSetSettings(float sens, float vol, float fov, bool invert)
+{
+    mouseSensitivity_ = std::clamp(sens, 0.3f, 2.5f);
+    fovDeg_ = std::clamp(fov, 30.0f, 75.0f);
+    invertY_ = invert;
+    audio_.setMasterVolume(std::clamp(vol, 0.0f, 1.0f));
+    save_.sensitivity = mouseSensitivity_;
+    save_.masterVolume = std::clamp(vol, 0.0f, 1.0f);
+    save_.fovDeg = fovDeg_;
+    save_.invertY = invertY_;
+    std::string werr;
+    saveNow(werr);
+}
+
+void GameSession::returnToTitleFromEnding()
+{
+    pendingEndingTitle_ = false;
+    endingSummary_ = false;
+    titleMenu_ = true;
+    paused_ = false;
+    hasSaveFile_ = true;
+    std::string werr;
+    saveNow(werr);
+    input_.consumeEdges();
+}
+
 void GameSession::triggerRespawn(const std::string& toastText)
 {
+    deathSequenceActive_ = false;
+    deathTimer_ = 0.0f;
     wheel_.reset();
     moveGate_.lock();   // PT-05：重生后先松开方向键，避免按住 W 连续掉进同一个水池
     hpHalf_ = maxHpHalf_;
@@ -738,12 +794,12 @@ void GameSession::handleWorldTriggers()
     // ---- indoor: water hazards (PT-03 / PT-05) ----
     // 脚底没入水面（按当前水位）即判定落水回检查点，避免站在水下低位浮桥上被两侧高墙卡死。
     if (waterHazardContains(*def, pos, tideLevel_)) {
-        triggerRespawn("落水了 · 回到最近检查点");
+        startDeathSequence("落水了 · 回到最近检查点");
         return;
     }
     // 室内可选 killZ：低于该高度（如 S2 水井竖井）坠落回最近检查点，防止卡死在井底。
     if (def->hasKillZ && pos.z < def->killZ) {
-        triggerRespawn();
+        startDeathSequence("坠落了 · 回到最近检查点");
         return;
     }
     const Anchor* exitAnchor = scene_->findAnchor(def->sceneGroup, def->exitAnchor);
@@ -1728,29 +1784,31 @@ void GameSession::updateCamera(float dt)
     const glm::vec3 dir(std::cos(camPitch_) * std::cos(camYaw_),
                         std::cos(camPitch_) * std::sin(camYaw_),
                         std::sin(camPitch_));
-    float d = camDist_;
+    // D6：终章摘要时镜头拉远（不修改用户镜头距离设置）。
+    const float distLimit = endingSummary_ ? 9.0f : camDist_;
+    float d = distLimit;
     bool indoorHit = false;
     if (activeSceneGroup_ == 0) {
         const int kSamples = 16;
         for (int i = 1; i <= kSamples; ++i) {
-            const float t = camDist_ * float(i) / float(kSamples);
+            const float t = distLimit * float(i) / float(kSamples);
             const glm::vec3 p = camTarget_ + dir * t;
             if (p.z < terrain_.heightAt(p.x, p.y) + 0.35f) {
-                d = camDist_ * float(i - 1) / float(kSamples);
+                d = distLimit * float(i - 1) / float(kSamples);
                 break;
             }
         }
     } else if (!collision_.empty()) {
         // Indoor follow camera: pull in before hitting walls / floors (COL_* triangles).
         float hitT = 0.0f;
-        if (collision_.raycast(camTarget_, dir, camDist_, hitT)) {
+        if (collision_.raycast(camTarget_, dir, distLimit, hitT)) {
             // Never clamp the camera back past a nearby wall; the helper keeps its distance
             // strictly before the hit even when the normal 0.8m minimum cannot be maintained.
             d = cameraDistanceBeforeHit(hitT);
             indoorHit = true;
         }
     }
-    camEffDist_ = indoorHit ? d : std::clamp(d, 0.8f, camDist_);
+    camEffDist_ = indoorHit ? d : std::clamp(d, 0.8f, distLimit);
 }
 
 void GameSession::resetCombatFeedbackState()
@@ -1805,9 +1863,8 @@ float GameSession::reactionPunchEnvelope() const
 
 float GameSession::effectiveFovDeg() const
 {
-    // 当前产品相机 FOV 固定基准 45°（无用户 FOV 设置项）；反应瞬态于此基准上 +3° 后平滑归零。
-    // 若未来在暂停菜单新增 FOV 设置，应将该基准替换为用户设置值。
-    return 45.0f + kFovPunchDeg * reactionPunchEnvelope();
+    // C7：基准 FOV 取用户设置（默认 45°）；反应瞬态于此基准上 +3° 后平滑归零。
+    return fovDeg_ + kFovPunchDeg * reactionPunchEnvelope();
 }
 
 float GameSession::bloomIntensityScale() const
@@ -2153,6 +2210,17 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         return;
     }
 
+    // ---- D6：终章统计摘要（冻结世界；点击返回标题）----
+    if (endingSummary_) {
+        if (pendingEndingTitle_) {
+            returnToTitleFromEnding();
+            setCursorCaptured(window, false);
+        }
+        input_.consumeEdges();
+        updateCamera(dt);
+        return;
+    }
+
     // ---- M6：开场 / 终章字幕叙事（世界冻结，E / 空格 / Esc 跳过）----
     if (storyActive_) {
         if (input_.pressed(Action::Interact) || input_.pressed(Action::Jump) ||
@@ -2199,6 +2267,14 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         } else if (action == 3) {
             audio_.play(Sfx::UiCancel, 0.8f);
             quitRequested_ = true;
+            return;
+        } else if (action == 4) {
+            // C7：暂停菜单「返回标题」。
+            audio_.play(Sfx::UiCancel, 0.8f);
+            returnToTitleFromEnding();
+            setCursorCaptured(window, false);
+            input_.consumeEdges();
+            updateCamera(dt);
             return;
         }
     }
@@ -2322,7 +2398,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 const float dx = static_cast<float>(mx - cx);
                 const float dy = static_cast<float>(my - cy);
                 camYaw_ -= dx * 0.0022f * mouseSensitivity_;
-                camPitch_ += dy * 0.0022f * mouseSensitivity_;
+                camPitch_ += (invertY_ ? -1.0f : 1.0f) * dy * 0.0022f * mouseSensitivity_;
                 camPitch_ = std::clamp(camPitch_, -0.75f, 1.15f);   // A7：向上放宽到 ~43°（含右手前移 0.45m 后 3m 内可瞄准风铃）
             }
             if (ww > 0 && wh > 0) glfwSetCursorPos(window, cx, cy);
@@ -2365,6 +2441,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             // ---- movement input (camera-relative, held 语义) ----
             // PT-04/PT-05：切场景或重生后先锁住移动，直到方向键全部松开，避免按住同一个键
             // 在相机方向重定向后继续把人带出平台 / 穿回门口。
+            moveGate_.tick(dt);   // C5：0.25s 自动放行宽限（松开方向键仍立即解锁）
             const glm::vec2 axis = moveGate_.filter(input_.moveAxis());
             const glm::vec2 fwd(-std::cos(camYaw_), -std::sin(camYaw_));
             const glm::vec2 right(fwd.y, -fwd.x);
@@ -2577,6 +2654,13 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             }
             // 保留未消费的 accumulator_ 余量（dt 已 clamp 0.1s，最多 6 步，不会无限累积）。
 
+            if (deathSequenceActive_) {
+                deathTimer_ -= dt;
+                if (deathTimer_ <= 0.0f) {
+                    deathSequenceActive_ = false;
+                    triggerRespawn(deathToast_);
+                }
+            }
             updateCamera(dt);
             if (dialogueOpen_ || diaryOpen_) {
                 // M6 审查修复：本帧刚打开对话 / 日记时即刻冻结世界（不推进交互提示、触发、动画与终章）。
@@ -2587,8 +2671,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             // 演出刚启动（如 Boss 击败 end 演出）时本步不重生：重生会清掉 Boss 的演出等待状态。
             if (cinematic_.active()) {
                 // 演出期间世界冻结，暂停死亡 / 切场景判定。
+            } else if (deathSequenceActive_) {
+                // D5：死亡演出进行中（由 update 的 dt 计时推进到 triggerRespawn）。
             } else if (combat_.snapshot().player.dead || player_.state().pos.z < kKillPlaneZ) {
-                triggerRespawn();
+                startDeathSequence("倒下了 · 回到最近检查点");
             } else {
                 handleWorldTriggers();
             }
@@ -3952,6 +4038,11 @@ void GameSession::resetProgressForNewGame()
     shownHints_.clear();
     hintQueue_.clear();
     hasQueuedElement_ = false;
+    deathSequenceActive_ = false;
+    deathTimer_ = 0.0f;
+    deathCount_ = 0;
+    endingSummary_ = false;
+    pendingEndingTitle_ = false;
     landSquashTimer_ = 0.0f;
     deadTime_ = 0.0f;
 }
@@ -4031,7 +4122,11 @@ void GameSession::advanceStory(float dt)
             storyName_.clear();
             storyLine_ = 0;
             storyLineTime_ = 0.0f;
-            if (ending) showToast(texts_.get("toast.game_clear"), 3.2f, 1);
+            if (ending) {
+                showToast(texts_.get("toast.game_clear"), 3.2f, 1);
+                endingSummary_ = true;   // D6：终章摘要（统计 + 返回标题）
+                pendingEndingTitle_ = false;
+            }
         }
     }
 }
@@ -4283,7 +4378,33 @@ void GameSession::drawHud()
     snap.objective = objectiveText();
     snap.wheelOpen = wheel_.open();
     snap.showCrosshair = !cinematic_.active() && !storyActive_ && !dialogueOpen_ && !diaryOpen_ &&
-                         !paused_ && fade_.alpha() < 0.5f;
+                         !paused_ && fade_.alpha() < 0.5f && !deathSequenceActive_ && !endingSummary_;
+    // D5 死亡演出 / D6 终章摘要 / C7 设置显示
+    snap.deathScreen = deathSequenceActive_;
+    if (deathSequenceActive_) {
+        snap.deathTitle = texts_.has("ui.death_title") ? texts_.get("ui.death_title") : std::string("你倒下了");
+        snap.deathText = deathToast_;
+    }
+    if (endingSummary_) {
+        snap.endingSummary = true;
+        snap.endingTitle = texts_.has("ui.ending_title") ? texts_.get("ui.ending_title") : std::string("终章");
+        const int totalSec = static_cast<int>(playTime_);
+        const int mins = totalSec / 60;
+        const int secs = totalSec % 60;
+        int diaryTotal = 0;
+        for (const InteractionDef& in : puzzleData_.interactions())
+            if (!in.diaryKey.empty()) ++diaryTotal;
+        char ebuf[192];
+        std::snprintf(ebuf, sizeof(ebuf),
+                      texts_.has("ui.ending_stats") ? texts_.get("ui.ending_stats").c_str()
+                                                    : "用时 %d:%02d · 倒下 %d 次 · 日记 %d/%d",
+                      mins, secs, deathCount_, static_cast<int>(save_.diaries.size()), diaryTotal);
+        snap.endingStats = ebuf;
+        snap.endingReturnLabel = texts_.has("ui.ending_return") ? texts_.get("ui.ending_return")
+                                                               : std::string("返回标题");
+    }
+    snap.fovDeg = fovDeg_;
+    snap.invertY = invertY_;
     // ---- A4 罗盘 / A6 NPC 可见标记（仅正常游玩、世界场景已绑定）----
     const bool hudWorldOk = scene_ != nullptr && !cinematic_.active() && !storyActive_ && !dialogueOpen_ &&
                             !diaryOpen_ && !paused_ && fade_.alpha() < 0.5f && !titleMenu_ && !wheel_.open();
@@ -4494,13 +4615,28 @@ void GameSession::drawHud()
     game::drawHud(snap);
 
     // 暂停菜单交互结果 & 设置回写（下一帧 update 统一处理）。
+    if (snap.endingReturnTitle) pendingEndingTitle_ = true;
     if (snap.pauseResume) pendingPauseAction_ = 1;
     else if (snap.pauseRespawn) pendingPauseAction_ = 2;
     else if (snap.pauseQuit) pendingPauseAction_ = 3;
+    else if (snap.pauseTitle) pendingPauseAction_ = 4;
+    // C7：设置回写并持久化（变化才写档，避免每帧写盘）。
+    bool settingsChanged = false;
     const float sens = std::clamp(snap.mouseSensitivity, 0.3f, 2.5f);
-    if (std::fabs(sens - mouseSensitivity_) > 1.0e-4f) mouseSensitivity_ = sens;
-    if (std::fabs(snap.masterVolume - audio_.masterVolume()) > 1.0e-3f)
-        audio_.setMasterVolume(snap.masterVolume);
+    if (std::fabs(sens - mouseSensitivity_) > 1.0e-4f) { mouseSensitivity_ = sens; settingsChanged = true; }
+    const float vol = std::clamp(snap.masterVolume, 0.0f, 1.0f);
+    if (std::fabs(vol - audio_.masterVolume()) > 1.0e-3f) { audio_.setMasterVolume(vol); settingsChanged = true; }
+    const float fov = std::clamp(snap.fovDeg, 30.0f, 75.0f);
+    if (std::fabs(fov - fovDeg_) > 1.0e-3f) { fovDeg_ = fov; settingsChanged = true; }
+    if (snap.invertY != invertY_) { invertY_ = snap.invertY; settingsChanged = true; }
+    if (settingsChanged) {
+        save_.sensitivity = mouseSensitivity_;
+        save_.masterVolume = vol;
+        save_.fovDeg = fovDeg_;
+        save_.invertY = invertY_;
+        std::string werr;
+        saveNow(werr);
+    }
 }
 
 } // namespace game

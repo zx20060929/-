@@ -184,6 +184,35 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
         }
         data.tideLevel = static_cast<int>(tide->number);
     }
+    // C7：可选 settings 对象（旧档缺失时用默认值）。
+    if (const json::Value* st = root.find("settings")) {
+        if (!st->isObject()) {
+            error = "save settings must be an object";
+            return SaveLoadResult::Invalid;
+        }
+        auto readOptFloat = [&](const char* key, float& out, float lo, float hi) -> bool {
+            const json::Value* v = st->find(key);
+            if (!v) return true;
+            if (!v->isNumber() || !std::isfinite(v->number) || v->number < lo || v->number > hi) {
+                error = std::string("save settings.") + key + " out of range";
+                return false;
+            }
+            out = static_cast<float>(v->number);
+            return true;
+        };
+        if (!readOptFloat("sensitivity", data.sensitivity, 0.3f, 2.5f) ||
+            !readOptFloat("masterVolume", data.masterVolume, 0.0f, 1.0f) ||
+            !readOptFloat("fovDeg", data.fovDeg, 30.0f, 75.0f)) {
+            return SaveLoadResult::Invalid;
+        }
+        if (const json::Value* inv = st->find("invertY")) {
+            if (!inv->isBool()) {
+                error = "save settings.invertY must be a bool";
+                return SaveLoadResult::Invalid;
+            }
+            data.invertY = inv->boolean;
+        }
+    }
     const json::Value* progress = root.find("progress");
     if (progress) {
         if (!progress->isObject()) {
@@ -222,6 +251,9 @@ bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, st
     os << "  \"checkpointId\": \"" << escapeJson(data.checkpointId) << "\",\n";
     os << "  \"hpHalf\": " << data.hpHalf << ",\n";
     os << "  \"tideLevel\": " << std::min(std::max(data.tideLevel, 0), 4) << ",\n";
+    os << "  \"settings\": {\"sensitivity\": " << data.sensitivity
+       << ", \"masterVolume\": " << data.masterVolume << ", \"fovDeg\": " << data.fovDeg
+       << ", \"invertY\": " << (data.invertY ? "true" : "false") << "},\n";
     os << "  \"progress\": {\n";
     os << "    \"solvedPuzzles\": "; writeStringArray(os, data.solvedPuzzles); os << ",\n";
     os << "    \"orbs\": "; writeStringArray(os, data.orbs); os << ",\n";

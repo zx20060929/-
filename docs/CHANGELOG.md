@@ -3,6 +3,21 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · feat: 可玩性阶段 4 — P2 打磨（B8/B9/B10/B11/C5/C6/C7/D5/D6/D7）
+
+- **B8 近战伤害**：`player.json` melee `baseDamageScaleVsFireBasic 0.333333→0.6`；`combat.cpp` 对已硬直目标伤害 ×2（背身不额外加成）；自检正常 0.6 / 硬直 1.2。
+- **B9 队长 / 守护者数据差异化**：AshGuard `extinguish.cooldown 5→3.5`；三队长 dash / ring 3.8 / ring 4.0 与时长差异；三守护者 3/3/4 护盾点与 roll 速度差异（自检断言）。方案建议的场地效果（风痕减速带 / 周期水位 / 火环燃烧区）未实现，保留为后续增强。
+- **B10 磨盘滚动对齐**：`enemies.json` Millstone `roll.windup 0.5→1.2`、`roll.duration 0.5→0.8` 对齐 `Attack_Roll` clip；自检按 export report 前摇表断言 6 个 Boss 全部动作 windup 与 clip 差 ≤0.15s。
+- **B11 强化通道瞄准**：`combat.cpp` 新增 `pointInConeRadius()`（反应目标按 halfExtents 球近似判定，不再要求中心点入锥），并在 `settleChannelTick` 增加 +10° 目标吸附（严格锥外但扩展锥内的最近反应目标）；自检验证 22° 吸附命中 / 35° 不命中、水锥 28° 靠半径命中 / 60° 不命中。
+- **C5 移动锁宽限**：`MoveGate` 增加 `lockTimer`（`lock(0.25s)` 自动放行；松开方向键仍立即解锁）；会话固定步调用 `tick(dt)`；自检 0.3s 后自动解锁且 filter 放行。
+- **C6 移速**：`PlayerConfig::moveSpeed 6→7.5`；既有固定位移基线测试（坡面 / 胶囊墙 / S4 闸门 / S6 台地）显式 pin `moveSpeed=6` 或 `accel=0`；新增 C6 断言。
+- **C7 设置持久化 + FOV / 反转 Y / 返回标题**：`SaveData` 新增 `sensitivity/masterVolume/fovDeg/invertY`，`save.cpp` 校验并读写可选 `settings` 对象；会话 init 读取、bind 应用音量、`effectiveFovDeg` 基准改用用户 FOV、鼠标 Y 可反转；暂停菜单新增「视野 FOV」滑块、「反转 Y 轴」复选框与「返回标题」按钮；设置变更写档；自检验证写读/重载/FOV 基准。全屏/分辨率/按键重绑定未实现。
+- **D5 死亡演出**：新增 `startDeathSequence`（0.8s 红色渐晕 + 「你倒下了」+ 失败原因文案）→ `triggerRespawn`；落水/坠落/被击败都走同一演出；`deathCount_` 统计；HUD 新增死亡遮罩；自检验证 0.4s 仍演出、0.9s 后重生满血并计数。
+- **D6 终章摘要**：终章 2 句字幕后进入摘要面板（用时 / 倒下次数 / 日记收集统计 + 「返回标题」按钮），`updateCamera` 在摘要期间拉远至 9m（不修改用户镜头设置）；返回标题后保留存档；自检验证流程。
+- **D7 S5 注水阀**：`PuzzleDef.lockAfterSolvedTargets`（`puzzles.json` S5_tide_valve 配置 `S5_valve_fill`）；已解后只允许补回到目标水位 2、不允许超过（避免误触 3 格淹桥；仍允许排水后补回，避免硬锁软锁）；自检验证不超 2、排水到 1、补回 2。
+- **自检与文档**：新增 10 条断言（D7/B8/B10/B11/C5/C6/C7/D5/D6/B9）；`--game-selftest` 248 → **258 PASS**；`--selftest` 23 张截图 / 0 failure(s)。既有测试按新数值/新语义同步（S5 clamp→锁定语义、近战比例、移速基线 pin 6）。
+- **改了哪些路径**：`代码/ThreeTower/src/game/{save.h,save.cpp,input.h,player.h,combat.cpp,puzzle_data.h,puzzle_data.cpp,puzzle.cpp,world? no,session.h,session.cpp,hud.h,hud.cpp,selftest.cpp}`、`资源/玩法数据/{puzzles.json,enemies.json,player.json,texts.json}`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
+
 ## 2026-12-23 · fix: 可玩性阶段 3 审查修复（外景 Shade 元素 / 外景 AI 碰撞坡度 / 路线覆盖 / 检查点重复回血 / 实际击杀时间与真实通道回归）
 
 - **D1 外景 Shade 战斗元素**：新增 `GameSession::sceneActorElement()`，外景（`def.element` 为空）Shade 战斗元素默认 `wind`，与视觉变体一致（风 1 击 / 其他 2 击）；`syncCombatScene` 与 Shade 变体共用该函数。

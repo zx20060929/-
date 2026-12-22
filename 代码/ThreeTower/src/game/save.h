@@ -29,6 +29,11 @@ struct SaveData {
     std::set<std::string> diaries;
     std::set<std::string> defeatedCaptains;
     std::set<std::string> flags;
+    // C7：用户设置（随存档持久化；缺省字段兼容旧档）。
+    float sensitivity = 1.0f;
+    float masterVolume = 0.8f;
+    float fovDeg = 45.0f;
+    bool invertY = false;
 };
 
 enum class SaveLoadResult { Ok, Missing, Invalid };

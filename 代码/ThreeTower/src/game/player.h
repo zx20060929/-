@@ -23,7 +23,7 @@ struct PlayerInput {
 struct PlayerConfig {
     float radius = 0.4f;          // capsule radius (m)
     float height = 1.7f;          // capsule height (m)
-    float moveSpeed = 6.0f;       // m/s (design: run 6 m/s)
+    float moveSpeed = 7.5f;       // m/s（C6：6 -> 7.5，缩短 300m 地图步行时间）
     float jumpHeight = 1.0f;      // m (design: jump 1.0m)
     float gravity = 20.0f;        // m/s^2
     float maxSlopeDeg = 42.0f;    // uphill slope limit

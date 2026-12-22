@@ -14,7 +14,16 @@ namespace game {
 // 否则按住同一个键会在相机/出生朝向重定向后被继续当作向前/向后，导致穿出出口平台或反复进出。
 struct MoveGate {
     bool locked = false;
-    void lock() { locked = true; }
+    float lockTimer = 0.0f;   // C5：自动放行宽限（s）
+    // C5：锁存并给 0.25s 自动放行宽限（松开全部方向键仍立即解锁）。
+    void lock(float autoRelease = 0.25f) { locked = true; lockTimer = autoRelease; }
+    void tick(float dt)
+    {
+        if (locked && lockTimer > 0.0f) {
+            lockTimer = std::max(0.0f, lockTimer - dt);
+            if (lockTimer <= 0.0f) locked = false;
+        }
+    }
     // 返回本帧允许使用的移动轴；松开全部方向键（轴归零）的那一帧自动解锁。
     glm::vec2 filter(glm::vec2 axis)
     {

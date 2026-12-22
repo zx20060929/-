@@ -198,7 +198,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     const float walked = std::sqrt((afterWalk.x - startPos.x) * (afterWalk.x - startPos.x) +
                                    (afterWalk.y - startPos.y) * (afterWalk.y - startPos.y));
     const float walkGroundErr = std::fabs(afterWalk.z - terrain.heightAt(afterWalk.x, afterWalk.y));
-    ch.check(walked > 5.6f && walked < 6.4f, "player: walks ~6 m in 1 s at 6 m/s",
+    ch.check(walked > 6.8f && walked < 7.6f, "player: walks ~7 m in 1 s at 7.5 m/s (C6)",
              fmt("moved %.2f m", static_cast<double>(walked)));
     ch.check(pc.state().grounded && walkGroundErr < 0.01f && afterWalk.y > startPos.y + 5.5f,
              "player: stays glued to terrain while walking north",
@@ -2571,11 +2571,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     if (e.op == "disableCol" && e.target == "PART_TideFortInt_Gate_Inner") gateCol = true;
                     if (e.op == "toast" && e.target == "toast.tide_bridge_ready") toastOk = true;
                 }
-                // 已解后再注水：计数继续 clamp 到 4（淹桥），谜题保持已解。
+                // D7：已解后注水阀只能补回到目标水位 2（再注被忽略，不再淹桥）；排水后仍可补回 2。
                 pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+                const bool overfillLocked = pr.counterOf("S5_tide_valve") == 2 && pr.isSolved("S5_tide_valve");
+                pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
+                const bool drainedAfter = pr.counterOf("S5_tide_valve") == 1;
                 pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
-                const bool clamp4 = pr.counterOf("S5_tide_valve") == 4 && pr.isSolved("S5_tide_valve");
-                const bool drainOk = (up1 && down1 && solvedAt2 && gateMove && gateCol && toastOk && clamp4);
+                const bool refillToGoal = pr.counterOf("S5_tide_valve") == 2;
+                const bool drainOk = (up1 && down1 && solvedAt2 && gateMove && gateCol && toastOk &&
+                                      overfillLocked && drainedAfter && refillToGoal);
                 // counterInit：存档水位 3 → 计数恢复 3（≥goal 保持已解）
                 std::unordered_map<std::string, int> init{{"S5_tide_valve", 3}};
                 PuzzleRuntime pr2;
@@ -2596,11 +2600,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                       std::fabs(tideScene->killZ + 2.6f) < 1.0e-4f;
                 const bool orbToastOk = td2.has("toast.orb_water") && td2.has("toast.orb_fire");
                 counterOk = drainOk && initOk && keepTideOk && diaryDedupeOk && s5KillOk && orbToastOk;
-                counterDetail = fmt("gate+toast=%.0f clamp=%.0f init=%.0f",
-                                    (gateMove && gateCol && toastOk) ? 1.0 : 0.0, clamp4 ? 1.0 : 0.0,
+                counterDetail = fmt("gate+toast=%.0f lock=%.0f init=%.0f",
+                                    (gateMove && gateCol && toastOk) ? 1.0 : 0.0,
+                                    (overfillLocked && drainedAfter && refillToGoal) ? 1.0 : 0.0,
                                     (initOk && keepTideOk && diaryDedupeOk && s5KillOk && orbToastOk) ? 1.0 : 0.0);
             }
-            ch.check(defOk && counterOk, "puzzle: S5 tide valve counter fills/drains, solves at level 2, clamps 0..4",
+            ch.check(defOk && counterOk, "puzzle: S5 tide valve fills/drains, solves at 2, locks overfill after solved (refill to 2 allowed)",
                      counterDetail);
         }
 
@@ -4816,6 +4821,324 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("two=%d window=%d", channelTwoOk ? 1 : 0, windowAttackOk ? 1 : 0));
     }
 
+    // ---- D7: S5 已解后注水阀锁定（不超目标水位；排水后仍可补回 2） ----
+    {
+        TextData tD7;
+        std::string eD7;
+        PuzzleData pdD7;
+        std::string epD7;
+        const bool loadOk = tD7.load(dataDir, eD7) &&
+                            pdD7.load(dataDir, exportDir, world, combatData, magic, &tD7, epD7);
+        const PuzzleDef* tide = loadOk ? pdD7.findPuzzle("S5_tide_valve") : nullptr;
+        const bool dataOk = tide && std::find(tide->lockAfterSolvedTargets.begin(),
+                                              tide->lockAfterSolvedTargets.end(), "S5_valve_fill") !=
+                                         tide->lockAfterSolvedTargets.end();
+        bool lockOk = false;
+        if (dataOk) {
+            PuzzleRuntime pr;
+            pr.load(pdD7, {});
+            pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+            pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+            const bool solved = pr.isSolved("S5_tide_valve") && pr.counterOf("S5_tide_valve") == 2;
+            pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+            const bool noOverfill = pr.counterOf("S5_tide_valve") == 2;
+            pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
+            const bool drained = pr.counterOf("S5_tide_valve") == 1;
+            pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+            const bool refilled = pr.counterOf("S5_tide_valve") == 2;
+            lockOk = solved && noOverfill && drained && refilled;
+        }
+        ch.check(loadOk && dataOk && lockOk,
+                 "D7: S5 tide valve locks overfill after solved (stays at 2; drain then refill to 2 allowed)",
+                 fmtv("data=%d lock=%d", dataOk ? 1 : 0, lockOk ? 1 : 0));
+    }
+
+    // ---- B8: 近战伤害上调（0.6）且对硬直目标 ×2 ----
+    {
+        std::vector<ActorSpawn> sp;
+        sp.push_back(ActorSpawn{"b8_cap", "CaptainMessenger", "wind", glm::vec3(0.0f, -1.5f, 0.0f),
+                                3.14159265f});
+        CombatRuntime c;
+        c.loadScene({}, sp, combatData, magic);
+        CombatQuery noQuery;
+        CombatTickInput base;
+        base.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+        base.playerYaw = 0.0f;
+        base.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+        base.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+        InputState in;
+        std::array<bool, kActionCount> raw{};
+        raw[static_cast<std::size_t>(Action::Melee)] = true;
+        in.update(raw);
+        CombatTickInput ci = base;
+        ci.input = &in;
+        c.tick(1.0f / 60.0f, ci, noQuery);
+        in.consumeEdges();
+        c.drainEnemyHitEvents();
+        const float normalDmg = 20.0f - c.actors().hp(0);
+        // 硬直目标：×2
+        CombatRuntime c2;
+        c2.loadScene({}, sp, combatData, magic);
+        if (const ElementStatusDef* st = magic.findStatus("wind_stagger")) c2.actors().applyStatus(0, *st);
+        InputState in2;
+        std::array<bool, kActionCount> raw2{};
+        raw2[static_cast<std::size_t>(Action::Melee)] = true;
+        in2.update(raw2);
+        CombatTickInput ci2 = base;
+        ci2.input = &in2;
+        c2.tick(1.0f / 60.0f, ci2, noQuery);
+        in2.consumeEdges();
+        c2.drainEnemyHitEvents();
+        const float staggerDmg = 20.0f - c2.actors().hp(0);
+        const bool ok = std::fabs(normalDmg - 0.6f) < 1.0e-3f &&
+                        std::fabs(staggerDmg - 1.2f) < 1.0e-3f;
+        ch.check(ok, "B8: melee base damage scale 0.6 and x2 against staggered target",
+                 fmtv("normal=%.2f stagger=%.2f", static_cast<double>(normalDmg),
+                      static_cast<double>(staggerDmg)));
+    }
+
+    // ---- B10: Boss 动作 windup 与 glb clip 前摇对齐（差 <=0.15s；磨盘 roll 1.2/0.8） ----
+    {
+        struct ClipCheck { const char* kind; int action; float clipWindup; };
+        // action: 0=attack, 1=roll, 2=slam, 3=charge, 4=extinguish
+        const ClipCheck checks[] = {
+            {"Millstone", 0, 1.0f}, {"Millstone", 1, 1.2f}, {"Millstone", 2, 1.0f},
+            {"Sludge", 0, 0.8f}, {"Sludge", 1, 0.9f},
+            {"AshGuard", 0, 0.7f}, {"AshGuard", 4, 0.6f},
+            {"CaptainMessenger", 0, 0.6f}, {"CaptainMessenger", 3, 1.0f},
+            {"CaptainWarden", 0, 0.7f}, {"CaptainWarden", 3, 0.8f},
+            {"CaptainNightwatch", 0, 0.6f}, {"CaptainNightwatch", 3, 0.7f},
+        };
+        bool alignOk = true;
+        float worst = 0.0f;
+        for (const ClipCheck& cc : checks) {
+            const EnemyDef* ed = combatData.findEnemy(cc.kind);
+            if (!ed || !ed->boss.defined) { alignOk = false; continue; }
+            const BossDef& bd = ed->boss;
+            float w = bd.attackWindup;
+            if (cc.action == 1) w = bd.rollWindup;
+            else if (cc.action == 2) w = bd.slamWindup;
+            else if (cc.action == 3) w = bd.chargeWindup;
+            else if (cc.action == 4) w = bd.extinguishWindup;
+            const float diff = std::fabs(w - cc.clipWindup);
+            worst = std::max(worst, diff);
+            if (diff > 0.15f + 1.0e-4f) alignOk = false;
+        }
+        const EnemyDef* md = combatData.findEnemy("Millstone");
+        const bool rollOk = md && md->boss.defined &&
+                            std::fabs(md->boss.rollWindup - 1.2f) < 1.0e-4f &&
+                            std::fabs(md->boss.rollDuration - 0.8f) < 1.0e-4f;
+        ch.check(alignOk && rollOk,
+                 "B10: boss action windups within 0.15s of glb clip windups; Millstone roll 1.2s/0.8s aligned",
+                 fmtv("align=%d roll=%d worst=%.2f", alignOk ? 1 : 0, rollOk ? 1 : 0,
+                      static_cast<double>(worst)));
+    }
+
+    // ---- B11: 强化通道目标吸附（+10°）与反应目标半径判定 ----
+    {
+        auto channelHits = [&](Element el, float angleDeg, float dist, float halfExtent, unsigned orbMask) -> int {
+            std::vector<ReactionTarget> tg;
+            ReactionTarget rt;
+            rt.id = "b11_bell";
+            rt.reaction = "wind_bell";
+            rt.center = glm::vec3(std::sin(glm::radians(angleDeg)) * dist,
+                                  std::cos(glm::radians(angleDeg)) * dist, 1.0f);
+            rt.halfExtents = glm::vec3(halfExtent);
+            rt.continuous = true;
+            tg.push_back(rt);
+            CombatRuntime c;
+            c.loadScene(tg, {}, combatData, magic);
+            c.debugGrantOrbs(orbMask);
+            c.debugBeginCharge(el);
+            CombatTickInput ci;
+            ci.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+            ci.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+            ci.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+            CombatQuery cq;
+            for (int i = 0; i < 72; ++i) c.tick(1.0f / 60.0f, ci, cq);
+            c.debugReleaseCharge();
+            int events = 0;
+            for (int i = 0; i < 150; ++i) {
+                c.tick(1.0f / 60.0f, ci, cq);
+                for (const ReactionEvent& ev : c.drainReactionEvents())
+                    if (ev.targetId == "b11_bell") ++events;
+            }
+            return events;
+        };
+        // 风锥半角 17.5°：22° 目标靠 +10° 吸附命中；35° 不吸附。
+        const int assistHit = channelHits(Element::Wind, 22.0f, 5.0f, 0.2f, 1u);
+        const int assistMiss = channelHits(Element::Wind, 35.0f, 5.0f, 0.2f, 1u);
+        // 水锥半角 15° + 吸附 10° = 25°：28° 目标靠半径 2.2m（垂直距离 4*sin28≈1.88m）命中。
+        const int radiusHit = channelHits(Element::Water, 28.0f, 4.0f, 2.2f, 2u);
+        const int radiusMiss = channelHits(Element::Water, 60.0f, 4.0f, 0.2f, 2u);
+        const bool ok = assistHit > 0 && assistMiss == 0 && radiusHit > 0 && radiusMiss == 0;
+        ch.check(ok, "B11: charged channel aim-assists targets within +10deg and uses reaction-target half extents radius",
+                 fmtv("assist=%d/%d radius=%d/%d", assistHit, assistMiss, radiusHit, radiusMiss));
+    }
+
+    // ---- C5: 移动锁 0.25s 自动放行宽限 ----
+    {
+        const std::filesystem::path c5Dir = std::filesystem::temp_directory_path() / "threetower_c5_selftest";
+        std::error_code c5ec;
+        std::filesystem::remove_all(c5Dir, c5ec);
+        std::filesystem::create_directories(c5Dir, c5ec);
+        GameSession s5;
+        std::string e5;
+        const bool initOk = s5.init(assetRoot, c5Dir / "c5.json", true, false, 0.0f, 0.0f, e5);
+        s5.debugTriggerRespawn();
+        const bool locked = s5.debugMoveLocked();
+        const bool blockedHeld = glm::length(s5.debugFilterMove(glm::vec2(0.0f, 1.0f))) < 0.01f;
+        s5.debugAdvanceMoveGate(0.3f);
+        const bool autoReleased = !s5.debugMoveLocked() &&
+                                  glm::length(s5.debugFilterMove(glm::vec2(0.0f, 1.0f))) > 0.5f;
+        std::filesystem::remove_all(c5Dir, c5ec);
+        ch.check(initOk && locked && blockedHeld && autoReleased,
+                 "C5: move gate blocks held keys after respawn and auto-releases after 0.25s grace",
+                 fmtv("init=%d lock=%d held=%d auto=%d", initOk ? 1 : 0, locked ? 1 : 0,
+                      blockedHeld ? 1 : 0, autoReleased ? 1 : 0));
+    }
+
+    // ---- C6: 玩家默认移速 7.5 m/s ----
+    {
+        PlayerController pc;
+        std::string perr;
+        const glm::vec3 sp(0.0f, 0.0f, terrain.heightAt(0.0f, 0.0f));
+        const bool initOk = pc.init(terrain, sp, perr);
+        const bool speedCfgOk = initOk && std::fabs(pc.config().moveSpeed - 7.5f) < 1.0e-5f;
+        const glm::vec3 startPos = pc.state().pos;
+        for (int i = 0; i < 60 && initOk; ++i) {
+            PlayerInput in;
+            in.move = glm::vec2(0.0f, 1.0f);
+            pc.step(1.0f / 60.0f, in);
+        }
+        const glm::vec3 after = pc.state().pos;
+        const float walked = std::sqrt((after.x - startPos.x) * (after.x - startPos.x) +
+                                       (after.y - startPos.y) * (after.y - startPos.y));
+        ch.check(speedCfgOk && walked > 6.8f && walked < 7.6f,
+                 "C6: default player move speed 7.5 m/s (walks ~6.9m in 1s with acceleration)",
+                 fmtv("cfg=%.2f walked=%.2f", static_cast<double>(pc.config().moveSpeed),
+                      static_cast<double>(walked)));
+    }
+
+    // ---- C7: 设置持久化（灵敏度 / 音量 / FOV / 反转 Y）与 FOV 基准 ----
+    {
+        const std::filesystem::path c7Dir = std::filesystem::temp_directory_path() / "threetower_c7_selftest";
+        std::error_code c7ec;
+        std::filesystem::remove_all(c7Dir, c7ec);
+        std::filesystem::create_directories(c7Dir, c7ec);
+        SaveData sd;
+        sd.sensitivity = 1.4f;
+        sd.masterVolume = 0.35f;
+        sd.fovDeg = 55.0f;
+        sd.invertY = true;
+        std::string werr;
+        const bool wrote = writeSaveAtomic(c7Dir / "c7.json", sd, werr);
+        SaveData back;
+        std::string rerr;
+        const bool loaded = loadSave(c7Dir / "c7.json", back, rerr) == SaveLoadResult::Ok;
+        const bool roundOk = wrote && loaded && std::fabs(back.sensitivity - 1.4f) < 1.0e-4f &&
+                             std::fabs(back.masterVolume - 0.35f) < 1.0e-4f &&
+                             std::fabs(back.fovDeg - 55.0f) < 1.0e-4f && back.invertY;
+        GameSession s7;
+        std::string e7;
+        const bool initOk = s7.init(assetRoot, c7Dir / "c7.json", false, false, 0.0f, 0.0f, e7);
+        const bool readOk = initOk && std::fabs(s7.mouseSensitivity() - 1.4f) < 1.0e-4f &&
+                            std::fabs(s7.fovDeg() - 55.0f) < 1.0e-4f && s7.invertY() &&
+                            std::fabs(s7.effectiveFovDeg() - 55.0f) < 1.0e-3f;
+        s7.debugSetSettings(0.8f, 0.6f, 62.0f, false);
+        GameSession s7b;
+        std::string e7b;
+        const bool reloadOk = s7b.init(assetRoot, c7Dir / "c7.json", false, false, 0.0f, 0.0f, e7b) &&
+                              std::fabs(s7b.mouseSensitivity() - 0.8f) < 1.0e-4f &&
+                              std::fabs(s7b.fovDeg() - 62.0f) < 1.0e-4f && !s7b.invertY();
+        std::filesystem::remove_all(c7Dir, c7ec);
+        ch.check(roundOk && readOk && reloadOk,
+                 "C7: settings (sensitivity/volume/FOV/invertY) persist in save.json, reload into session, FOV base applies",
+                 fmtv("round=%d read=%d reload=%d", roundOk ? 1 : 0, readOk ? 1 : 0, reloadOk ? 1 : 0));
+    }
+
+    // ---- D5: 死亡演出（0.8s 延迟 + 文案）→ 重生 ----
+    {
+        TextData tD5;
+        std::string eD5;
+        const bool textOk = tD5.load(dataDir, eD5) && tD5.has("ui.death_title");
+        const std::filesystem::path d5Dir = std::filesystem::temp_directory_path() / "threetower_d5_selftest";
+        std::error_code d5ec;
+        std::filesystem::remove_all(d5Dir, d5ec);
+        std::filesystem::create_directories(d5Dir, d5ec);
+        GameSession s5;
+        std::string e5;
+        const bool initOk = s5.init(assetRoot, d5Dir / "d5.json", true, false, 0.0f, 0.0f, e5);
+        s5.debugSetHpHalf(2);
+        s5.debugStartDeathSequence("落水了 · 回到最近检查点");
+        const bool started = s5.debugDeathSequenceActive();
+        const bool mid = !s5.debugAdvanceDeathSequence(0.4f) && s5.debugDeathSequenceActive();
+        const bool done = s5.debugAdvanceDeathSequence(0.5f) && !s5.debugDeathSequenceActive();
+        const bool respawned = s5.hpHalf() == s5.maxHpHalf() && s5.debugDeathCount() == 1;
+        std::filesystem::remove_all(d5Dir, d5ec);
+        ch.check(textOk && initOk && started && mid && done && respawned,
+                 "D5: death sequence delays respawn ~0.8s, counts death, then respawns with full HP",
+                 fmtv("start=%d mid=%d done=%d respawn=%d", started ? 1 : 0, mid ? 1 : 0, done ? 1 : 0,
+                      respawned ? 1 : 0));
+    }
+
+    // ---- D6: 终章摘要（统计 + 返回标题） ----
+    {
+        TextData tD6;
+        std::string eD6;
+        const bool textOk = tD6.load(dataDir, eD6) && tD6.has("ui.ending_title") &&
+                            tD6.has("ui.ending_stats") && tD6.has("ui.ending_return");
+        const std::filesystem::path d6Dir = std::filesystem::temp_directory_path() / "threetower_d6_selftest";
+        std::error_code d6ec;
+        std::filesystem::remove_all(d6Dir, d6ec);
+        std::filesystem::create_directories(d6Dir, d6ec);
+        GameSession s6;
+        std::string e6;
+        const bool initOk = s6.init(assetRoot, d6Dir / "d6.json", true, false, 0.0f, 0.0f, e6);
+        s6.debugAdvanceStory(9.0f);   // 跳过开场 3 句字幕
+        s6.debugSetFlag("boss:S1_millstone");
+        s6.debugSetFlag("boss:S2_sludge");
+        s6.debugSetFlag("boss:S3_ashguard");
+        s6.debugUpdateEndingTrigger();
+        const bool storyStarted = s6.storyActive() && s6.storyName() == "ending";
+        s6.debugAdvanceStory(9.0f);
+        const bool summaryShown = !s6.storyActive() && s6.debugEndingSummaryActive();
+        s6.debugEndingReturnToTitle();
+        s6.debugProcessEndingReturn();
+        const bool titleBack = s6.titleMenuActive() && !s6.debugEndingSummaryActive();
+        std::filesystem::remove_all(d6Dir, d6ec);
+        ch.check(textOk && initOk && storyStarted && summaryShown && titleBack,
+                 "D6: ending story leads to summary panel (stats) and return-to-title action",
+                 fmtv("text=%d story=%d summary=%d title=%d", textOk ? 1 : 0, storyStarted ? 1 : 0,
+                      summaryShown ? 1 : 0, titleBack ? 1 : 0));
+    }
+
+    // ---- B9: 三队长 / 三守护者数据差异化 ----
+    {
+        const EnemyDef* cm = combatData.findEnemy("CaptainMessenger");
+        const EnemyDef* cw = combatData.findEnemy("CaptainWarden");
+        const EnemyDef* cn = combatData.findEnemy("CaptainNightwatch");
+        const EnemyDef* mm = combatData.findEnemy("Millstone");
+        const EnemyDef* ms = combatData.findEnemy("Sludge");
+        const EnemyDef* ma = combatData.findEnemy("AshGuard");
+        const bool capOk = cm && cw && cn && cm->boss.defined && cw->boss.defined && cn->boss.defined &&
+                           cm->boss.chargeStyle == "dash" && cw->boss.chargeStyle == "ring" &&
+                           cn->boss.chargeStyle == "ring" &&
+                           std::fabs(cw->boss.ringRadius - 3.8f) < 1.0e-4f &&
+                           std::fabs(cn->boss.ringRadius - 4.0f) < 1.0e-4f &&
+                           std::fabs(cn->boss.chargeDuration - 0.4f) < 1.0e-4f &&
+                           cm->boss.fortressIndex == 0 && cw->boss.fortressIndex == 1 &&
+                           cn->boss.fortressIndex == 2;
+        const bool guardianOk = mm && ms && ma && mm->boss.defined && ms->boss.defined && ma->boss.defined &&
+                                mm->boss.rootsCount == 3 && ms->boss.rootsCount == 3 &&
+                                ma->boss.rootsCount == 4 && mm->boss.rollSpeed < ms->boss.rollSpeed &&
+                                ma->boss.extinguishEnabled &&
+                                std::fabs(ma->boss.extinguishCooldown - 3.5f) < 1.0e-4f;
+        ch.check(capOk && guardianOk,
+                 "B9: captains differ (dash vs ring 3.8/4.0, windup/duration) and guardians differ (3/3/4 points, roll speed, AshGuard extinguish 3.5s)",
+                 fmtv("cap=%d guardian=%d", capOk ? 1 : 0, guardianOk ? 1 : 0));
+    }
+
     bool actorListsOk = true;
     std::string actorIssue;
     std::set<std::string> actorIds;
@@ -6287,6 +6610,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     rampPc.init(terrain, glm::vec3(1.0f, 0.0f, 0.0f), err);
     rampPc.setCollision(&rampWorld, true);
     rampPc.config().accel = 0.0f;   // C2：该用例验证坡面贴地，用旧瞬时速度语义保持 20 帧位移可比
+    rampPc.config().moveSpeed = 6.0f;   // C6：保持旧 6 m/s 位移基线
     rampPc.resetAt(glm::vec3(1.0f, 0.0f, 0.5f), 0.5f, 0.0f);
     for (int i = 0; i < 20; ++i) {
         PlayerInput in;
@@ -6321,6 +6645,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     PlayerController wallPc;
     wallPc.init(terrain, glm::vec3(0.0f, 0.0f, 0.0f), err);
     wallPc.setCollision(&wallWorld, true);
+    wallPc.config().moveSpeed = 6.0f;   // 保持旧 6 m/s 位移基线（C6 默认 7.5）
     wallPc.resetAt(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f);
     for (int i = 0; i < 60; ++i) {
         PlayerInput in;
@@ -6434,6 +6759,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         PlayerController gatePc;
         gatePc.init(terrain, glm::vec3(0.0f, 58.0f, 1.5f), err);
         gatePc.setCollision(&s4World, true);
+        gatePc.config().moveSpeed = 6.0f;   // 保持旧 6 m/s 位移基线（C6 默认 7.5）
         gatePc.resetAt(glm::vec3(0.0f, 58.0f, 1.5f), 1.5f, 3.14159265f);
         for (int i = 0; i < 60; ++i) {
             PlayerInput in;
@@ -6895,6 +7221,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 PlayerController pc1;
                 pc1.init(terrain, glm::vec3(-4.0f, 17.0f, 1.0f), err);
                 pc1.setCollision(&s6World, true);
+                pc1.config().moveSpeed = 6.0f;
                 pc1.resetAt(glm::vec3(-4.0f, 17.0f, 1.0f), 1.0f, 3.14159265f);
                 for (int i = 0; i < 120; ++i) {
                     PlayerInput in;
@@ -6906,6 +7233,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 PlayerController pc2;
                 pc2.init(terrain, glm::vec3(0.0f, 4.0f, 0.0f), err);
                 pc2.setCollision(&s6World, true);
+                pc2.config().moveSpeed = 6.0f;
                 pc2.resetAt(glm::vec3(0.0f, 4.0f, 0.0f), 0.0f, 3.14159265f);
                 const glm::vec2 dir(static_cast<float>(-std::sin(0.216f)), static_cast<float>(std::cos(0.216f)));
                 float minZ = 99.0f;
@@ -6920,6 +7248,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 PlayerController pc3;
                 pc3.init(terrain, glm::vec3(0.0f, 18.0f, 1.0f), err);
                 pc3.setCollision(&s6World, true);
+                pc3.config().moveSpeed = 6.0f;
                 pc3.resetAt(glm::vec3(0.0f, 18.0f, 1.0f), 1.0f, 3.14159265f);
                 for (int i = 0; i < 120; ++i) {
                     PlayerInput in;
@@ -7223,7 +7552,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool meleeDefaultsOk =
             std::fabs(md.range - 2.2f) < 1.0e-4f && std::fabs(md.arcAngleDeg - 120.0f) < 1.0e-3f &&
             std::fabs(md.comboWindow - 0.45f) < 1.0e-5f &&
-            std::fabs(md.baseDamageScaleVsFireBasic - 0.333333f) < 1.0e-5f &&
+            std::fabs(md.baseDamageScaleVsFireBasic - 0.6f) < 1.0e-5f &&
             std::fabs(md.finisherMultiplier - 1.6f) < 1.0e-5f &&
             std::fabs(md.finisherKnockbackMultiplier - 1.5f) < 1.0e-5f &&
             std::fabs(md.hitStopSeconds[0] - 0.06f) < 1.0e-5f &&
@@ -7735,7 +8064,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             std::array<bool, kActionCount> rawS{};
             swing(cStag, inS, rawS, base);
             cStag.drainEnemyHitEvents();
-            const bool staggeredHit = std::fabs(cStag.actors().hp(0) - (3.0f - kMeleeDmg)) < 1.0e-3f;
+            const bool staggeredHit = std::fabs(cStag.actors().hp(0) - (3.0f - 2.0f * kMeleeDmg)) < 1.0e-3f;
             ch.check(frontBlocked && backHit && staggeredHit,
                      "P1: Knight front shield blocks physical melee; back hit and staggered hit apply damage",
                      fmtv("front=%d back=%d staggered=%d", frontBlocked ? 1 : 0, backHit ? 1 : 0,

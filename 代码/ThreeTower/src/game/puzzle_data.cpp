@@ -364,6 +364,19 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
             !readString(value, "completeTextKey", p.completeTextKey, false, error, ctx)) {
             return false;
         }
+        if (const json::Value* lk = value.find("lockAfterSolvedTargets")) {
+            if (!lk->isArray()) {
+                error = ctx + ": 'lockAfterSolvedTargets' must be an array";
+                return false;
+            }
+            for (const json::Value& v : lk->array) {
+                if (!v.isString() || v.string.empty()) {
+                    error = ctx + ": 'lockAfterSolvedTargets' entries must be non-empty strings";
+                    return false;
+                }
+                p.lockAfterSolvedTargets.push_back(v.string);
+            }
+        }
         if (p.stepDelta < 0.0f || p.channelDelta < 0.0f) {
             error = ctx + ": stepDelta / channelDelta must be non-negative";
             return false;

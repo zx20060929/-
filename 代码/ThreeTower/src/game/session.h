@@ -67,6 +67,8 @@ public:
     bool worldFrozenForRender() const;
     // 全局设置（暂停菜单可改；测试/外部读取用）。
     float mouseSensitivity() const { return mouseSensitivity_; }
+    float fovDeg() const { return fovDeg_; }
+    bool invertY() const { return invertY_; }
     bool debugHudVisible() const { return debugHudVisible_; }
     const AudioSystem& audio() const { return audio_; }
     const std::string& activeScene() const { return activeScene_; }
@@ -83,6 +85,7 @@ public:
     void debugTriggerRespawn() { triggerRespawn(); }
     bool debugMoveLocked() const { return moveGate_.locked; }
     glm::vec2 debugFilterMove(glm::vec2 axis) { return moveGate_.filter(axis); }
+    void debugAdvanceMoveGate(float dt) { moveGate_.tick(dt); }
     OverlayState& overlays() { return overlays_; }
     const OverlayState& overlays() const { return overlays_; }
     // Per-item / per-actor tint + additive emissive (key: node name, asset id or actor skin id).
@@ -190,6 +193,15 @@ public:
     void debugSetAnchorOverride(const std::string& sceneId, const std::string& anchor, const glm::vec3& world) {
         debugAnchors_[sceneId + "/" + anchor] = world;
     }
+    // C7：设置写入 + 持久化自检；D5/D6：死亡演出与终章摘要自检入口。
+    void debugSetSettings(float sens, float vol, float fov, bool invert);
+    void debugStartDeathSequence(const std::string& toast) { startDeathSequence(toast); }
+    bool debugAdvanceDeathSequence(float dt);
+    bool debugDeathSequenceActive() const { return deathSequenceActive_; }
+    int debugDeathCount() const { return deathCount_; }
+    bool debugEndingSummaryActive() const { return endingSummary_; }
+    void debugEndingReturnToTitle() { pendingEndingTitle_ = true; }
+    void debugProcessEndingReturn() { returnToTitleFromEnding(); }
     // D1：外景 actor 战斗元素（Shade 无场景元素时默认 wind，与视觉一致）。
     static std::string sceneActorElement(const SceneDef& def, const SceneActorDef& actor);
     // D1：外景 AI 阻挡判定（地形上坡 >42° 或外景 COL 墙体）。
@@ -297,6 +309,10 @@ private:
     void healToFull();
     // D3：检查点回满 + 存档（checkpointId 变化写档；同一检查点受伤后再踩也回满并写档）。
     bool applyCheckpoint(const std::string& cp);
+    // D5：死亡演出（0.8s 渐红 + 文案 → triggerRespawn）。
+    void startDeathSequence(const std::string& toastText);
+    // D6：终章摘要返回标题。
+    void returnToTitleFromEnding();
 
     void setCursorCaptured(GLFWwindow* window, bool captured);
     void updateCamera(float dt);
@@ -378,7 +394,15 @@ private:
     bool quitRequested_ = false;
     int pendingPauseAction_ = 0;   // 1 继续 / 2 回到最近检查点 / 3 退出（drawHud 写入，update 处理）
     float mouseSensitivity_ = 1.0f;
+    float fovDeg_ = 45.0f;         // C7：用户 FOV 设置（30..75）
+    bool invertY_ = false;         // C7：反转 Y 轴
     float playTime_ = 0.0f;        // 运行时间（底部操作提示淡出用）
+    bool deathSequenceActive_ = false;   // D5：死亡演出中
+    float deathTimer_ = 0.0f;
+    std::string deathToast_;             // 重生提示（含失败原因）
+    int deathCount_ = 0;                 // D6：累计倒下次数
+    bool endingSummary_ = false;         // D6：终章统计面板
+    bool pendingEndingTitle_ = false;    // D6：点击返回标题
     bool hitStopFrozen_ = false;   // 本帧因命中停顿冻结固定步长
     // 固定步长内边沿检测（触发 VFX / 音效）
     CastPhase prevCastPhase_ = CastPhase::Idle;

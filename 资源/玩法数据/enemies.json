@@ -157,7 +157,7 @@
         "charge": {"enabled": true, "windup": 0.5, "speed": 7.0, "duration": 0.5, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.8},
         "roots": {"count": 3, "exposureNeeded": 1.2, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 8.0},
         "slam": {"radius": 3.5, "windup": 1.0, "damageHalf": 2, "cooldown": 3.0},
-        "roll": {"windup": 0.5, "speed": 7.0, "duration": 0.5},
+        "roll": {"windup": 1.2, "speed": 7.0, "duration": 0.8},
         "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
       }
     },
@@ -220,7 +220,7 @@
         "attack": {"range": 3.2, "arcDeg": 120, "windup": 0.7, "recover": 0.5, "cooldown": 1.8, "damageHalf": 2},
         "slam": {"radius": 3.5, "windup": 1.0, "damageHalf": 2, "cooldown": 3.0},
         "roots": {"count": 4, "exposureNeeded": 0.3, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 8.0},
-        "extinguish": {"enabled": true, "cooldown": 5.0, "windup": 0.6, "recover": 0.4, "clip": "Attack_Extinguish"}
+        "extinguish": {"enabled": true, "cooldown": 3.5, "windup": 0.6, "recover": 0.4, "clip": "Attack_Extinguish"}
       }
     }
   ],

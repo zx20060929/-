@@ -23,7 +23,7 @@
     "range": 2.2,
     "arcAngleDeg": 120.0,
     "comboWindow": 0.45,
-    "baseDamageScaleVsFireBasic": 0.333333,
+    "baseDamageScaleVsFireBasic": 0.6,
     "finisherMultiplier": 1.6,
     "finisherKnockbackMultiplier": 1.5,
     "hitStopSeconds": [0.06, 0.06, 0.09]

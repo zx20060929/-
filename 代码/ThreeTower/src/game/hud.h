@@ -146,6 +146,19 @@ struct HudSnapshot {
     bool pauseResume = false;
     bool pauseRespawn = false;
     bool pauseQuit = false;
+    bool pauseTitle = false;         // C7：返回标题
+    float fovDeg = 45.0f;            // C7：FOV 设置（30..75）
+    bool invertY = false;            // C7：反转 Y 轴
+    // D5：死亡演出
+    bool deathScreen = false;
+    std::string deathTitle;
+    std::string deathText;
+    // D6：终章摘要
+    bool endingSummary = false;
+    std::string endingTitle;
+    std::string endingStats;
+    std::string endingReturnLabel;
+    bool endingReturnTitle = false;
 };
 
 // A3：由 HudSnapshot 计算准星状态（颜色随元素、冷却比例、蓄力进度；纯函数，自检可断言）。

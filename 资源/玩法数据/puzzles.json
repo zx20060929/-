@@ -179,6 +179,7 @@
       "counterMax": 4,
       "counterGoal": 2,
       "drivesTide": true,
+      "lockAfterSolvedTargets": ["S5_valve_fill"],
       "completeTextKey": "toast.tide_bridge_ready",
       "linkedParts": [
         {"node": "PART_TideFortInt_Bridge", "ratio": 2.0}

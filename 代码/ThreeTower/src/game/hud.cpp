@@ -417,6 +417,7 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
 
     if (ImGui::Button("继续游戏", ImVec2(-1.0f, 40.0f))) snap.pauseResume = true;
     if (ImGui::Button("回到最近检查点", ImVec2(-1.0f, 36.0f))) snap.pauseRespawn = true;
+    if (ImGui::Button("返回标题", ImVec2(-1.0f, 36.0f))) snap.pauseTitle = true;
     if (ImGui::Button("退出游戏", ImVec2(-1.0f, 36.0f))) snap.pauseQuit = true;
 
     ImGui::Spacing();
@@ -425,6 +426,9 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
     ImGui::SliderFloat("鼠标灵敏度", &snap.mouseSensitivity, 0.3f, 2.5f, "%.2f");
     ImGui::SetNextItemWidth(210.0f);
     ImGui::SliderFloat("音效音量", &snap.masterVolume, 0.0f, 1.0f, "%.2f");
+    ImGui::SetNextItemWidth(210.0f);
+    ImGui::SliderFloat("视野 FOV", &snap.fovDeg, 30.0f, 75.0f, "%.0f");
+    ImGui::Checkbox("反转 Y 轴", &snap.invertY);
 
     ImGui::Spacing();
     if (ImGui::CollapsingHeader("按键说明")) {
@@ -974,6 +978,64 @@ void drawCrosshair(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds)
     }
 }
 
+// D5：死亡演出（红色渐晕 + 「你倒下了」+ 失败原因）。
+void drawDeathOverlay(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (!snap.deathScreen) return;
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(70, 8, 8, 120));
+    const float bw = ds.x * 0.16f;
+    const float bh = ds.y * 0.16f;
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(ds.x, bh), IM_COL32(140, 16, 16, 150),
+                                IM_COL32(140, 16, 16, 150), IM_COL32(140, 16, 16, 0), IM_COL32(140, 16, 16, 0));
+    dl->AddRectFilledMultiColor(ImVec2(0, ds.y - bh), ImVec2(ds.x, ds.y), IM_COL32(140, 16, 16, 0),
+                                IM_COL32(140, 16, 16, 0), IM_COL32(140, 16, 16, 150), IM_COL32(140, 16, 16, 150));
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(bw, ds.y), IM_COL32(140, 16, 16, 140),
+                                IM_COL32(140, 16, 16, 0), IM_COL32(140, 16, 16, 0), IM_COL32(140, 16, 16, 140));
+    dl->AddRectFilledMultiColor(ImVec2(ds.x - bw, 0), ImVec2(ds.x, ds.y), IM_COL32(140, 16, 16, 0),
+                                IM_COL32(140, 16, 16, 140), IM_COL32(140, 16, 16, 140), IM_COL32(140, 16, 16, 0));
+    const std::string title = snap.deathTitle.empty() ? std::string("你倒下了") : snap.deathTitle;
+    const ImVec2 ts = calcTextSize(font, 54.0f, title.c_str());
+    drawTextAt(dl, font, 54.0f, ImVec2((ds.x - ts.x) * 0.5f, ds.y * 0.40f), IM_COL32(250, 230, 225, 245),
+               title.c_str());
+    if (!snap.deathText.empty()) {
+        const ImVec2 rs = calcTextSize(font, 20.0f, snap.deathText.c_str());
+        drawTextAt(dl, font, 20.0f, ImVec2((ds.x - rs.x) * 0.5f, ds.y * 0.40f + 70.0f),
+                   IM_COL32(240, 210, 205, 220), snap.deathText.c_str());
+    }
+}
+
+// D6：终章摘要面板（统计 + 返回标题）。
+void drawEndingSummary(HudSnapshot& snap, ImVec2 ds)
+{
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    if (dl) dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(8, 10, 14, 170));
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(0.92f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36.0f, 28.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 14.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize;
+    ImGui::Begin("##endingsummary", nullptr, flags);
+    const std::string title = snap.endingTitle.empty() ? std::string("终章") : snap.endingTitle;
+    const float tw = ImGui::CalcTextSize(title.c_str()).x;
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - tw) * 0.5f);
+    ImGui::SetWindowFontScale(1.6f);
+    ImGui::TextUnformatted(title.c_str());
+    ImGui::SetWindowFontScale(1.0f);
+    if (!snap.endingStats.empty()) {
+        const float sw = ImGui::CalcTextSize(snap.endingStats.c_str()).x;
+        ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - sw) * 0.5f));
+        ImGui::TextUnformatted(snap.endingStats.c_str());
+    }
+    ImGui::Spacing();
+    const char* label = snap.endingReturnLabel.empty() ? "返回标题" : snap.endingReturnLabel.c_str();
+    const float bw = 220.0f;
+    ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - bw) * 0.5f));
+    if (ImGui::Button(label, ImVec2(bw, 42.0f))) snap.endingReturnTitle = true;
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
 } // namespace
 
 float compassBearingDeg(float camYaw, const glm::vec2& playerPos, const glm::vec2& targetPos)
@@ -1051,6 +1113,10 @@ void drawHud(HudSnapshot& snap)
         drawWheel(dl, snap, ds, font);
         return;
     }
+    if (snap.endingSummary) {
+        drawEndingSummary(snap, ds);
+        return;
+    }
 
     const int currentIdx = std::clamp(static_cast<int>(snap.element), 0, 2);
     const ImU32 currentElementColor = kElementColors[currentIdx];
@@ -1076,6 +1142,7 @@ void drawHud(HudSnapshot& snap)
     drawLetterbox(dl, snap, ds, font);                              // 11d
     drawDiaryPopup(dl, snap, ds, font);                             // 11c
     drawControlsHint(dl, snap, ds, font);                           // 10
+    drawDeathOverlay(dl, snap, ds, font);                           // D5 死亡演出
     drawPauseMenu(snap, ds, font);                                  // 9 暂停菜单（可交互）
 }
 

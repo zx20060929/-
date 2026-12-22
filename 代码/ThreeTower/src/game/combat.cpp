@@ -35,6 +35,21 @@ bool pointInCone(const glm::vec3& origin, const glm::vec3& dir, float range, flo
     return glm::dot(v / dist, dir) >= cosHalf;
 }
 
+// B11：带目标半径的锥形判定（球近似：目标球与射线锥相交即命中，避免必须中心点入锥）。
+bool pointInConeRadius(const glm::vec3& origin, const glm::vec3& dir, float range, float cosHalf,
+                       const glm::vec3& point, float radius)
+{
+    const glm::vec3 v = point - origin;
+    const float dist = glm::length(v);
+    if (dist > range + radius) return false;
+    if (dist < 1.0e-4f) return true;
+    if (glm::dot(v / dist, dir) >= cosHalf) return true;
+    const float along = glm::dot(v, dir);
+    if (along < -radius) return false;
+    const float perp = glm::length(v - dir * along);
+    return perp <= radius;
+}
+
 bool channelPathClear(const glm::vec3& origin, const glm::vec3& target, float targetRadius,
                       const CombatQuery& query)
 {
@@ -802,9 +817,11 @@ void CombatRuntime::tryMeleeSwing(const CombatTickInput& in, const CombatQuery& 
             }
         }
         // 伤害：baseDamage = 火基础伤害 × baseDamageScaleVsFireBasic；第三段 × finisherMultiplier。
-        // 伤害门与灼烧 DoT 共享额度；Shade（hitsMode）不受限。
+        // B8：对已硬直或背身目标 ×2。伤害门与灼烧 DoT 共享额度；Shade（hitsMode）不受限。
         const bool hitsMode = def->hitsMode;
-        float dmg = baseDamage;
+        // B8：对已硬直目标 ×2（背身不额外加成，保持近战判定简单可预期）。
+        const float dmgMult = actors_.staggered(i) ? 2.0f : 1.0f;
+        float dmg = baseDamage * dmgMult;
         bool applyDamage = dmg > 0.0f;
         const bool gated = damageGateRemaining_ >= 0.0f && !hitsMode;
         if (applyDamage && gated) {
@@ -884,6 +901,30 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
     const Element element = player_.element;
     const float cosHalf = coneCosHalf(charged);
     const bool hasDmg = charged.hasDamagePerTick || charged.damagePerTick > 0.0f;
+    // B11：强化通道目标吸附——若反应目标在严格锥外但处于 +10° 扩展锥内，取最近者方向作为本 tick 方向。
+    glm::vec3 useDir = dir;
+    if (!targets_.empty()) {
+        const float assistHalfDeg = std::min(180.0f, charged.coneAngleDeg * 0.5f + 10.0f);
+        const float cosAssist = std::cos(assistHalfDeg * kPi / 180.0f);
+        bool found = false;
+        float bestDot = -2.0f;
+        for (const ReactionTarget& t : targets_) {
+            const glm::vec3 v = t.center - origin;
+            const float d = glm::length(v);
+            const float tr = glm::dot(glm::abs(dir), glm::max(t.halfExtents, glm::vec3(0.0f)));
+            if (d > charged.range + tr || d < 1.0e-4f) continue;
+            const glm::vec3 td = v / d;
+            const float dot = glm::dot(td, dir);
+            if (dot >= cosHalf) continue;
+            if (dot < cosAssist) continue;
+            if (!channelPathClear(origin, t.center, tr, query)) continue;
+            if (!found || dot > bestDot) {
+                found = true;
+                bestDot = dot;
+                useDir = td;
+            }
+        }
+    }
 
     // 锥形内敌人：每 tick 结算一次 damagePerTick + 状态
     const int actorCount = actors_.count();
@@ -894,8 +935,8 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
         const ActorSpawn& sp = actors_.spawn(i);
         const glm::vec3 center = sp.pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
         // 同时以敌人中心与脚底基准点判定，避免施法原点高度与敌人基准不一致时漏判。
-        const bool centerInCone = pointInCone(origin, dir, charged.range, cosHalf, center, def->radius);
-        const bool feetInCone = pointInCone(origin, dir, charged.range, cosHalf, sp.pos, def->radius);
+        const bool centerInCone = pointInCone(origin, useDir, charged.range, cosHalf, center, def->radius);
+        const bool feetInCone = pointInCone(origin, useDir, charged.range, cosHalf, sp.pos, def->radius);
         const bool inCone = (centerInCone && channelPathClear(origin, center, def->radius, query)) ||
                             (feetInCone && channelPathClear(origin, sp.pos, def->radius, query));
         if (!inCone) continue;
@@ -910,9 +951,9 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
                 channelTriggered_.end()) {
             continue;
         }
-        if (!pointInCone(origin, dir, charged.range, cosHalf, target.center, 0.0f)) continue;
         const glm::vec3 extents = glm::max(target.halfExtents, glm::vec3(0.0f));
-        const float targetRadius = glm::dot(glm::abs(dir), extents);
+        const float targetRadius = glm::dot(glm::abs(useDir), extents);
+        if (!pointInConeRadius(origin, useDir, charged.range, cosHalf, target.center, targetRadius)) continue;
         if (!channelPathClear(origin, target.center, targetRadius, query)) continue;
         emitReaction(target, element, CastTier::Charged);
         if (!target.continuous) channelTriggered_.push_back(target.id);
@@ -924,7 +965,7 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
         for (int k = 0; k < igCount; ++k) {
             const IgnitableDef* ig = ignitables_.def(k);
             if (!ig) continue;
-            if (!pointInCone(origin, dir, charged.range, cosHalf, ig->position, ig->radius)) continue;
+            if (!pointInConeRadius(origin, useDir, charged.range, cosHalf, ig->position, ig->radius)) continue;
             if (!channelPathClear(origin, ig->position, ig->radius, query)) continue;
             ignitables_.applyHit(k, element, *ignitableData_);
         }

@@ -180,6 +180,7 @@ void PuzzleRuntime::onReaction(const std::string& targetId, const std::string& a
             if (st.progress >= 1.0f - 1.0e-4f) solveState(st);
         } else if (def.type == "counter") {
             if (action != def.stepAction) continue;
+            // D7：已解后锁定的目标（如 S5 注水阀）只允许补回到目标水位，不允许超过（防误触淹桥）。
             // 计算本次命中的增减量：counterSteps（多目标 ± 步进）优先，其次 counterTarget/counterValue。
             int delta = 0;
             if (!def.counterSteps.empty()) {
@@ -200,6 +201,11 @@ void PuzzleRuntime::onReaction(const std::string& targetId, const std::string& a
                 }
                 delta = def.counterValue;
             }
+            const int goalNow = def.counterGoal > 0 ? def.counterGoal : def.counterMax;
+            const bool lockedTarget =
+                std::find(def.lockAfterSolvedTargets.begin(), def.lockAfterSolvedTargets.end(), targetId) !=
+                def.lockAfterSolvedTargets.end();
+            if (st.solved && lockedTarget && st.counter + delta > goalNow) continue;
             st.counter = std::clamp(st.counter + delta, def.counterMin, def.counterMax);
             // M4 修复：计数达到目标值（counterGoal，默认 counterMax）即解开——
             // 否则 counter 型谜题（水位 / 目标计数）只 clamp 计数、永远不会 solve。

@@ -54,6 +54,7 @@ struct PuzzleDef {
     bool drivesTide = false;      // counter：计数即潮闸堡水位（会话驱动浮桥 / 存档）
     std::vector<std::string> requiresPuzzles;   // chain：依赖谜题 id
     std::vector<LinkedPartDef> linkedParts;
+    std::vector<std::string> lockAfterSolvedTargets;   // D7：counter 已解后锁定（忽略反应）的目标 id
     std::vector<PuzzleEffectDef> resetEffects;
     std::vector<PuzzleEffectDef> effects;
     std::string resetTextKey;
