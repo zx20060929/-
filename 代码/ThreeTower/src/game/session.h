@@ -403,6 +403,8 @@ private:
     int deathCount_ = 0;                 // D6：累计倒下次数
     bool endingSummary_ = false;         // D6：终章统计面板
     bool pendingEndingTitle_ = false;    // D6：点击返回标题
+    bool settingsDirty_ = false;         // C7：设置变更待写盘（0.4s debounce，避免拖滑块逐帧写档）
+    float settingsSaveTimer_ = 0.0f;
     bool hitStopFrozen_ = false;   // 本帧因命中停顿冻结固定步长
     // 固定步长内边沿检测（触发 VFX / 音效）
     CastPhase prevCastPhase_ = CastPhase::Idle;

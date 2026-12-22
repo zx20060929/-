@@ -185,6 +185,18 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
         }
     }
 
+    // C7：新游戏 / --spawn 只重置进度；若磁盘已有存档，先读取其中的用户设置保留下来。
+    if (startNew || hasSpawn) {
+        SaveData prev;
+        std::string serr;
+        if (loadSave(savePathFs_, prev, serr) == SaveLoadResult::Ok) {
+            save_.sensitivity = prev.sensitivity;
+            save_.masterVolume = prev.masterVolume;
+            save_.fovDeg = prev.fovDeg;
+            save_.invertY = prev.invertY;
+        }
+    }
+
     if (hasSpawn) {
         const float x = spawnX;
         const float y = spawnY;
@@ -208,7 +220,16 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     // B1 修复：--new / --spawn 立即原子覆盖旧存档。否则玩家在户外直接退出（不进门、不踩
     // checkpoint）时旧存档仍在，下次普通启动会读回旧进度，"新游戏"失效。
     if (startNew || hasSpawn) {
+        // C7：新游戏 / --spawn 只重置进度，保留已读取（或存档中）的用户设置。
+        const float keepSens = mouseSensitivity_;
+        const float keepVol = save_.masterVolume;
+        const float keepFov = fovDeg_;
+        const bool keepInv = invertY_;
         save_ = defaultSave();
+        save_.sensitivity = keepSens;
+        save_.masterVolume = keepVol;
+        save_.fovDeg = keepFov;
+        save_.invertY = keepInv;
         save_.currentScene = world_.outdoorSceneId();
         save_.hpHalf = hpHalf_;
         std::string werr;
@@ -665,6 +686,7 @@ void GameSession::debugSetSettings(float sens, float vol, float fov, bool invert
 
 void GameSession::returnToTitleFromEnding()
 {
+    settingsDirty_ = false;
     pendingEndingTitle_ = false;
     endingSummary_ = false;
     titleMenu_ = true;
@@ -2195,6 +2217,15 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
     // ---- input sampling ----
     input_.poll(window, true);
+    // C7：设置变更 debounce 写盘（暂停菜单拖动滑块时 0.4s 内合并）。
+    if (settingsDirty_) {
+        settingsSaveTimer_ -= dt;
+        if (settingsSaveTimer_ <= 0.0f) {
+            settingsDirty_ = false;
+            std::string werr;
+            saveNow(werr);
+        }
+    }
 
     // ---- M6：主菜单（标题画面）冻结世界，只处理按钮回调 ----
     if (titleMenu_) {
@@ -2266,6 +2297,11 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             if (action == 2) triggerRespawn();
         } else if (action == 3) {
             audio_.play(Sfx::UiCancel, 0.8f);
+            if (settingsDirty_) {
+                settingsDirty_ = false;
+                std::string werr;
+                saveNow(werr);
+            }
             quitRequested_ = true;
             return;
         } else if (action == 4) {
@@ -2346,8 +2382,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         else if (input_.pressed(Action::WheelSlot3)) handleElementHotkey(3);
     }
 
-    if (!paused_) {
-        // 非模态正常 gameplay 才推进程序化世界时钟（轮盘/叙事/对话/日记/主菜单/暂停均冻结）。
+    if (!paused_ && !deathSequenceActive_) {
+        // 非模态正常 gameplay 才推进程序化世界时钟（轮盘/叙事/对话/日记/主菜单/暂停/死亡演出均冻结）。
         simTime_ += dt;
         // F2 调试：获得全部宝珠（F3 切换调试信息面板，默认隐藏）。
         if (input_.pressed(Action::DebugOrbs)) {
@@ -2654,13 +2690,6 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             }
             // 保留未消费的 accumulator_ 余量（dt 已 clamp 0.1s，最多 6 步，不会无限累积）。
 
-            if (deathSequenceActive_) {
-                deathTimer_ -= dt;
-                if (deathTimer_ <= 0.0f) {
-                    deathSequenceActive_ = false;
-                    triggerRespawn(deathToast_);
-                }
-            }
             updateCamera(dt);
             if (dialogueOpen_ || diaryOpen_) {
                 // M6 审查修复：本帧刚打开对话 / 日记时即刻冻结世界（不推进交互提示、触发、动画与终章）。
@@ -2671,8 +2700,6 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             // 演出刚启动（如 Boss 击败 end 演出）时本步不重生：重生会清掉 Boss 的演出等待状态。
             if (cinematic_.active()) {
                 // 演出期间世界冻结，暂停死亡 / 切场景判定。
-            } else if (deathSequenceActive_) {
-                // D5：死亡演出进行中（由 update 的 dt 计时推进到 triggerRespawn）。
             } else if (combat_.snapshot().player.dead || player_.state().pos.z < kKillPlaneZ) {
                 startDeathSequence("倒下了 · 回到最近检查点");
             } else {
@@ -2689,6 +2716,15 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             }
             }
         }
+    } else if (deathSequenceActive_) {
+        // D5：死亡演出期间冻结普通玩法（输入 / 交互 / 模拟），只推进演出计时、镜头与死亡姿态。
+        deathTimer_ -= dt;
+        if (deathTimer_ <= 0.0f) {
+            deathSequenceActive_ = false;
+            triggerRespawn(deathToast_);
+        }
+        input_.consumeEdges();
+        updateCamera(dt);
     } else {
         input_.consumeEdges();   // 暂停期间丢弃输入边沿，恢复时不会误触发
     }
@@ -4011,7 +4047,16 @@ void GameSession::updateContextualHints()
 
 void GameSession::resetProgressForNewGame()
 {
+    // C7：新游戏保留用户设置（灵敏度 / 音量 / FOV / 反转 Y）。
+    const float keepSens = mouseSensitivity_;
+    const float keepVol = save_.masterVolume;
+    const float keepFov = fovDeg_;
+    const bool keepInv = invertY_;
     save_ = defaultSave();
+    save_.sensitivity = keepSens;
+    save_.masterVolume = keepVol;
+    save_.fovDeg = keepFov;
+    save_.invertY = keepInv;
     save_.currentScene = world_.outdoorSceneId();
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
@@ -4041,6 +4086,7 @@ void GameSession::resetProgressForNewGame()
     deathSequenceActive_ = false;
     deathTimer_ = 0.0f;
     deathCount_ = 0;
+    playTime_ = 0.0f;   // D6：新游戏重置本局用时统计
     endingSummary_ = false;
     pendingEndingTitle_ = false;
     landSquashTimer_ = 0.0f;
@@ -4634,8 +4680,8 @@ void GameSession::drawHud()
         save_.masterVolume = vol;
         save_.fovDeg = fovDeg_;
         save_.invertY = invertY_;
-        std::string werr;
-        saveNow(werr);
+        settingsDirty_ = true;
+        settingsSaveTimer_ = 0.4f;   // C7：0.4s debounce，拖动滑块时不逐帧写盘
     }
 }
 

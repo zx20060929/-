@@ -43,7 +43,14 @@ bool pointInConeRadius(const glm::vec3& origin, const glm::vec3& dir, float rang
     const float dist = glm::length(v);
     if (dist > range + radius) return false;
     if (dist < 1.0e-4f) return true;
-    if (glm::dot(v / dist, dir) >= cosHalf) return true;
+    const float dot = glm::dot(v / dist, dir);
+    if (dot >= cosHalf) return true;
+    if (cosHalf < -1.5f) return true;   // 360° 锥
+    // 目标球与锥面相交：角半径扩展（目标半径 / 距离），覆盖锥边擦到的目标。
+    const float halfAngle = std::acos(std::clamp(cosHalf, -1.0f, 1.0f));
+    const float angle = std::acos(std::clamp(dot, -1.0f, 1.0f));
+    const float angularRadius = std::asin(std::clamp(radius / std::max(dist, 1.0e-4f), 0.0f, 1.0f));
+    if (angle <= halfAngle + angularRadius) return true;
     const float along = glm::dot(v, dir);
     if (along < -radius) return false;
     const float perp = glm::length(v - dir * along);
@@ -819,8 +826,11 @@ void CombatRuntime::tryMeleeSwing(const CombatTickInput& in, const CombatQuery& 
         // 伤害：baseDamage = 火基础伤害 × baseDamageScaleVsFireBasic；第三段 × finisherMultiplier。
         // B8：对已硬直或背身目标 ×2。伤害门与灼烧 DoT 共享额度；Shade（hitsMode）不受限。
         const bool hitsMode = def->hitsMode;
-        // B8：对已硬直目标 ×2（背身不额外加成，保持近战判定简单可预期）。
-        const float dmgMult = actors_.staggered(i) ? 2.0f : 1.0f;
+        // B8：对已硬直或背身目标 ×2（背面攻击 / 破盾硬直后三段连招可击杀 Knight）。
+        const glm::vec3 eface2(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
+        const glm::vec3 toAtt2 = hd > 1.0e-4f ? glm::vec3(-dx / hd, -dy / hd, 0.0f) : -facing;
+        const bool backHit = glm::dot(eface2, toAtt2) < 0.0f;
+        const float dmgMult = (actors_.staggered(i) || backHit) ? 2.0f : 1.0f;
         float dmg = baseDamage * dmgMult;
         bool applyDamage = dmg > 0.0f;
         const bool gated = damageGateRemaining_ >= 0.0f && !hitsMode;
@@ -941,7 +951,7 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
                             (feetInCone && channelPathClear(origin, sp.pos, def->radius, query));
         if (!inCone) continue;
         hitActorWithSpell(i, element, CastTier::Charged, charged.damagePerTick, hasDmg,
-                          charged.appliesStatus, dir);
+                          charged.appliesStatus, useDir);
     }
 
     // 锥形内反应目标：非 continuous 目标单次通道只触发一次；continuous 目标每 tick 都发出（不去重）。

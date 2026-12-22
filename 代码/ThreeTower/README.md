@@ -23,7 +23,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
   - `json`：轻量 JSON DOM 解析（地形元数据、玩法数据与存档共用）。
   - `terrain`：读取 `terrain/terrain_meta.json` + `terrain_height_1025.png`（`stbi_load_16_from_memory` 16-bit，双线性采样）；`heightAt` / `normalAt` / `slopeDegAt` / 地标列表；区域 −150..150m、z −4..76m。
   - `collision`：`ColMesh` / `CollisionWorld`；`COL_*` 三角网格按 XY 投影做地面查询（楼梯/坡道非节点 AABB）、3 球近似胶囊推离、动态 `COL_PART_<name>` 随 `PART_<name>` 位姿同步；室内相机 `raycast` 防穿墙。
-  - `player`：胶囊 r0.4×h1.7（原点=脚底）；移速 6 m/s；跳跃 1.0m（离散补偿，实测顶点 1.001m）；重力 20 m/s²；坡度上限 42°；土狼时间 0.10s、跳跃缓冲 0.12s；室外贴地形 + `COL_*` 墙体，室内网格地面（台阶/跌落/墙/天花板）。
+  - `player`：胶囊 r0.4×h1.7（原点=脚底）；移速 7.5 m/s（C6，旧基线测试显式 pin 6 m/s）；跳跃 1.0m（离散补偿，实测顶点 1.001m）；重力 20 m/s²；坡度上限 42°；土狼时间 0.10s、跳跃缓冲 0.12s；室外贴地形 + `COL_*` 墙体，室内网格地面（台阶/跌落/墙/天花板）。
   - `world`：`资源/玩法数据/scenes.json`（1 外景 + 6 室内、6 门/闸门映射、入口/出口/检查点/日记/Actor/巡逻锚点、每场景 `lighting` preset）、`parts.json`（55 个室内 `PART_*` + `COL_PART_*` 对应）；启动校验锚点引用；Actor 列表按稳定 id 管理覆盖层开关；`FadeController` 0.35s×2；`OverlayState`（精确节点优先于最长前缀）。
   - `magic`：加载并校验 `spells.json` / `reactions.json`（三元素施法数值、强化宝珠 / 时序、状态、动作词表、两元素组合与状态引用、连携 `bonusDamage` / `spreadRadius`）；本身是数据层，实际施法由 `combat` 执行。
   - `save`：版本化 JSON 存档（`saves/save.json`，`--save` 可覆盖；临时文件 + 原子替换；坏档/版本不符回退新游戏；Windows 覆盖旧档时失败不删旧文件）。

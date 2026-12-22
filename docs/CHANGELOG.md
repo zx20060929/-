@@ -3,6 +3,18 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · fix: 可玩性阶段 4 审查修复（新游戏保留设置 / 死亡演出冻结玩法 / 近战背身×2 / 吸附锥边与方向 / 设置 debounce / 文档延期项）
+
+- **C7 新游戏保留设置（P1）**：`init` 在 `startNew / --spawn` 时先读取磁盘存档中的 settings 再重置进度；`resetProgressForNewGame` 暂存并恢复 sensitivity/masterVolume/fovDeg/invertY；自检新增「设置 → 新游戏 → 重载仍保留」断言。
+- **C7 设置写盘 debounce**：`drawHud` 回写只标记 `settingsDirty_` + 0.4s 计时，`update` 到期再 `saveNow`（暂停退出 / 返回标题时立即落盘），拖动滑块不再逐帧写盘。
+- **D5 死亡演出冻结玩法**：`deathSequenceActive_` 期间短路普通 gameplay 块（输入 / 交互 / 固定步模拟 / 交互触发），只推进演出计时、镜头与主角死亡姿态；计时结束再 `triggerRespawn`；自检路径保持。
+- **B8 背身 ×2 + 三段连招**：近战对硬直或背身目标 ×2（1.2 + 1.2 + 1.92 = 4.32 ≥ Knight 3 HP），自检新增 Knight 背身三段连招击杀断言；正面测试目标改为面向玩家避免误吃背身倍率。
+- **B11 锥边相交 + 命中方向**：`pointInConeRadius` 增加角半径扩展（目标球与锥面相交即命中，覆盖 26°/4m/1m 目标）；`hitActorWithSpell` 传入吸附后的 `useDir`，Knight 正面盾挡方向与实际通道一致；自检补锥边用例。
+- **D6 新游戏重置用时**：`resetProgressForNewGame` 清零 `playTime_`（死亡次数已清零）；摘要统计为当前存档会话内累计（跨进程统计未持久化，已在方案 §11 注明）。
+- **文档**：`docs/可玩性审查与修复方案.md` 追加 §11「实施记录与延期项」（明确 B9 场地效果 / C7 全屏重绑定 / C1 残影等延期项与偏离数值）；`代码/ThreeTower/README.md` 与 `docs/下一步开发计划.md` 移速说明 6→7.5 m/s；CHANGELOG 修正 C5 “固定步调用”为按帧 tick。
+- **改了哪些路径**：`代码/ThreeTower/src/game/{session.h,session.cpp,combat.cpp,selftest.cpp}`、`docs/{CHANGELOG.md,项目现状.md,可玩性审查与修复方案.md,下一步开发计划.md}`、`代码/ThreeTower/README.md`。
+- **验证**：MinGW 构建通过；`--game-selftest` **258 PASS / 0 failure(s)**；`--selftest selftest_shots` 23 张截图 / 0 failure(s)。
+
 ## 2026-12-23 · feat: 可玩性阶段 4 — P2 打磨（B8/B9/B10/B11/C5/C6/C7/D5/D6/D7）
 
 - **B8 近战伤害**：`player.json` melee `baseDamageScaleVsFireBasic 0.333333→0.6`；`combat.cpp` 对已硬直目标伤害 ×2（背身不额外加成）；自检正常 0.6 / 硬直 1.2。

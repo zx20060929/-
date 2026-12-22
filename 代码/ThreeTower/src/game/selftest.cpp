@@ -4890,11 +4890,32 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         in2.consumeEdges();
         c2.drainEnemyHitEvents();
         const float staggerDmg = 20.0f - c2.actors().hp(0);
+        // Knight 背身（yaw=0 面向 -Y，玩家在其北侧）三段连招：1.2 + 1.2 + 1.92 = 4.32 >= 3 HP 击杀。
+        std::vector<ActorSpawn> ksp;
+        ksp.push_back(ActorSpawn{"b8_knight", "Knight", "wind", glm::vec3(0.0f, -1.5f, 0.0f), 0.0f});
+        CombatRuntime ck;
+        ck.loadScene({}, ksp, combatData, magic);
+        InputState ink;
+        std::array<bool, kActionCount> rawk{};
+        CombatTickInput cik = base;
+        cik.input = &ink;
+        for (int i = 0; i < 3; ++i) {
+            rawk[static_cast<std::size_t>(Action::Melee)] = true;
+            ink.update(rawk);
+            ck.tick(1.0f / 60.0f, cik, noQuery);
+            ink.consumeEdges();
+            rawk[static_cast<std::size_t>(Action::Melee)] = false;
+            ink.update(rawk);
+            ck.tick(1.0f / 60.0f, cik, noQuery);
+            ink.consumeEdges();
+            ck.drainEnemyHitEvents();
+        }
+        const bool comboKills = !ck.actors().alive(0);
         const bool ok = std::fabs(normalDmg - 0.6f) < 1.0e-3f &&
-                        std::fabs(staggerDmg - 1.2f) < 1.0e-3f;
-        ch.check(ok, "B8: melee base damage scale 0.6 and x2 against staggered target",
-                 fmtv("normal=%.2f stagger=%.2f", static_cast<double>(normalDmg),
-                      static_cast<double>(staggerDmg)));
+                        std::fabs(staggerDmg - 1.2f) < 1.0e-3f && comboKills;
+        ch.check(ok, "B8: melee scale 0.6, x2 on staggered/back target, and 3-hit back combo kills Knight (3 HP)",
+                 fmtv("normal=%.2f stagger=%.2f comboKill=%d", static_cast<double>(normalDmg),
+                      static_cast<double>(staggerDmg), comboKills ? 1 : 0));
     }
 
     // ---- B10: Boss 动作 windup 与 glb clip 前摇对齐（差 <=0.15s；磨盘 roll 1.2/0.8） ----
@@ -4971,9 +4992,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         // 水锥半角 15° + 吸附 10° = 25°：28° 目标靠半径 2.2m（垂直距离 4*sin28≈1.88m）命中。
         const int radiusHit = channelHits(Element::Water, 28.0f, 4.0f, 2.2f, 2u);
         const int radiusMiss = channelHits(Element::Water, 60.0f, 4.0f, 0.2f, 2u);
-        const bool ok = assistHit > 0 && assistMiss == 0 && radiusHit > 0 && radiusMiss == 0;
-        ch.check(ok, "B11: charged channel aim-assists targets within +10deg and uses reaction-target half extents radius",
-                 fmtv("assist=%d/%d radius=%d/%d", assistHit, assistMiss, radiusHit, radiusMiss));
+        // 锥边相交：水锥半角 15° + 吸附 10° = 25°；26° 目标半径 1m（角半径 ~14.5°）与 15° 锥面相交 → 命中。
+        const int edgeHit = channelHits(Element::Water, 26.0f, 4.0f, 1.0f, 2u);
+        const bool ok = assistHit > 0 && assistMiss == 0 && radiusHit > 0 && radiusMiss == 0 && edgeHit > 0;
+        ch.check(ok, "B11: charged channel aim-assists +10deg, uses half-extent radius and cone-edge intersection",
+                 fmtv("assist=%d/%d radius=%d/%d edge=%d", assistHit, assistMiss, radiusHit, radiusMiss,
+                      edgeHit));
     }
 
     // ---- C5: 移动锁 0.25s 自动放行宽限 ----
@@ -5051,10 +5075,22 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool reloadOk = s7b.init(assetRoot, c7Dir / "c7.json", false, false, 0.0f, 0.0f, e7b) &&
                               std::fabs(s7b.mouseSensitivity() - 0.8f) < 1.0e-4f &&
                               std::fabs(s7b.fovDeg() - 62.0f) < 1.0e-4f && !s7b.invertY();
+        // C7：新游戏（startNew=true）只重置进度，保留用户设置并写入新档。
+        GameSession s7c;
+        std::string e7c;
+        const bool newGameInit = s7c.init(assetRoot, c7Dir / "c7.json", true, false, 0.0f, 0.0f, e7c);
+        GameSession s7d;
+        std::string e7d;
+        const bool keptAfterNew = newGameInit &&
+                                  std::fabs(s7c.mouseSensitivity() - 0.8f) < 1.0e-4f &&
+                                  std::fabs(s7c.fovDeg() - 62.0f) < 1.0e-4f && !s7c.invertY() &&
+                                  s7d.init(assetRoot, c7Dir / "c7.json", false, false, 0.0f, 0.0f, e7d) &&
+                                  std::fabs(s7d.fovDeg() - 62.0f) < 1.0e-4f && !s7d.invertY();
         std::filesystem::remove_all(c7Dir, c7ec);
-        ch.check(roundOk && readOk && reloadOk,
-                 "C7: settings (sensitivity/volume/FOV/invertY) persist in save.json, reload into session, FOV base applies",
-                 fmtv("round=%d read=%d reload=%d", roundOk ? 1 : 0, readOk ? 1 : 0, reloadOk ? 1 : 0));
+        ch.check(roundOk && readOk && reloadOk && keptAfterNew,
+                 "C7: settings (sensitivity/volume/FOV/invertY) persist in save.json, reload into session, and survive new game",
+                 fmtv("round=%d read=%d reload=%d newGame=%d", roundOk ? 1 : 0, readOk ? 1 : 0,
+                      reloadOk ? 1 : 0, keptAfterNew ? 1 : 0));
     }
 
     // ---- D5: 死亡演出（0.8s 延迟 + 文案）→ 重生 ----
@@ -7900,6 +7936,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             front.kind = "CaptainMessenger";
             front.element = "wind";
             front.pos = glm::vec3(0.0f, -1.5f, 0.0f);
+            front.yaw = 3.14159265f;   // 面向玩家（正面，不吃背身 ×2）
             spawns.push_back(front);
             ActorSpawn behind = front;
             behind.id = "behind";
@@ -7908,6 +7945,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             ActorSpawn farEnemy = front;
             farEnemy.id = "far";
             farEnemy.pos = glm::vec3(0.0f, -4.5f, 0.0f);
+            farEnemy.yaw = 3.14159265f;
             spawns.push_back(farEnemy);
             CombatRuntime c;
             c.loadScene({}, spawns, combatData, magic);
@@ -8054,7 +8092,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             std::array<bool, kActionCount> rawB{};
             swing(cBack, inB, rawB, base);
             cBack.drainEnemyHitEvents();
-            const bool backHit = std::fabs(cBack.actors().hp(0) - (3.0f - kMeleeDmg)) < 1.0e-3f;
+            const bool backHit = std::fabs(cBack.actors().hp(0) - (3.0f - 2.0f * kMeleeDmg)) < 1.0e-3f;
             // 硬直（破盾）后正面不再格挡
             CombatRuntime cStag;
             cStag.loadScene({}, {k}, combatData, magic);
@@ -8119,6 +8157,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             t.kind = "CaptainMessenger";
             t.element = "wind";
             t.pos = glm::vec3(0.0f, -1.5f, 0.0f);
+            t.yaw = 3.14159265f;   // 面向玩家（避免背身 ×2 干扰数值断言）
             CombatTickInput base = makeBase();
             auto pressMelee = [&](CombatRuntime& c, InputState& in, std::array<bool, kActionCount>& raw) {
                 raw[static_cast<std::size_t>(Action::Melee)] = true;
