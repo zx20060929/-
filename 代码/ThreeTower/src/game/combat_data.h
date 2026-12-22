@@ -53,7 +53,8 @@ struct BossDef {
     std::string endCinematic;
     float phaseThreshold = 0.5f;   // 仅队长模板使用（HP 比例进入二阶段）；守护者按窗口轮次切换
     std::string defeatCaptain;    // 写 save.defeatedCaptains（队长）
-    std::string defeatFlag;       // 或写 save.flags（守护者）
+    std::string defeatFlag;       // 或写 save.flags（守护者 / 队长）
+    int fortressIndex = -1;       // D4：击败后净化对应堡垒外景（0=风语哨垒 1=潮闸堡 2=余烬岗）
     float moveSpeed = 2.4f;
     // 近战
     float attackRange = 2.8f;

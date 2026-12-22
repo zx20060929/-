@@ -620,7 +620,8 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                 !readString(value, "grantOrb", in.grantOrb, false, error, ctx) ||
                 !readString(value, "diaryKey", in.diaryKey, false, error, ctx) ||
                 !readString(value, "dialogueKey", in.dialogueKey, false, error, ctx) ||
-                !readString(value, "teleportAnchor", in.teleportAnchor, false, error, ctx)) {
+                !readString(value, "teleportAnchor", in.teleportAnchor, false, error, ctx) ||
+                !readBool(value, "returnToEntry", in.returnToEntry, false, error, ctx)) {
                 return false;
             }
             if (const json::Value* toff = value.find("teleportOffset")) {

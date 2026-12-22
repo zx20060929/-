@@ -8,6 +8,14 @@
       "kind": "outdoor",
       "file": "",
       "sceneGroup": 0,
+      "actors": [
+        {"id": "OUT_shade_01", "kind": "Shade", "display": "蚀影", "glb": "Shade.glb", "position": [-45.0, 30.0, 12.0], "role": "minion"},
+        {"id": "OUT_knight_01", "kind": "Knight", "display": "空甲骑士", "glb": "Knight_anim.glb", "position": [-50.0, 35.0, 15.0], "role": "minion"},
+        {"id": "OUT_shade_02", "kind": "Shade", "display": "蚀影", "glb": "Shade.glb", "position": [38.0, -38.0, 8.1], "role": "minion"},
+        {"id": "OUT_knight_02", "kind": "Knight", "display": "空甲骑士", "glb": "Knight_anim.glb", "position": [42.0, -42.0, 7.9], "role": "minion"},
+        {"id": "OUT_shade_03", "kind": "Shade", "display": "蚀影", "glb": "Shade.glb", "position": [20.0, 30.0, 10.9], "role": "minion"},
+        {"id": "OUT_knight_03", "kind": "Knight", "display": "空甲骑士", "glb": "Knight_anim.glb", "position": [28.0, 45.0, 15.4], "role": "minion"}
+      ],
       "doors": [
         {
           "id": "door_windmill",

@@ -329,7 +329,10 @@ static FrameState makeFrameState(const ViewerState& v, int fbW, int fbH, const P
     st.showGrass = v.showGrass;
     st.showRiver = v.showRiver;
     st.showBuildings = v.showBuildings;
-    for (int i = 0; i < kBuildings; ++i) st.clean[i] = v.clean[i];
+    for (int i = 0; i < kBuildings; ++i) {
+        st.clean[i] = v.clean[i];
+        st.sealBroken[i] = v.clean[i];   // 查看器/--selftest 保持原有外观：clean 同时视为封印已破
+    }
     for (int i = 0; i < kFortresses; ++i) st.corrupt[i] = v.corrupt[i];
     st.showEnemies = v.showEnemies;
     for (int i = 0; i < kMaxEnemySkins; ++i) st.enemyOverlay[i] = v.enemyOverlay[i];

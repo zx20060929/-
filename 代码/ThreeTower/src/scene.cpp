@@ -2178,7 +2178,7 @@ void SceneRenderer::drawScenePass(Scene& scene, const FrameState& st, bool shado
 
         if (it.kind == Kind::Seal || it.isSeal) {
             glUniform3fv(mainU_.sealColor, 1, &it.sealColor.x);
-            glUniform1f(mainU_.sealIntensity, (it.sealOwner >= 0 && st.clean[it.sealOwner]) ? 2.8f : 0.10f);
+            glUniform1f(mainU_.sealIntensity, (it.sealOwner >= 0 && st.clean[it.sealOwner]) ? 2.8f : ((it.sealOwner >= 0 && st.sealBroken[it.sealOwner]) ? 1.7f : 0.10f));
         }
 
         glBindVertexArray(it.vao);
@@ -2268,7 +2268,7 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
         glUniform3fv(mainU_.emissive, 1, &emissive.x);
         if (it.kind == Kind::Seal || it.isSeal) {
             glUniform3fv(mainU_.sealColor, 1, &it.sealColor.x);
-            glUniform1f(mainU_.sealIntensity, (it.sealOwner >= 0 && st.clean[it.sealOwner]) ? 2.8f : 0.10f);
+            glUniform1f(mainU_.sealIntensity, (it.sealOwner >= 0 && st.clean[it.sealOwner]) ? 2.8f : ((it.sealOwner >= 0 && st.sealBroken[it.sealOwner]) ? 1.7f : 0.10f));
         }
         if (it.skinIndex != boundSkin) {
             glActiveTexture(GL_TEXTURE2);

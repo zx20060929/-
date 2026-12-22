@@ -53,9 +53,12 @@ struct SceneActorDef {
     std::string kind;            // Knight / Shade / CaptainMessenger / CaptainWarden / ... / Millstone / Sludge / AshGuard
     std::string display;
     std::string glb;             // actor glb filename (empty: not loaded; Shade uses static Shade.glb)
-    std::string anchor;          // spawn anchor name
+    std::string anchor;          // spawn anchor name（hasPosition 时可为空）
     std::vector<std::string> patrol;
     std::string role = "minion"; // minion | captain | boss
+    // D1：外景野外敌人可用世界坐标 position 代替锚点（outdoor z 取地形高度）。
+    bool hasPosition = false;
+    glm::vec3 position{0.0f};
 };
 
 // P3：环境可燃点（scenes.json "ignitables"）。状态不存档，仅当前场景运行时。

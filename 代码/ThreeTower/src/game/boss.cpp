@@ -55,6 +55,7 @@ void BossRuntime::configure(const BossConfig& config)
     resetShieldPoints();
     pendingWindow_ = false;
     windowTime_ = 0.0f;
+    windowAttackTimer_ = 0.0f;
     enrage_ = false;
     liberateTime_ = 0.0f;
     liberateCinematicStarted_ = false;
@@ -93,6 +94,7 @@ void BossRuntime::resetAfterRespawn()
     resetShieldPoints();
     pendingWindow_ = false;
     windowTime_ = 0.0f;
+    windowAttackTimer_ = 0.0f;
     enrage_ = false;
     liberateTime_ = 0.0f;
     liberateCinematicStarted_ = false;
@@ -311,7 +313,7 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
             break;
         case BossPhase::Window:
         case BossPhase::Window2:
-            tickGuardianWindow(dt, combat);
+            tickGuardianWindow(dt, combat, playerPos, playerAlive);
             break;
         case BossPhase::Defeated:
         case BossPhase::Outro:
@@ -645,6 +647,7 @@ void BossRuntime::openGuardianWindow(CombatRuntime& combat)
 {
     pendingWindow_ = false;
     windowTime_ = cfg_.def.windowDuration;
+    windowAttackTimer_ = 0.0f;
     phase_ = (phase_ == BossPhase::Phase2) ? BossPhase::Window2 : BossPhase::Window;
     combat.setDamageGate(cfg_.def.windowDamageCap);
     BossEvent ev;
@@ -661,6 +664,7 @@ void BossRuntime::enterGuardianPhase2(CombatRuntime& combat)
 {
     phase2_ = true;
     phase_ = BossPhase::Phase2;
+    windowAttackTimer_ = 0.0f;
     resetShieldPoints();
     attackCooldown_ = 0.0f;
     chargeCooldown_ = 0.0f;
@@ -785,13 +789,33 @@ void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3&
     clipOnce_ = false;
 }
 
-void BossRuntime::tickGuardianWindow(float dt, CombatRuntime& combat)
+void BossRuntime::tickGuardianWindow(float dt, CombatRuntime& combat, const glm::vec3& playerPos,
+                                     bool playerAlive)
 {
     moving_ = false;
     clip_ = "Idle_loop";
     clipOnce_ = false;
     windowTime_ = std::max(0.0f, windowTime_ - dt);
-    if (windowTime_ > 0.0f) return;
+    // B7：窗口期保留低频反击（每 4s 一次小范围砸地，给免费输出期一点压力）。
+    if (windowTime_ > 0.0f) {
+        windowAttackTimer_ += dt;
+        if (windowAttackTimer_ >= 4.0f) {
+            windowAttackTimer_ = 0.0f;
+            const int idx = cfg_.actorIndex;
+            if (playerAlive && idx >= 0 && idx < combat.actors().count() && combat.actors().alive(idx)) {
+                const glm::vec3 bp = combat.actors().spawn(idx).pos;
+                if (horizDist(bp, playerPos) <= cfg_.def.slamRadius) {
+                    combat.tryEnemyHitPlayer(cfg_.def.slamDamageHalf, dirTo(bp, playerPos), 0.0f);
+                }
+                BossEvent ev;
+                ev.type = BossEvent::Type::RingBurst;
+                ev.pos = bp;
+                ev.value = cfg_.def.slamRadius;
+                events_.push_back(std::move(ev));
+            }
+        }
+        return;
+    }
     if (phase_ == BossPhase::Window) {
         enterGuardianPhase2(combat);
     } else {

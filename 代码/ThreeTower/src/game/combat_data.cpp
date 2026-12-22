@@ -326,7 +326,12 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 !readString(*bossValue, "shieldAction", bd.shieldAction, false, error, bctx) ||
                 !readString(*bossValue, "shellOverlay", bd.shellOverlay, false, error, bctx) ||
                 !readInt(*bossValue, "cleanBuilding", bd.cleanBuilding, false, error, bctx) ||
+                !readInt(*bossValue, "fortressIndex", bd.fortressIndex, false, error, bctx) ||
                 !readNumber(*bossValue, "liberateDuration", bd.liberateDuration, false, error, bctx)) {
+                return false;
+            }
+            if (bd.fortressIndex < -1 || bd.fortressIndex >= 3) {
+                error = bctx + ": fortressIndex must be -1 or 0..2";
                 return false;
             }
             if (bd.templateType != "captain" && bd.templateType != "millstone" &&

@@ -395,7 +395,22 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
                 if (!readString(av, "kind", ad.kind, true, error, actx)) return false;
                 if (!readString(av, "display", ad.display, false, error, actx)) return false;
                 if (!readString(av, "glb", ad.glb, false, error, actx)) return false;
-                if (!readString(av, "anchor", ad.anchor, true, error, actx)) return false;
+                if (const json::Value* pv = av.find("position")) {
+                    if (!pv->isArray() || pv->array.size() != 3 || !pv->array[0].isNumber() ||
+                        !pv->array[1].isNumber() || !pv->array[2].isNumber()) {
+                        error = actx + ": 'position' must be an array of 3 numbers";
+                        return false;
+                    }
+                    ad.position = glm::vec3(static_cast<float>(pv->array[0].number),
+                                           static_cast<float>(pv->array[1].number),
+                                           static_cast<float>(pv->array[2].number));
+                    ad.hasPosition = true;
+                }
+                if (ad.hasPosition) {
+                    readString(av, "anchor", ad.anchor, false, error, actx);
+                } else if (!readString(av, "anchor", ad.anchor, true, error, actx)) {
+                    return false;
+                }
                 if (!readString(av, "role", ad.role, false, error, actx)) return false;
                 if (ad.role.empty()) ad.role = "minion";
                 if (ad.role != "minion" && ad.role != "captain" && ad.role != "boss" &&
@@ -714,7 +729,7 @@ bool World::validateAnchors(const std::string& sceneId, const std::function<bool
         required.insert(required.end(), def->checkpoints.begin(), def->checkpoints.end());
         required.insert(required.end(), def->diaries.begin(), def->diaries.end());
         for (const SceneActorDef& actor : def->actors) {
-            required.push_back(actor.anchor);
+            if (!actor.hasPosition) required.push_back(actor.anchor);
             required.insert(required.end(), actor.patrol.begin(), actor.patrol.end());
         }
     }

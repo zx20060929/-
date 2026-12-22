@@ -115,7 +115,7 @@ private:
                      const AiQuery& query);
     void tickGuardian(float dt, CombatRuntime& combat, const glm::vec3& playerPos, bool playerAlive,
                       const AiQuery& query);
-    void tickGuardianWindow(float dt, CombatRuntime& combat);
+    void tickGuardianWindow(float dt, CombatRuntime& combat, const glm::vec3& playerPos, bool playerAlive);
     void enterGuardianPhase2(CombatRuntime& combat);
     void openGuardianWindow(CombatRuntime& combat);
     void resetShieldPoints();
@@ -161,6 +161,7 @@ private:
     bool rootsBroken_[kMaxShieldPoints] = {false, false, false, false};
     bool pendingWindow_ = false;
     float windowTime_ = 0.0f;
+    float windowAttackTimer_ = 0.0f;   // B7：窗口期低频反击计时（每 4s 一次小范围砸地）
     bool enrage_ = false;
     float liberateTime_ = 0.0f;
     bool liberateCinematicStarted_ = false;

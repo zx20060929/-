@@ -313,11 +313,21 @@ void GameSession::spawnActorsForScene(const SceneDef& def)
     if (!scene_ || !renderer_) return;
     for (const SceneActorDef& actor : def.actors) {
         if (actor.glb.empty()) continue;
-        const Anchor* anchor = scene_->findAnchor(def.sceneGroup, actor.anchor);
-        if (!anchor) {
-            std::fprintf(stderr, "[game] actor %s: spawn anchor %s missing\n", actor.id.c_str(),
-                         actor.anchor.c_str());
-            continue;
+        // 幂等：外景重复进入 / 室内重载时不重复加载同一 actor 模型。
+        if (actorSkins_.count(actor.id) > 0) continue;
+        if (actor.kind == "Shade" && scene_->assetById.count("actor_" + actor.id) > 0) continue;
+        glm::vec3 place(0.0f);
+        if (actor.hasPosition) {
+            place = actor.position;
+            if (def.isOutdoor()) place.z = terrain_.heightAt(place.x, place.y);
+        } else {
+            const Anchor* anchor = scene_->findAnchor(def.sceneGroup, actor.anchor);
+            if (!anchor) {
+                std::fprintf(stderr, "[game] actor %s: spawn anchor %s missing\n", actor.id.c_str(),
+                             actor.anchor.c_str());
+                continue;
+            }
+            place = anchor->world;
         }
         const std::filesystem::path p = exportDir_ / actor.glb;
         std::string lerr;
@@ -325,13 +335,13 @@ void GameSession::spawnActorsForScene(const SceneDef& def)
             // Shade 是静态三变体 glb（无骨骼 / 无 clip）：一次 loadGlb 加载三个变体节点，
             // 由 applyFrameState 的 ItemVisual 只显示当前堡垒元素对应的那个变体。
             const std::string assetId = "actor_" + actor.id;
-            if (!renderer_->loadGlb(*scene_, assetId, actor.display, narrowPathAcp(p), anchor->world,
+            if (!renderer_->loadGlb(*scene_, assetId, actor.display, narrowPathAcp(p), place,
                                     glm::vec3(1.0f), def.sceneGroup, lerr)) {
                 std::fprintf(stderr, "[game] shade %s: load failed: %s\n", actor.id.c_str(), lerr.c_str());
             }
             continue;
         }
-        const int idx = renderer_->loadSkinned(*scene_, "actor_" + actor.id, narrowPathAcp(p), anchor->world, false,
+        const int idx = renderer_->loadSkinned(*scene_, "actor_" + actor.id, narrowPathAcp(p), place, false,
                                                lerr);
         if (idx < 0) {
             std::fprintf(stderr, "[game] actor %s: load failed: %s\n", actor.id.c_str(), lerr.c_str());
@@ -341,7 +351,7 @@ void GameSession::spawnActorsForScene(const SceneDef& def)
         in.sceneGroup = def.sceneGroup;
         in.visible = true;
         in.overlayVisible = world_.actorOverlay(actor.id);
-        in.place = anchor->world;
+        in.place = place;
         in.yaw = 0.0f;
         SceneRenderer::play(in, "Idle_loop", true);
         in.playing = true;
@@ -540,6 +550,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     actorHitFlash_.clear();
     clearNodeStyles();
     resetCombatFeedbackState();
+    if (def->isOutdoor()) spawnActorsForScene(*def);   // D1：外景野外敌人（幂等）
     syncCombatScene(*def);
     // A1 室内保险：若以无宝珠状态进入守护者场景（旧存档 / 调试），开场提示需要对应强化魔法。
     if (!def->isOutdoor() && !def->element.empty() &&
@@ -753,10 +764,11 @@ void GameSession::handleWorldTriggers()
         checkpointId_ = cp;
         save_.checkpointId = cp;
         save_.currentScene = activeScene_;
-        save_.hpHalf = hpHalf_;
+        healToFull();   // D3：检查点回满生命（去掉“自杀回血”）
         std::string werr;
         if (writeSaveAtomic(savePathFs_, save_, werr)) {
-            showToast("检查点已保存", 2.2f, 1);
+            const std::string hkey = "toast.checkpoint_heal";
+            showToast(texts_.has(hkey) ? texts_.get(hkey) : std::string("检查点已保存"), 2.2f, 1);
             setSaveNotice("");
         } else {
             setSaveNotice("存档写入失败：" + werr);
@@ -862,9 +874,16 @@ void GameSession::syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>
 {
     std::vector<AiActorInit> init;
     for (const SceneActorDef& actor : def.actors) {
-        if (!scene_) continue;
-        const Anchor* a = scene_->findAnchor(def.sceneGroup, actor.anchor);
-        if (!a) continue;
+        glm::vec3 home(0.0f);
+        if (actor.hasPosition) {
+            home = actor.position;
+            if (def.isOutdoor()) home.z = terrain_.heightAt(home.x, home.y);
+        } else {
+            if (!scene_) continue;
+            const Anchor* a = scene_->findAnchor(def.sceneGroup, actor.anchor);
+            if (!a) continue;
+            home = a->world;
+        }
         int index = -1;
         for (int i = 0; i < static_cast<int>(spawns.size()); ++i) {
             if (spawns[static_cast<size_t>(i)].id == actor.id) {
@@ -877,7 +896,7 @@ void GameSession::syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>
         AiActorInit ai;
         ai.actorIndex = index;
         ai.kind = actor.kind;
-        ai.home = a->world;
+        ai.home = home;
         for (const std::string& pn : actor.patrol) {
             if (const Anchor* pa = scene_->findAnchor(def.sceneGroup, pn)) ai.patrol.push_back(pa->world);
         }
@@ -995,15 +1014,20 @@ void GameSession::applyBossEvents()
                 const BossDef& bd = boss_.def();
                 bool changed = false;
                 if (!bd.defeatCaptain.empty())
-                    changed = save_.defeatedCaptains.insert(bd.defeatCaptain).second;
-                else if (!bd.defeatFlag.empty())
-                    changed = save_.flags.insert(bd.defeatFlag).second;
+                    changed = save_.defeatedCaptains.insert(bd.defeatCaptain).second || changed;
+                if (!bd.defeatFlag.empty())
+                    changed = save_.flags.insert(bd.defeatFlag).second || changed;
                 if (changed) {
                     std::string werr;
                     saveNow(werr);
                 }
                 if (bd.cleanBuilding >= 0 && bd.cleanBuilding < kBuildings) {
-                    clean_[bd.cleanBuilding] = true;
+                    clean_[bd.cleanBuilding] = true;          // D4：守护者击败才启动建筑解放态
+                    sealBroken_[bd.cleanBuilding] = true;
+                    visualChanged = true;
+                }
+                if (bd.fortressIndex >= 0 && bd.fortressIndex < kFortresses) {
+                    corrupt_[bd.fortressIndex] = false;       // D4：队长击败 → 堡垒外景净化
                     visualChanged = true;
                 }
                 break;
@@ -1192,14 +1216,52 @@ AiQuery GameSession::makeAiQuery() const
     return q;
 }
 
+bool GameSession::minionDormantOnSceneLoad(const SceneDef& def, const SceneActorDef& actor,
+                                           const SaveData& save, const CombatData& data)
+{
+    if (actor.role != "minion") return false;
+    for (const SceneActorDef& other : def.actors) {
+        if (other.role != "captain") continue;
+        const EnemyDef* ed = data.findEnemy(other.kind);
+        if (!ed || !ed->boss.defined) continue;
+        const BossDef& bd = ed->boss;
+        if ((!bd.defeatCaptain.empty() && save.defeatedCaptains.count(bd.defeatCaptain) > 0) ||
+            (!bd.defeatFlag.empty() && save.flags.count(bd.defeatFlag) > 0)) {
+            return true;   // D2：队长已击败 → 该堡垒杂兵不再重生
+        }
+    }
+    return false;
+}
+
+void GameSession::healToFull()
+{
+    hpHalf_ = maxHpHalf_;
+    save_.hpHalf = hpHalf_;
+    combat_.debugSetHp(hpHalf_);
+}
+
+void GameSession::debugSetHpHalf(int half)
+{
+    hpHalf_ = std::clamp(half, 0, maxHpHalf_);
+    save_.hpHalf = hpHalf_;
+    combat_.debugSetHp(hpHalf_);
+}
+
 void GameSession::syncCombatScene(const SceneDef& def)
 {
     std::vector<ActorSpawn> spawns;
     for (const SceneActorDef& actor : def.actors) {
-        const Anchor* a = scene_ ? scene_->findAnchor(def.sceneGroup, actor.anchor) : nullptr;
-        if (!a) continue;
-        ActorSpawn sp{actor.id, actor.kind, def.element, a->world, 0.0f};
-        sp.dormant = (actor.role == "summon");
+        glm::vec3 pos(0.0f);
+        if (actor.hasPosition) {
+            pos = actor.position;
+            if (def.isOutdoor()) pos.z = terrain_.heightAt(pos.x, pos.y);
+        } else {
+            const Anchor* a = scene_ ? scene_->findAnchor(def.sceneGroup, actor.anchor) : nullptr;
+            if (!a) continue;
+            pos = a->world;
+        }
+        ActorSpawn sp{actor.id, actor.kind, def.element, pos, 0.0f};
+        sp.dormant = (actor.role == "summon") || minionDormantOnSceneLoad(def, actor, save_, combatData_);
         spawns.push_back(sp);
     }
     std::vector<ReactionTarget> targets;
@@ -1236,9 +1298,9 @@ void GameSession::syncCombatScene(const SceneDef& def)
         const EnemyDef* ed = combatData_.findEnemy("Shade");
         std::string variant;
         if (ed) {
-            if (def.element == "wind") variant = ed->variantWind;
-            else if (def.element == "water") variant = ed->variantWater;
+            if (def.element == "water") variant = ed->variantWater;
             else if (def.element == "fire") variant = ed->variantFire;
+            else variant = ed->variantWind;   // 外景（element 为空）默认风变体
         }
         shadeVisuals_.push_back(ShadeVisual{"actor_" + actor.id, variant, actor.id});
         actorAnimMode_[actor.id] = 0;
@@ -2583,7 +2645,10 @@ void GameSession::applyFrameState(FrameState& st) const
     st.showCharacter = true;
     // 游戏模式 FrameState 归属（S5）：建筑解放 / 堡垒污染 / 水位 / 外景角度由会话统一驱动，
     // 不再取自查看器 ViewerState。
-    for (int i = 0; i < kBuildings; ++i) st.clean[i] = clean_[i];
+    for (int i = 0; i < kBuildings; ++i) {
+        st.clean[i] = clean_[i];
+        st.sealBroken[i] = sealBroken_[i];
+    }
     for (int i = 0; i < kFortresses; ++i) st.corrupt[i] = corrupt_[i];
     // 潮闸堡水位只驱动 S5 室内（避免外景 tidegate.glb 的 PART_Bridge 被室内水位误抬）。
     st.tideLevel = (activeScene_ == "scene_tide_fort") ? tideLevel_ : 1;
@@ -3025,18 +3090,30 @@ bool GameSession::grantOrb(const std::string& orb)
 
 void GameSession::applyOrbCleanState()
 {
-    // 拥有宝珠 → 对应外景建筑切解放态（OVERLAY_* 隐藏、SEAL 点亮、可动件启动）。
-    if (hasOrb("wind")) clean_[0] = true;
-    if (hasOrb("water")) clean_[1] = true;
-    if (hasOrb("fire")) clean_[2] = true;
-    // 守护者已净化（读档 / 重进场景）：按 enemies.json 的 cleanBuilding 恢复对应外景解放态
-    // （老磨盘 → clean[0] / 灰烬守卫 → clean[2]），不再在代码里硬编码场景 flag。
+    // D4 奖励时序：宝珠 → sealBroken（SEAL_* 点亮）；守护者击败 → clean（OVERLAY_* 隐藏 / 可动件启动）；
+    // 队长击败 → 对应堡垒 corrupt=false（污染层净化）。全部按存档恢复。
+    for (int i = 0; i < kBuildings; ++i) {
+        sealBroken_[i] = false;
+        clean_[i] = false;
+    }
+    if (hasOrb("wind")) sealBroken_[0] = true;
+    if (hasOrb("water")) sealBroken_[1] = true;
+    if (hasOrb("fire")) sealBroken_[2] = true;
+    for (int i = 0; i < kFortresses; ++i) corrupt_[i] = true;
     for (const EnemyDef& ed : combatData_.enemies()) {
         const BossDef& bd = ed.boss;
-        if (!bd.defined || bd.cleanBuilding < 0 || bd.cleanBuilding >= kBuildings ||
-            bd.defeatFlag.empty())
-            continue;
-        if (save_.flags.count(bd.defeatFlag) > 0) clean_[bd.cleanBuilding] = true;
+        if (!bd.defined) continue;
+        if (bd.cleanBuilding >= 0 && bd.cleanBuilding < kBuildings && !bd.defeatFlag.empty() &&
+            save_.flags.count(bd.defeatFlag) > 0) {
+            clean_[bd.cleanBuilding] = true;
+            sealBroken_[bd.cleanBuilding] = true;
+        }
+        if (bd.fortressIndex >= 0 && bd.fortressIndex < kFortresses) {
+            const bool capDefeated = (!bd.defeatCaptain.empty() &&
+                                      save_.defeatedCaptains.count(bd.defeatCaptain) > 0) ||
+                                     (!bd.defeatFlag.empty() && save_.flags.count(bd.defeatFlag) > 0);
+            if (capDefeated) corrupt_[bd.fortressIndex] = false;
+        }
     }
 }
 
@@ -3159,13 +3236,16 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
         if (!restore) showToast(texts_.get(e.target), 1.6f, 0);
     } else if (e.op == "flag") {
         const bool added = save_.flags.insert(e.target).second;
-        // Boss 击败 flag → 按数据里的 cleanBuilding 解锁外景建筑（薄雾/晶簇等显隐由
-        // texts.json 演出 endEffects 驱动，不在这里重复特判具体场景节点）。
+        // Boss 击败 flag → 按数据里的 cleanBuilding / fortressIndex 解锁外景建筑与净化堡垒。
         for (const EnemyDef& ed : combatData_.enemies()) {
             const BossDef& bd = ed.boss;
-            if (bd.defined && bd.cleanBuilding >= 0 && bd.cleanBuilding < kBuildings &&
-                bd.defeatFlag == e.target) {
+            if (!bd.defined) continue;
+            if (bd.cleanBuilding >= 0 && bd.cleanBuilding < kBuildings && bd.defeatFlag == e.target) {
                 clean_[bd.cleanBuilding] = true;
+                sealBroken_[bd.cleanBuilding] = true;
+            }
+            if (bd.fortressIndex >= 0 && bd.fortressIndex < kFortresses && bd.defeatFlag == e.target) {
+                corrupt_[bd.fortressIndex] = false;
             }
         }
         if (added) {
@@ -3376,6 +3456,18 @@ bool GameSession::runInteraction(const InteractionDef& in)
             dst += in.teleportOffset;
             player_.resetAt(dst, dst.z, player_.state().yaw);
             cameraInit_ = false;
+        }
+    }
+    // D2：取宝珠后传送回当前堡垒入口（免去 90m 原路返回 + 杂兵重生）。
+    if (in.returnToEntry) {
+        const SceneDef* curDef = world_.findScene(activeScene_);
+        glm::vec3 dst(0.0f);
+        if (curDef && !curDef->isOutdoor() && anchorPosition(activeScene_, curDef->entryAnchor, dst)) {
+            player_.resetAt(glm::vec3(dst.x, dst.y, dst.z), dst.z, kYawNorth);
+            cameraInit_ = false;
+            disarmExit_ = true;   // 刚传送到入口时先锁存出口，离开出口圈后恢复
+            const std::string key = "toast.return_entry";
+            showToast(texts_.has(key) ? texts_.get(key) : std::string("已传送回堡垒入口"), 2.2f, 1);
         }
     }
     return true;
@@ -3791,7 +3883,10 @@ void GameSession::resetProgressForNewGame()
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
     tideLevel_ = 0;
-    for (int i = 0; i < kBuildings; ++i) clean_[i] = false;
+    for (int i = 0; i < kBuildings; ++i) {
+        clean_[i] = false;
+        sealBroken_[i] = false;
+    }
     for (int i = 0; i < kFortresses; ++i) corrupt_[i] = true;
     controlsHintEnabled_ = true;
     storyActive_ = false;

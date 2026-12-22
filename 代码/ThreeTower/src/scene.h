@@ -357,6 +357,8 @@ struct FrameState {
 
     // three buildings: false = corrupted (default), true = liberated/clean (windmill, watermill, beacon)
     bool clean[kBuildings] = {false, false, false};
+    // D4：宝珠已取得（封印已破：SEAL_* 点亮）但守护者尚未击败（OVERLAY_* 仍显示、可动件未启动）
+    bool sealBroken[kBuildings] = {false, false, false};
     // three fortresses: show OVERLAY_* pollution layers (windwatch, tidegate, emberhold)
     bool corrupt[kFortresses] = {true, true, true};
 

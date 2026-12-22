@@ -578,6 +578,11 @@ void CombatRuntime::startCharge(Element element)
     player_.channelTime = 0.0f;
     channelTickAccum_ = 0.0f;
     channelTriggered_.clear();
+    // B7：强化冷却从开始蓄力时计时（而非通道结束后），缩短「蓄力→通道→冷却」循环。
+    if (const SpellDef* sp = currentSpell()) {
+        player_.cooldown = sp->charged.cooldown;
+        player_.cooldownTotal = sp->charged.cooldown;
+    }
 }
 
 void CombatRuntime::releaseCharge()
@@ -597,6 +602,8 @@ void CombatRuntime::releaseCharge()
         channelTriggered_.clear();
     } else {
         cancelCasting();   // 早松：无消耗无冷却
+        player_.cooldown = 0.0f;
+        player_.cooldownTotal = 0.0f;
     }
 }
 
@@ -863,7 +870,8 @@ void CombatRuntime::updateChannel(float dt, const CombatTickInput& in, const Com
     if (player_.channelTime <= 1.0e-5f) {
         player_.channelTime = 0.0f;
         player_.castPhase = CastPhase::Idle;
-        player_.cooldown = charged.cooldown;
+        // B7：冷却已在 startCharge 开始计时；通道结束时只保留剩余冷却（可能已归零）。
+        player_.cooldown = std::max(0.0f, player_.cooldown);
         player_.cooldownTotal = charged.cooldown;
         channelTickAccum_ = 0.0f;
         channelTriggered_.clear();

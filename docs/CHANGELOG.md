@@ -3,6 +3,17 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · feat: 可玩性阶段 3 — P1 节奏与奖励（D1/D2/D3/D4/B6/B7）
+
+- **D1 外景填充**：`scenes.json` outdoor 新增 6 个野外敌人（3 组：Shade+Knight，世界坐标 `position`，分别位于风语哨垒 / 潮闸堡 / 余烬岗方向的路线上）与 3 条路边日记交互（`puzzles.json` + `texts.json` `diary.Road_*`）；`SceneActorDef` 支持可选 `position`（`world.h/.cpp` 解析校验，validateAnchors 跳过位置 actor），`spawnActorsForScene` 幂等加载外景 actor（`applySceneSwitch` 外景调用），`syncCombatScene` / `syncAiScene` 支持世界坐标（外景 z 取地形）；Shade 外景默认风变体。M6 日记计数 11→14。
+- **D2 取宝珠传送 + 杂兵不重生**：`puzzle_data` 新增 `InteractionDef.returnToEntry`；三处宝珠交互（S4_orb_wind / S5_orb_water / S6_orb_fire）配置 `returnToEntry:true`，`runInteraction` 取珠后传送回当前堡垒 `entryAnchor` 并提示 `toast.return_entry`、锁存出口；新增 `GameSession::minionDormantOnSceneLoad()`，队长已击败（`defeatedCaptains` 或 `boss:S*_captain` flag）时该堡垒杂兵载入即 `dormant`（隐藏且不参与战斗）。
+- **D3 检查点回血**：新增 `healToFull()`；检查点触发时回满生命并写档，toast 改为 `toast.checkpoint_heal`（「检查点已保存 · 生命已恢复」）；新增 `debugSetHpHalf / debugHealToFull` 自检钩子。
+- **D4 奖励时序修正**：`FrameState` 新增 `sealBroken[3]`；`GameSession` 新增 `sealBroken_[3]` 与 `buildingSealBroken()`。宝珠只置 `sealBroken`（`scene.cpp` SEAL 强度 1.7），守护者击败（BossEvent::Defeat / flag）才置 `clean`（OVERLAY 隐藏 / 叶片水轮启动 / SEAL 2.8），队长击败置对应 `corrupt_[fortressIndex]=false` 净化堡垒外景；`BossDef` 新增 `fortressIndex`（三队长 0/1/2 + `defeatFlag` boss:S4/S5/S6_captain）；`applyOrbCleanState` 按存档完整恢复三态；查看器 `sealBroken=clean` 保持 `--selftest` 23 图不变。更新 5 条旧断言（宝珠不再直接 clean）并新增 D4 断言。
+- **B6 数值重平衡**：`spells.json` 风基础伤害 0.5→0.75、风强化 damagePerTick 0.125→0.2、火强化 0.25→0.2；`enemies.json` Knight hp 4→3、Knight/Shade detectRadius 8→12、Knight attackWindup 0.8→0.7、三守护者 hp 20→16、windowDamageCap 10→8、磨盘/泥沼怪 exposureNeeded 2.0→1.2（偏离方案 1.5：2.5s 单通道破 2 点需每点 ≤1.25s）；`player.json` 翻滚冷却 0.8→0.6。基础 DPS：风 1.5 / 水 1.67 / 火 1.75（差异 16.7% ≤25%）。
+- **B7 强化循环与窗口反击**：`CombatRuntime::startCharge` 开始计时冷却（3.0s），`updateChannel` 结束时只保留剩余冷却（风线循环 6.7s → 3.7s），早松取消清零；`BossRuntime::tickGuardianWindow` 每 4s 一次小范围砸地（`slamRadius` 内 `slamDamageHalf`，发出 RingBurst 事件）；磨盘/泥沼怪单次通道可破 2 个护盾点。
+- **自检与文档**：新增 D1/D2/D3/D4/B6/B7 共 6 条断言；按新数值更新既有断言（法术值/演员血量/连招/通道/翻滚冷却/盾挡/伤害门/磨盘与灰烬守卫护盾门与窗口上限/Sludge 数据/A2 血量/B3 警觉/C3 冷却）；`--game-selftest` 242 → **248 PASS**，`--selftest` 23 图 / 0 failure(s)。风线脚本指标：杂兵 10.6→5.0s、队长 21.2→13.8s、老磨盘 77.8→32.2s。
+- **改了哪些路径**：`代码/ThreeTower/src/scene.h`、`代码/ThreeTower/src/scene.cpp`、`代码/ThreeTower/src/main.cpp`、`代码/ThreeTower/src/game/{world.h,world.cpp,combat_data.h,combat_data.cpp,puzzle_data.h,puzzle_data.cpp,session.h,session.cpp,combat.cpp,boss.h,boss.cpp,selftest.cpp}`、`资源/玩法数据/{scenes.json,puzzles.json,texts.json,spells.json,enemies.json,player.json}`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
+
 ## 2026-12-23 · fix: 可玩性阶段 2 审查修复（A4 目标筛选 / B3 真实风弹警觉 / A5 提示排队 / C1 后仰方向 / C2 碰撞速度 / C3 触发词 / C4 施法排队与文案）
 
 - **A4 目标筛选修正**：`objectiveText()` 之前误把带 `requiresOrb` 的建筑门当作未取宝珠目标；新增 `orbForFortressScene()`（scene_wind_outpost→wind / scene_tide_fort→water / scene_cinder_ridge→fire），目标文本只遍历无 `requiresOrb` 的堡垒门，按未取宝珠筛选最近堡垒；罗盘标记同步复用该映射。自检补 `orbForFortressScene` 断言。

@@ -134,6 +134,10 @@ public:
     bool buildingClean(int index) const {
         return index >= 0 && index < kBuildings ? clean_[index] : false;
     }
+    // D4：宝珠已取得（封印已破，SEAL 点亮）但守护者尚未击败（建筑未解放）。
+    bool buildingSealBroken(int index) const {
+        return index >= 0 && index < kBuildings ? sealBroken_[index] : false;
+    }
     float windmillAngle() const { return angleWindmill_; }
     // ---- M3 cinematic debug / selftest hooks ----
     bool cinematicActive() const { return cinematic_.active(); }
@@ -160,7 +164,12 @@ public:
     bool debugChooseDialogueOption(int idx) { return chooseDialogueOption(idx); }
     void debugCloseDialogue() { closeDialogue(); }
     void debugUpdateEndingTrigger() { updateEndingTrigger(); }
-    void debugSetFlag(const std::string& flag) { save_.flags.insert(flag); }
+    void debugSetFlag(const std::string& flag) {
+        save_.flags.insert(flag);
+        std::string werr;
+        saveNow(werr);
+        applyOrbCleanState();
+    }
     std::string objectiveText() const;
     bool controlsHintEnabled() const { return controlsHintEnabled_; }
     void debugToggleControlsHint() { controlsHintEnabled_ = !controlsHintEnabled_; }
@@ -171,6 +180,11 @@ public:
     // C4：数字键 1/2/3 直接切换元素（施法中则排队到施法结束；返回是否接受）。
     bool handleElementHotkey(int slot);
     bool debugHandleElementHotkey(int slot) { return handleElementHotkey(slot); }
+    // D2/D3：杂兵休眠判定（队长已击败）与检查点回血自检钩子。
+    static bool minionDormantOnSceneLoad(const SceneDef& def, const SceneActorDef& actor,
+                                         const SaveData& save, const CombatData& data);
+    void debugSetHpHalf(int half);
+    void debugHealToFull() { healToFull(); }
     // ---- P6：元素反应瞬态 FOV / Bloom 调制（不永久覆盖用户设置）----
     float effectiveFovDeg() const;
     float bloomIntensityScale() const;
@@ -269,6 +283,8 @@ private:
                          float yaw, bool indoor);
     // toastText 为空时用默认「倒下了 · 回到最近检查点」；落水等触发可传入专用文案。
     void triggerRespawn(const std::string& toastText = std::string());
+    // D3：回满生命并同步战斗运行时 / 存档字段。
+    void healToFull();
 
     void setCursorCaptured(GLFWwindow* window, bool captured);
     void updateCamera(float dt);
@@ -402,6 +418,7 @@ private:
 
     // 游戏模式 FrameState 归属（不再取自查看器 ViewerState）。
     bool clean_[kBuildings] = {false, false, false};
+    bool sealBroken_[kBuildings] = {false, false, false};   // D4：宝珠已取（封印已破）
     bool corrupt_[kFortresses] = {true, true, true};
     int tideLevel_ = 0;   // 潮闸堡水位 0..4（S5 水位谜题 drivesTide 计数同步；存档恢复）
     float angleWindmill_ = 0.0f;

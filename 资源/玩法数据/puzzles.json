@@ -317,7 +317,8 @@
       "promptKey": "prompt.orb_wind",
       "requiresFlag": "boss:S4_captain",
       "grantOrb": "wind",
-      "diaryKey": "diary.WindOutpost_02"
+      "diaryKey": "diary.WindOutpost_02",
+      "returnToEntry": true
     },
     {
       "id": "S5_orb_water",
@@ -326,7 +327,8 @@
       "radius": 2.6,
       "promptKey": "prompt.orb_water",
       "requiresFlag": "boss:S5_captain",
-      "grantOrb": "water"
+      "grantOrb": "water",
+      "returnToEntry": true
     },
     {
       "id": "S4_diary_01",
@@ -464,7 +466,8 @@
       "promptKey": "prompt.orb_fire",
       "requiresFlag": "boss:S6_captain",
       "grantOrb": "fire",
-      "diaryKey": "diary.CinderRidge_02"
+      "diaryKey": "diary.CinderRidge_02",
+      "returnToEntry": true
     },
     {
       "id": "S6_diary_01",
@@ -523,6 +526,30 @@
       "radius": 2.6,
       "promptKey": "prompt.talk",
       "dialogueKey": "village_keeper"
+    },
+    {
+      "id": "OUT_diary_01",
+      "scene": "outdoor",
+      "position": [-40.0, 28.0, 12.0],
+      "radius": 2.4,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Road_Windwatch"
+    },
+    {
+      "id": "OUT_diary_02",
+      "scene": "outdoor",
+      "position": [44.0, -50.0, 7.6],
+      "radius": 2.4,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Road_Tidegate"
+    },
+    {
+      "id": "OUT_diary_03",
+      "scene": "outdoor",
+      "position": [22.0, 32.0, 11.2],
+      "radius": 2.4,
+      "promptKey": "prompt.diary",
+      "diaryKey": "diary.Road_Emberhold"
     }
   ]
 }

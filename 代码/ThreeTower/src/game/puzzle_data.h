@@ -79,6 +79,8 @@ struct InteractionDef {
     // 可选：交互后把玩家传送到锚点 + 偏移（攀上高台等；保持当前朝向）。
     std::string teleportAnchor;
     glm::vec3 teleportOffset{0.0f};
+    // D2：取宝珠后传送回当前室内场景入口（堡垒捷径；入口由 scenes.json entryAnchor 提供）。
+    bool returnToEntry = false;
 };
 
 class PuzzleData {
