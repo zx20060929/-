@@ -500,6 +500,7 @@ int main(int argc, char** argv)
     bool gameSelftest = false;
     bool newGame = false;
     bool hasSpawn = false;
+    bool fpsLog = false;
     float spawnX = 0.0f, spawnY = 0.0f;
     std::string savePathOverride;
     std::string shotDir = "selftest_shots";
@@ -515,6 +516,8 @@ int main(int argc, char** argv)
             newGame = true;
         } else if (std::strcmp(argv[i], "--save") == 0 && i + 1 < argc) {
             savePathOverride = argv[++i];
+        } else if (std::strcmp(argv[i], "--fpslog") == 0) {
+            fpsLog = true;
         } else if (std::strcmp(argv[i], "--spawn") == 0 && i + 2 < argc) {
             spawnX = std::strtof(argv[i + 1], nullptr);
             spawnY = std::strtof(argv[i + 2], nullptr);
@@ -1188,6 +1191,9 @@ int main(int argc, char** argv)
 
     // ------------------------------------------------------------ interactive loop
     double lastT = glfwGetTime();
+    double fpsAccum = 0.0;
+    double fpsMaxDt = 0.0;
+    int fpsFrames = 0;
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
         glfwGetFramebufferSize(window, &fbW, &fbH);
@@ -1267,6 +1273,21 @@ int main(int argc, char** argv)
             gameSession.update(window, renderer, dt);
             gameSession.drawHud();
             if (gameSession.quitRequested()) glfwSetWindowShouldClose(window, GLFW_TRUE);
+            if (fpsLog) {
+                fpsAccum += dt;
+                fpsFrames++;
+                if (dt > fpsMaxDt) fpsMaxDt = dt;
+                if (fpsAccum >= 2.0) {
+                    std::printf("[fps] avg=%.1f avgMs=%.2f maxMs=%.2f frames=%d\n",
+                                static_cast<double>(fpsFrames) / fpsAccum,
+                                fpsAccum * 1000.0 / static_cast<double>(fpsFrames > 0 ? fpsFrames : 1),
+                                fpsMaxDt * 1000.0, fpsFrames);
+                    std::fflush(stdout);
+                    fpsAccum = 0.0;
+                    fpsMaxDt = 0.0;
+                    fpsFrames = 0;
+                }
+            }
         } else {
             // camera input (ignored while interacting with ImGui)
             if (!io.WantCaptureMouse) {
