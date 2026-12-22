@@ -11,6 +11,7 @@
 
 #include "game/actor.h"
 #include "game/combat_data.h"
+#include "game/ignitable.h"
 #include "game/input.h"
 #include "game/magic.h"
 
@@ -87,7 +88,7 @@ struct ProjectileImpactEvent {
     glm::vec3 pos{0.0f};
     glm::vec3 dir{0.0f, 1.0f, 0.0f};
     glm::vec3 normal{0.0f, 0.0f, 1.0f};
-    int kind = 0;   // 0 射程耗尽 / 1 世界 / 2 地形 / 3 敌人 / 4 反应目标
+    int kind = 0;   // 0 射程耗尽 / 1 世界 / 2 地形 / 3 敌人 / 4 反应目标 / 5 可燃点
 };
 
 struct EnemyHitEvent {
@@ -138,7 +139,9 @@ struct CombatTickInput {
 class CombatRuntime {
 public:
     void loadScene(const std::vector<ReactionTarget>& targets, const std::vector<ActorSpawn>& actorSpawns,
-                   const CombatData& data, const MagicData& magic);
+                   const CombatData& data, const MagicData& magic,
+                   const std::vector<IgnitableDef>& ignitables = {},
+                   const IgnitableData* ignitableData = nullptr);
     void resetAfterRespawn(const CombatData& data, const MagicData& magic);
     void tick(float dt, const CombatTickInput& in, const CombatQuery& query);
     const CombatSnapshot& snapshot() const { return snapshot_; }
@@ -148,6 +151,10 @@ public:
     std::vector<EnemyHitEvent> drainEnemyHitEvents();
     std::vector<ProjectileImpactEvent> drainProjectileImpactEvents();
     std::vector<MeleeSwingEvent> drainMeleeSwingEvents();
+    // P3：环境可燃点运行时与事件（独立于 ReactionEvent；状态不写入存档）。
+    IgnitableRuntime& ignitables() { return ignitables_; }
+    const IgnitableRuntime& ignitables() const { return ignitables_; }
+    std::vector<IgnitableEvent> drainIgnitableEvents() { return ignitables_.drainEvents(); }
     // P1：右键手势状态（轻按释放基础 / 按住达标且有宝珠进入蓄力）；取消不补发。
     bool magicGesturePending() const { return rmbPending_; }
     Element magicGestureElement() const { return rmbElement_; }
@@ -208,6 +215,8 @@ private:
 
     const CombatData* data_ = nullptr;
     const MagicData* magic_ = nullptr;
+    const IgnitableData* ignitableData_ = nullptr;
+    IgnitableRuntime ignitables_;
     ActorRuntime actors_;
     std::vector<ReactionTarget> targets_;
 

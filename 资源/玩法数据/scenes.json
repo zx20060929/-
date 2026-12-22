@@ -63,6 +63,13 @@
           "returnOffset": [0.0, -2.6, 0.0],
           "radius": 1.4
         }
+      ],
+      "ignitables": [
+        {"id": "outdoor_windmill_barrel", "position": [-42.45, 21.45, 12.0], "radius": 1.0, "type": "wood", "spreadTo": ["outdoor_windmill_cart"]},
+        {"id": "outdoor_windmill_cart", "position": [-38.53, 22.07, 12.0], "radius": 1.4, "type": "wood", "spreadTo": []},
+        {"id": "outdoor_watermill_sacks", "position": [34.05, -18.18, 10.5], "radius": 1.0, "type": "hay", "spreadTo": []},
+        {"id": "outdoor_beacon_woodpile", "position": [24.03, 115.0, 60.0], "radius": 1.2, "type": "wood", "spreadTo": []},
+        {"id": "outdoor_emberhold_woodpile", "position": [60.9, 88.2, 36.0], "radius": 1.2, "type": "wood", "spreadTo": []}
       ]
     },
     {
@@ -289,6 +296,10 @@
           "patrol": [],
           "role": "captain"
         }
+      ],
+      "ignitables": [
+        {"id": "S4_barrel_01", "position": [-13.0, 29.5, 0.0], "radius": 1.1, "type": "wood", "spreadTo": ["S4_crate_01"]},
+        {"id": "S4_crate_01", "position": [-14.2, 29.8, 0.0], "radius": 1.0, "type": "wood", "spreadTo": []}
       ]
     },
     {

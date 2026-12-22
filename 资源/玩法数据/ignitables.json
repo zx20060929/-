@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "ignitables",
+  "units": {
+    "distance": "m",
+    "time": "s"
+  },
+  "burningSeconds": 8.0,
+  "emberSeconds": 4.0,
+  "scorchFadeSeconds": 20.0,
+  "burnZoneRadius": 2.5,
+  "burnZoneRefreshSeconds": 1.0,
+  "burnStatus": "burn",
+  "notes": [
+    "环境可燃点瞬时状态机：Unlit → Burning（火命中）→ Ember → Scorched → Unlit；水命中 Burning/Ember 立即熄灭并进入 Scorched；风命中 Burning 只点燃该点 spreadTo 邻点。",
+    "状态只存在于当前场景运行时，切场景 / 重生 / 读档清空，不写入 SaveData。",
+    "燃烧区半径 2.5m 只对敌人按 burnZoneRefreshSeconds 重新施加 burn 状态（走现有 ActorRuntime DoT 与 Boss 伤害门）；玩家免疫。"
+  ]
+}

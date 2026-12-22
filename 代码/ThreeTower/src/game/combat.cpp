@@ -143,10 +143,14 @@ bool sweepAabb(const glm::vec3& a, const glm::vec3& b, const glm::vec3& mn, cons
 
 void CombatRuntime::loadScene(const std::vector<ReactionTarget>& targets,
                               const std::vector<ActorSpawn>& actorSpawns, const CombatData& data,
-                              const MagicData& magic)
+                              const MagicData& magic, const std::vector<IgnitableDef>& ignitables,
+                              const IgnitableData* ignitableData)
 {
+    static const IgnitableData kDefaultIgnitableData;
     data_ = &data;
     magic_ = &magic;
+    ignitableData_ = ignitableData ? ignitableData : &kDefaultIgnitableData;
+    ignitables_.load(ignitables);
     targets_ = targets;
     actors_.loadScene(actorSpawns, data);
 
@@ -202,6 +206,7 @@ void CombatRuntime::resetAfterRespawn(const CombatData& data, const MagicData& m
     damageGateRemaining_ = -1.0f;
 
     actors_.resetAfterRespawn();
+    ignitables_.resetStates();
     // 保留 player_.element、lastOrbMask_、debugOrbMask_（复活不丢当前元素与调试宝珠）。
     syncSnapshot();
 }
@@ -305,7 +310,10 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
     // ---- 4. 接触伤害 ----
     if (!player_.dead) processContactDamage(in.playerPos, in.playerYaw);
 
-    // ---- 5. 快照 ----
+    // ---- 5. P3 环境可燃点：状态计时 / 燃烧区刷 burn（仅敌人）----
+    if (ignitableData_) ignitables_.tick(dt, *ignitableData_, *magic_, actors_);
+
+    // ---- 6. 快照 ----
     syncSnapshot();
 }
 
@@ -776,6 +784,18 @@ void CombatRuntime::settleChannelTick(const SpellCastDef& charged, const glm::ve
         emitReaction(target, element, CastTier::Charged);
         if (!target.continuous) channelTriggered_.push_back(target.id);
     }
+
+    // P3：锥内可燃点逐个结算（保留多目标 + 各自 LOS；不做最近命中独占）。
+    if (ignitableData_) {
+        const int igCount = ignitables_.count();
+        for (int k = 0; k < igCount; ++k) {
+            const IgnitableDef* ig = ignitables_.def(k);
+            if (!ig) continue;
+            if (!pointInCone(origin, dir, charged.range, cosHalf, ig->position, ig->radius)) continue;
+            if (!channelPathClear(origin, ig->position, ig->radius, query)) continue;
+            ignitables_.applyHit(k, element, *ignitableData_);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -857,6 +877,15 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
             const glm::vec3 point = a + (b - a) * t;
             consider(4, t * step, point, -dir, k);
         }
+        // 5) P3：可燃点球体（与上述候选共同竞争同一段飞行的最近命中）
+        for (int k = 0; k < ignitables_.count(); ++k) {
+            const IgnitableDef* ig = ignitables_.def(k);
+            if (!ig) continue;
+            float t = 0.0f;
+            if (!sweepSphere(a, b, ig->position, ig->radius, t)) continue;
+            const glm::vec3 point = a + (b - a) * t;
+            consider(5, t * step, point, -dir, k);
+        }
 
         p.traveled += step;
         if (!best.valid) {
@@ -892,7 +921,11 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
         if (best.kind == 4 && best.target >= 0 && best.target < static_cast<int>(targets_.size())) {
             emitReaction(targets_[static_cast<std::size_t>(best.target)], p.element, CastTier::Basic);
         }
-        // 世界 / 地形 / 敌人 / 反应目标：在命中点按 impactRadius 结算敌人（主目标 + 溅射，每敌一次）
+        if (best.kind == 5 && ignitableData_) {
+            // P3：可燃点命中（基础弹体）：火点燃 / 水熄灭 / 风扩散；弹体在命中点终止。
+            ignitables_.applyHit(best.target, p.element, *ignitableData_);
+        }
+        // 世界 / 地形 / 敌人 / 反应目标 / 可燃点：在命中点按 impactRadius 结算敌人（主目标 + 溅射，每敌一次）
         applyProjectileSplash(p, best.point);
     }
 

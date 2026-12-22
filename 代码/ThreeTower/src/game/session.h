@@ -23,6 +23,7 @@
 #include "game/combat.h"
 #include "game/combat_data.h"
 #include "game/input.h"
+#include "game/ignitable.h"
 #include "game/magic.h"
 #include "game/player.h"
 #include "game/puzzle.h"
@@ -265,6 +266,9 @@ private:
     void handleProjectileImpactEvents();
     // P1：左键近战挥击事件反馈（VFX / 音效 / 顿帧 / 自动转向平滑）。
     void handleMeleeSwingEvents();
+    // P3：环境可燃点事件表现与持续火焰/烟/点光。
+    void handleIgnitableEvents();
+    void updateIgnitablePresentation(float dt);
     void resetCombatFeedbackState();
     // 提示条与通知：notice 带 6s 超时且成功写档即清空；toast 按优先级避免死亡提示被自动存档覆盖。
     void setSaveNotice(const std::string& text);
@@ -273,6 +277,7 @@ private:
     Terrain terrain_;
     World world_;
     MagicData magicData_;
+    IgnitableData ignitableData_;
     CombatData combatData_;
     TextData texts_;
     PuzzleData puzzleData_;

@@ -5837,6 +5837,428 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
 
     // =====================================================================
+    // P3：环境点燃数据、状态机、弹体最近命中、通道多目标与燃烧区
+    // =====================================================================
+    {
+        std::error_code p3ec;
+        const std::filesystem::path p3Dir = std::filesystem::temp_directory_path() /
+                                            "threetower_p3_selftest";
+        std::filesystem::remove_all(p3Dir, p3ec);
+        std::filesystem::create_directories(p3Dir, p3ec);
+
+        // 1) IgnitableData 加载校验 + 负向坏值拒绝（burningSeconds=0 / 未知 burnStatus / 缺字段）。
+        IgnitableData igData;
+        std::string igErr;
+        const bool igLoaded = igData.load(dataDir, magic, igErr);
+        const bool igValuesOk = igLoaded && std::fabs(igData.burningSeconds - 8.0f) < 1.0e-5f &&
+                                std::fabs(igData.emberSeconds - 4.0f) < 1.0e-5f &&
+                                std::fabs(igData.scorchFadeSeconds - 20.0f) < 1.0e-5f &&
+                                std::fabs(igData.burnZoneRadius - 2.5f) < 1.0e-5f &&
+                                std::fabs(igData.burnZoneRefreshSeconds - 1.0f) < 1.0e-5f &&
+                                igData.burnStatus == "burn";
+        const std::filesystem::path igBadDir = p3Dir / "bad_ig";
+        std::filesystem::create_directories(igBadDir, p3ec);
+        auto testBadIgnitable = [&](const char* from, const char* to) -> bool {
+            std::filesystem::copy_file(dataDir / "ignitables.json", igBadDir / "ignitables.json",
+                                       std::filesystem::copy_options::overwrite_existing, p3ec);
+            if (p3ec) return false;
+            if (!replaceFileTextOnce(igBadDir / "ignitables.json", from, to)) return false;
+            IgnitableData bad;
+            std::string berr;
+            return !bad.load(igBadDir, magic, berr) && !berr.empty();
+        };
+        const bool badBurnSec = testBadIgnitable("\"burningSeconds\": 8.0", "\"burningSeconds\": 0.0");
+        const bool badStatus = testBadIgnitable("\"burnStatus\": \"burn\"", "\"burnStatus\": \"nope\"");
+        const bool badMissing = testBadIgnitable("\"burnZoneRadius\": 2.5,", "");
+        ch.check(igValuesOk && badBurnSec && badStatus && badMissing,
+                 "P3: ignitables.json loads defaults and rejects non-positive / unknown status / missing field",
+                 fmtv("loaded=%d values=%d badSec=%d badStatus=%d badMissing=%d", igLoaded ? 1 : 0,
+                      igValuesOk ? 1 : 0, badBurnSec ? 1 : 0, badStatus ? 1 : 0, badMissing ? 1 : 0));
+
+        // 2) World scenes ignitables：outdoor >=3 且含 spreadTo 链；S4 >=1 靠近巡逻且不压目标；
+        //    户外坐标 ±149 且 z 与地形吻合；室内为局部合理坐标；负向坏数据拒绝。
+        const SceneDef* outdoorDef = world.outdoor();
+        const SceneDef* s4Def = world.findScene("scene_wind_outpost");
+        int outdoorCount = outdoorDef ? static_cast<int>(outdoorDef->ignitables.size()) : 0;
+        int s4Count = s4Def ? static_cast<int>(s4Def->ignitables.size()) : 0;
+        int spreadEdges = 0;
+        bool outdoorPosOk = outdoorDef != nullptr;
+        if (outdoorDef) {
+            for (const IgnitableDef& ig : outdoorDef->ignitables) {
+                spreadEdges += static_cast<int>(ig.spreadTo.size());
+                if (std::fabs(ig.position.x) > 149.0f || std::fabs(ig.position.y) > 149.0f) outdoorPosOk = false;
+                const float h = terrain.heightAt(ig.position.x, ig.position.y);
+                if (std::fabs(ig.position.z - h) > 0.6f) outdoorPosOk = false;
+            }
+        }
+        bool s4NearEnemy = false;
+        bool s4SafeFromTargets = true;
+        GlbStaticInfo s4Scan;
+        std::string s4ScanErr;
+        const bool s4Scanned = s4Def && scanStaticGlb(exportDir / s4Def->file, s4Def->id, s4Def->sceneGroup,
+                                                      glm::vec3(0.0f), s4Scan, s4ScanErr);
+        bool s4BoundsOk = s4Def != nullptr && s4Scanned;
+        if (s4Def && s4Scanned) {
+            for (const IgnitableDef& ig : s4Def->ignitables) {
+                if (ig.position.z < -0.2f || ig.position.z > 1.2f || std::fabs(ig.position.x) > 25.0f ||
+                    ig.position.y < 0.0f || ig.position.y > 45.0f)
+                    s4BoundsOk = false;
+                // 靠近某个 actor 出生点或巡逻点（8m 内说明敌人可被引到 2.5m 燃烧区）。
+                float best = 1.0e9f;
+                for (const SceneActorDef& a : s4Def->actors) {
+                    if (a.kind == "Shade" && a.role == "summon") continue;
+                    auto considerAnchor = [&](const std::string& name) {
+                        for (const GlbAnchorInfo& an : s4Scan.anchors) {
+                            if (an.name == name)
+                                best = std::min(best, glm::length(glm::vec2(an.world.x - ig.position.x,
+                                                                            an.world.y - ig.position.y)));
+                        }
+                    };
+                    considerAnchor(a.anchor);
+                    for (const std::string& p : a.patrol) considerAnchor(p);
+                }
+                if (best <= 8.0f) s4NearEnemy = true;
+                // 不与 S4 谜题/风铃反应目标重叠。
+                for (const TargetDef& tg : combatData.targets()) {
+                    if (tg.scene != "scene_wind_outpost") continue;
+                    for (const GlbAnchorInfo& an : s4Scan.anchors) {
+                        if (an.name != tg.anchor) continue;
+                        if (glm::length(glm::vec2(an.world.x - ig.position.x, an.world.y - ig.position.y)) < 2.0f)
+                            s4SafeFromTargets = false;
+                    }
+                }
+            }
+        }
+        auto testBadWorld = [&](const char* from, const char* to) -> bool {
+            std::filesystem::create_directories(p3Dir / "world", p3ec);
+            std::filesystem::copy_file(dataDir / "scenes.json", p3Dir / "world" / "scenes.json",
+                                       std::filesystem::copy_options::overwrite_existing, p3ec);
+            std::filesystem::copy_file(dataDir / "parts.json", p3Dir / "world" / "parts.json",
+                                       std::filesystem::copy_options::overwrite_existing, p3ec);
+            if (p3ec) return false;
+            if (!replaceFileTextOnce(p3Dir / "world" / "scenes.json", from, to)) return false;
+            World badWorld;
+            std::string werr;
+            return !badWorld.load(p3Dir / "world", werr) && !werr.empty();
+        };
+        const bool badSelfRef = testBadWorld("\"spreadTo\": [\"outdoor_windmill_cart\"]",
+                                             "\"spreadTo\": [\"outdoor_windmill_barrel\"]");
+        const bool badUnknownRef = testBadWorld("\"spreadTo\": [\"outdoor_windmill_cart\"]",
+                                                "\"spreadTo\": [\"missing_point\"]");
+        const bool badDupId = testBadWorld("\"id\": \"outdoor_windmill_cart\"",
+                                           "\"id\": \"outdoor_windmill_barrel\"");
+        const bool badType = testBadWorld("\"type\": \"hay\"", "\"type\": \"stone\"");
+        const bool badRadius = testBadWorld("[-38.53, 22.07, 12.0], \"radius\": 1.4", "[-38.53, 22.07, 12.0], \"radius\": 0.0");
+        const bool badOutPos = testBadWorld("[-38.53, 22.07, 12.0]", "[200.0, 22.07, 12.0]");
+        ch.check(outdoorCount >= 3 && spreadEdges >= 1 && outdoorPosOk && s4Count >= 1 && s4NearEnemy &&
+                     s4SafeFromTargets && s4BoundsOk && s4Scanned && badSelfRef && badUnknownRef && badDupId && badType &&
+                     badRadius && badOutPos,
+                 "P3: scene ignitables coverage/coords validated and invalid refs/id/type/radius/out-of-bounds rejected",
+                 fmtv("outdoor=%d edges=%d posZ=%d s4=%d near=%d safe=%d bounds=%d bad=%d/%d/%d/%d/%d/%d",
+                      outdoorCount, spreadEdges, outdoorPosOk ? 1 : 0, s4Count, s4NearEnemy ? 1 : 0,
+                      s4SafeFromTargets ? 1 : 0, s4BoundsOk ? 1 : 0, badSelfRef ? 1 : 0,
+                      badUnknownRef ? 1 : 0, badDupId ? 1 : 0, badType ? 1 : 0, badRadius ? 1 : 0,
+                      badOutPos ? 1 : 0));
+
+        // 3) 纯逻辑状态机：Fire→Burning→Ember→Scorched→Unlit；水熄灭；风单跳扩散；火重燃；
+        //    环形 spreadTo 不无限递归。
+        IgnitableData fast = igData;
+        fast.burningSeconds = 2.0f;
+        fast.emberSeconds = 1.0f;
+        fast.scorchFadeSeconds = 3.0f;
+        fast.burnZoneRadius = 2.5f;
+        fast.burnZoneRefreshSeconds = 1.0f;
+        std::vector<IgnitableDef> chain;
+        {
+            IgnitableDef a; a.id = "A"; a.position = glm::vec3(0.0f, 0.0f, 0.0f); a.radius = 0.8f; a.type = "wood";
+            a.spreadTo = {"B"};
+            IgnitableDef b; b.id = "B"; b.position = glm::vec3(1.0f, 0.0f, 0.0f); b.radius = 0.8f; b.type = "hay";
+            b.spreadTo = {"C"};
+            IgnitableDef c; c.id = "C"; c.position = glm::vec3(2.0f, 0.0f, 0.0f); c.radius = 0.8f; c.type = "tree";
+            c.spreadTo = {"A"};   // 环：A→B→C→A，验证扩散只走一跳且不递归
+            chain = {a, b, c};
+        }
+        IgnitableRuntime ir;
+        ir.load(chain);
+        ActorRuntime emptyActors;
+        std::array<ActorSpawn, 0> dummy{};
+        (void)dummy;
+        const bool startUnlit = ir.count() == 3 && ir.state(0) == IgnitableState::Unlit;
+        ir.applyHit(0, Element::Fire, fast);
+        auto evs0 = ir.drainEvents();
+        const bool fireLit = ir.state(0) == IgnitableState::Burning && evs0.size() == 1 &&
+                             evs0[0].type == IgnitableEventType::Ignited && evs0[0].id == "A" &&
+                             std::fabs(ir.timer(0) - fast.burningSeconds) < 1.0e-5f;
+        // 重复火命中只刷新，不重复事件
+        for (int i = 0; i < 60; ++i) ir.tick(kStep, fast, magic, emptyActors);
+        ir.applyHit(0, Element::Fire, fast);
+        const bool refreshNoEvent = ir.drainEvents().empty() &&
+                                    std::fabs(ir.timer(0) - fast.burningSeconds) < 0.05f;
+        // 风命中 Burning A → 只点燃 B（单跳），B→C 需再次风命中
+        ir.applyHit(0, Element::Wind, fast);
+        auto evWind = ir.drainEvents();
+        const bool windOneHop = ir.state(1) == IgnitableState::Burning && ir.state(2) == IgnitableState::Unlit &&
+                                evWind.size() == 1 && evWind[0].type == IgnitableEventType::Spread &&
+                                evWind[0].sourceId == "A" && evWind[0].id == "B";
+        ir.applyHit(1, Element::Wind, fast);
+        auto evWind2 = ir.drainEvents();
+        const bool windNextHop = ir.state(2) == IgnitableState::Burning && evWind2.size() == 1 &&
+                                 evWind2[0].type == IgnitableEventType::Spread && evWind2[0].id == "C";
+        ir.applyHit(2, Element::Wind, fast);   // C→A 已燃：不产生事件
+        const bool cycleSafe = ir.drainEvents().empty();
+        // 水命中 Burning → Scorched + Doused
+        ir.applyHit(1, Element::Water, fast);
+        auto evWater = ir.drainEvents();
+        const bool dousedOk = ir.state(1) == IgnitableState::Scorched && evWater.size() == 1 &&
+                              evWater[0].type == IgnitableEventType::Doused &&
+                              std::fabs(ir.timer(1) - fast.scorchFadeSeconds) < 1.0e-5f;
+        // 水命中已 Scorched/Unlit：无变化无事件
+        ir.applyHit(1, Element::Water, fast);
+        const bool waterNoop = ir.drainEvents().empty() && ir.state(1) == IgnitableState::Scorched;
+        // 重燃 Scorched
+        ir.applyHit(1, Element::Fire, fast);
+        auto evRe = ir.drainEvents();
+        const bool relight = ir.state(1) == IgnitableState::Burning && evRe.size() == 1 &&
+                             evRe[0].type == IgnitableEventType::Ignited;
+        // 计时推进：A 已于之前刷新为 Burning(2s)；推进 2s → Ember → 1s → Scorched → 3s → Unlit（逐帧）
+        bool sawEmber = false, sawScorched = false, sawCleared = false;
+        for (int i = 0; i < 60 * 7; ++i) {
+            ir.tick(kStep, fast, magic, emptyActors);
+            for (const IgnitableEvent& e : ir.drainEvents()) {
+                if (e.id != "C") continue;
+                if (e.type == IgnitableEventType::Ember) sawEmber = true;
+                if (e.type == IgnitableEventType::Scorched) sawScorched = true;
+                if (e.type == IgnitableEventType::Cleared) sawCleared = true;
+            }
+        }
+        const bool lifecycle = sawEmber && sawScorched && sawCleared && ir.state(2) == IgnitableState::Unlit;
+        ch.check(startUnlit && fireLit && refreshNoEvent && windOneHop && windNextHop && cycleSafe &&
+                     dousedOk && waterNoop && relight && lifecycle,
+                 "P3: ignitable state machine burn/ember/scorch/clear, water douse, wind one-hop spread, relight, cycle-safe",
+                 fmtv("start=%d fire=%d refresh=%d wind=%d/%d cycle=%d douse=%d relight=%d life=%d",
+                      startUnlit ? 1 : 0, fireLit ? 1 : 0, refreshNoEvent ? 1 : 0, windOneHop ? 1 : 0,
+                      windNextHop ? 1 : 0, cycleSafe ? 1 : 0, dousedOk ? 1 : 0, relight ? 1 : 0,
+                      lifecycle ? 1 : 0));
+
+        // 4) 基础弹体最近命中：可燃点 vs 世界 / 地形 / 敌人；命中可燃点后弹体终止并点燃。
+        std::vector<IgnitableDef> igDefs;
+        {
+            IgnitableDef ig;
+            ig.id = "target_wood";
+            ig.position = glm::vec3(0.0f, 2.0f, 1.0f);
+            ig.radius = 0.6f;
+            ig.type = "wood";
+            igDefs.push_back(ig);
+        }
+        auto runProjectile = [&](CombatQuery q, const std::vector<ActorSpawn>& spawns,
+                                 const std::vector<IgnitableDef>& defs, Element el,
+                                 std::vector<ProjectileImpactEvent>& impacts, CombatRuntime& c) {
+            c.loadScene({}, spawns, combatData, magic, defs, &fast);
+            CombatTickInput cin;
+            cin.playerPos = glm::vec3(0.0f);
+            cin.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+            cin.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+            c.debugCastBasic(el, cin.aimOrigin, cin.aimDir);
+            for (int i = 0; i < 90; ++i) {
+                c.tick(kStep, cin, q);
+                for (const ProjectileImpactEvent& ev : c.drainProjectileImpactEvents()) impacts.push_back(ev);
+            }
+        };
+        bool projOk = true;
+        {
+            std::vector<ProjectileImpactEvent> evs;
+            CombatRuntime c;
+            runProjectile(CombatQuery{}, {}, igDefs, Element::Fire, evs, c);
+            const bool direct = evs.size() == 1 && evs[0].kind == 5 && c.ignitables().state(0) == IgnitableState::Burning &&
+                                c.snapshot().projectiles.empty();
+            projOk = projOk && direct;
+        }
+        {
+            // 世界墙先命中（farther sweep callback crosses y=1）
+            CombatQuery qw;
+            qw.worldSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (a.y < 1.0f && b.y >= 1.0f) {
+                    const float t = (1.0f - a.y) / std::max(1.0e-5f, b.y - a.y);
+                    CombatHit h;
+                    h.t = t;
+                    h.point = a + (b - a) * t;
+                    h.normal = glm::vec3(0.0f, -1.0f, 0.0f);
+                    return h;
+                }
+                return std::nullopt;
+            };
+            std::vector<ProjectileImpactEvent> evs;
+            CombatRuntime c;
+            runProjectile(qw, {}, igDefs, Element::Fire, evs, c);
+            projOk = projOk && evs.size() == 1 && evs[0].kind == 1 && c.ignitables().state(0) == IgnitableState::Unlit;
+        }
+        {
+            // 地形先命中
+            CombatQuery qt;
+            qt.terrainSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (a.y < 1.0f && b.y >= 1.0f) {
+                    const float t = (1.0f - a.y) / std::max(1.0e-5f, b.y - a.y);
+                    CombatHit h;
+                    h.t = t;
+                    h.point = a + (b - a) * t;
+                    h.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                    return h;
+                }
+                return std::nullopt;
+            };
+            std::vector<ProjectileImpactEvent> evs;
+            CombatRuntime c;
+            runProjectile(qt, {}, igDefs, Element::Fire, evs, c);
+            projOk = projOk && evs.size() == 1 && evs[0].kind == 2 && c.ignitables().state(0) == IgnitableState::Unlit;
+        }
+        {
+            // 敌人先命中（enemy at y=0.9 before ignitable y=2）
+            ActorSpawn sp;
+            sp.id = "enemy_first";
+            sp.kind = "CaptainMessenger";
+            sp.element = "wind";
+            sp.pos = glm::vec3(0.0f, 0.9f, 0.0f);
+            std::vector<ProjectileImpactEvent> evs;
+            CombatRuntime c;
+            runProjectile(CombatQuery{}, {sp}, igDefs, Element::Fire, evs, c);
+            projOk = projOk && evs.size() == 1 && evs[0].kind == 3 && c.ignitables().state(0) == IgnitableState::Unlit;
+        }
+        {
+            // 可燃点先命中（ignitable y=1.4 before enemy y=5）：弹体在可燃点终止，远处敌人不被溅射
+            std::vector<IgnitableDef> nearDefs = igDefs;
+            nearDefs[0].position = glm::vec3(0.0f, 1.4f, 1.0f);
+            nearDefs[0].radius = 0.5f;
+            ActorSpawn sp;
+            sp.id = "enemy_far";
+            sp.kind = "CaptainMessenger";
+            sp.element = "wind";
+            sp.pos = glm::vec3(0.0f, 5.0f, 0.0f);
+            std::vector<ProjectileImpactEvent> evs;
+            CombatRuntime c;
+            runProjectile(CombatQuery{}, {sp}, nearDefs, Element::Fire, evs, c);
+            projOk = projOk && evs.size() == 1 && evs[0].kind == 5 &&
+                     c.ignitables().state(0) == IgnitableState::Burning &&
+                     std::fabs(c.actors().hp(0) - 20.0f) < 1.0e-6f;
+        }
+        ch.check(projOk, "P3: basic projectile nearest-hit resolves ignitable vs world/terrain/enemy and stops on ignitable");
+
+        // 5) 强化通道：每 tick 对锥内多个可燃点分别 LOS 判定（不做最近目标独占）。
+        std::vector<IgnitableDef> chanDefs;
+        {
+            IgnitableDef a; a.id = "ch_a"; a.position = glm::vec3(0.0f, 2.0f, 0.0f); a.radius = 0.6f; a.type = "wood";
+            IgnitableDef b; b.id = "ch_b"; b.position = glm::vec3(0.3f, 2.0f, 0.0f); b.radius = 0.6f; b.type = "wood";
+            chanDefs = {a, b};
+        }
+        bool channelIgOk = true;
+        {
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic, chanDefs, &fast);
+            c.debugGrantOrbs(4u);   // 火宝珠
+            CombatTickInput cin;
+            cin.playerPos = glm::vec3(0.0f);
+            cin.aimOrigin = glm::vec3(0.0f, 0.0f, 0.0f);
+            cin.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+            c.debugBeginCharge(Element::Fire);
+            for (int i = 0; i < 80; ++i) c.tick(kStep, cin, CombatQuery{});
+            c.debugReleaseCharge();
+            for (int i = 0; i < 12; ++i) c.tick(kStep, cin, CombatQuery{});
+            const auto evs = c.drainIgnitableEvents();
+            const bool bothBurned = c.ignitables().state(0) == IgnitableState::Burning &&
+                                    c.ignitables().state(1) == IgnitableState::Burning &&
+                                    evs.size() == 2;
+            // 墙角阻挡 B，只燃 A
+            CombatRuntime c2;
+            c2.loadScene({}, {}, combatData, magic, chanDefs, &fast);
+            c2.debugGrantOrbs(4u);
+            CombatQuery wallQ;
+            wallQ.worldSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (a.x < 0.15f && b.x > 0.15f) {
+                    const float t = (0.15f - a.x) / std::max(1.0e-5f, b.x - a.x);
+                    CombatHit h;
+                    h.t = t;
+                    h.point = a + (b - a) * t;
+                    h.normal = glm::vec3(1.0f, 0.0f, 0.0f);
+                    return h;
+                }
+                return std::nullopt;
+            };
+            c2.debugBeginCharge(Element::Fire);
+            for (int i = 0; i < 80; ++i) c2.tick(kStep, cin, CombatQuery{});
+            c2.debugReleaseCharge();
+            for (int i = 0; i < 12; ++i) c2.tick(kStep, cin, wallQ);
+            const bool losFiltered = c2.ignitables().state(0) == IgnitableState::Burning &&
+                                     c2.ignitables().state(1) == IgnitableState::Unlit;
+            channelIgOk = bothBurned && losFiltered;
+        }
+        ch.check(channelIgOk, "P3: charged channel affects multiple in-cone ignitables per tick with per-target LOS");
+
+        // 6) 燃烧区：只对范围内敌人按间隔刷 burn（走现有 DoT 与 Boss 伤害门），玩家免疫；
+        //    离开后 burn 按既有规则结束；重生清空可燃点状态。
+        bool zoneOk = true;
+        {
+            std::vector<IgnitableDef> zoneDefs;
+            IgnitableDef z; z.id = "zone"; z.position = glm::vec3(0.0f, 0.0f, 0.0f); z.radius = 1.0f; z.type = "wood";
+            zoneDefs.push_back(z);
+            ActorSpawn e;
+            e.id = "burn_target";
+            e.kind = "CaptainMessenger";
+            e.element = "wind";
+            e.pos = glm::vec3(0.0f, 1.8f, 0.0f);
+            CombatRuntime c;
+            c.loadScene({}, {e}, combatData, magic, zoneDefs, &fast);
+            CombatTickInput cin;
+            cin.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+            c.ignitables().applyHit(0, Element::Fire, fast);
+            for (int i = 0; i < 60 * 4; ++i) c.tick(kStep, cin, CombatQuery{});
+            const float hpAfterZone = c.actors().hp(0);
+            const bool inZone = c.actors().burning(0) && hpAfterZone < 19.6f && hpAfterZone > 17.0f &&
+                                c.snapshot().player.hpHalf == 10 && !c.snapshot().player.dead;
+            // 离开燃烧区（1.8 → 6.0）：burn 时效到期后停止，之后不再掉血
+            c.actors().setPose(0, glm::vec3(6.0f, 0.0f, 0.0f), 0.0f);
+            for (int i = 0; i < 60 * 4; ++i) c.tick(kStep, cin, CombatQuery{});
+            const bool leftExpired = !c.actors().burning(0);
+            const float hpLeft = c.actors().hp(0);
+            for (int i = 0; i < 60 * 2; ++i) c.tick(kStep, cin, CombatQuery{});
+            const bool noMoreDamage = std::fabs(c.actors().hp(0) - hpLeft) < 1.0e-5f;
+            // 伤害门 0：仍可施加 burn 状态，但 DoT 伤害为 0
+            CombatRuntime cg;
+            cg.loadScene({}, {e}, combatData, magic, zoneDefs, &fast);
+            cg.setDamageGate(0.0f);
+            cg.ignitables().applyHit(0, Element::Fire, fast);
+            for (int i = 0; i < 60 * 3; ++i) cg.tick(kStep, cin, CombatQuery{});
+            const bool gateBlocksDot = cg.actors().burning(0) &&
+                                       std::fabs(cg.actors().hp(0) - 20.0f) < 1.0e-5f &&
+                                       cg.snapshot().player.hpHalf == 10;
+            // 重生 / 重新 loadScene 清空状态
+            c.resetAfterRespawn(combatData, magic);
+            const bool resetClears = c.ignitables().state(0) == IgnitableState::Unlit &&
+                                     c.ignitables().drainEvents().empty() && !c.actors().burning(0);
+            zoneOk = inZone && leftExpired && noMoreDamage && gateBlocksDot && resetClears;
+        }
+        ch.check(zoneOk, "P3: burn zone damages enemies via DoT/gate only, player immune, expires on leave, reset clears");
+
+        // 7) 存档 schema 不含点燃字段（瞬时状态不持久化）。
+        {
+            const std::filesystem::path saveP = p3Dir / "save.json";
+            SaveData sd = defaultSave();
+            sd.flags.insert("m6:finale");
+            std::string serr;
+            std::filesystem::remove_all(p3Dir, p3ec);
+            std::filesystem::create_directories(p3Dir, p3ec);
+            const bool written = writeSaveAtomic(saveP, sd, serr);
+            std::ifstream in(saveP, std::ios::binary);
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            const std::string txt = ss.str();
+            const bool noIgnitionFields = written && txt.find("ignit") == std::string::npos &&
+                                          txt.find("burning") == std::string::npos &&
+                                          txt.find("scorch") == std::string::npos;
+            ch.check(noIgnitionFields, "P3: save schema unchanged (no ignition state persisted)");
+        }
+        std::filesystem::remove_all(p3Dir, p3ec);
+    }
+
+    // =====================================================================
     // M6：主菜单 / 开场与终章叙事 / 村庄对话 / 目标提示 / H 提示开关
     // =====================================================================
     {

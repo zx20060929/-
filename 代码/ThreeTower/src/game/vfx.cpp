@@ -671,6 +671,109 @@ void VfxSystem::meleeSlash(const glm::vec3& origin, float yaw, int stage, bool h
     }
 }
 
+void VfxSystem::ignitableAmbient(const glm::vec3& pos, float radius, int state, float dt)
+{
+    if (!enabled_ || !(dt > 0.0f)) return;
+    const float r = std::max(0.25f, radius * 0.75f);
+    if (state == 1) {
+        // 燃烧：向上升腾的火舌（~16/s）+ 火星（~6/s）+ 黑烟（~4/s）。
+        if (rand01() < 16.0f * dt) {
+            const float a = rand01() * kTwoPi;
+            const float rr = std::sqrt(rand01()) * r;
+            ParticleDesc d;
+            d.pos = pos + glm::vec3(std::cos(a) * rr, std::sin(a) * rr, 0.15f + rand01() * 0.35f);
+            d.vel = glm::vec3((rand01() - 0.5f) * 0.5f, (rand01() - 0.5f) * 0.5f, 1.3f + rand01() * 1.2f);
+            d.size0 = glm::vec2(0.5f, 0.65f);
+            d.size1 = glm::vec2(0.16f, 0.22f);
+            d.rot = rand01() * kTwoPi;
+            d.rotVel = (rand01() - 0.5f) * 3.0f;
+            d.color0 = glm::vec4(1.8f, 0.62f, 0.14f, 0.88f);
+            d.color1 = glm::vec4(0.9f, 0.16f, 0.03f, 0.0f);
+            d.tex = rand01() < 0.6f ? VfxTex::Flame : VfxTex::FireBurst;
+            d.additive = true;
+            d.gravity = -0.8f;
+            d.life = 0.34f + rand01() * 0.22f;
+            spawn(d);
+        }
+        if (rand01() < 6.0f * dt) {
+            ParticleDesc e;
+            e.pos = pos + glm::vec3((rand01() - 0.5f) * r * 1.4f, (rand01() - 0.5f) * r * 1.4f, 0.4f);
+            e.vel = glm::vec3((rand01() - 0.5f) * 1.2f, (rand01() - 0.5f) * 1.2f, 1.8f + rand01() * 1.4f);
+            e.size0 = glm::vec2(0.12f, 0.12f);
+            e.size1 = glm::vec2(0.04f, 0.04f);
+            e.color0 = glm::vec4(2.0f, 1.1f, 0.35f, 0.95f);
+            e.color1 = glm::vec4(1.2f, 0.3f, 0.05f, 0.0f);
+            e.tex = VfxTex::Sparkle;
+            e.gravity = -0.4f;
+            e.life = 0.5f + rand01() * 0.3f;
+            spawn(e);
+        }
+        if (rand01() < 4.0f * dt) {
+            ParticleDesc sm;
+            sm.pos = pos + glm::vec3((rand01() - 0.5f) * r, (rand01() - 0.5f) * r, 0.6f);
+            sm.vel = glm::vec3((rand01() - 0.5f) * 0.5f, (rand01() - 0.5f) * 0.5f, 1.0f + rand01() * 0.6f);
+            sm.size0 = glm::vec2(0.45f, 0.45f);
+            sm.size1 = glm::vec2(1.1f, 1.1f);
+            sm.rot = rand01() * kTwoPi;
+            sm.color0 = glm::vec4(0.15f, 0.13f, 0.12f, 0.3f);
+            sm.color1 = glm::vec4(0.2f, 0.18f, 0.17f, 0.0f);
+            sm.tex = VfxTex::SmokeWisp;
+            sm.additive = false;
+            sm.drag = 1.0f;
+            sm.life = 0.7f + rand01() * 0.4f;
+            spawn(sm);
+        }
+    } else if (state == 2) {
+        // 余烬：稀疏暗红火星 + 轻烟。
+        if (rand01() < 3.5f * dt) {
+            const float a = rand01() * kTwoPi;
+            const float rr = std::sqrt(rand01()) * r;
+            ParticleDesc sm;
+            sm.pos = pos + glm::vec3(std::cos(a) * rr, std::sin(a) * rr, 0.2f);
+            sm.vel = glm::vec3((rand01() - 0.5f) * 0.3f, (rand01() - 0.5f) * 0.3f, 0.7f + rand01() * 0.5f);
+            sm.size0 = glm::vec2(0.3f, 0.3f);
+            sm.size1 = glm::vec2(0.75f, 0.75f);
+            sm.rot = rand01() * kTwoPi;
+            sm.color0 = glm::vec4(0.16f, 0.14f, 0.13f, 0.24f);
+            sm.color1 = glm::vec4(0.2f, 0.18f, 0.17f, 0.0f);
+            sm.tex = VfxTex::SmokeWisp;
+            sm.additive = false;
+            sm.drag = 0.9f;
+            sm.life = 0.6f + rand01() * 0.3f;
+            spawn(sm);
+        }
+        if (rand01() < 2.0f * dt) {
+            ParticleDesc e;
+            e.pos = pos + glm::vec3((rand01() - 0.5f) * r, (rand01() - 0.5f) * r, 0.15f);
+            e.vel = glm::vec3((rand01() - 0.5f) * 0.4f, (rand01() - 0.5f) * 0.4f, 0.6f + rand01() * 0.5f);
+            e.size0 = glm::vec2(0.1f, 0.1f);
+            e.size1 = glm::vec2(0.03f, 0.03f);
+            e.color0 = glm::vec4(1.5f, 0.55f, 0.15f, 0.8f);
+            e.color1 = glm::vec4(0.6f, 0.15f, 0.03f, 0.0f);
+            e.tex = VfxTex::Sparkle;
+            e.life = 0.6f + rand01() * 0.3f;
+            spawn(e);
+        }
+    } else if (state == 3) {
+        // 焦痕：偶发一缕淡烟提示仍在冷却淡出。
+        if (rand01() < 0.8f * dt) {
+            ParticleDesc sm;
+            sm.pos = pos + glm::vec3((rand01() - 0.5f) * r, (rand01() - 0.5f) * r, 0.1f);
+            sm.vel = glm::vec3(0.0f, 0.0f, 0.45f);
+            sm.size0 = glm::vec2(0.3f, 0.3f);
+            sm.size1 = glm::vec2(0.8f, 0.8f);
+            sm.rot = rand01() * kTwoPi;
+            sm.color0 = glm::vec4(0.14f, 0.12f, 0.11f, 0.18f);
+            sm.color1 = glm::vec4(0.18f, 0.16f, 0.15f, 0.0f);
+            sm.tex = VfxTex::SmokeWisp;
+            sm.additive = false;
+            sm.drag = 0.8f;
+            sm.life = 0.8f + rand01() * 0.4f;
+            spawn(sm);
+        }
+    }
+}
+
 void VfxSystem::enemyStatusBurst(Element element, const glm::vec3& pos)
 {
     if (!enabled_) return;

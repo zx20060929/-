@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: P3 环境可燃点数据、瞬时状态机与燃烧区
+
+- **场景数据**：`scenes.json` 新增 `ignitables`：户外 5 点（风车木桶 `outdoor_windmill_barrel` → 木车 `outdoor_windmill_cart` 的 `spreadTo` 链、水车麻袋 `outdoor_watermill_sacks`（hay）、烽火塔木料堆 `outdoor_beacon_woodpile`、余烬岗木料堆 `outdoor_emberhold_woodpile`；坐标由 `windmill/watermill/beacon_tower/emberhold.glb` 网格包围盒 + terrain 高度核对，z 与地形一致）；S4 `scene_wind_outpost` 新增木桶/木箱点 `S4_barrel_01`（-13.0,29.5,0）→ `S4_crate_01`（-14.2,29.8,0），取自 `PROP_WindOutpost_Barrel_01`/`PROP_Crate_01` 实际网格位置，靠近 S4_knight_01 巡逻点（约 4.6m）且避开日记交互与风铃 ReactionTarget。`world.h/.cpp` 解析 `IgnitableDef` 并校验：场景内唯一 ID、有限坐标、radius ∈ (0,20]、type ∈ tree/wood/hay、spreadTo 引用同场景已定义 ID 且无自引用、outdoor ±149m 且 z ∈ [-8,84]、indoor 局部 ±200m。
+- **全局规则**：新增 `资源/玩法数据/ignitables.json`（`burningSeconds=8`、`emberSeconds=4`、`scorchFadeSeconds=20`、`burnZoneRadius=2.5`、`burnZoneRefreshSeconds=1.0`、`burnStatus=burn`）；`IgnitableData` 事务式加载校验正值、刷新间隔 ≤ 燃烧时长、burnStatus 引用 reactions.json 且 damagePerSecond>0。
+- **纯逻辑运行时**：新增 `src/game/ignitable.h/.cpp`（`IgnitableRuntime`，已登记 vcxproj）：`Unlit→Burning→Ember→Scorched→Unlit` 瞬时状态机；火命中（含重燃/仅刷新时长）、水命中 Burning/Ember→Scorched+Doused 蒸汽、风命中 Burning 只点燃该点 `spreadTo` 邻点（单跳、已燃不重复、环安全）；`tick` 按数据化刷新间隔对 `burnZoneRadius` 内敌人施加现有 `burn` 状态（跳过 dormant/invulnerable，不涉及玩家），DoT 继续走 ActorRuntime 与 Boss 伤害门；`resetStates` 清空（不写存档）。
+- **战斗集成（`combat.h/.cpp`）**：`loadScene` 接收 ignitables 与 `IgnitableData*`（默认参数兼容旧调用）；基础弹体 swept sphere 把可燃点球体与世界/地形/敌人/反应目标共同比较最近命中（kind 5，命中即终止并触发元素效果）；强化通道在每次有效 tick 对锥内可燃点逐个 LOS 结算（保留多目标、不做最近独占）；`tick` 末尾推进可燃点计时与燃烧区；`resetAfterRespawn`/`loadScene` 清空状态；`drainIgnitableEvents()` 输出独立 `IgnitableEvent`（不进入 PuzzleRuntime / ReactionEvent / SaveData）。
+- **会话表现**：`init` 加载 `ignitables.json`，`syncCombatScene` 传入 `SceneDef::ignitables`；`handleIgnitableEvents` 生成点燃爆燃/扩散火线/水浇蒸汽/余烬烟/焦痕烟与音效 toast；`updateIgnitablePresentation` 每帧按状态发射火焰/火星/烟（Burning/Ember/Scorched）；`applyFrameState` 在锚点/火盆灯之后仅用剩余槽位添加燃烧点光（上限 16 保持，锚点灯优先，满槽时粒子仍显示）。
+- **自检**：`--game-selftest` 204 → **211 项**（新增 7 项：ignitables.json 默认值/坏值拒绝；场景覆盖+坐标+负向引用/ID/type/radius/越界拒绝；状态机完整生命周期/水熄灭/风单跳/重燃/环安全；基础弹体最近命中 5 种竞争与终止；通道多目标逐目标 LOS；燃烧区敌伤/玩家免疫/伤害门/离场到期/重生清空；存档 schema 无点燃字段）。`--selftest` 23 图 / 109 项不变。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 211 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`。
+
 ## 2026-12-22 · feat: P2 Tab 元素轮盘与模态时停（含 P1 审查修复）
 
 - **轮盘逻辑**：新增 `src/game/wheel.h/.cpp`（`WheelRuntime` + `canOpenWheel`）：仅 `alive && !paused && !fade && !cinematic && !diary && !dialogue && !title && !story && CastPhase::Idle && !gesturePending` 可打开；`1/2/3` 选风/水/火并立即提交关闭，`4`/Esc/松开 Tab（未选择）取消且不改元素，选择优先于同帧松开；关闭态无操作。`ThreeTower.vcxproj` 登记新源码。

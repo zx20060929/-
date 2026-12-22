@@ -105,6 +105,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     if (!terrain_.load(terrainMeta, error)) return false;
     if (!world_.load(dataDir, error)) return false;
     if (!magicData_.load(dataDir, error)) return false;
+    if (!ignitableData_.load(dataDir, magicData_, error)) return false;
     if (!combatData_.load(dataDir, magicData_, error)) return false;
     if (!texts_.load(dataDir, error)) return false;
     if (!puzzleData_.load(dataDir, exportDir_, world_, combatData_, magicData_, &texts_, error)) return false;
@@ -1175,7 +1176,7 @@ void GameSession::syncCombatScene(const SceneDef& def)
         rt.continuous = t.continuous;
         targets.push_back(rt);
     }
-    combat_.loadScene(targets, spawns, combatData_, magicData_);
+    combat_.loadScene(targets, spawns, combatData_, magicData_, def.ignitables, &ignitableData_);
     syncAiScene(def, spawns);
     syncBossScene(def, spawns);
     // 重置当前场景敌人动画为待机（重进场景 / 重生后）。
@@ -1348,6 +1349,7 @@ void GameSession::handleCombatEvents()
         }
     }
     handleMeleeSwingEvents();
+    handleIgnitableEvents();
     for (const ReactionEvent& e : combat_.drainReactionEvents()) handleReactionEvent(e);
 }
 
@@ -1610,6 +1612,91 @@ void GameSession::resetCombatFeedbackState()
     meleeReturnFromYaw_ = 0.0f;
     meleeReturnToYaw_ = 0.0f;
     hitStopFrozen_ = false;
+}
+
+void GameSession::handleIgnitableEvents()
+{
+    for (const IgnitableEvent& ev : combat_.drainIgnitableEvents()) {
+        const IgnitableDef* ig = combat_.ignitables().def(ev.index);
+        const float radius = ig ? ig->radius : 1.0f;
+        const glm::vec3 flamePos = ev.pos + glm::vec3(0.0f, 0.0f, 0.25f);
+        switch (ev.type) {
+        case IgnitableEventType::Ignited: {
+            const glm::vec4 fireCol(1.7f, 0.62f, 0.16f, 0.95f);
+            vfx_.burst(flamePos, fireCol, 12, 3.2f * std::max(0.8f, radius), 0.36f, VfxTex::Flame, 0.55f,
+                       -0.6f, 0.5f, 1.8f);
+            vfx_.ring(ev.pos, 0.3f, 1.6f + radius, 0.42f, glm::vec4(1.55f, 0.58f, 0.14f, 0.72f));
+            vfx_.addFlash(0.035f, glm::vec3(1.0f, 0.55f, 0.2f), 0.14f);
+            audio_.play(Sfx::HitFire, 0.65f, 1.0f);
+            break;
+        }
+        case IgnitableEventType::Spread: {
+            vfx_.beam(ev.sourcePos + glm::vec3(0.0f, 0.0f, 0.45f),
+                      ev.pos + glm::vec3(0.0f, 0.0f, 0.45f), 0.24f, 0.12f,
+                      glm::vec4(1.6f, 0.55f, 0.12f, 0.82f), 0.32f, VfxTex::FireJet);
+            vfx_.burst(flamePos, glm::vec4(1.7f, 0.62f, 0.16f, 0.95f), 10, 3.0f, 0.32f, VfxTex::Flame, 0.5f,
+                       -0.5f, 0.5f, 1.8f);
+            vfx_.ring(ev.pos, 0.3f, 1.4f + radius, 0.4f, glm::vec4(1.5f, 0.55f, 0.12f, 0.68f));
+            audio_.play(Sfx::HitFire, 0.55f, 1.12f);
+            break;
+        }
+        case IgnitableEventType::Doused: {
+            vfx_.steamBurst(flamePos, 1.15f);
+            vfx_.splashBurst(ev.pos + glm::vec3(0.0f, 0.0f, 0.15f), 0.85f);
+            vfx_.ring(ev.pos, 0.4f, 1.6f + radius, 0.36f, glm::vec4(0.62f, 0.82f, 1.0f, 0.55f));
+            audio_.play(Sfx::Steam, 0.8f, 1.0f);
+            break;
+        }
+        case IgnitableEventType::Ember: {
+            vfx_.burst(flamePos, glm::vec4(1.25f, 0.38f, 0.1f, 0.72f), 5, 1.7f, 0.26f, VfxTex::Flame,
+                       0.45f, 0.4f, 0.4f, 1.5f);
+            for (int k = 0; k < 2; ++k) {
+                VfxSystem::ParticleDesc sm;
+                sm.pos = flamePos + glm::vec3((k == 0 ? -0.2f : 0.2f) * radius, 0.1f * radius, 0.1f);
+                sm.vel = glm::vec3(0.0f, 0.0f, 0.9f);
+                sm.size0 = glm::vec2(0.35f, 0.35f);
+                sm.size1 = glm::vec2(0.9f, 0.9f);
+                sm.rot = 1.7f * k;
+                sm.color0 = glm::vec4(0.16f, 0.14f, 0.13f, 0.32f);
+                sm.color1 = glm::vec4(0.2f, 0.18f, 0.17f, 0.0f);
+                sm.tex = VfxTex::SmokeWisp;
+                sm.additive = false;
+                sm.life = 0.7f;
+                vfx_.spawn(sm);
+            }
+            break;
+        }
+        case IgnitableEventType::Scorched: {
+            VfxSystem::ParticleDesc sm;
+            sm.pos = flamePos;
+            sm.vel = glm::vec3(0.0f, 0.0f, 0.55f);
+            sm.size0 = glm::vec2(0.4f, 0.4f);
+            sm.size1 = glm::vec2(1.0f, 1.0f);
+            sm.color0 = glm::vec4(0.14f, 0.12f, 0.11f, 0.26f);
+            sm.color1 = glm::vec4(0.18f, 0.16f, 0.15f, 0.0f);
+            sm.tex = VfxTex::SmokeWisp;
+            sm.additive = false;
+            sm.life = 1.0f;
+            vfx_.spawn(sm);
+            break;
+        }
+        case IgnitableEventType::Cleared:
+            break;
+        }
+    }
+}
+
+void GameSession::updateIgnitablePresentation(float dt)
+{
+    if (!(dt > 0.0f)) return;
+    const IgnitableRuntime& ig = combat_.ignitables();
+    for (int i = 0; i < ig.count(); ++i) {
+        const IgnitableDef* def = ig.def(i);
+        if (!def) continue;
+        const int state = static_cast<int>(ig.state(i));
+        if (state == 0) continue;
+        vfx_.ignitableAmbient(def->position, def->radius, state, dt);
+    }
 }
 
 void GameSession::handleMeleeSwingEvents()
@@ -2230,6 +2317,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
             // ---- actors idle animation (active scene only) ----
             updateActiveActors(dt);
+            updateIgnitablePresentation(dt);
             updateEndingTrigger();
             }
             }
@@ -2645,6 +2733,17 @@ void GameSession::applyFrameState(FrameState& st) const
                     }
                 }
             }
+        }
+    }
+    // P3：燃烧中的环境可燃点点光 —— 仅占剩余槽位（锚点灯 / 火盆优先；满 16 盏时粒子仍显示）。
+    {
+        const IgnitableRuntime& ig = combat_.ignitables();
+        for (int i = 0; i < ig.count(); ++i) {
+            if (ig.state(i) != IgnitableState::Burning) continue;
+            const IgnitableDef* igDef = ig.def(i);
+            if (!igDef) continue;
+            addPointLight(igDef->position + glm::vec3(0.0f, 0.0f, 0.55f), linearFireColor() * 3.2f, 7.0f,
+                          1.2f);
         }
     }
 }

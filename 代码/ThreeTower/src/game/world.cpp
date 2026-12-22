@@ -294,6 +294,79 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
                 def.hazards.push_back(std::move(hz));
             }
         }
+        // P3：可选环境可燃点 ignitables（场景局部 ID 唯一；位置有限；radius>0；type ∈ tree/wood/hay；
+        // spreadTo 引用同场景已定义 ID 且无自引用；outdoor 坐标需在 ±149m 安全边界与合理高度内）。
+        if (const json::Value* igv = sv.find("ignitables")) {
+            if (!igv->isArray()) {
+                error = ctx + ": ignitables must be an array";
+                return false;
+            }
+            std::unordered_set<std::string> igIds;
+            int gi = 0;
+            for (const json::Value& gv : igv->array) {
+                const std::string gctx = ctx + ".ignitables[" + std::to_string(gi++) + "]";
+                if (!gv.isObject()) {
+                    error = gctx + ": must be an object";
+                    return false;
+                }
+                IgnitableDef ig;
+                if (!readString(gv, "id", ig.id, true, error, gctx)) return false;
+                if (!igIds.insert(ig.id).second) {
+                    error = gctx + ": duplicate ignitable id '" + ig.id + "' in scene";
+                    return false;
+                }
+                if (!readVec3(gv, "position", ig.position, error, gctx)) return false;
+                double radius = 1.0;
+                if (!readNumber(gv, "radius", radius, true, error, gctx)) return false;
+                ig.radius = static_cast<float>(radius);
+                if (!std::isfinite(ig.radius) || ig.radius <= 0.0f || ig.radius > 20.0f) {
+                    error = gctx + ": radius must be finite in (0, 20]";
+                    return false;
+                }
+                if (!readString(gv, "type", ig.type, true, error, gctx)) return false;
+                if (ig.type != "tree" && ig.type != "wood" && ig.type != "hay") {
+                    error = gctx + ": type must be tree / wood / hay";
+                    return false;
+                }
+                if (!std::isfinite(ig.position.x) || !std::isfinite(ig.position.y) ||
+                    !std::isfinite(ig.position.z)) {
+                    error = gctx + ": position must be finite";
+                    return false;
+                }
+                if (def.kind == "outdoor") {
+                    if (std::fabs(ig.position.x) > 149.0f || std::fabs(ig.position.y) > 149.0f) {
+                        error = gctx + ": outdoor position outside ±149m safe bounds";
+                        return false;
+                    }
+                    if (ig.position.z < -8.0f || ig.position.z > 84.0f) {
+                        error = gctx + ": outdoor position z unreasonable vs terrain range [-4,76]";
+                        return false;
+                    }
+                } else if (std::fabs(ig.position.x) > 200.0f || std::fabs(ig.position.y) > 200.0f ||
+                           std::fabs(ig.position.z) > 200.0f) {
+                    error = gctx + ": indoor local position out of plausible scene bounds (±200m)";
+                    return false;
+                }
+                if (!readStringArray(gv, "spreadTo", ig.spreadTo, error, gctx)) return false;
+                for (const std::string& ref : ig.spreadTo) {
+                    if (ref == ig.id) {
+                        error = gctx + ": spreadTo must not self-reference '" + ig.id + "'";
+                        return false;
+                    }
+                }
+                def.ignitables.push_back(std::move(ig));
+            }
+            // 同场景引用校验（在全部点读入后）。
+            for (const IgnitableDef& ig : def.ignitables) {
+                for (const std::string& ref : ig.spreadTo) {
+                    if (igIds.find(ref) == igIds.end()) {
+                        error = ctx + ".ignitables[" + ig.id + "]: spreadTo references unknown id '" +
+                                ref + "'";
+                        return false;
+                    }
+                }
+            }
+        }
         if (!readStringArray(sv, "checkpoints", def.checkpoints, error, ctx)) return false;
         if (!readStringArray(sv, "diaries", def.diaries, error, ctx)) return false;
 

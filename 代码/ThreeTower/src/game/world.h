@@ -37,6 +37,15 @@ struct SceneActorDef {
     std::string role = "minion"; // minion | captain | boss
 };
 
+// P3：环境可燃点（scenes.json "ignitables"）。状态不存档，仅当前场景运行时。
+struct IgnitableDef {
+    std::string id;               // 场景内唯一
+    glm::vec3 position{0.0f};     // outdoor：Blender 世界坐标（z 取地面）；indoor：场景局部 Blender 坐标
+    float radius = 1.0f;          // 交互/命中球半径 m
+    std::string type;             // tree | wood | hay
+    std::vector<std::string> spreadTo;  // 风助燃邻点 id（同场景）
+};
+
 // Per-scene lighting preset (M1c): outdoor keeps the daylight/dusk model; indoor lowers sun /
 // ambient / fog and optionally disables sun shadows (7 anchor lights carry the lit interior).
 struct EnvironmentPreset {
@@ -87,6 +96,7 @@ struct SceneDef {
     std::vector<ColOpening> openings;   // 可选：楼板碰撞开口（升降台/浮台穿越，scenes.json "openings"）
     std::vector<ColPatch> colPatches;   // 可选：碰撞补片（视觉存在但导出 COL 缺失的水平支撑面）
     std::vector<WaterHazard> hazards;   // 可选：水域危险区（落水触发重生）
+    std::vector<IgnitableDef> ignitables; // P3：环境可燃点（outdoor / 室内局部坐标）
 
     bool isOutdoor() const { return kind == "outdoor"; }
 };
