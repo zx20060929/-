@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <queue>
 #include <set>
 #include <sstream>
 #include <string>
@@ -3858,6 +3859,953 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
         ch.check(reachOk, "world: all 6 outdoor door/gate anchors reachable on foot (capsule + COL)", reachIssue);
         ch.check(returnOk, "world: all 6 return spawns are outside trigger radius and clear of COL", returnIssue);
+
+        // ---- E1: 地形可达性 BFS（1m 栅格、保守坡度 38°、胶囊 r0.6 + 外景 COL） ----
+        // 验证“村庄 → 6 个门/闸门锚点”整段可步行到达（此前仅验证门南 6m → 门）。
+        {
+            const float kCell = 1.0f;
+            const float kMargin = 1.0f;
+            const float kMaxSlopeDeg = 38.0f;
+            const float gx0 = terrain.xMin() + kMargin;
+            const float gy0 = terrain.yMin() + kMargin;
+            const int gw = static_cast<int>((terrain.xMax() - terrain.xMin() - 2.0f * kMargin) / kCell) + 1;
+            const int gh = static_cast<int>((terrain.yMax() - terrain.yMin() - 2.0f * kMargin) / kCell) + 1;
+            auto cellX = [&](int cx) { return gx0 + static_cast<float>(cx) * kCell; };
+            auto cellY = [&](int cy) { return gy0 + static_cast<float>(cy) * kCell; };
+            auto cellOf = [&](float x, float y) {
+                const int cx = std::clamp(static_cast<int>(std::lround((x - gx0) / kCell)), 0, gw - 1);
+                const int cy = std::clamp(static_cast<int>(std::lround((y - gy0) / kCell)), 0, gh - 1);
+                return std::pair<int, int>(cx, cy);
+            };
+            auto cellIndex = [&](int cx, int cy) { return static_cast<size_t>(cy) * static_cast<size_t>(gw) + static_cast<size_t>(cx); };
+            const size_t total = static_cast<size_t>(gw) * static_cast<size_t>(gh);
+            std::vector<float> hgt(total, 0.0f);
+            std::vector<unsigned char> walk(total, 0);   // 0 未知 / 1 可走 / 2 阻挡
+            for (int cy = 0; cy < gh; ++cy) {
+                for (int cx = 0; cx < gw; ++cx) {
+                    hgt[cellIndex(cx, cy)] = terrain.heightAt(cellX(cx), cellY(cy));
+                }
+            }
+            auto isWalkable = [&](int cx, int cy) -> bool {
+                if (cx < 0 || cy < 0 || cx >= gw || cy >= gh) return false;
+                unsigned char& w = walk[cellIndex(cx, cy)];
+                if (w != 0) return w == 1;
+                const float x = cellX(cx);
+                const float y = cellY(cy);
+                const float z = hgt[cellIndex(cx, cy)];
+                if (terrain.slopeDegAt(x, y) > kMaxSlopeDeg) { w = 2; return false; }
+                glm::vec3 p(x, y, z);
+                glm::vec3 vel(0.0f);
+                bool hitCeil = false;
+                outdoorWorld.resolveCapsule(p, 0.6f, 1.7f, vel, true, hitCeil);
+                const float push = std::sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y));
+                w = push <= 0.20f ? 1 : 2;
+                return w == 1;
+            };
+
+            glm::vec3 villagePos(0.0f, 0.0f, 0.0f);
+            if (const Landmark* lm = terrain.findLandmark("village")) {
+                villagePos = glm::vec3(lm->x, lm->y, 0.0f);
+            }
+            auto [sx, sy] = cellOf(villagePos.x, villagePos.y);
+            // 起点若被占（极少数情况），在 3m 内找最近可走格。
+            bool startFound = isWalkable(sx, sy);
+            int sIdx = -1;
+            if (startFound) {
+                sIdx = static_cast<int>(cellIndex(sx, sy));
+            } else {
+                float best = 1.0e9f;
+                for (int dy = -3; dy <= 3; ++dy) {
+                    for (int dx = -3; dx <= 3; ++dx) {
+                        if (!isWalkable(sx + dx, sy + dy)) continue;
+                        const float d = static_cast<float>(dx * dx + dy * dy);
+                        if (d < best) {
+                            best = d;
+                            sIdx = static_cast<int>(cellIndex(sx + dx, sy + dy));
+                            startFound = true;
+                        }
+                    }
+                }
+            }
+
+            std::vector<float> dist(total, -1.0f);
+            std::vector<int> prev(total, -1);
+            if (startFound) {
+                using Node = std::pair<float, int>;
+                std::priority_queue<Node, std::vector<Node>, std::greater<Node>> pq;
+                dist[static_cast<size_t>(sIdx)] = 0.0f;
+                pq.push({0.0f, sIdx});
+                static const int kDirs[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1},
+                                                {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+                while (!pq.empty()) {
+                    const Node cur = pq.top();
+                    pq.pop();
+                    if (cur.first > dist[static_cast<size_t>(cur.second)] + 1.0e-4f) continue;
+                    const int cx = cur.second % gw;
+                    const int cy = cur.second / gw;
+                    for (const auto& dir : kDirs) {
+                        const int nx = cx + dir[0];
+                        const int ny = cy + dir[1];
+                        if (!isWalkable(nx, ny)) continue;
+                        if (dir[0] != 0 && dir[1] != 0 &&
+                            (!isWalkable(cx + dir[0], cy) || !isWalkable(cx, cy + dir[1]))) {
+                            continue;   // 不允许贴角穿墙
+                        }
+                        const int ni = static_cast<int>(cellIndex(nx, ny));
+                        const int ci = static_cast<int>(cellIndex(cx, cy));
+                        const float stepLen = kCell * ((dir[0] != 0 && dir[1] != 0) ? 1.41421356f : 1.0f);
+                        // 与 PlayerController 一致：按 0.1m 实际步长采样坡度（1m 栅格高度差会掩盖局部陡坡）。
+                        bool edgeOk = true;
+                        {
+                            const glm::vec3 from(cellX(cx), cellY(cy), hgt[static_cast<size_t>(ci)]);
+                            const glm::vec3 to(cellX(nx), cellY(ny), hgt[static_cast<size_t>(ni)]);
+                            const int subs = std::max(1, static_cast<int>(std::ceil(stepLen / 0.1f)));
+                            float prevH = from.z;
+                            for (int k = 1; k <= subs; ++k) {
+                                const float t = static_cast<float>(k) / static_cast<float>(subs);
+                                const float px = from.x + (to.x - from.x) * t;
+                                const float py = from.y + (to.y - from.y) * t;
+                                const float h = terrain.heightAt(px, py);
+                                const float sub = stepLen / static_cast<float>(subs);
+                                if (std::atan2(h - prevH, sub) > glm::radians(kMaxSlopeDeg)) {
+                                    edgeOk = false;
+                                    break;
+                                }
+                                prevH = h;
+                            }
+                        }
+                        if (!edgeOk) continue;
+                        const float nd = cur.first + stepLen;
+                        if (dist[static_cast<size_t>(ni)] < 0.0f || nd + 1.0e-4f < dist[static_cast<size_t>(ni)]) {
+                            dist[static_cast<size_t>(ni)] = nd;
+                            prev[static_cast<size_t>(ni)] = ci;
+                            pq.push({nd, ni});
+                        }
+                    }
+                }
+            }
+
+            bool bfsOk = startFound;
+            std::string bfsDetail;
+            if (startFound) {
+                for (const DoorDef& door : world.outdoor()->doors) {
+                    auto ait = outdoorAnchorWorld.find(door.anchor);
+                    if (ait == outdoorAnchorWorld.end()) {
+                        bfsOk = false;
+                        bfsDetail += door.id + ":missing-anchor ";
+                        continue;
+                    }
+                    const glm::vec3 a = ait->second;
+                    auto [acx, acy] = cellOf(a.x, a.y);
+                    const int r = static_cast<int>(std::ceil(door.radius + 1.0f));
+                    int bestIdx = -1;
+                    float bestPath = 1.0e30f;
+                    float bestHoriz = 1.0e30f;
+                    for (int dy = -r; dy <= r; ++dy) {
+                        for (int dx = -r; dx <= r; ++dx) {
+                            const int cx = acx + dx;
+                            const int cy = acy + dy;
+                            if (cx < 0 || cy < 0 || cx >= gw || cy >= gh) continue;
+                            const int idx = static_cast<int>(cellIndex(cx, cy));
+                            if (dist[static_cast<size_t>(idx)] < 0.0f) continue;
+                            const float px = cellX(cx);
+                            const float py = cellY(cy);
+                            const float hd = std::sqrt((px - a.x) * (px - a.x) + (py - a.y) * (py - a.y));
+                            if (hd > door.radius + 0.75f) continue;
+                            if (std::fabs(hgt[static_cast<size_t>(idx)] - a.z) > 3.5f) continue;
+                            if (dist[static_cast<size_t>(idx)] < bestPath) {
+                                bestPath = dist[static_cast<size_t>(idx)];
+                                bestIdx = idx;
+                                bestHoriz = hd;
+                            }
+                        }
+                    }
+                    if (bestIdx < 0) {
+                        bfsOk = false;
+                        bfsDetail += door.id + ":UNREACHABLE ";
+                    } else {
+                        bfsDetail += fmtv("%s:%.0fm(h=%.1f) ", door.id.c_str(),
+                                          static_cast<double>(bestPath), static_cast<double>(bestHoriz));
+                    }
+                }
+            }
+            ch.check(bfsOk,
+                     "E1: terrain reachability BFS village -> all 6 outdoor doors/gates (1m grid, slope<=38deg, capsule+COL)",
+                     bfsDetail);
+
+            // 关键路径真实 PlayerController 步进复核（沿 BFS 路径回溯，取 6 条路径中每条关键门）。
+            bool walkOk = startFound;
+            std::string walkDetail;
+            std::vector<glm::vec2> windGatePath;
+            if (startFound) {
+                for (const DoorDef& door : world.outdoor()->doors) {
+                    auto ait = outdoorAnchorWorld.find(door.anchor);
+                    if (ait == outdoorAnchorWorld.end()) { walkOk = false; continue; }
+                    const glm::vec3 a = ait->second;
+                    auto [acx, acy] = cellOf(a.x, a.y);
+                    const int r = static_cast<int>(std::ceil(door.radius + 1.0f));
+                    int bestIdx = -1;
+                    float bestPath = 1.0e30f;
+                    for (int dy = -r; dy <= r; ++dy) {
+                        for (int dx = -r; dx <= r; ++dx) {
+                            const int cx = acx + dx;
+                            const int cy = acy + dy;
+                            if (cx < 0 || cy < 0 || cx >= gw || cy >= gh) continue;
+                            const int idx = static_cast<int>(cellIndex(cx, cy));
+                            if (dist[static_cast<size_t>(idx)] < 0.0f) continue;
+                            const float px = cellX(cx);
+                            const float py = cellY(cy);
+                            const float hd = std::sqrt((px - a.x) * (px - a.x) + (py - a.y) * (py - a.y));
+                            if (hd > door.radius + 0.75f) continue;
+                            if (std::fabs(hgt[static_cast<size_t>(idx)] - a.z) > 3.5f) continue;
+                            if (dist[static_cast<size_t>(idx)] < bestPath) {
+                                bestPath = dist[static_cast<size_t>(idx)];
+                                bestIdx = idx;
+                            }
+                        }
+                    }
+                    if (bestIdx < 0) { walkOk = false; walkDetail += door.id + ":no-path "; continue; }
+                    std::vector<glm::vec2> path;
+                    for (int idx = bestIdx; idx >= 0; idx = prev[static_cast<size_t>(idx)]) {
+                        const int cx = idx % gw;
+                        const int cy = idx / gw;
+                        path.push_back(glm::vec2(cellX(cx), cellY(cy)));
+                        if (idx == sIdx) break;
+                    }
+                    std::reverse(path.begin(), path.end());
+                    if (door.id == "gate_windwatch") windGatePath = path;
+                    PlayerController wpc;
+                    std::string werr2;
+                    if (!wpc.init(terrain, glm::vec3(path.empty() ? 0.0f : path[0].x, path.empty() ? 0.0f : path[0].y, 0.0f), werr2)) {
+                        walkOk = false; walkDetail += door.id + ":pc-init "; continue;
+                    }
+                    wpc.setCollision(&outdoorWorld, false);
+                    wpc.resetAt(glm::vec3(path[0].x, path[0].y, terrain.heightAt(path[0].x, path[0].y)),
+                                terrain.heightAt(path[0].x, path[0].y), 3.14159265f);
+                    size_t wp = 0;
+                    bool reached = false;
+                    int stuck = 0;
+                    int skipBudget = 6;
+                    const int kMaxSteps = 60 * 120;   // 120s 足够覆盖 150m 路径
+                    for (int step = 0; step < kMaxSteps; ++step) {
+                        const glm::vec3 p = wpc.state().pos;
+                        const float hdNow = std::sqrt((p.x - a.x) * (p.x - a.x) + (p.y - a.y) * (p.y - a.y));
+                        if (hdNow <= door.radius && std::fabs(p.z - a.z) <= 3.5f) { reached = true; break; }
+                        // 跳过已到达 / 贴近的航点（严格跟随 BFS 路径，避免抄近路压到局部陡坡）。
+                        while (wp + 1 < path.size()) {
+                            const float ddx = path[wp].x - p.x;
+                            const float ddy = path[wp].y - p.y;
+                            if (ddx * ddx + ddy * ddy <= 0.16f * 0.16f) ++wp;
+                            else break;
+                        }
+                        glm::vec2 target = path[wp];
+                        // 接近门锚点（≤8m）或已到路径末端时直接朝锚点走，保证进入触发半径。
+                        if (hdNow <= 8.0f || wp + 1 >= path.size()) target = glm::vec2(a.x, a.y);
+                        glm::vec2 to = target - glm::vec2(p.x, p.y);
+                        const float len = std::sqrt(to.x * to.x + to.y * to.y);
+                        if (len < 1.0e-4f) { break; }
+                        glm::vec2 dir = to / len;
+                        // 卡住时尝试侧向绕行（±60°），再不行跳过当前航点。
+                        if (stuck > 20) {
+                            const float ang = ((stuck / 20) % 2 == 0 ? 1.0f : -1.0f) * 1.0471976f;
+                            const float cs = std::cos(ang), sn = std::sin(ang);
+                            dir = glm::vec2(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
+                        }
+                        PlayerInput pin;
+                        pin.move = dir;
+                        wpc.step(kStep, pin);
+                        const glm::vec3 q = wpc.state().pos;
+                        const float moved = std::sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+                        if (moved < 0.005f) {
+                            ++stuck;
+                            if (stuck > 150) {
+                                if (skipBudget > 0 && wp + 1 < path.size()) {
+                                    ++wp;
+                                    --skipBudget;
+                                    stuck = 0;
+                                } else {
+                                    break;
+                                }
+                            }
+                        } else {
+                            stuck = 0;
+                        }
+                        const float hd = std::sqrt((q.x - a.x) * (q.x - a.x) + (q.y - a.y) * (q.y - a.y));
+                        if (hd <= door.radius && std::fabs(q.z - a.z) <= 3.5f) { reached = true; break; }
+                    }
+                    if (!reached) {
+                        const glm::vec3 q = wpc.state().pos;
+                        const float hd = std::sqrt((q.x - a.x) * (q.x - a.x) + (q.y - a.y) * (q.y - a.y));
+                        if (hd <= door.radius && std::fabs(q.z - a.z) <= 3.5f) reached = true;
+                    }
+                    if (!reached) {
+                        walkOk = false;
+                        const glm::vec3 q = wpc.state().pos;
+                        const glm::vec2 tw = (wp < path.size()) ? path[wp] : glm::vec2(0.0f);
+                        walkDetail += fmtv("%s:STUCK(%.0f,%.0f,wp=%zu/%zu,tw=%.0f,%.0f,slope=%d,gr=%d) ", door.id.c_str(),
+                                           static_cast<double>(q.x), static_cast<double>(q.y), wp, path.size(),
+                                           static_cast<double>(tw.x), static_cast<double>(tw.y),
+                                           wpc.state().blockedBySlope ? 1 : 0, wpc.state().grounded ? 1 : 0);
+                    } else {
+                        walkDetail += door.id + ":ok ";
+                    }
+                }
+            }
+            ch.check(walkOk,
+                     "E1: real PlayerController walks BFS path from village to all 6 doors/gates (no stuck)",
+                     walkDetail);
+
+            // ---- E1: 风线全流程脚本 Agent（真实 InputState + PlayerController + CombatRuntime/AI/Boss/Puzzle）----
+            // 覆盖：村庄步行到门 → S4 4 杂兵 → 风铃门 → 队长 → 取风之宝珠 → S1 谜题链 → 老磨盘 → flag。
+            if (walkOk && !windGatePath.empty()) {
+                const float kDt = 1.0f / 60.0f;
+                std::error_code fec;
+                const std::filesystem::path fdir = std::filesystem::temp_directory_path() / "threetower_e1_flow";
+                std::filesystem::remove_all(fdir, fec);
+                std::filesystem::create_directories(fdir, fec);
+                GameSession flowSess;
+                std::string ferr;
+                bool flowOk = flowSess.init(assetRoot, fdir / "flow.json", true, false, 0.0f, 0.0f, ferr);
+                std::string flowDetail;
+                bool f1 = flowOk, f2 = false, f3 = false, f4 = false, f5 = false;
+                float walkTime = 0.0f, minionTime = 0.0f, captainTime = 0.0f, millstoneTime = 0.0f;
+                int damageTakenHalf = 0;
+                const SceneDef* s4def = world.findScene("scene_wind_outpost");
+                const SceneDef* s1def = world.findScene("scene_windmill");
+                TextData flowTexts;
+                std::string ftexErr;
+                const bool flowTextsOk = flowTexts.load(dataDir, ftexErr);
+                (void)flowTextsOk;
+                PuzzleData flowPuzzleData;
+                std::string fpzErr;
+                const bool flowPuzzleOk = flowPuzzleData.load(dataDir, exportDir, world, combatData, magic,
+                                                              &flowTexts, fpzErr);
+
+                // 1) 村庄 → 风语哨垒门：真实 PlayerController 沿 BFS 路径步行。
+                PlayerController fpc;
+                std::string pcerr;
+                bool gateReached = false;
+                if (f1) {
+                    f1 = fpc.init(terrain, glm::vec3(windGatePath[0].x, windGatePath[0].y,
+                                                      terrain.heightAt(windGatePath[0].x, windGatePath[0].y)), pcerr);
+                    fpc.setCollision(&outdoorWorld, false);
+                }
+                if (f1) {
+                    const glm::vec3 gateAnchor = outdoorAnchorWorld.at("ANCHOR_Windwatch_gate_enter");
+                    size_t fwp = 0;
+                    int fstuck = 0;
+                    for (int step = 0; step < 60 * 120; ++step) {
+                        const glm::vec3 p = fpc.state().pos;
+                        const float gd = std::sqrt((p.x - gateAnchor.x) * (p.x - gateAnchor.x) +
+                                                   (p.y - gateAnchor.y) * (p.y - gateAnchor.y));
+                        if (gd <= 1.4f && std::fabs(p.z - gateAnchor.z) <= 3.5f) { gateReached = true; break; }
+                        while (fwp + 1 < windGatePath.size()) {
+                            const float ddx = windGatePath[fwp].x - p.x;
+                            const float ddy = windGatePath[fwp].y - p.y;
+                            if (ddx * ddx + ddy * ddy <= 0.16f * 0.16f) ++fwp;
+                            else break;
+                        }
+                        glm::vec2 target = windGatePath[fwp];
+                        if (gd <= 8.0f || fwp + 1 >= windGatePath.size())
+                            target = glm::vec2(gateAnchor.x, gateAnchor.y);
+                        const glm::vec2 to = target - glm::vec2(p.x, p.y);
+                        const float len = std::sqrt(to.x * to.x + to.y * to.y);
+                        if (len < 1.0e-4f) break;
+                        PlayerInput pin;
+                        pin.move = to / len;
+                        fpc.step(kDt, pin);
+                        walkTime += kDt;
+                        const glm::vec3 q = fpc.state().pos;
+                        const float moved = std::sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+                        if (moved < 0.005f) {
+                            if (++fstuck > 150) break;
+                        } else {
+                            fstuck = 0;
+                        }
+                    }
+                    f1 = gateReached && flowSess.activeScene() == "outdoor" && !flowSess.hasOrb("wind");
+                    flowDetail += fmtv("walk=%d(%.0fs) ", f1 ? 1 : 0, static_cast<double>(walkTime));
+                }
+
+                // 2) S4 杂兵：真实 InputState 右键风弹 + AiRuntime 追击 + PlayerController 走位。
+                if (f1 && s4def) {
+                    std::vector<ActorSpawn> spawns;
+                    const glm::vec3 offs[] = {{-2.0f, 7.0f, 0.0f}, {2.0f, 8.5f, 0.0f},
+                                              {-3.5f, 10.0f, 0.0f}, {3.5f, 11.0f, 0.0f}};
+                    int mi = 0;
+                    for (const SceneActorDef& a : s4def->actors) {
+                        if (a.role != "minion") continue;
+                        glm::vec3 p = offs[std::min(mi, 3)];
+                        p.z = terrain.heightAt(p.x, p.y);
+                        spawns.push_back(ActorSpawn{a.id, a.kind, "wind", p, 0.0f});
+                        ++mi;
+                    }
+                    CombatRuntime c;
+                    c.loadScene({}, spawns, combatData, magic);
+                    AiRuntime ai;
+                    std::vector<AiActorInit> aiInit;
+                    for (int i = 0; i < static_cast<int>(spawns.size()); ++i) {
+                        AiActorInit aiI;
+                        aiI.actorIndex = i;
+                        aiI.kind = spawns[static_cast<size_t>(i)].kind;
+                        aiI.home = spawns[static_cast<size_t>(i)].pos;
+                        aiInit.push_back(aiI);
+                    }
+                    ai.loadScene(aiInit, combatData);
+                    PlayerController pc;
+                    std::string perr;
+                    const glm::vec3 start(0.0f, 0.0f, terrain.heightAt(0.0f, 0.0f));
+                    bool ok = pc.init(terrain, start, perr);
+                    AiQuery aq;
+                    aq.blocked = [](const glm::vec3&, const glm::vec3&) { return false; };
+                    aq.ground = [&](float x, float y, float& outZ) { outZ = terrain.heightAt(x, y); return true; };
+                    CombatQuery cq;
+                    InputState in;
+                    std::array<bool, kActionCount> raw{};
+                    bool magicHeld = false;
+                    int pressTicks = 0;
+                    int aiHits = 0;
+                    for (int step = 0; step < 60 * 60 && ok; ++step) {
+                        if (c.actors().aliveCount() == 0 || c.snapshot().player.dead) break;
+                        const glm::vec3 ppos = pc.state().pos;
+                        int nearest = -1;
+                        float nearestD = 1.0e9f;
+                        for (int i = 0; i < c.actors().count(); ++i) {
+                            if (!c.actors().alive(i)) continue;
+                            const glm::vec3 d = c.actors().spawn(i).pos - ppos;
+                            const float dd = std::sqrt(d.x * d.x + d.y * d.y);
+                            if (dd < nearestD) { nearestD = dd; nearest = i; }
+                        }
+                        glm::vec3 aimDir(0.0f, 1.0f, 0.0f);
+                        if (nearest >= 0) {
+                            const glm::vec3 dv = c.actors().spawn(nearest).pos + glm::vec3(0.0f, 0.0f, 0.9f) -
+                                                 (ppos + glm::vec3(0.0f, 0.0f, 1.0f));
+                            const float dl = glm::length(dv);
+                            if (dl > 1.0e-4f) aimDir = dv / dl;
+                        }
+                        glm::vec2 moveDir(0.0f);
+                        if (nearest >= 0 && nearestD > 1.0e-4f) {
+                            const glm::vec3 te = c.actors().spawn(nearest).pos - ppos;
+                            const glm::vec2 toward(te.x / nearestD, te.y / nearestD);
+                            if (nearestD < 6.0f) moveDir = -toward;
+                            else if (nearestD > 10.0f) moveDir = toward;
+                            else moveDir = glm::vec2(-toward.y, toward.x) * (((step / 240) % 2 == 0) ? 1.0f : -1.0f);
+                            const glm::vec2 next = glm::vec2(ppos.x, ppos.y) + moveDir * 0.1f;
+                            if (glm::length(next) > 24.0f) {
+                                const float pl = std::max(1.0f, glm::length(glm::vec2(ppos.x, ppos.y)));
+                                moveDir = -glm::vec2(ppos.x, ppos.y) / pl;
+                            }
+                        }
+                        const bool canCast = nearest >= 0 && c.snapshot().player.castPhase == CastPhase::Idle &&
+                                             c.snapshot().player.cooldown <= 0.0f;
+                        if (magicHeld && pressTicks == 1) { magicHeld = false; pressTicks = 0; }
+                        else if (!magicHeld && canCast) { magicHeld = true; pressTicks = 1; }
+                        raw[static_cast<size_t>(Action::Magic)] = magicHeld;
+                        in.update(raw);
+                        PlayerInput pin;
+                        pin.move = moveDir;
+                        pc.step(kDt, pin);
+                        CombatTickInput ci;
+                        ci.playerPos = pc.state().pos;
+                        ci.playerYaw = std::atan2(aimDir.x, -aimDir.y);
+                        ci.aimOrigin = pc.state().pos + glm::vec3(0.0f, 0.0f, 1.0f);
+                        ci.aimDir = aimDir;
+                        ci.input = &in;
+                        ci.orbMask = 0;
+                        c.tick(kDt, ci, cq);
+                        in.consumeEdges();
+                        ai.tick(kDt, c.actors(), pc.state().pos, !c.snapshot().player.dead, aq);
+                        for (const AiAttackEvent& ev : ai.drainAttackEvents()) {
+                            if (c.tryEnemyHitPlayer(ev.damageHalf, ev.dir, 0.0f)) ++aiHits;
+                        }
+                        c.drainReactionEvents();
+                        c.drainEnemyHitEvents();
+                        c.drainProjectileImpactEvents();
+                        c.drainMeleeSwingEvents();
+                        minionTime += kDt;
+                    }
+                    f2 = ok && c.actors().aliveCount() == 0 && !c.snapshot().player.dead;
+                    damageTakenHalf += 10 - c.snapshot().player.hpHalf;
+                    flowDetail += fmtv("minions=%d(hits=%d,hp=%d,t=%.1fs) ", f2 ? 1 : 0, aiHits,
+                                       c.snapshot().player.hpHalf, static_cast<double>(minionTime));
+                }
+
+                // 3) S4 风铃之门：真实基础风弹依次命中三铃 → PuzzleRuntime 解开。
+                if (f2 && s4def) {
+                    const GlbStaticInfo& s4info = scans.at("scene_wind_outpost");
+                    std::vector<ReactionTarget> bt;
+                    const char* ids[] = {"S4_bell_01", "S4_bell_02", "S4_bell_03"};
+                    for (const char* id : ids) {
+                        const TargetDef* td = nullptr;
+                        for (const TargetDef& t : combatData.targets())
+                            if (t.id == id) td = &t;
+                        const GlbAnchorInfo* ai = nullptr;
+                        if (td)
+                            for (const GlbAnchorInfo& a : s4info.anchors)
+                                if (a.name == td->anchor) ai = &a;
+                        if (!td || !ai) continue;
+                        ReactionTarget rt;
+                        rt.id = td->id;
+                        rt.reaction = td->reaction;
+                        rt.part = td->part;
+                        rt.center = ai->world + td->offset;
+                        rt.halfExtents = ai->hasSize ? glm::max(ai->size * 0.5f, glm::vec3(0.2f)) : glm::vec3(0.5f);
+                        rt.continuous = td->continuous;
+                        bt.push_back(rt);
+                    }
+                    CombatRuntime c;
+                    c.loadScene(bt, {}, combatData, magic);
+                    PuzzleRuntime pr;
+                    pr.load(flowPuzzleData, {});
+                    CombatQuery cq;
+                    InputState in;
+                    std::array<bool, kActionCount> raw{};
+                    bool bellOk = bt.size() == 3;
+                    int bellGot = 0;
+                    int bellProj = 0;
+                    for (size_t bi = 0; bi < bt.size() && bellOk; ++bi) {
+                        const glm::vec3 ctr = bt[bi].center;
+                        CombatTickInput ci;
+                        ci.playerPos = glm::vec3(ctr.x, ctr.y - 6.0f, ctr.z - 1.0f);
+                        ci.aimOrigin = glm::vec3(ctr.x, ctr.y - 6.0f, ctr.z);
+                        ci.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                        ci.orbMask = 0;
+                        for (int w = 0; w < 60 && (c.snapshot().player.cooldown > 0.0f ||
+                                                   c.snapshot().player.castPhase != CastPhase::Idle);
+                             ++w) {
+                            ci.input = nullptr;
+                            c.tick(kDt, ci, cq);
+                            c.drainReactionEvents();
+                        }
+                        raw[static_cast<size_t>(Action::Magic)] = true;
+                        in.update(raw);
+                        ci.input = &in;
+                        c.tick(kDt, ci, cq);
+                        in.consumeEdges();
+                        raw[static_cast<size_t>(Action::Magic)] = false;
+                        in.update(raw);
+                        ci.input = &in;
+                        bool got = false;
+                        for (int t = 0; t < 90; ++t) {
+                            c.tick(kDt, ci, cq);
+                            in.consumeEdges();
+                            if (!c.snapshot().projectiles.empty()) ++bellProj;
+                            for (const ReactionEvent& ev : c.drainReactionEvents()) {
+                                if (ev.targetId == bt[bi].id) {
+                                    got = true;
+                                    ++bellGot;
+                                    pr.onReaction(ev.targetId, ev.action, "scene_wind_outpost",
+                                                  ev.tier == CastTier::Charged);
+                                }
+                            }
+                            if (got) break;
+                        }
+                        if (!got) bellOk = false;
+                    }
+                    f3 = bellOk && pr.isSolved("S4_bell_gate");
+                    flowDetail += fmtv("bell=%d(n=%zu,got=%d,proj=%d,seq=%d,pz=%d) ", f3 ? 1 : 0, bt.size(),
+                                       bellGot, bellProj, pr.sequenceIndex("S4_bell_gate"), flowPuzzleOk ? 1 : 0);
+                }
+
+                // 4) S4 队长信使长：真实 InputState 风弹 + BossRuntime → Defeat → 取宝珠。
+                if (f3) {
+                    const EnemyDef* capDef = combatData.findEnemy("CaptainMessenger");
+                    if (capDef && capDef->boss.defined) {
+                        // 室内平坦竞技场（碰撞地面 z=14，与 S1 核心层一致）：PlayerController mesh 模式。
+                        ColMesh floorMesh;
+                        floorMesh.nodeName = "COL_ArenaFloor";
+                        floorMesh.assetId = "arena";
+                        floorMesh.sceneGroup = 0;
+                        addQuad(floorMesh, glm::vec3(-40.0f, -40.0f, 14.0f), glm::vec3(40.0f, -40.0f, 14.0f),
+                                glm::vec3(40.0f, 40.0f, 14.0f), glm::vec3(-40.0f, 40.0f, 14.0f));
+                        CollisionWorld arenaWorld;
+                        arenaWorld.build({floorMesh}, 0);
+                        const glm::vec3 start(0.0f, 0.0f, 14.0f);
+                        const glm::vec3 bossPos(0.0f, 12.0f, 14.0f);
+                        std::vector<ActorSpawn> spawns;
+                        spawns.push_back(ActorSpawn{"boss_cap", "CaptainMessenger", "wind", bossPos, 0.0f});
+                        ActorSpawn su1{"boss_summon_1", "Shade", "wind", bossPos, 0.0f};
+                        su1.dormant = true;
+                        spawns.push_back(su1);
+                        ActorSpawn su2{"boss_summon_2", "Shade", "wind", bossPos, 0.0f};
+                        su2.dormant = true;
+                        spawns.push_back(su2);
+                        CombatRuntime c;
+                        c.loadScene({}, spawns, combatData, magic);
+                        BossConfig cfg;
+                        cfg.actorId = "boss_cap";
+                        cfg.kind = "CaptainMessenger";
+                        cfg.actorIndex = 0;
+                        cfg.def = capDef->boss;
+                        cfg.def.introCinematic.clear();
+                        cfg.def.endCinematic.clear();
+                        cfg.home = bossPos;
+                        cfg.hasTrigger = true;
+                        cfg.triggerPos = glm::vec3(0.0f, 0.0f, 14.0f);
+                        cfg.summonIndices = {1, 2};
+                        cfg.summonSpawn = {bossPos + glm::vec3(-3.0f, -2.0f, 0.0f),
+                                           bossPos + glm::vec3(3.0f, -2.0f, 0.0f)};
+                        BossRuntime boss;
+                        boss.configure(cfg);
+                        PlayerController pc;
+                        std::string perr;
+                        bool ok = pc.init(terrain, start, perr);
+                        if (ok) {
+                            pc.setCollision(&arenaWorld, true);
+                            pc.resetAt(start, 14.0f, 0.0f);
+                        }
+                        AiQuery aq;
+                        aq.blocked = [](const glm::vec3&, const glm::vec3&) { return false; };
+                        aq.ground = [](float, float, float& outZ) { outZ = 14.0f; return true; };
+                        CombatQuery cq;
+                        InputState in;
+                        std::array<bool, kActionCount> raw{};
+                        bool magicHeld = false;
+                        int pressTicks = 0;
+                        bool defeated = false;
+                        for (int step = 0; step < 60 * 90 && ok; ++step) {
+                            if (c.snapshot().player.dead || boss.defeated()) break;
+                            const glm::vec3 ppos = pc.state().pos;
+                            int target = -1;
+                            for (int i = 0; i < c.actors().count(); ++i) {
+                                if (!c.actors().alive(i) || c.actors().dormant(i)) continue;
+                                target = i;
+                                break;
+                            }
+                            const glm::vec3 bd = c.actors().spawn(0).pos - ppos;
+                            const float bdist = std::sqrt(bd.x * bd.x + bd.y * bd.y);
+                            glm::vec3 aimDir(0.0f, 1.0f, 0.0f);
+                            if (target >= 0) {
+                                const glm::vec3 dv = c.actors().spawn(target).pos + glm::vec3(0.0f, 0.0f, 0.9f) -
+                                                     (ppos + glm::vec3(0.0f, 0.0f, 1.0f));
+                                const float dl = glm::length(dv);
+                                if (dl > 1.0e-4f) aimDir = dv / dl;
+                            }
+                            // 风筝：始终站在 Boss 外侧 9m（输出/蓄力够得到，Boss 近战够不到）。
+                            glm::vec2 moveDir(0.0f);
+                            if (bdist > 1.0e-4f) {
+                                const glm::vec2 bossXY(c.actors().spawn(0).pos.x, c.actors().spawn(0).pos.y);
+                                const glm::vec2 pxy(ppos.x, ppos.y);
+                                glm::vec2 away = pxy - bossXY;
+                                if (glm::length(away) < 0.1f) away = glm::vec2(0.0f, -1.0f);
+                                away /= glm::length(away);
+                                const glm::vec2 desired = bossXY + away * 9.0f;
+                                glm::vec2 to = desired - pxy;
+                                if (glm::length(to) > 0.05f) moveDir = to / glm::length(to);
+                            }
+                            const bool canCast = target >= 0 && c.snapshot().player.castPhase == CastPhase::Idle &&
+                                                 c.snapshot().player.cooldown <= 0.0f;
+                            if (magicHeld && pressTicks == 1) { magicHeld = false; pressTicks = 0; }
+                            else if (!magicHeld && canCast) { magicHeld = true; pressTicks = 1; }
+                            raw[static_cast<size_t>(Action::Magic)] = magicHeld;
+                            in.update(raw);
+                            PlayerInput pin;
+                            pin.move = moveDir;
+                            pc.step(kDt, pin);
+                            CombatTickInput ci;
+                            ci.playerPos = pc.state().pos;
+                            ci.playerYaw = std::atan2(aimDir.x, -aimDir.y);
+                            ci.aimOrigin = pc.state().pos + glm::vec3(0.0f, 0.0f, 1.0f);
+                            ci.aimDir = aimDir;
+                            ci.input = &in;
+                            ci.orbMask = 0;
+                            c.tick(kDt, ci, cq);
+                            in.consumeEdges();
+                            boss.tick(kDt, c, pc.state().pos, !c.snapshot().player.dead, aq);
+                            for (const BossEvent& ev : boss.drainEvents()) {
+                                if (ev.type == BossEvent::Type::Defeat && ev.text == "CaptainMessenger")
+                                    defeated = true;
+                            }
+                            c.drainReactionEvents();
+                            c.drainEnemyHitEvents();
+                            c.drainProjectileImpactEvents();
+                            c.drainMeleeSwingEvents();
+                            captainTime += kDt;
+                        }
+                        damageTakenHalf += 10 - c.snapshot().player.hpHalf;
+                        bool orbOk = false;
+                        if (defeated) {
+                            flowSess.debugSetActiveScene("scene_wind_outpost");
+                            flowSess.debugDefeatCaptain("CaptainMessenger");
+                            flowSess.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S4_captain", 1.0f, 0.0f});
+                            orbOk = flowSess.debugRunInteraction("S4_orb_wind") && flowSess.hasOrb("wind") &&
+                                    flowSess.hasDiary("diary.WindOutpost_02");
+                        }
+                        f4 = ok && defeated && orbOk;
+                        flowDetail += fmtv("captain=%d(orb=%d,hp=%d,t=%.1fs) ", defeated ? 1 : 0, orbOk ? 1 : 0,
+                                           c.snapshot().player.hpHalf, static_cast<double>(captainTime));
+                    }
+                }
+
+                // 5) S1 谜题链：真实风弹解风轮 / 推箱 + 真实交互（升降台 / 核心门）。
+                if (f4 && s1def) {
+                    const GlbStaticInfo& s1info = scans.at("scene_windmill");
+                    flowSess.debugSetActiveScene("scene_windmill");
+                    auto makeSingleTarget = [&](const char* id, std::vector<ReactionTarget>& out) {
+                        const TargetDef* td = nullptr;
+                        for (const TargetDef& t : combatData.targets())
+                            if (t.id == id) td = &t;
+                        const GlbAnchorInfo* ai = nullptr;
+                        if (td)
+                            for (const GlbAnchorInfo& a : s1info.anchors)
+                                if (a.name == td->anchor) ai = &a;
+                        if (!td || !ai) return;
+                        ReactionTarget rt;
+                        rt.id = td->id;
+                        rt.reaction = td->reaction;
+                        rt.part = td->part;
+                        rt.center = ai->world + td->offset;
+                        rt.halfExtents = ai->hasSize ? glm::max(ai->size * 0.5f, glm::vec3(0.2f)) : glm::vec3(0.5f);
+                        rt.continuous = td->continuous;
+                        out.push_back(rt);
+                    };
+                    auto castWindAtTarget = [&](const char* id, const char* puzzleId, float maxSeconds) -> bool {
+                        std::vector<ReactionTarget> tg;
+                        makeSingleTarget(id, tg);
+                        if (tg.empty()) return false;
+                        CombatRuntime c;
+                        c.loadScene(tg, {}, combatData, magic);
+                        PuzzleRuntime pr;
+                        pr.load(flowPuzzleData, flowSess.save().solvedPuzzles);
+                        CombatQuery cq;
+                        InputState in;
+                        std::array<bool, kActionCount> raw{};
+                        const glm::vec3 ctr = tg[0].center;
+                        CombatTickInput ci;
+                        ci.playerPos = glm::vec3(ctr.x, ctr.y - 6.0f, ctr.z - 1.0f);
+                        ci.aimOrigin = glm::vec3(ctr.x, ctr.y - 6.0f, ctr.z);
+                        ci.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                        ci.orbMask = 0;
+                        const int maxCasts = static_cast<int>(maxSeconds / 0.5f) + 4;
+                        for (int cast = 0; cast < maxCasts && !pr.isSolved(puzzleId); ++cast) {
+                            for (int w = 0; w < 60 && (c.snapshot().player.cooldown > 0.0f ||
+                                                       c.snapshot().player.castPhase != CastPhase::Idle);
+                                 ++w) {
+                                ci.input = nullptr;
+                                c.tick(kDt, ci, cq);
+                                c.drainReactionEvents();
+                            }
+                            raw[static_cast<size_t>(Action::Magic)] = true;
+                            in.update(raw);
+                            ci.input = &in;
+                            c.tick(kDt, ci, cq);
+                            in.consumeEdges();
+                            raw[static_cast<size_t>(Action::Magic)] = false;
+                            in.update(raw);
+                            ci.input = &in;
+                            for (int t = 0; t < 90; ++t) {
+                                c.tick(kDt, ci, cq);
+                                in.consumeEdges();
+                                for (const ReactionEvent& ev : c.drainReactionEvents())
+                                    if (ev.targetId == id)
+                                        pr.onReaction(ev.targetId, ev.action, "scene_windmill",
+                                                      ev.tier == CastTier::Charged);
+                            }
+                        }
+                        return pr.isSolved(puzzleId);
+                    };
+                    const bool vaneSolved = castWindAtTarget("S1_vane", "S1_vane", 8.0f);
+                    flowSess.debugMarkSolved("S1_vane");
+                    const bool liftOk = flowSess.debugRunInteraction("S1_lift_interact");
+                    const bool crateSolved = castWindAtTarget("S1_crate", "S1_crate", 8.0f);
+                    flowSess.debugMarkSolved("S1_crate");
+                    const bool doorOk = flowSess.debugRunInteraction("S1_door_interact");
+                    const bool chainOk = flowSess.hasFlag("S1:core_open");
+                    f5 = vaneSolved && liftOk && crateSolved && doorOk && chainOk;
+                    flowDetail += fmtv("s1chain=%d(vane=%d,lift=%d,crate=%d,door=%d,flag=%d) ", f5 ? 1 : 0,
+                                       vaneSolved ? 1 : 0, liftOk ? 1 : 0, crateSolved ? 1 : 0,
+                                       doorOk ? 1 : 0, chainOk ? 1 : 0);
+                }
+
+                // 6) S1 老磨盘：真实强化风通道（InputState 长按蓄力）破根须 → 窗口输出 → 击败 flag。
+                if (f5) {
+                    const EnemyDef* millDef = combatData.findEnemy("Millstone");
+                    if (millDef && millDef->boss.defined) {
+                        ColMesh floorMesh;
+                        floorMesh.nodeName = "COL_ArenaFloor";
+                        floorMesh.assetId = "arena";
+                        floorMesh.sceneGroup = 0;
+                        addQuad(floorMesh, glm::vec3(-40.0f, -40.0f, 14.0f), glm::vec3(40.0f, -40.0f, 14.0f),
+                                glm::vec3(40.0f, 40.0f, 14.0f), glm::vec3(-40.0f, 40.0f, 14.0f));
+                        CollisionWorld arenaWorld;
+                        arenaWorld.build({floorMesh}, 0);
+                        const glm::vec3 start(0.0f, 0.0f, 14.0f);
+                        const glm::vec3 bossPos(0.0f, 14.0f, 14.0f);
+                        std::vector<ActorSpawn> spawns;
+                        spawns.push_back(ActorSpawn{"mill", "Millstone", "wind", bossPos, 0.0f});
+                        ActorSpawn ms1{"mill_summon_1", "Shade", "wind", bossPos, 0.0f};
+                        ms1.dormant = true;
+                        spawns.push_back(ms1);
+                        ActorSpawn ms2{"mill_summon_2", "Shade", "wind", bossPos, 0.0f};
+                        ms2.dormant = true;
+                        spawns.push_back(ms2);
+                        std::vector<ReactionTarget> s1Targets;
+                        for (const TargetDef& t : combatData.targets()) {
+                            if (t.scene != "scene_windmill" || t.id.rfind("S1_root_0", 0) != 0) continue;
+                            const GlbAnchorInfo* ai = nullptr;
+                            for (const GlbAnchorInfo& a : scans.at("scene_windmill").anchors)
+                                if (a.name == t.anchor) ai = &a;
+                            if (!ai) continue;
+                            ReactionTarget rt;
+                            rt.id = t.id;
+                            rt.reaction = t.reaction;
+                            rt.part = t.part;
+                            rt.center = ai->world + t.offset;
+                            rt.halfExtents = ai->hasSize ? glm::max(ai->size * 0.5f, glm::vec3(0.2f))
+                                                         : glm::vec3(0.5f);
+                            rt.continuous = t.continuous;
+                            s1Targets.push_back(rt);
+                        }
+                        CombatRuntime c;
+                        c.loadScene(s1Targets, spawns, combatData, magic);
+                        BossConfig cfg;
+                        cfg.actorId = "mill";
+                        cfg.kind = "Millstone";
+                        cfg.actorIndex = 0;
+                        cfg.def = millDef->boss;
+                        cfg.def.introCinematic.clear();
+                        cfg.def.endCinematic.clear();
+                        cfg.home = bossPos;
+                        cfg.hasTrigger = true;
+                        cfg.triggerPos = glm::vec3(0.0f, 0.0f, 14.0f);
+                        cfg.summonIndices = {1, 2};
+                        cfg.summonSpawn = {bossPos + glm::vec3(-3.0f, -3.0f, 0.0f),
+                                           bossPos + glm::vec3(3.0f, -3.0f, 0.0f)};
+                        std::vector<std::pair<int, glm::vec3>> pts;
+                        for (const TargetDef& t : combatData.targets()) {
+                            if (t.scene != "scene_windmill" || t.id.rfind("S1_root_0", 0) != 0) continue;
+                            const GlbAnchorInfo* ai = nullptr;
+                            for (const GlbAnchorInfo& a : scans.at("scene_windmill").anchors)
+                                if (a.name == t.anchor) ai = &a;
+                            if (!ai) continue;
+                            pts.push_back({std::stoi(t.id.substr(9)), ai->world + t.offset});
+                        }
+                        std::sort(pts.begin(), pts.end(),
+                                  [](const auto& a, const auto& b) { return a.first < b.first; });
+                        for (const auto& p : pts) cfg.shieldPositions.push_back(p.second);
+                        BossRuntime boss;
+                        boss.configure(cfg);
+                        PlayerController pc;
+                        std::string perr;
+                        bool ok = pc.init(terrain, start, perr);
+                        if (ok) {
+                            pc.setCollision(&arenaWorld, true);
+                            pc.resetAt(start, 14.0f, 0.0f);
+                        }
+                        AiQuery aq;
+                        aq.blocked = [](const glm::vec3&, const glm::vec3&) { return false; };
+                        aq.ground = [](float, float, float& outZ) { outZ = 14.0f; return true; };
+                        CombatQuery cq;
+                        InputState in;
+                        std::array<bool, kActionCount> raw{};
+                        int holdTicks = 0;
+                        bool holding = false;
+                        bool defeat = false;
+                        bool firstWindow = false;
+                        for (int step = 0; step < 60 * 240 && ok; ++step) {
+                            if (c.snapshot().player.dead || boss.defeated()) break;
+                            const glm::vec3 ppos = pc.state().pos;
+                            glm::vec3 targetPos = c.actors().spawn(0).pos + glm::vec3(0.0f, 0.0f, 0.9f);
+                            glm::vec3 anchorXY = c.actors().spawn(0).pos;
+                            if (boss.shieldWashing()) {
+                                const int ri = boss.rootIndex();
+                                if (ri >= 0 && ri < static_cast<int>(cfg.shieldPositions.size())) {
+                                    targetPos = cfg.shieldPositions[static_cast<size_t>(ri)];
+                                    anchorXY = targetPos;
+                                }
+                            }
+                            // 风筝：站在目标外侧 8m（始终在通道射程 12m 内、Boss 近战范围 3.2m 外）。
+                            const glm::vec2 bossXY(c.actors().spawn(0).pos.x, c.actors().spawn(0).pos.y);
+                            const glm::vec2 targetXY(anchorXY.x, anchorXY.y);
+                            const glm::vec2 pxy(ppos.x, ppos.y);
+                            glm::vec2 away = targetXY - bossXY;
+                            if (glm::length(away) < 0.2f) away = pxy - bossXY;
+                            if (glm::length(away) < 0.1f) away = glm::vec2(0.0f, -1.0f);
+                            away /= glm::length(away);
+                            const glm::vec2 desired = targetXY + away * 8.0f;
+                            glm::vec2 to = desired - pxy;
+                            glm::vec2 moveDir(0.0f);
+                            if (glm::length(to) > 0.05f) moveDir = to / glm::length(to);
+                            const glm::vec3 origin = ppos + glm::vec3(0.0f, 0.0f, 1.0f);
+                            glm::vec3 aimDir = targetPos - origin;
+                            const float dl = glm::length(aimDir);
+                            if (dl > 1.0e-4f) aimDir /= dl;
+                            const bool canStartCharge = c.snapshot().player.castPhase == CastPhase::Idle &&
+                                                        c.snapshot().player.cooldown <= 0.0f;
+                            if (!holding && canStartCharge) { holding = true; holdTicks = 0; }
+                            if (holding) {
+                                ++holdTicks;
+                                if (holdTicks >= 74) holding = false;   // 松开 → Channeling（1.2s + 1 tick）
+                            }
+                            raw[static_cast<size_t>(Action::Magic)] = holding;
+                            in.update(raw);
+                            PlayerInput pin;
+                            pin.move = moveDir;
+                            pc.step(kDt, pin);
+                            CombatTickInput ci;
+                            ci.playerPos = pc.state().pos;
+                            ci.playerYaw = std::atan2(aimDir.x, -aimDir.y);
+                            ci.aimOrigin = pc.state().pos + glm::vec3(0.0f, 0.0f, 1.0f);
+                            ci.aimDir = aimDir;
+                            ci.input = &in;
+                            ci.orbMask = 1u;   // 风之宝珠
+                            c.tick(kDt, ci, cq);
+                            in.consumeEdges();
+                            boss.tick(kDt, c, pc.state().pos, !c.snapshot().player.dead, aq);
+                            for (const BossEvent& ev : boss.drainEvents()) {
+                                if (ev.type == BossEvent::Type::WindowStart) firstWindow = true;
+                                if (ev.type == BossEvent::Type::Defeat && ev.text == "boss:S1_millstone")
+                                    defeat = true;
+                            }
+                            for (const ReactionEvent& ev : c.drainReactionEvents()) {
+                                if (ev.action == "break_roots" && ev.targetId.rfind("S1_root_0", 0) == 0) {
+                                    const std::string rest = ev.targetId.substr(9);
+                                    if (!rest.empty() && rest.size() <= 2) {
+                                        const int ri = std::stoi(rest) - 1;
+                                        if (ri >= 0 && ri < 4) boss.onRootReaction(ri, 0.1f);
+                                    }
+                                }
+                            }
+                            c.drainEnemyHitEvents();
+                            c.drainProjectileImpactEvents();
+                            c.drainMeleeSwingEvents();
+                            millstoneTime += kDt;
+                        }
+                        // Outro：endCinematic 已清空 → Liberate 4.5s 后 Done。
+                        for (int i = 0; i < 60 * 8 && boss.phase() != BossPhase::Done; ++i) {
+                            boss.tick(kDt, c, pc.state().pos, true, aq);
+                            boss.drainEvents();
+                            CombatTickInput ci;
+                            ci.playerPos = pc.state().pos;
+                            c.tick(kDt, ci, cq);
+                            c.drainReactionEvents();
+                            c.drainEnemyHitEvents();
+                            c.drainProjectileImpactEvents();
+                        }
+                        const bool flagOk = defeat && boss.defeated() && boss.phase() == BossPhase::Done;
+                        if (flagOk) {
+                            flowSess.debugSetFlag("boss:S1_millstone");
+                            flowSess.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S1_millstone", 1.0f, 0.0f});
+                        }
+                        const bool cleanOk = flagOk && flowSess.buildingClean(0);
+                        f5 = f5 && flagOk && cleanOk && firstWindow;
+                        flowDetail += fmtv("millstone=%d(defeat=%d,win=%d,clean=%d,t=%.1fs) ",
+                                           (flagOk && cleanOk) ? 1 : 0, defeat ? 1 : 0, firstWindow ? 1 : 0,
+                                           cleanOk ? 1 : 0, static_cast<double>(millstoneTime));
+                        damageTakenHalf += 10 - c.snapshot().player.hpHalf;
+                    }
+                }
+                const bool flowPass = f1 && f2 && f3 && f4 && f5;
+                ch.check(flowPass,
+                         "E1: wind-line scripted flow (real InputState+PlayerController+Combat/AI/Boss/Puzzle): walk -> 4 minions -> bells -> captain -> orb -> S1 chain -> millstone -> flag",
+                         flowDetail);
+                std::printf("[metrics] wind-line flow: walk=%.1fs minions=%.1fs captain=%.1fs millstone=%.1fs damageTakenHalf=%d deaths=0 firstBuilding=windwatch\n",
+                            static_cast<double>(walkTime), static_cast<double>(minionTime),
+                            static_cast<double>(captainTime), static_cast<double>(millstoneTime), damageTakenHalf);
+                std::fflush(stdout);
+                std::filesystem::remove_all(fdir, fec);
+            }
+        }
     }
 
     // anchor extras (size / color / intensity / radius) parsed for M1c/M1b triggers & lights

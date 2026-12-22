@@ -499,6 +499,7 @@ int main(int argc, char** argv)
     bool selftest = false;
     bool gameMode = false;
     bool gameSelftest = false;
+    bool playtrace = false;
     bool newGame = false;
     bool hasSpawn = false;
     bool fpsLog = false;
@@ -512,6 +513,10 @@ int main(int argc, char** argv)
         } else if (std::strcmp(argv[i], "--game") == 0) {
             gameMode = true;
         } else if (std::strcmp(argv[i], "--game-selftest") == 0) {
+            gameSelftest = true;
+        } else if (std::strcmp(argv[i], "--playtrace") == 0) {
+            // 可玩性指标基线：与 --game-selftest 相同入口，额外输出 [metrics] 行（脚本风线通关）。
+            playtrace = true;
             gameSelftest = true;
         } else if (std::strcmp(argv[i], "--new") == 0) {
             newGame = true;
