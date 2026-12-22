@@ -3,12 +3,22 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · fix: 可玩性阶段 0 审查修复（BFS 边碰撞 / 严格步进 / 指标真实化）
+
+- **审查修复（阶段 0 独立审查 warning）**：
+  - **BFS 边碰撞**：外景 `COL_*` 网格预计算 XY 包围盒（扩展 1.5m），对靠近建筑/堡垒的每条 1m 栅格边按 0.5m 分段做胶囊 r0.6 推离检查，避免窄碰撞几何落在格点之间被漏检；全图路径仍保持 299×299 栅格（300m 范围两侧各留 1m 边距，修正文档 300×300 口径）。
+  - **严格步进复核**：真实 `PlayerController` 沿 BFS 回溯路径行走时不再跳过航点；BFS 目标改为门外落点 `anchor + returnOffset`（已验证在触发圈外且不嵌入碰撞），到达后再沿正门方向走进触发圈；到门时要求 `grounded`（不允许借下落判定到达）。
+  - **可玩性指标真实化**：`deaths` 由三段模拟中实际观察到的玩家死亡累计；移除硬编码 `firstBuilding`，改为 `targetDoor=gate_windwatch`（脚本目标）；`--playtrace` 打印入口说明，注释与行为一致（与 `--game-selftest` 同入口并输出 `[metrics]` 行）。
+  - **验证口径诚实化**：风线脚本为 headless 组件级基线（真实 `InputState` + `PlayerController` + `CombatRuntime`/`AiRuntime`/`BossRuntime`/`PuzzleRuntime`），不经过 GL 场景切换与 `GameSession` 的门口/交互半径判定；文档明确标注该边界，真实端到端集成测试留待后续阶段（A1 门控会新增纯逻辑门判定自检）。
+- **改了哪些路径**：`代码/ThreeTower/src/game/selftest.cpp`、`代码/ThreeTower/src/main.cpp`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
+- **验证**：MinGW 构建通过；`ThreeTower.exe --game-selftest` **227 PASS / 0 failure(s)**；BFS 路径长度：风车 52m / 水车 41m / 烽火塔 198m / 风语哨垒 140m / 潮闸堡 150m / 余烬岗 114m；6 条真实步进全部到达；风线脚本 0 死亡。
+
 ## 2026-12-23 · test: 可玩性阶段 0 — 地形可达性 BFS 与风线全流程脚本基线（E1/E2）
 
 - **做了什么**：执行 `docs/可玩性审查与修复方案.md` 阶段 0，建立“可通关 + 可玩性指标”验证基线。
-  - **E1 地形可达性 BFS**（`selftest.cpp`）：1m 栅格（300×300）、保守坡度 38°（按 0.1m 实际步长采样局部坡度，与 `PlayerController` 的 42° 上限同口径）、胶囊 r0.6 推离外景 `COL_*`；从村庄 BFS/Dijkstra 到 6 个门/闸门锚点，输出路径长度（风车 52m / 水车 39m / 烽火塔 195m / 风语哨垒 139m / 潮闸堡 147m / 余烬岗 114m），断言全部可达。
+  - **E1 地形可达性 BFS**（`selftest.cpp`）：1m 栅格（299×299，300m 范围两侧各留 1m 边距）、保守坡度 38°（按 0.1m 实际步长采样局部坡度，与 `PlayerController` 的 42° 上限同口径）、胶囊 r0.6 推离外景 `COL_*`；从村庄 BFS/Dijkstra 到 6 个门/闸门锚点，输出路径长度（风车 52m / 水车 39m / 烽火塔 195m / 风语哨垒 139m / 潮闸堡 147m / 余烬岗 114m），断言全部可达。
   - **真实步进复核**：用真实 `PlayerController`（室外地形 + `CollisionWorld`）沿 BFS 路径从村庄步行到 6 个门锚点，全部进入触发半径；确认在 42° 坡度限制下三条山顶堡垒线可通行，**无需放宽 `maxSlopeDeg`**。
-  - **风线全流程脚本 Agent**：真实 `InputState` + `PlayerController` + `CombatRuntime` + `AiRuntime` + `BossRuntime` + `PuzzleRuntime` 驱动：村庄步行 23.2s 到风语哨垒门 → S4 4 杂兵（右键轻按基础风弹 + 风筝走位，10.6s，0 受伤）→ 风铃门（基础风依次命中 3 铃，`PuzzleRuntime` 解开 `S4_bell_gate`）→ 队长信使长（风弹 + 风筝 9m，21.2s 击败 `boss:S4_captain`）→ `S4_orb_wind` 取风之宝珠 → S1 风轮 / 升降台 / 木箱 / 核心门（真实风弹推进进度谜题 + 真实交互，`S1:core_open`）→ 老磨盘（真实长按蓄力强化风通道破 3 根须 → 输出窗口 → 二轮 → 狂怒补刀，77.8s 击败 `boss:S1_millstone`，`clean[0]`）；全程 0 死亡。
+  - **风线组件级全流程脚本 Agent（headless）**：真实 `InputState` + `PlayerController` + `CombatRuntime` + `AiRuntime` + `BossRuntime` + `PuzzleRuntime` 驱动：村庄步行 23.2s 到风语哨垒门 → S4 4 杂兵（右键轻按基础风弹 + 风筝走位，10.6s，0 受伤）→ 风铃门（基础风依次命中 3 铃，`PuzzleRuntime` 解开 `S4_bell_gate`）→ 队长信使长（风弹 + 风筝 9m，21.2s 击败 `boss:S4_captain`）→ `S4_orb_wind` 取风之宝珠 → S1 风轮 / 升降台 / 木箱 / 核心门（真实风弹推进进度谜题 + 真实交互，`S1:core_open`）→ 老磨盘（真实长按蓄力强化风通道破 3 根须 → 输出窗口 → 二轮 → 狂怒补刀，77.8s 击败 `boss:S1_millstone`，`clean[0]`）；全程 0 死亡。
   - **可玩性指标**：自检尾部输出 `[metrics] wind-line flow: ...` 可读指标行；`main.cpp` 新增 `--playtrace` 开关（与 `--game-selftest` 同入口，便于后续回归对比）。
 - **改了哪些路径**：`代码/ThreeTower/src/game/selftest.cpp`、`代码/ThreeTower/src/main.cpp`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
 - **验证**：MinGW g++ 构建通过；`ThreeTower.exe --game-selftest` **227 PASS / 0 failure(s)**（新增 3 条：BFS 可达 / 真实步进 6 门 / 风线全流程）；`--playtrace` 同入口输出指标行。既有 224 项断言全部保持通过。

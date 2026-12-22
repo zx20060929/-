@@ -3878,6 +3878,25 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 return std::pair<int, int>(cx, cy);
             };
             auto cellIndex = [&](int cx, int cy) { return static_cast<size_t>(cy) * static_cast<size_t>(gw) + static_cast<size_t>(cx); };
+            // 外景 COL 网格 XY 包围盒（扩展 1.5m）：仅靠近建筑/堡垒的边需要逐段胶囊扫掠，
+            // 避免对 299x299 全图每条边做昂贵的三角形查询。
+            struct ColBounds { float x0, x1, y0, y1; };
+            std::vector<ColBounds> colBounds;
+            for (const ColMesh& cm : outdoorColMeshes) {
+                if (cm.tris.empty()) continue;
+                ColBounds b{1.0e9f, -1.0e9f, 1.0e9f, -1.0e9f};
+                for (const glm::vec3& v : cm.tris) {
+                    b.x0 = std::min(b.x0, v.x); b.x1 = std::max(b.x1, v.x);
+                    b.y0 = std::min(b.y0, v.y); b.y1 = std::max(b.y1, v.y);
+                }
+                b.x0 -= 1.5f; b.x1 += 1.5f; b.y0 -= 1.5f; b.y1 += 1.5f;
+                colBounds.push_back(b);
+            }
+            auto nearCol = [&](float x, float y) {
+                for (const ColBounds& b : colBounds)
+                    if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return true;
+                return false;
+            };
             const size_t total = static_cast<size_t>(gw) * static_cast<size_t>(gh);
             std::vector<float> hgt(total, 0.0f);
             std::vector<unsigned char> walk(total, 0);   // 0 未知 / 1 可走 / 2 阻挡
@@ -3956,9 +3975,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         const float stepLen = kCell * ((dir[0] != 0 && dir[1] != 0) ? 1.41421356f : 1.0f);
                         // 与 PlayerController 一致：按 0.1m 实际步长采样坡度（1m 栅格高度差会掩盖局部陡坡）。
                         bool edgeOk = true;
+                        const glm::vec3 from(cellX(cx), cellY(cy), hgt[static_cast<size_t>(ci)]);
+                        const glm::vec3 to(cellX(nx), cellY(ny), hgt[static_cast<size_t>(ni)]);
                         {
-                            const glm::vec3 from(cellX(cx), cellY(cy), hgt[static_cast<size_t>(ci)]);
-                            const glm::vec3 to(cellX(nx), cellY(ny), hgt[static_cast<size_t>(ni)]);
                             const int subs = std::max(1, static_cast<int>(std::ceil(stepLen / 0.1f)));
                             float prevH = from.z;
                             for (int k = 1; k <= subs; ++k) {
@@ -3975,6 +3994,24 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             }
                         }
                         if (!edgeOk) continue;
+                        // 沿边逐段（0.5m）胶囊扫掠：防止窄 COL 几何落在格点之间被漏检。
+                        if (nearCol((from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f)) {
+                            const int cs = std::max(1, static_cast<int>(std::ceil(stepLen / 0.5f)));
+                            for (int k = 0; k <= cs && edgeOk; ++k) {
+                                const float t = static_cast<float>(k) / static_cast<float>(cs);
+                                const float px = from.x + (to.x - from.x) * t;
+                                const float py = from.y + (to.y - from.y) * t;
+                                glm::vec3 cp(px, py, terrain.heightAt(px, py));
+                                const glm::vec3 before = cp;
+                                glm::vec3 cvel(0.0f);
+                                bool cceil = false;
+                                outdoorWorld.resolveCapsule(cp, 0.6f, 1.7f, cvel, true, cceil);
+                                const float push = std::sqrt((cp.x - before.x) * (cp.x - before.x) +
+                                                             (cp.y - before.y) * (cp.y - before.y));
+                                if (push > 0.20f) edgeOk = false;
+                            }
+                            if (!edgeOk) continue;
+                        }
                         const float nd = cur.first + stepLen;
                         if (dist[static_cast<size_t>(ni)] < 0.0f || nd + 1.0e-4f < dist[static_cast<size_t>(ni)]) {
                             dist[static_cast<size_t>(ni)] = nd;
@@ -3996,8 +4033,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         continue;
                     }
                     const glm::vec3 a = ait->second;
-                    auto [acx, acy] = cellOf(a.x, a.y);
-                    const int r = static_cast<int>(std::ceil(door.radius + 1.0f));
+                    // 目标 = 门外落点（anchor + returnOffset，已验证在触发圈外且不嵌入碰撞），
+                    // 再由真实步进沿正门方向走进触发圈（避免 BFS 终点贴进墙体/台阶内侧）。
+                    const glm::vec2 approach(a.x + door.returnOffset.x, a.y + door.returnOffset.y);
+                    auto [acx, acy] = cellOf(approach.x, approach.y);
+                    const int r = 3;
                     int bestIdx = -1;
                     float bestPath = 1.0e30f;
                     float bestHoriz = 1.0e30f;
@@ -4010,10 +4050,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             if (dist[static_cast<size_t>(idx)] < 0.0f) continue;
                             const float px = cellX(cx);
                             const float py = cellY(cy);
-                            const float hd = std::sqrt((px - a.x) * (px - a.x) + (py - a.y) * (py - a.y));
-                            if (hd > door.radius + 0.75f) continue;
+                            const float hd = std::sqrt((px - approach.x) * (px - approach.x) +
+                                                       (py - approach.y) * (py - approach.y));
+                            if (hd > 1.5f) continue;
                             if (std::fabs(hgt[static_cast<size_t>(idx)] - a.z) > 3.5f) continue;
-                            if (dist[static_cast<size_t>(idx)] < bestPath) {
+                            if (hd < bestHoriz - 0.05f ||
+                                (std::fabs(hd - bestHoriz) <= 0.05f && dist[static_cast<size_t>(idx)] < bestPath)) {
                                 bestPath = dist[static_cast<size_t>(idx)];
                                 bestIdx = idx;
                                 bestHoriz = hd;
@@ -4042,10 +4084,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     auto ait = outdoorAnchorWorld.find(door.anchor);
                     if (ait == outdoorAnchorWorld.end()) { walkOk = false; continue; }
                     const glm::vec3 a = ait->second;
-                    auto [acx, acy] = cellOf(a.x, a.y);
-                    const int r = static_cast<int>(std::ceil(door.radius + 1.0f));
+                    const glm::vec2 approach(a.x + door.returnOffset.x, a.y + door.returnOffset.y);
+                    auto [acx, acy] = cellOf(approach.x, approach.y);
+                    const int r = 3;
                     int bestIdx = -1;
                     float bestPath = 1.0e30f;
+                    float bestHoriz = 1.0e30f;
                     for (int dy = -r; dy <= r; ++dy) {
                         for (int dx = -r; dx <= r; ++dx) {
                             const int cx = acx + dx;
@@ -4055,12 +4099,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             if (dist[static_cast<size_t>(idx)] < 0.0f) continue;
                             const float px = cellX(cx);
                             const float py = cellY(cy);
-                            const float hd = std::sqrt((px - a.x) * (px - a.x) + (py - a.y) * (py - a.y));
-                            if (hd > door.radius + 0.75f) continue;
+                            const float hd = std::sqrt((px - approach.x) * (px - approach.x) +
+                                                       (py - approach.y) * (py - approach.y));
+                            if (hd > 1.5f) continue;
                             if (std::fabs(hgt[static_cast<size_t>(idx)] - a.z) > 3.5f) continue;
-                            if (dist[static_cast<size_t>(idx)] < bestPath) {
+                            if (hd < bestHoriz - 0.05f ||
+                                (std::fabs(hd - bestHoriz) <= 0.05f && dist[static_cast<size_t>(idx)] < bestPath)) {
                                 bestPath = dist[static_cast<size_t>(idx)];
                                 bestIdx = idx;
+                                bestHoriz = hd;
                             }
                         }
                     }
@@ -4085,7 +4132,6 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     size_t wp = 0;
                     bool reached = false;
                     int stuck = 0;
-                    int skipBudget = 6;
                     const int kMaxSteps = 60 * 120;   // 120s 足够覆盖 150m 路径
                     for (int step = 0; step < kMaxSteps; ++step) {
                         const glm::vec3 p = wpc.state().pos;
@@ -4099,15 +4145,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             else break;
                         }
                         glm::vec2 target = path[wp];
-                        // 接近门锚点（≤8m）或已到路径末端时直接朝锚点走，保证进入触发半径。
-                        if (hdNow <= 8.0f || wp + 1 >= path.size()) target = glm::vec2(a.x, a.y);
+                        // 严格跟随 BFS 回溯路径到门外落点；末端航点后沿正门方向走进触发圈。
+                        if (wp + 1 >= path.size()) target = glm::vec2(a.x, a.y);
                         glm::vec2 to = target - glm::vec2(p.x, p.y);
                         const float len = std::sqrt(to.x * to.x + to.y * to.y);
                         if (len < 1.0e-4f) { break; }
                         glm::vec2 dir = to / len;
-                        // 卡住时尝试侧向绕行（±60°），再不行跳过当前航点。
-                        if (stuck > 20) {
-                            const float ang = ((stuck / 20) % 2 == 0 ? 1.0f : -1.0f) * 1.0471976f;
+                        // 卡住时沿墙滑动：依次尝试 ±45° / ±90° / ±135° / 180° 方向绕角。
+                        if (stuck > 10) {
+                            static const float kDetour[8] = {0.7853982f, -0.7853982f, 1.5707963f, -1.5707963f,
+                                                             2.3561945f, -2.3561945f, 3.1415927f, 0.0f};
+                            const int phase = (stuck - 11) / 15;
+                            const float ang = kDetour[phase % 8];
                             const float cs = std::cos(ang), sn = std::sin(ang);
                             dir = glm::vec2(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
                         }
@@ -4118,31 +4167,23 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         const float moved = std::sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
                         if (moved < 0.005f) {
                             ++stuck;
-                            if (stuck > 150) {
-                                if (skipBudget > 0 && wp + 1 < path.size()) {
-                                    ++wp;
-                                    --skipBudget;
-                                    stuck = 0;
-                                } else {
-                                    break;
-                                }
-                            }
+                            if (stuck > 150) break;
                         } else {
                             stuck = 0;
                         }
                         const float hd = std::sqrt((q.x - a.x) * (q.x - a.x) + (q.y - a.y) * (q.y - a.y));
-                        if (hd <= door.radius && std::fabs(q.z - a.z) <= 3.5f) { reached = true; break; }
+                        if (hd <= door.radius && std::fabs(q.z - a.z) <= 3.5f && wpc.state().grounded) { reached = true; break; }
                     }
                     if (!reached) {
                         const glm::vec3 q = wpc.state().pos;
                         const float hd = std::sqrt((q.x - a.x) * (q.x - a.x) + (q.y - a.y) * (q.y - a.y));
-                        if (hd <= door.radius && std::fabs(q.z - a.z) <= 3.5f) reached = true;
+                        if (hd <= door.radius && std::fabs(q.z - a.z) <= 3.5f && wpc.state().grounded) reached = true;
                     }
                     if (!reached) {
                         walkOk = false;
                         const glm::vec3 q = wpc.state().pos;
                         const glm::vec2 tw = (wp < path.size()) ? path[wp] : glm::vec2(0.0f);
-                        walkDetail += fmtv("%s:STUCK(%.0f,%.0f,wp=%zu/%zu,tw=%.0f,%.0f,slope=%d,gr=%d) ", door.id.c_str(),
+                        walkDetail += fmtv("%s:STUCK(%.2f,%.2f,wp=%zu/%zu,tw=%.2f,%.2f,slope=%d,gr=%d) ", door.id.c_str(),
                                            static_cast<double>(q.x), static_cast<double>(q.y), wp, path.size(),
                                            static_cast<double>(tw.x), static_cast<double>(tw.y),
                                            wpc.state().blockedBySlope ? 1 : 0, wpc.state().grounded ? 1 : 0);
@@ -4170,6 +4211,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 bool f1 = flowOk, f2 = false, f3 = false, f4 = false, f5 = false;
                 float walkTime = 0.0f, minionTime = 0.0f, captainTime = 0.0f, millstoneTime = 0.0f;
                 int damageTakenHalf = 0;
+                int deaths = 0;
                 const SceneDef* s4def = world.findScene("scene_wind_outpost");
                 const SceneDef* s1def = world.findScene("scene_windmill");
                 TextData flowTexts;
@@ -4325,6 +4367,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         minionTime += kDt;
                     }
                     f2 = ok && c.actors().aliveCount() == 0 && !c.snapshot().player.dead;
+                    if (c.snapshot().player.dead) ++deaths;
                     damageTakenHalf += 10 - c.snapshot().player.hpHalf;
                     flowDetail += fmtv("minions=%d(hits=%d,hp=%d,t=%.1fs) ", f2 ? 1 : 0, aiHits,
                                        c.snapshot().player.hpHalf, static_cast<double>(minionTime));
@@ -4522,6 +4565,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             c.drainMeleeSwingEvents();
                             captainTime += kDt;
                         }
+                        if (c.snapshot().player.dead) ++deaths;
                         damageTakenHalf += 10 - c.snapshot().player.hpHalf;
                         bool orbOk = false;
                         if (defeated) {
@@ -4792,6 +4836,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         flowDetail += fmtv("millstone=%d(defeat=%d,win=%d,clean=%d,t=%.1fs) ",
                                            (flagOk && cleanOk) ? 1 : 0, defeat ? 1 : 0, firstWindow ? 1 : 0,
                                            cleanOk ? 1 : 0, static_cast<double>(millstoneTime));
+                        if (c.snapshot().player.dead) ++deaths;
                         damageTakenHalf += 10 - c.snapshot().player.hpHalf;
                     }
                 }
@@ -4799,9 +4844,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 ch.check(flowPass,
                          "E1: wind-line scripted flow (real InputState+PlayerController+Combat/AI/Boss/Puzzle): walk -> 4 minions -> bells -> captain -> orb -> S1 chain -> millstone -> flag",
                          flowDetail);
-                std::printf("[metrics] wind-line flow: walk=%.1fs minions=%.1fs captain=%.1fs millstone=%.1fs damageTakenHalf=%d deaths=0 firstBuilding=windwatch\n",
+                std::printf("[metrics] wind-line flow: walk=%.1fs minions=%.1fs captain=%.1fs millstone=%.1fs damageTakenHalf=%d deaths=%d targetDoor=gate_windwatch\n",
                             static_cast<double>(walkTime), static_cast<double>(minionTime),
-                            static_cast<double>(captainTime), static_cast<double>(millstoneTime), damageTakenHalf);
+                            static_cast<double>(captainTime), static_cast<double>(millstoneTime), damageTakenHalf,
+                            deaths);
                 std::fflush(stdout);
                 std::filesystem::remove_all(fdir, fec);
             }

@@ -515,7 +515,7 @@ int main(int argc, char** argv)
         } else if (std::strcmp(argv[i], "--game-selftest") == 0) {
             gameSelftest = true;
         } else if (std::strcmp(argv[i], "--playtrace") == 0) {
-            // 可玩性指标基线：与 --game-selftest 相同入口，额外输出 [metrics] 行（脚本风线通关）。
+            // 可玩性指标基线入口：当前与 --game-selftest 等价（自检尾部输出 [metrics] 指标行）。
             playtrace = true;
             gameSelftest = true;
         } else if (std::strcmp(argv[i], "--new") == 0) {
@@ -534,6 +534,7 @@ int main(int argc, char** argv)
 
     // Headless gameplay self-test (no window / GL required).
     if (gameSelftest) {
+        if (playtrace) std::printf("[playtrace] running gameplay selftest with metrics output\n");
         fs::path rt = findAssetRoot();
         if (rt.empty()) { std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n"); return 1; }
         fs::path terrainMeta = rt / L"资源" / L"模型" / L"ThreeTowers" / L"terrain" / L"terrain_meta.json";
