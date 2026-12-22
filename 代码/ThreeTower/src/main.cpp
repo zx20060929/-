@@ -562,6 +562,7 @@ int main(int argc, char** argv)
         glfwTerminate();
         return 1;
     }
+    if (gameMode) glfwSetWindowSizeLimits(window, 960, 540, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwMakeContextCurrent(window);
 #ifdef _WIN32
     // PT-02：游戏窗口禁用 IME（窗口失焦/恢复时再确保一次）。
@@ -1203,7 +1204,7 @@ int main(int argc, char** argv)
         float dt = (float)(now - lastT);
         lastT = now;
         if (dt > 0.1f) dt = 0.1f;
-        view.animTime += dt;
+        if (!gameMode || !gameSession.worldFrozenForRender()) view.animTime += dt;
         if (view.clean[0]) view.angleWindmill += dt * 0.65f;
         if (view.clean[1]) view.angleWatermill += dt * 0.55f;
         view.angleVane += dt * 0.35f;

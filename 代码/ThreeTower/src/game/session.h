@@ -62,6 +62,8 @@ public:
     // 暂停菜单「退出游戏」后由 main.cpp 轮询关闭窗口。
     bool quitRequested() const { return quitRequested_; }
     bool paused() const { return paused_; }
+    // P2 审查修复：轮盘 / 叙事 / 对话 / 日记 / 暂停 / 主菜单期间冻结着色器世界时钟（草风摆 / 河水）。
+    bool worldFrozenForRender() const;
     // 全局设置（暂停菜单可改；测试/外部读取用）。
     float mouseSensitivity() const { return mouseSensitivity_; }
     bool debugHudVisible() const { return debugHudVisible_; }

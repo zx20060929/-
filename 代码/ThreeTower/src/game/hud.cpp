@@ -844,6 +844,11 @@ void drawWheel(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
             std::string stateText;
             if (!hasOrb) {
                 stateText = "未得宝珠 · 仅基础";
+                if (snap.cooldown > 0.0f) {
+                    char buf[32];
+                    std::snprintf(buf, sizeof(buf), " · 冷却 %.1fs", static_cast<double>(snap.cooldown));
+                    stateText += buf;
+                }
             } else if (snap.cooldown > 0.0f) {
                 char buf[48];
                 std::snprintf(buf, sizeof(buf), "宝珠 · 冷却 %.1fs", static_cast<double>(snap.cooldown));

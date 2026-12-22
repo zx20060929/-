@@ -1873,8 +1873,16 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     }
 
     // ---- P2：Tab 元素轮盘（按住 Tab 打开并冻结世界；1/2/3 选元素立即提交；4 / Esc / 松开 Tab 取消）----
+    auto recenterCursor = [&]() {
+        if (!cursorCaptured_) return;
+        int ww = 0, wh = 0;
+        glfwGetWindowSize(window, &ww, &wh);
+        if (ww > 0 && wh > 0) glfwSetCursorPos(window, double(ww) * 0.5, double(wh) * 0.5);
+        skipMouse_ = true;
+    };
     if (!wheel_.open() && input_.pressed(Action::Wheel) && wheel_.tryOpen(wheelCanOpen())) {
         audio_.play(Sfx::UiOpen, 0.7f);
+        recenterCursor();
         input_.consumeEdges();
         return;   // 轮盘开启帧也不推进模拟 / 相机 / 鼠标视角
     }
@@ -1888,10 +1896,12 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         wi.tabHeld = input_.held(Action::Wheel);
         const WheelRuntime::Result res = wheel_.tick(wi);
         if (res == WheelRuntime::Result::Open) {
+            skipMouse_ = true;   // 轮盘期间鼠标位移不计入相机；关闭时重置中心 + 跳帧
             input_.consumeEdges();
             return;   // 轮盘保持打开：世界、VFX、角色动画与鼠标视角全部冻结
         }
         applyWheelResult(res);
+        recenterCursor();
         input_.consumeEdges();   // 关闭帧丢弃全部边沿，不补发 LMB/RMB 等
         updateCamera(dt);
         return;
@@ -2152,6 +2162,19 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                         }
                     }
                 } else if (meleeReturnTimer_ > 0.0f) {
+                    const float mul = glm::length(move);
+                    if (mul > 1.0e-4f) {
+                        // 回转窗口内移动方向改变：以当前朝向为起点重定向，避免窗口结束后突变。
+                        const float desired = std::atan2(move.x, -move.y);
+                        float dd = desired - meleeReturnToYaw_;
+                        while (dd > kPi) dd -= 2.0f * kPi;
+                        while (dd < -kPi) dd += 2.0f * kPi;
+                        if (std::fabs(dd) > 0.01f) {
+                            meleeReturnFromYaw_ = player_.state().yaw;
+                            meleeReturnToYaw_ = desired;
+                            meleeReturnTimer_ = 0.08f;
+                        }
+                    }
                     meleeReturnTimer_ = std::max(0.0f, meleeReturnTimer_ - kStep);
                     const float k = 1.0f - meleeReturnTimer_ / 0.08f;
                     float rd = meleeReturnToYaw_ - meleeReturnFromYaw_;
@@ -3452,6 +3475,12 @@ void GameSession::closeDialogue()
     dialogueOpen_ = false;
     dialogueId_.clear();
     dialogueReplyOption_ = -1;
+}
+
+bool GameSession::worldFrozenForRender() const
+{
+    return titleMenu_ || storyActive_ || dialogueOpen_ || diaryOpen_ || paused_ || fade_.active() ||
+           wheel_.open();
 }
 
 bool GameSession::wheelCanOpen() const
