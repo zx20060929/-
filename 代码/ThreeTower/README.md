@@ -12,7 +12,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 1. VS 打开 `ThreeTower.slnx`，平台选 **x64**（工具集 v145），F5 运行（1280×720 + ImGui 面板）。注意 `x64/` 被 `.gitignore` 忽略，clone 后需先构建，仓库里没有现成 exe。
 2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，109 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
 3. 游戏模式（M1c）：`ThreeTower.exe --game`（显示标题主菜单：新游戏 / 继续；若存在 `saves/save.json` 可继续恢复存档；`--new` 跳过主菜单从开场叙事开始新游戏、`--spawn` 直接出生）；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并打开正式菜单（继续 / 回到最近检查点 / 鼠标灵敏度 / 音效音量 / 退出）；H 开关底部操作提示；F3 切换调试信息面板（默认隐藏）。
-4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，200 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
+4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，204 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
 
 ## 已实现
 
@@ -29,10 +29,11 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
   - `save`：版本化 JSON 存档（`saves/save.json`，`--save` 可覆盖；临时文件 + 原子替换；坏档/版本不符回退新游戏；Windows 覆盖旧档时失败不删旧文件）。
   - `glbscan`：无 GL 的 glb 元数据/锚点 extras/`COL_*` 扫描（`--game-selftest` 校验真实的 6 室内 + 6 外景入口与碰撞）。
   - `vfx`：世界空间 VFX 运行时（纯逻辑，可 headless 自检）——带纹理粒子、贴地冲击环、带状光束、伤害飘字、屏幕震动 / 命中停顿 / 全屏闪光；三系施法预设（枪口闪光、弹体拖尾、命中冲击、蓄力汇聚、强化通道流、受击 / 翻滚尘土 / 落地 / 拾取 / 蒸汽 / 水花）。
+  - `wheel`：P2 元素轮盘纯逻辑（Tab 门控 / 1–3 提交 / 4·Esc·松开取消）。
   - `audio`：轻量音效（WinMM `waveOut` 声部池 + 22kHz 单声道 WAV 自解码；22 个音效，未初始化 / 无音频设备时安全 no-op；CC0 + 1 个 CC BY 4.0，见 `资源/音效/CREDITS.md`）。
   - `hud`：正式 HUD——生命心 / 元素宝珠 + 冷却环 / 蓄力通道条 / Boss 顶部血条与阶段提示 / 敌人头顶血条与状态点 / 伤害与状态飘字 / 全屏闪光 / 受击红边 / 操作提示（约 30s 后淡出）/ 暂停菜单（可交互，含设置）；F3 调试信息面板默认隐藏。
   - `session`：60Hz 固定步长；懒加载室内场景与 0.35s 渐黑往返；checkpoint 自动存读档、坠落回最近 checkpoint；室内 7 锚点点光与光照预设、`OverlayState`/`nodeTints` 写入 `FrameState`、按场景更新 Actor（`Idle_loop`）；越肩第三人称跟随相机（目标=头顶 1.35m 向右肩偏移，室外 1.15m / 室内 0.65m，距离 4.6m 可滚轮 3–12m，室外高度图避障 / 室内 `raycast` 避墙）；施法从角色右手前方发出并收敛到屏幕准星世界瞄准点；`GLFW_CURSOR_DISABLED` 捕获鼠标；切场景 / 重生后移动锁直到松开方向键；门 / 出口触发锁存；切场景与重获焦点时解绑窗口 IME（中文输入法不再吞键）；元素连携（水火蒸发 +0.5 心清状态 / 风助火势把灼烧蔓延到 4m 内干燥敌人）与普通敌人近战前摇收缩红环预警；Esc 暂停菜单；复用 Nexo 蒙皮（`Idle`/`Walk`/`Run` 均为循环 clip，会话中按移动切换 `Run` 或 `Idle`）。
-  - `selftest`：`--game-selftest` 无窗口自检（200 项，含 M5 火线序列 / 动态 COL / AshGuard / 元素连携 / M6 菜单叙事对话 / P1 手势与近战 / PT-01/03/04/05/06 回归）。
+  - `selftest`：`--game-selftest` 无窗口自检（204 项，含 M5 火线序列 / 动态 COL / AshGuard / 元素连携 / M6 菜单叙事对话 / P1 手势与近战 / PT-01/03/04/05/06 回归）。
 - **主角 Nexo**：GPU 蒙皮 `Idle / Walk / Run`（加载时统一标记为循环，避免移动超过 clip 时长后停在末帧）；查看器模式下 WASD 在固定 z=10 平面移动；`--game` 模式由 `PlayerController` 驱动贴地 / 跳跃 / 相机。
 - **敌人（阶段 B 多蒙皮）**：`SkinnedInstance` 每实例独立骨架 / TBO / 播放状态；`loadSkinned()` 加载全部蒙皮网格与顶点色；`play()` 按名切 clip；`updateSkinned()` 循环 `*_loop`、一次性 clip 停末帧置 `finished`；`ANCHOR_*` 每帧随骨骼重算。
 - **ImGui 面板**：机位、显隐、建筑 / 堡垒状态、水位、光照、角色、敌人动画与覆盖层开关。
@@ -48,11 +49,13 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 | `--game`：Shift | 翻滚（0.4s 无敌帧） |
 | `--game`：鼠标左键 | 三段无元素近战普攻（单击一次；连续点击 1→2→3，第三段增伤与强击退） |
 | `--game`：鼠标右键 | 元素魔法：轻按释放基础弹体；按住达到蓄力时间且有对应宝珠 → 松开进入强化通道（无宝珠长按只发基础） |
+| `--game`：按住 Tab（轮盘） | 冻结世界；1/2/3 选择风/水/火并立即切换、关闭；4 / Esc / 松开 Tab 取消（保持当前元素）；轮盘内不派发其他 gameplay 输入 |
 | `--game`：E / 鼠标滚轮 | 交互（宝珠 / 日记 / 谜题 / 村庄 NPC 对话；对话中 1/2 选择选项、E/Esc 关闭） / 缩放距离 |
 | `--game`：H | 开关底部操作提示 |
 | `--game`：开场 / 终章字幕 | E / 空格 / Esc 跳过 |
 | `--game`：Esc | 暂停并打开菜单（继续 / 回到最近检查点 / 设置 / 退出）；对话中先关闭对话 |
 | `--game`：F3（调试） | 切换左上角调试信息面板（默认隐藏） |
+| `--game`：Tab + 1/2/3（轮盘内） | 选择风 / 水 / 火元素（4 或 Esc 或松开 Tab 取消） |
 
 ## 自检内容（`--selftest`）
 
@@ -60,7 +63,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 - 角色与 7 个敌人：关节数、网格数、clip 名与时长、采样无 NaN、`Idle/Walk/Run` 循环标志与超过两个周期仍持续播放、`Idle_loop` 首尾一致、一次性 clip 停末帧、锚点随骨骼位移
 - 无 GL 错误；输出 23 张 1280×720 截图（共 109 项 PASS）
 
-## 玩法自检（`--game-selftest`，无窗口，200 项）
+## 玩法自检（`--game-selftest`，无窗口，204 项）
 
 覆盖 M1a 地形与角色控制、M1b 碰撞/场景/存档、M1c 渲染补齐、M2–M5 战斗与三线谜题/Boss，以及 PT-01/03/04/05/06 试玩问题回归：
 
@@ -70,6 +73,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 - **战斗**：弹体扫掠三态命中（世界 / 地形 / 敌人）、蓄力通道、元素状态与灼烧 DoT、蒸发与扩散连携、翻滚无敌 / 受击 / 死亡重生
 - **Boss 与谜题**：敌人 FSM、Knight 盾挡、队长战、守护者破盾→输出窗口→二轮→Liberate、S1–S6 谜题链与动态 COL 对齐
 - **存档**：v1→v2 迁移、原子写、坏档 / 版本不匹配回退、Windows 锁档不丢旧档
+- **P2**：`WheelRuntime` 打开门控（存活/非暂停/渐黑/演出/日记/对话/标题/叙事/Idle/无手势）、1/2/3 提交、4/Esc/松开 Tab 取消、选择优先；会话级开场/对话禁开、切换元素、取消保持；P1 审查回归（暂停取消 pending/Charging 手势、按住恢复/松开均不补发）；`spells.json` 触发词 RMB_tap_release/RMB_hold_release 校验与旧 LMB 拒绝；轮盘 HUD 与最终操作提示
 - **P1**：输入 15 个 Action（LMB=普攻 / RMB=元素魔法 / Tab 与 1–4 轮盘模态键）；`player.json.melee` 校验与负向拒绝；RMB tap/hold 阈值边界/无宝珠回落/取消不补发；LMB 单发/按住不连打/连段与重置/弧与 LOS/自动转向/Knight 盾挡/Shade other 计数/无敌与伤害门/第三段伤害与击退/通道不被打断
 - **M6**：对话框 / 叙事句 / 4 个户外 NPC 交互 / 11 条日记覆盖与校验；无存档主菜单禁继续 + 新游戏写档与开场 3 句；存档检测与继续；对话 1/2 选项、reply 与关闭；H 提示开关；目标提示进度；三塔解放只触发一次终章并写 `m6:finale`
 - **PT 回归**：S6 台地支撑与侧向阻挡、S5 落水与浮桥通行、`MoveGate` 移动锁与重生锁、`VfxSystem` 生命周期与确定性、`ProjectileImpactEvent` 三态、20 贴图 + 22 音效资源完整性、音频未初始化 no-op
@@ -99,7 +103,7 @@ ThreeTower/
 │       ├── audio.h/.cpp    轻量音效（waveOut + WAV）
 │       ├── hud.h/.cpp      正式 HUD（血条 / 飘字 / 冷却环 / 暂停菜单 / F3 调试面板）
 │       ├── session.h/.cpp  游戏会话：输入、固定步长、场景切换、存档、OverlayState/tint、光照预设、越肩跟随相机、VFX/音效、Nexo 动画、HUD
-│       └── selftest.h/.cpp --game-selftest 无窗口自检（200 项）
+│       └── selftest.h/.cpp --game-selftest 无窗口自检（204 项）
 ├── 资源/玩法数据/     scenes.json、parts.json（55 个室内 PART_*）、spells.json、reactions.json、
 │                      enemies.json、player.json、targets.json、puzzles.json、texts.json
 ├── 资源/特效/         20 张 CC0 VFX 贴图（256×256 PNG）+ CREDITS.md

@@ -97,6 +97,8 @@ struct HudSnapshot {
     std::string dialogueText;
     std::vector<std::string> dialogueOptions;
     std::string dialogueReply;
+    // P2：Tab 元素轮盘（打开时只绘制轮盘 UI）
+    bool wheelOpen = false;
     float flashAlpha = 0.0f;         // 全屏闪光强度 0..1
     glm::vec3 flashColor{1.0f, 1.0f, 1.0f};
     bool showControlsHint = true;    // 底部操作提示（开场一段时间后淡出）

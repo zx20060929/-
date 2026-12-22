@@ -557,6 +557,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     dialogueOpen_ = false;
     dialogueId_.clear();
     dialogueReplyOption_ = -1;
+    wheel_.reset();
     updateActiveActors(0.0f);
     return true;
 }
@@ -576,6 +577,7 @@ void GameSession::beginTransition(const std::string& sceneId, const std::string&
 
 void GameSession::triggerRespawn(const std::string& toastText)
 {
+    wheel_.reset();
     moveGate_.lock();   // PT-05：重生后先松开方向键，避免按住 W 连续掉进同一个水池
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
@@ -1218,7 +1220,8 @@ void GameSession::handleCombatEvents()
             vfx_.blockSpark(shieldPos, facing);
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.15f), "格挡",
                            glm::vec4(0.78f, 0.82f, 0.88f, 1.0f), 0.85f, false, 0.6f);
-            audio_.play(Sfx::HitHeavy, 0.55f, 1.25f);
+            // 物理近战：格挡音效由 MeleeSwingEvent 统一播放一次，避免多目标重复叠加。
+            if (!e.physical) audio_.play(Sfx::HitHeavy, 0.55f, 1.25f);
             continue;
         }
         // 受击闪白 + 命中反馈（飘字 / 顿帧 / 震屏 / 音效 / 元素状态）。
@@ -1274,10 +1277,16 @@ void GameSession::handleCombatEvents()
         if (e.died) {
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.35f), "击破！",
                            glm::vec4(1.0f, 0.88f, 0.45f, 1.0f), 1.35f, true, 1.15f);
-            vfx_.projectileImpact(e.element, center, glm::vec3(0.0f, 0.0f, 1.0f), 1.25f, true);
-            vfx_.ring(sp.pos, 0.4f, 2.6f, 0.45f,
-                      e.physical ? glm::vec4(1.45f, 1.25f, 0.8f, 0.8f)
-                                 : VfxSystem::elementColor(e.element, 0.8f));
+            if (e.physical) {
+                // P1 审查修复：物理近战击杀用中性效果，不按当前元素播放弹体命中特效。
+                vfx_.burst(center, glm::vec4(1.6f, 1.4f, 0.85f, 0.95f), 14, 4.0f, 0.3f, VfxTex::Star, 0.45f,
+                           1.5f, 0.4f, 1.8f);
+                vfx_.ring(sp.pos, 0.4f, 2.6f, 0.45f, glm::vec4(1.45f, 1.25f, 0.8f, 0.8f));
+                vfx_.addFlash(0.05f, glm::vec3(1.0f, 0.9f, 0.7f), 0.14f);
+            } else {
+                vfx_.projectileImpact(e.element, center, glm::vec3(0.0f, 0.0f, 1.0f), 1.25f, true);
+                vfx_.ring(sp.pos, 0.4f, 2.6f, 0.45f, VfxSystem::elementColor(e.element, 0.8f));
+            }
             vfx_.addHitstop(0.075f);
             vfx_.addShake(0.08f, 0.26f);
             audio_.play(Sfx::EnemyHurt, 0.85f, 0.95f);
@@ -1296,8 +1305,7 @@ void GameSession::handleCombatEvents()
             vfx_.floatText(head, buf, col, big ? 1.15f : 0.95f, big, 0.85f);
             if (!charged) {
                 if (e.physical) {
-                    // 物理普攻：顿帧 / 震屏由 MeleeSwingEvent 统一结算；这里只补命中音效。
-                    audio_.play(Sfx::HitBody, 0.42f, 0.95f + 0.05f * e.meleeStage);
+                    // 物理普攻：顿帧 / 震屏 / 音效由 MeleeSwingEvent 统一结算一次，这里不重复播放。
                 } else {
                     const float heavy = big ? 1.0f : 0.6f;
                     vfx_.addHitstop(0.028f + 0.022f * heavy);
@@ -1313,7 +1321,7 @@ void GameSession::handleCombatEvents()
                            e.physical ? glm::vec4(0.96f, 0.93f, 0.84f, 1.0f)
                                       : glm::vec4(0.92f, 0.92f, 0.88f, 1.0f),
                            0.85f, false, 0.6f);
-            audio_.play(e.physical ? Sfx::HitBody : elementHitSfx(e.element), 0.5f, 1.0f);
+            if (!e.physical) audio_.play(elementHitSfx(e.element), 0.5f, 1.0f);
         }
         auto it = actorSkins_.find(aid);
         if (e.died) {
@@ -1598,6 +1606,9 @@ void GameSession::resetCombatFeedbackState()
     meleeTurnTimer_ = 0.0f;
     meleeTurnFromYaw_ = 0.0f;
     meleeTurnToYaw_ = 0.0f;
+    meleeReturnTimer_ = 0.0f;
+    meleeReturnFromYaw_ = 0.0f;
+    meleeReturnToYaw_ = 0.0f;
     hitStopFrozen_ = false;
 }
 
@@ -1618,6 +1629,7 @@ void GameSession::handleMeleeSwingEvents()
             meleeTurnTimer_ = 0.10f;
             meleeTurnFromYaw_ = from;
             meleeTurnToYaw_ = from + d;
+            meleeReturnTimer_ = 0.0f;
         }
         if (hitAny) {
             vfx_.addHitstop(m.hitStopSeconds[idx]);
@@ -1782,7 +1794,6 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     }
 
     // ---- input sampling ----
-    simTime_ += dt;
     input_.poll(window, true);
 
     // ---- M6：主菜单（标题画面）冻结世界，只处理按钮回调 ----
@@ -1861,9 +1872,41 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         return;
     }
 
+    // ---- P2：Tab 元素轮盘（按住 Tab 打开并冻结世界；1/2/3 选元素立即提交；4 / Esc / 松开 Tab 取消）----
+    if (!wheel_.open() && input_.pressed(Action::Wheel) && wheel_.tryOpen(wheelCanOpen())) {
+        audio_.play(Sfx::UiOpen, 0.7f);
+        input_.consumeEdges();
+        return;   // 轮盘开启帧也不推进模拟 / 相机 / 鼠标视角
+    }
+    if (wheel_.open()) {
+        WheelRuntime::Input wi;
+        wi.slot1 = input_.pressed(Action::WheelSlot1);
+        wi.slot2 = input_.pressed(Action::WheelSlot2);
+        wi.slot3 = input_.pressed(Action::WheelSlot3);
+        wi.slot4 = input_.pressed(Action::WheelSlot4);
+        wi.esc = input_.pressed(Action::Pause);
+        wi.tabHeld = input_.held(Action::Wheel);
+        const WheelRuntime::Result res = wheel_.tick(wi);
+        if (res == WheelRuntime::Result::Open) {
+            input_.consumeEdges();
+            return;   // 轮盘保持打开：世界、VFX、角色动画与鼠标视角全部冻结
+        }
+        applyWheelResult(res);
+        input_.consumeEdges();   // 关闭帧丢弃全部边沿，不补发 LMB/RMB 等
+        updateCamera(dt);
+        return;
+    }
+
+    // 非模态正常 gameplay 才推进程序化世界时钟（轮盘/叙事/对话/日记/主菜单冻结，暂停行为保持原样）。
+    simTime_ += dt;
+
     // ---- pause toggle (Esc) ----
     if (input_.pressed(Action::Pause)) {
         paused_ = !paused_;
+        if (paused_) {
+            // P1 审查修复：进入暂停立即取消右键 pending/Charging 手势（按住恢复也不补发）。
+            combat_.cancelPendingGesture();
+        }
         setCursorCaptured(window, !paused_);
         input_.consumeEdges();
         audio_.play(paused_ ? Sfx::UiOpen : Sfx::UiClose, 0.7f);
@@ -2095,11 +2138,27 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 }
                 player_.step(kStep, in);
                 if (meleeTurnTimer_ > 0.0f) {
-                    // P1：近战自动转向短促平滑（0.10s 过渡回朝向目标）。
+                    // P1：近战自动转向短促平滑（0.10s 过渡到目标朝向）。
                     meleeTurnTimer_ = std::max(0.0f, meleeTurnTimer_ - kStep);
                     const float k = 1.0f - meleeTurnTimer_ / 0.10f;
                     player_.state().yaw = meleeTurnFromYaw_ + (meleeTurnToYaw_ - meleeTurnFromYaw_) * k;
-                    if (meleeTurnTimer_ <= 0.0f) player_.state().yaw = meleeTurnToYaw_;
+                    if (meleeTurnTimer_ <= 0.0f) {
+                        player_.state().yaw = meleeTurnToYaw_;
+                        // 转向到位后若玩家正在移动，0.08s 平滑回到移动朝向（避免下一 tick 硬切）。
+                        if (glm::length(move) > 1.0e-4f) {
+                            meleeReturnTimer_ = 0.08f;
+                            meleeReturnFromYaw_ = meleeTurnToYaw_;
+                            meleeReturnToYaw_ = std::atan2(move.x, -move.y);
+                        }
+                    }
+                } else if (meleeReturnTimer_ > 0.0f) {
+                    meleeReturnTimer_ = std::max(0.0f, meleeReturnTimer_ - kStep);
+                    const float k = 1.0f - meleeReturnTimer_ / 0.08f;
+                    float rd = meleeReturnToYaw_ - meleeReturnFromYaw_;
+                    while (rd > kPi) rd -= 2.0f * kPi;
+                    while (rd < -kPi) rd += 2.0f * kPi;
+                    player_.state().yaw = meleeReturnFromYaw_ + rd * k;
+                    if (meleeReturnTimer_ <= 0.0f) player_.state().yaw = meleeReturnToYaw_;
                 }
                 hpHalf_ = pcs.hpHalf;
                 handleCombatEvents();
@@ -3256,6 +3315,7 @@ void GameSession::resetProgressForNewGame()
     diaryOpen_ = false;
     diaryKey_.clear();
     pendingTitleAction_ = 0;
+    wheel_.reset();
 }
 
 void GameSession::startNewGameFromTitle()
@@ -3394,6 +3454,72 @@ void GameSession::closeDialogue()
     dialogueReplyOption_ = -1;
 }
 
+bool GameSession::wheelCanOpen() const
+{
+    WheelOpenContext ctx;
+    ctx.alive = !combat_.snapshot().player.dead;
+    ctx.paused = paused_;
+    ctx.fade = fade_.active();
+    ctx.cinematic = cinematic_.active();
+    ctx.diary = diaryOpen_;
+    ctx.dialogue = dialogueOpen_;
+    ctx.title = titleMenu_;
+    ctx.story = storyActive_;
+    ctx.castPhase = static_cast<int>(combat_.snapshot().player.castPhase);
+    ctx.gesturePending = combat_.magicGesturePending();
+    return canOpenWheel(ctx);
+}
+
+void GameSession::applyWheelResult(WheelRuntime::Result res)
+{
+    switch (res) {
+    case WheelRuntime::Result::CommittedWind:
+        combat_.selectElement(Element::Wind);
+        audio_.play(Sfx::UiConfirm, 0.8f);
+        showToast(texts_.get("toast.element_wind"), 1.2f, 0);
+        break;
+    case WheelRuntime::Result::CommittedWater:
+        combat_.selectElement(Element::Water);
+        audio_.play(Sfx::UiConfirm, 0.8f);
+        showToast(texts_.get("toast.element_water"), 1.2f, 0);
+        break;
+    case WheelRuntime::Result::CommittedFire:
+        combat_.selectElement(Element::Fire);
+        audio_.play(Sfx::UiConfirm, 0.8f);
+        showToast(texts_.get("toast.element_fire"), 1.2f, 0);
+        break;
+    case WheelRuntime::Result::Cancelled:
+        audio_.play(Sfx::UiCancel, 0.7f);
+        break;
+    default:
+        break;
+    }
+}
+
+bool GameSession::debugWheelOpen()
+{
+    return wheel_.tryOpen(wheelCanOpen());
+}
+
+int GameSession::debugWheelInput(int slot, bool tabHeld)
+{
+    WheelRuntime::Input wi;
+    wi.slot1 = slot == 1;
+    wi.slot2 = slot == 2;
+    wi.slot3 = slot == 3;
+    wi.slot4 = slot == 4;
+    wi.tabHeld = tabHeld;
+    const WheelRuntime::Result res = wheel_.tick(wi);
+    switch (res) {
+    case WheelRuntime::Result::CommittedWind: applyWheelResult(res); return 1;
+    case WheelRuntime::Result::CommittedWater: applyWheelResult(res); return 2;
+    case WheelRuntime::Result::CommittedFire: applyWheelResult(res); return 3;
+    case WheelRuntime::Result::Cancelled: applyWheelResult(res); return 4;
+    case WheelRuntime::Result::Open: return 0;
+    default: return -1;
+    }
+}
+
 void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float& dist) const
 {
     if (cinematic_.active()) {
@@ -3510,6 +3636,7 @@ void GameSession::drawHud()
         }
     }
     snap.objective = objectiveText();
+    snap.wheelOpen = wheel_.open();
     if (diaryOpen_ && !diaryKey_.empty()) {
         snap.diaryTitle = texts_.get("ui.diary_title");
         snap.diaryText = texts_.get(diaryKey_);

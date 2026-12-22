@@ -117,9 +117,7 @@ struct MeleeSwingEvent {
     int blockedCount = 0;      // 被正面盾挡下的数量
     float knockbackSpeed = 0.0f; // 本次命中使用的最大击退速度（0 = 未击退）
     glm::vec3 origin{0.0f};    // 玩家脚底位置
-    glm::vec3 dir{0.0f, 1.0f, 0.0f}; // 实际挥击朝向（自动转向后）
     float yaw = 0.0f;          // 实际挥击朝向 yaw（0 = 面向 -Y）
-    glm::vec3 targetPos{0.0f}; // 自动选中的最近目标脚底（无则 origin + dir*range）
 };
 
 struct CombatSnapshot {
@@ -171,6 +169,8 @@ public:
     void debugGrantOrbs(unsigned mask);     // 设置 orbMask（测试用；会话正常走 tick 输入 orbMask）
     // 绕过无敌直接设置血量（夹紧 0..max，<=0 标记 dead；不会解除已有的 dead）。
     void debugSetHp(int hpHalf);            // 直接设置血量（夹紧 0..max，<=0 标记 dead）
+    // P2：轮盘提交选择元素（仅存活且 CastPhase::Idle 时生效）。
+    bool selectElement(Element element);
     // 测试用：手动请求一次基础施法 / 开始蓄力 / 释放蓄力（等价于输入边沿；供 headless 测试）。
     // debugCastBasic 等价于切换到 element 并按下一次 Basic（需存活、Idle、冷却结束、basic.hasDamage）。
     void debugCastBasic(Element element, const glm::vec3& origin, const glm::vec3& dir);

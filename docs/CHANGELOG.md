@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: P2 Tab 元素轮盘与模态时停（含 P1 审查修复）
+
+- **轮盘逻辑**：新增 `src/game/wheel.h/.cpp`（`WheelRuntime` + `canOpenWheel`）：仅 `alive && !paused && !fade && !cinematic && !diary && !dialogue && !title && !story && CastPhase::Idle && !gesturePending` 可打开；`1/2/3` 选风/水/火并立即提交关闭，`4`/Esc/松开 Tab（未选择）取消且不改元素，选择优先于同帧松开；关闭态无操作。`ThreeTower.vcxproj` 登记新源码。
+- **会话接入（`session.h/.cpp`）**：Tab `pressed` 打开（UI 开启音效）；打开期间早返回：不推进固定步（Combat/AI/Boss/Puzzle/部件补间/角色与敌人动画/击退/VFX/飘字/顿帧/震屏/游戏时钟 `simTime_`）、不处理鼠标 delta 与滚轮、不派发 WASD/跳跃/翻滚/交互/LMB/RMB/F2/F3，仅轮盘控制键生效并每帧清边沿；提交时 `CombatRuntime::selectElement` 切换元素（仅存活且 Idle 生效）；关闭帧消费全部边沿并返回，不补发攻击/施法。Esc 在轮盘打开时只关闭轮盘、下一次才暂停；标题/开场/对话/日记等模态分支先于轮盘；切场景/重生/新游戏重置 `wheel_`。暂停进入时立即 `cancelPendingGesture`（P1 审查修复，按住恢复也不补发）。`WheelOpenContext` 便于 headless 校验门控。
+- **HUD（`hud.h/.cpp`）**：`HudSnapshot.wheelOpen`；打开时只绘制遮罩与居中轮盘面板（风/水/火/取消 4 槽、数字标 1–4、当前元素金环高亮、宝珠/冷却/可蓄力状态或「未得宝珠 · 仅基础」、取消槽「保持当前元素」、底部键位说明）；不提供鼠标 hover/click。删除元素图标下常驻 `1/2/3` 键标；底部操作提示更新为最终文案（`LMB 普攻 · RMB 元素魔法（轻按基础、按住蓄力）· 按住 Tab + 1–3 选元素 · E 交互 …`）；暂停菜单按键说明同步轮盘。
+- **P1 审查修复**：`spells.json` 的 `controls.basic` 与各系 `basic.trigger` 改为 `RMB_tap_release`，`MagicData::parseCast` 校验合法词（旧的 `LMB` 被拒绝）；物理近战击杀改用中性 VFX（不再按当前元素播放弹体命中特效）；物理命中/格挡音效仅由 `MeleeSwingEvent` 每次挥击播放一次（消除每目标重复叠加）；自动转向到位后若在移动则 0.08s 平滑回移动朝向；`cancelPendingGesture` 补 `syncSnapshot`；移除 `MeleeSwingEvent` 未使用的 `dir/targetPos` 字段。
+- **自检**：`--game-selftest` 200 → **204 项**（新增 4 项：触发词元数据与旧 LMB 拒绝；轮盘状态机门控/提交/取消/优先级；会话级开场与对话禁用轮盘、1/2/3 提交元素、4/松开取消保持；P1 暂停取消 pending/Charging 手势且按住恢复/松开均不发射）。`--selftest` 23 图 / 109 项不变。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 204 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`；真实键鼠截图验证按住 Tab 轮盘显示（四槽/数字/状态/当前高亮）、轮盘中按 3 立即切换火元素并关闭、松开 Tab 取消。
+
 ## 2026-12-22 · feat: P1 输入重映射、RMB 手势与左键三段物理近战
 
 - **输入重映射**：`input.h/.cpp` 移除 `Basic/Charge/Wind/Water/Fire` 常驻动作，改为 `Melee`(LMB) / `Magic`(RMB) / `Wheel`(Tab) / `WheelSlot1..4`(1–4，仅轮盘/对话模态使用) 共 15 个 Action；不再有常驻 1/2/3 元素切换（P2 轮盘接入）。会话对话选项改用 `WheelSlot1/2`。

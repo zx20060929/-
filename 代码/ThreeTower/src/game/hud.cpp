@@ -189,7 +189,6 @@ void drawElementCluster(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFo
 {
     constexpr int kElementCount = 3;
     const char* const kLabels[kElementCount] = {"风", "水", "火"};
-    const char* const kKeys[kElementCount] = {"1", "2", "3"};
     const float iconRadius = 15.0f;
     const float spacing = 58.0f;
     const float cx = ds.x * 0.5f;
@@ -221,8 +220,7 @@ void drawElementCluster(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFo
 
         drawTextCentered(dl, font, 15.0f, ImVec2(center.x, center.y - 0.5f),
                          IM_COL32(246, 246, 246, hasOrb ? 245 : 135), kLabels[i]);
-        drawTextCentered(dl, font, 11.0f, ImVec2(center.x, center.y + 33.0f),
-                         IM_COL32(240, 240, 240, isCurrent ? 220 : 110), kKeys[i]);
+        // P2：元素不再有常驻 1/2/3 快捷切换提示（Tab 轮盘内才显示 1–4 编号）。
 
         if (!hasOrb) drawLockBadge(dl, ImVec2(center.x + 10.0f, center.y + 10.0f));
     }
@@ -367,7 +365,7 @@ void drawControlsHint(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont
     const float alpha = std::clamp(snap.controlsHintAlpha, 0.0f, 1.0f);
     if (alpha <= 0.01f) return;
     static const char* const kHint =
-        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 左键普攻 · 右键元素魔法（轻按基础/按住蓄力） · E 交互 · H 隐藏提示 · Esc 暂停";
+        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · LMB 普攻 · RMB 元素魔法（轻按基础、按住蓄力） · 按住 Tab + 1–3 选元素 · E 交互 · H 隐藏提示 · Esc 暂停";
 
     float fontSize = 14.0f;
     ImVec2 size = calcTextSize(font, fontSize, kHint);
@@ -435,6 +433,7 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
         ImGui::BulletText("Shift：翻滚（带无敌帧）");
         ImGui::BulletText("鼠标左键：三段无元素近战普攻（连续点击接续连击）");
         ImGui::BulletText("鼠标右键：元素魔法——轻按释放基础弹体，按住蓄力达标松开进入强化通道");
+        ImGui::BulletText("按住 Tab：打开元素轮盘；1/2/3 选择风/水/火，4 / Esc / 松开 Tab 取消（轮盘打开时世界冻结）");
         ImGui::BulletText("E：调查 / 拾取 / 对话 / 关闭手记");
         ImGui::BulletText("H：开关底部操作提示");
         ImGui::BulletText("滚轮：调整镜头距离；F3：调试信息");
@@ -789,6 +788,96 @@ void drawTitleMenu(HudSnapshot& snap, ImVec2 ds)
     ImGui::PopStyleVar(4);
 }
 
+// 18. P2：Tab 元素轮盘（风 / 水 / 火 / 取消；数字标记；当前元素高亮；宝珠与蓄力可用状态）
+void drawWheel(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (!snap.wheelOpen) return;
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(4, 6, 10, 168));
+    const float panelW = std::min(640.0f, ds.x - 80.0f);
+    const float panelH = 290.0f;
+    const float x = (ds.x - panelW) * 0.5f;
+    const float y = (ds.y - panelH) * 0.5f;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + panelW, y + panelH), IM_COL32(12, 15, 24, 238), 16.0f);
+    dl->AddRect(ImVec2(x, y), ImVec2(x + panelW, y + panelH), IM_COL32(240, 220, 170, 84), 16.0f, 0, 2.0f);
+    const char* title = "元素轮盘";
+    constexpr float kTitleSize = 24.0f;
+    const ImVec2 ts = calcTextSize(font, kTitleSize, title);
+    drawTextAt(dl, font, kTitleSize, ImVec2(x + (panelW - ts.x) * 0.5f, y + 20.0f),
+               IM_COL32(246, 236, 210, 250), title);
+    const char* sub = "按住 Tab 打开 · 世界已冻结";
+    constexpr float kSubSize = 13.0f;
+    const ImVec2 ss = calcTextSize(font, kSubSize, sub);
+    drawTextAt(dl, font, kSubSize, ImVec2(x + (panelW - ss.x) * 0.5f, y + 52.0f),
+               IM_COL32(210, 214, 224, 170), sub);
+
+    const char* labels[4] = {"风", "水", "火", "取消"};
+    const char* keys[4] = {"1", "2", "3", "4"};
+    const float slotR = 42.0f;
+    const float gap = panelW / 4.0f;
+    const float cy = y + 150.0f;
+    for (int i = 0; i < 4; ++i) {
+        const ImVec2 c(x + gap * (static_cast<float>(i) + 0.5f), cy);
+        const bool active = i == static_cast<int>(snap.element);
+        if (i < 3) {
+            const bool hasOrb = snap.hasOrb[i];
+            if (active) {
+                dl->AddCircle(c, slotR + 8.0f, IM_COL32(246, 226, 170, 230), 48, 3.0f);
+                dl->AddCircle(c, slotR + 3.5f, IM_COL32(246, 226, 170, 90), 48, 1.5f);
+            }
+            if (hasOrb) {
+                dl->AddCircleFilled(c, slotR, kElementColors[i], 48);
+                dl->AddCircleFilled(ImVec2(c.x - 12.0f, c.y - 14.0f), 10.0f, IM_COL32(255, 255, 255, 46), 20);
+            } else {
+                dl->AddCircleFilled(c, slotR, IM_COL32(22, 24, 30, 230), 48);
+                dl->AddCircleFilled(c, slotR - 1.0f, withAlpha(kElementColors[i], 64), 48);
+            }
+            dl->AddCircle(c, slotR, withAlpha(kColOutline, 235), 48, 2.0f);
+            drawTextCentered(dl, font, 24.0f, ImVec2(c.x, c.y - 1.0f),
+                             IM_COL32(248, 248, 248, hasOrb ? 250 : 150), labels[i]);
+            if (!hasOrb) drawLockBadge(dl, ImVec2(c.x + slotR - 10.0f, c.y + slotR - 12.0f));
+            // 数字标记
+            dl->AddCircleFilled(ImVec2(c.x, c.y + slotR + 18.0f), 12.0f, IM_COL32(26, 30, 40, 235), 24);
+            dl->AddCircle(ImVec2(c.x, c.y + slotR + 18.0f), 12.0f, IM_COL32(240, 226, 186, 120), 24, 1.2f);
+            drawTextCentered(dl, font, 14.0f, ImVec2(c.x, c.y + slotR + 17.0f), IM_COL32(246, 238, 214, 240),
+                             keys[i]);
+            // 宝珠 / 蓄力可用状态
+            std::string stateText;
+            if (!hasOrb) {
+                stateText = "未得宝珠 · 仅基础";
+            } else if (snap.cooldown > 0.0f) {
+                char buf[48];
+                std::snprintf(buf, sizeof(buf), "宝珠 · 冷却 %.1fs", static_cast<double>(snap.cooldown));
+                stateText = buf;
+            } else {
+                stateText = "宝珠 · 可蓄力";
+            }
+            if (active) stateText += " · 当前";
+            const ImVec2 st = calcTextSize(font, 12.0f, stateText.c_str());
+            drawTextAt(dl, font, 12.0f, ImVec2(c.x - st.x * 0.5f, c.y + slotR + 36.0f),
+                       active ? IM_COL32(246, 226, 170, 235) : IM_COL32(206, 212, 224, 200),
+                       stateText.c_str());
+        } else {
+            // 取消槽
+            dl->AddCircleFilled(c, slotR, IM_COL32(28, 30, 36, 230), 48);
+            dl->AddCircle(c, slotR, IM_COL32(220, 190, 160, 140), 48, 2.0f);
+            drawTextCentered(dl, font, 18.0f, ImVec2(c.x, c.y - 1.0f), IM_COL32(236, 226, 210, 230), labels[i]);
+            dl->AddCircleFilled(ImVec2(c.x, c.y + slotR + 18.0f), 12.0f, IM_COL32(26, 30, 40, 235), 24);
+            dl->AddCircle(ImVec2(c.x, c.y + slotR + 18.0f), 12.0f, IM_COL32(240, 226, 186, 120), 24, 1.2f);
+            drawTextCentered(dl, font, 14.0f, ImVec2(c.x, c.y + slotR + 17.0f), IM_COL32(246, 238, 214, 240),
+                             keys[i]);
+            const char* st = "保持当前元素";
+            const ImVec2 stSz = calcTextSize(font, 12.0f, st);
+            drawTextAt(dl, font, 12.0f, ImVec2(c.x - stSz.x * 0.5f, c.y + slotR + 36.0f),
+                       IM_COL32(206, 212, 224, 190), st);
+        }
+    }
+    const char* hint = "1 / 2 / 3 选择风 / 水 / 火并立即切换 · 4 / Esc / 松开 Tab 取消";
+    constexpr float kHintSize = 14.0f;
+    const ImVec2 hs = calcTextSize(font, kHintSize, hint);
+    drawTextAt(dl, font, kHintSize, ImVec2(x + (panelW - hs.x) * 0.5f, y + panelH - 30.0f),
+               IM_COL32(214, 218, 226, 190), hint);
+}
+
 } // namespace
 
 void drawHud(HudSnapshot& snap)
@@ -803,6 +892,11 @@ void drawHud(HudSnapshot& snap)
     if (snap.titleMenu) {
         drawFadeOverlay(dl, snap, ds);
         drawTitleMenu(snap, ds);
+        return;
+    }
+
+    if (snap.wheelOpen) {
+        drawWheel(dl, snap, ds, font);
         return;
     }
 

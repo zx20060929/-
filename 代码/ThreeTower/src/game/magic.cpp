@@ -178,7 +178,7 @@ bool parseCast(const json::Value& value, bool charged, const std::string& ctx,
         !readString(value, "appliesStatus", out.appliesStatus, true, error, ctx)) {
         return false;
     }
-    const char* expectedTrigger = charged ? "RMB_hold_release" : "LMB";
+    const char* expectedTrigger = charged ? "RMB_hold_release" : "RMB_tap_release";
     if (out.trigger != expectedTrigger) {
         error = ctx + ": trigger must be '" + expectedTrigger + "'";
         return false;

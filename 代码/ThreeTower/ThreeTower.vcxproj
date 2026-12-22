@@ -179,6 +179,7 @@
     <ClCompile Include="src\game\glbscan.cpp" />
     <ClCompile Include="src\game\vfx.cpp" />
     <ClCompile Include="src\game\audio.cpp" />
+    <ClCompile Include="src\game\wheel.cpp" />
     <ClCompile Include="src\game\session.cpp" />
     <ClCompile Include="src\game\selftest.cpp" />
     <ClCompile Include="third_party\glad\src\gl.c" />
@@ -213,6 +214,7 @@
     <ClInclude Include="src\game\glbscan.h" />
     <ClInclude Include="src\game\vfx.h" />
     <ClInclude Include="src\game\audio.h" />
+    <ClInclude Include="src\game\wheel.h" />
     <ClInclude Include="src\game\session.h" />
     <ClInclude Include="src\game\selftest.h" />
     <ClInclude Include="third_party\stb\stb_image.h" />

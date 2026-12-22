@@ -484,6 +484,7 @@ void CombatRuntime::cancelPendingGesture()
 {
     if (!rmbPending_ && player_.castPhase != CastPhase::Charging) return;
     cancelCasting();
+    syncSnapshot();
 }
 
 float CombatRuntime::meleeBaseDamage() const
@@ -618,9 +619,7 @@ void CombatRuntime::tryMeleeSwing(const CombatTickInput& in, const CombatQuery& 
     mev.stage = stage;
     mev.finisher = finisher;
     mev.origin = in.playerPos;
-    mev.dir = facing;
     mev.yaw = swingYaw;
-    mev.targetPos = targetIndex >= 0 ? actors_.spawn(targetIndex).pos : in.playerPos + facing * range;
 
     // 身前扇形：每个敌人每段只结算一次（LOS / 世界墙体阻挡不可穿透）。
     for (int i = 0; i < actors_.count(); ++i) {
@@ -1077,6 +1076,14 @@ void CombatRuntime::debugGrantOrbs(unsigned mask)
 {
     debugOrbMask_ = mask;
     lastOrbMask_ = mask;   // 同步清除上一次 tick 遗留的有效掩码，避免 debug 路径读到过期宝珠
+}
+
+bool CombatRuntime::selectElement(Element element)
+{
+    if (player_.dead || player_.castPhase != CastPhase::Idle) return false;
+    player_.element = element;
+    syncSnapshot();
+    return true;
 }
 
 void CombatRuntime::debugSetHp(int hpHalf)

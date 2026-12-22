@@ -32,6 +32,7 @@
 #include "game/texts.h"
 #include "game/vfx.h"
 #include "game/world.h"
+#include "game/wheel.h"
 #include "scene.h"
 
 struct GLFWwindow;
@@ -160,6 +161,13 @@ public:
     std::string objectiveText() const;
     bool controlsHintEnabled() const { return controlsHintEnabled_; }
     void debugToggleControlsHint() { controlsHintEnabled_ = !controlsHintEnabled_; }
+    // ---- P2 元素轮盘 debug 与自检入口 ----
+    bool debugWheelCanOpen() const { return wheelCanOpen(); }
+    bool debugWheelOpen();
+    // slot 1..4 = 数字键；0 = 仅 Tab 释放（tabHeld=false）；返回 WheelRuntime::Result 整数值。
+    int debugWheelInput(int slot, bool tabHeld);
+    bool debugWheelOpenState() const { return wheel_.open(); }
+    int debugElementIndex() const { return static_cast<int>(combat_.snapshot().player.element); }
 
 private:
     bool ensureSceneLoaded(const std::string& sceneId, std::string& error);
@@ -224,6 +232,9 @@ private:
     void openDialogue(const std::string& id);
     bool chooseDialogueOption(int idx);
     void closeDialogue();
+    // P2 元素轮盘
+    bool wheelCanOpen() const;
+    void applyWheelResult(WheelRuntime::Result res);
     // 按演出 id 直接应用其 endEffects（演出起不来时的兜底 / 重进场景时的幂等恢复）。
     void applyCinematicEndEffects(const std::string& id, bool restore);
     // 构建当前场景的战斗场景（ActorSpawn + targets.json 反应目标）并重置敌人动画。
@@ -323,6 +334,9 @@ private:
     float meleeTurnTimer_ = 0.0f;
     float meleeTurnFromYaw_ = 0.0f;
     float meleeTurnToYaw_ = 0.0f;
+    float meleeReturnTimer_ = 0.0f;     // 转向到位后平滑回移动朝向（0.08s）
+    float meleeReturnFromYaw_ = 0.0f;
+    float meleeReturnToYaw_ = 0.0f;
     bool channelActive_ = false;
     glm::vec3 channelOrigin_{0.0f};
     glm::vec3 channelDir_{0.0f, 1.0f, 0.0f};
@@ -397,6 +411,7 @@ private:
     std::string dialogueId_;
     int dialogueReplyOption_ = -1;                       // -1 选选项；>=0 显示 reply
     bool controlsHintEnabled_ = true;                    // H 开关底部操作提示
+    WheelRuntime wheel_;                                 // P2 Tab 元素轮盘（打开时冻结世界）
     CinematicRuntime cinematic_;                         // M3 演出时间线
     std::vector<PuzzleEffectDef> cinematicEndEffects_;   // 当前演出结束（或跳过后）效果
 

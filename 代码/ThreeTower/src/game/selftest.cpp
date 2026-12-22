@@ -5649,6 +5649,194 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
 
     // =====================================================================
+    // P2：Tab 元素轮盘、模态时停与 P1 审查修复回归
+    // =====================================================================
+    {
+        // 1) 触发词数据校验：基础=RMB_tap_release / 强化=RMB_hold_release；旧 LMB 坏值必须拒绝。
+        const SpellDef* fireSpell = magic.findSpell("fire");
+        const bool triggerMetaOk = fireSpell && fireSpell->basic.trigger == "RMB_tap_release" &&
+                                   fireSpell->charged.trigger == "RMB_hold_release";
+        const std::filesystem::path p2Dir = std::filesystem::temp_directory_path() /
+                                            "threetower_p2_selftest";
+        std::error_code p2ec;
+        std::filesystem::remove_all(p2Dir, p2ec);
+        const bool p2Copied = copyMagicDataFiles(dataDir, p2Dir);
+        const bool p2Edited = p2Copied && replaceFileTextOnce(
+            p2Dir / "spells.json", "\"trigger\": \"RMB_tap_release\"", "\"trigger\": \"LMB\"");
+        MagicData p2BadMagic;
+        std::string p2BadErr;
+        const bool badTriggerRejected = p2Edited && !p2BadMagic.load(p2Dir, p2BadErr) && !p2BadErr.empty();
+        std::filesystem::remove_all(p2Dir, p2ec);
+        ch.check(triggerMetaOk && badTriggerRejected,
+                 "P2/P1: spell trigger metadata uses RMB_tap_release/RMB_hold_release and rejects LMB",
+                 fmtv("meta=%d rejected=%d", triggerMetaOk ? 1 : 0, badTriggerRejected ? 1 : 0));
+
+        // 2) WheelRuntime 纯逻辑：打开条件、1/2/3 提交、4/Esc/松开 Tab 取消、数字优先于松开、关闭态无操作。
+        WheelOpenContext ctx;
+        const bool baseCan = canOpenWheel(ctx);
+        bool condOk = true;
+        {
+            WheelOpenContext c = ctx; c.alive = false; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.paused = true; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.fade = true; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.cinematic = true; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.diary = true; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.dialogue = true; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.title = true; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.story = true; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.castPhase = 1; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.castPhase = 2; condOk = condOk && !canOpenWheel(c);
+            c = ctx; c.gesturePending = true; condOk = condOk && !canOpenWheel(c);
+        }
+        WheelRuntime wr;
+        const bool closedTick = wr.tick(WheelRuntime::Input{}) == WheelRuntime::Result::Closed;
+        const bool openOk = !wr.tryOpen(false) && !wr.open() && wr.tryOpen(true) && wr.open() &&
+                            !wr.tryOpen(true);
+        WheelRuntime::Input hold;
+        hold.tabHeld = true;
+        const bool remainsOpen = wr.tick(hold) == WheelRuntime::Result::Open && wr.open();
+        WheelRuntime::Input rel = hold;
+        rel.tabHeld = false;
+        const bool releaseCancels = wr.tick(rel) == WheelRuntime::Result::Cancelled && !wr.open();
+        const auto tryChoice = [](WheelRuntime::Input in) -> WheelRuntime::Result {
+            WheelRuntime w;
+            w.tryOpen(true);
+            return w.tick(in);
+        };
+        WheelRuntime::Input in1; in1.slot1 = true; in1.tabHeld = true;
+        WheelRuntime::Input in2; in2.slot2 = true; in2.tabHeld = true;
+        WheelRuntime::Input in3; in3.slot3 = true; in3.tabHeld = true;
+        WheelRuntime::Input in4; in4.slot4 = true; in4.tabHeld = true;
+        WheelRuntime::Input inEsc; inEsc.esc = true; inEsc.tabHeld = true;
+        WheelRuntime::Input inReleaseSelect; inReleaseSelect.slot1 = true; inReleaseSelect.tabHeld = false;
+        const bool choices = tryChoice(in1) == WheelRuntime::Result::CommittedWind &&
+                             tryChoice(in2) == WheelRuntime::Result::CommittedWater &&
+                             tryChoice(in3) == WheelRuntime::Result::CommittedFire &&
+                             tryChoice(in4) == WheelRuntime::Result::Cancelled &&
+                             tryChoice(inEsc) == WheelRuntime::Result::Cancelled &&
+                             tryChoice(inReleaseSelect) == WheelRuntime::Result::CommittedWind &&
+                             wr.tick(WheelRuntime::Input{}) == WheelRuntime::Result::Closed;
+        ch.check(baseCan && condOk && closedTick && openOk && remainsOpen && releaseCancels && choices,
+                 "P2: wheel state machine open gating, 1/2/3 commit, 4/Esc/Tab-release cancel, selection priority",
+                 fmtv("can=%d cond=%d open=%d release=%d choices=%d", baseCan ? 1 : 0, condOk ? 1 : 0,
+                      openOk ? 1 : 0, releaseCancels ? 1 : 0, choices ? 1 : 0));
+
+        // 3) 会话级：开场叙事/对话模态禁止打开；轮盘选择提交元素、4/松开取消保持元素。
+        GameSession wheelSess;
+        std::string werr;
+        const bool wheelInit = wheelSess.init(assetRoot, p2Dir / "wheel.json", true, false, 0.0f, 0.0f,
+                                              werr);
+        const bool blockedByStory = !wheelSess.debugWheelCanOpen() && !wheelSess.debugWheelOpen();
+        wheelSess.debugAdvanceStory(9.0f);
+        wheelSess.debugOpenDialogue("village_chief");
+        const bool blockedByDialogue = !wheelSess.debugWheelCanOpen() && !wheelSess.debugWheelOpen();
+        wheelSess.debugCloseDialogue();
+        const bool canOpen = wheelSess.debugWheelCanOpen();
+        const bool opened = wheelSess.debugWheelOpen() && wheelSess.debugWheelOpenState();
+        const int stillOpen = wheelSess.debugWheelInput(0, true);
+        const bool staysOpen = stillOpen == 0 && wheelSess.debugWheelOpenState();
+        const int pickWater = wheelSess.debugWheelInput(2, true);
+        const bool waterOk = pickWater == 2 && !wheelSess.debugWheelOpenState() &&
+                             wheelSess.debugElementIndex() == 1;
+        wheelSess.debugWheelOpen();
+        const int pickFire = wheelSess.debugWheelInput(3, true);
+        const bool fireOk = pickFire == 3 && wheelSess.debugElementIndex() == 2;
+        wheelSess.debugWheelOpen();
+        const int cancel4 = wheelSess.debugWheelInput(4, true);
+        const bool cancelKeeps = cancel4 == 4 && wheelSess.debugElementIndex() == 2 &&
+                                 !wheelSess.debugWheelOpenState();
+        wheelSess.debugWheelOpen();
+        const int releaseNoSelect = wheelSess.debugWheelInput(0, false);
+        const bool releaseKeeps = releaseNoSelect == 4 && wheelSess.debugElementIndex() == 2;
+        wheelSess.debugWheelOpen();
+        const int pickWindBack = wheelSess.debugWheelInput(1, true);
+        const bool windBack = pickWindBack == 1 && wheelSess.debugElementIndex() == 0;
+        std::error_code p2ec2;
+        std::filesystem::remove_all(p2Dir, p2ec2);
+        ch.check(wheelInit && blockedByStory && blockedByDialogue && canOpen && opened && staysOpen &&
+                     waterOk && fireOk && cancelKeeps && releaseKeeps && windBack,
+                 "P2: session wheel blocked by story/dialogue, commits element on 1/2/3, cancel/release keeps element",
+                 fmtv("story=%d dlg=%d open=%d stays=%d water=%d fire=%d cancel=%d rel=%d wind=%d",
+                      blockedByStory ? 1 : 0, blockedByDialogue ? 1 : 0, opened ? 1 : 0,
+                      staysOpen ? 1 : 0, waterOk ? 1 : 0, fireOk ? 1 : 0, cancelKeeps ? 1 : 0,
+                      releaseKeeps ? 1 : 0, windBack ? 1 : 0));
+
+        // 4) P1 审查回归：暂停取消按住手势（恢复后仍按住也不发射 / 不残留 Charging）。
+        {
+            CombatQuery noQuery;
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic);
+            c.debugGrantOrbs(1u);
+            CombatTickInput base;
+            base.playerPos = glm::vec3(0.0f);
+            base.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+            base.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            in.update(raw);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool wasPending = c.magicGesturePending();
+            c.cancelPendingGesture();   // 会话进入暂停时调用
+            const bool cleared = !c.magicGesturePending() &&
+                                 c.snapshot().player.castPhase == CastPhase::Idle;
+            // 恢复后仍按住不放：不应因 held 重新开火或蓄力
+            for (int i = 0; i < 90; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const bool noRefireHeld = c.snapshot().projectiles.empty() &&
+                                      c.snapshot().player.castPhase == CastPhase::Idle;
+            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            in.update(raw);
+            c.tick(kStep, ci, noQuery);
+            in.consumeEdges();
+            const bool noRefireRelease = c.snapshot().projectiles.empty();
+            // Charging 中暂停取消：回 Idle，不进入 Channeling
+            CombatRuntime c2;
+            c2.loadScene({}, {}, combatData, magic);
+            c2.debugGrantOrbs(1u);
+            InputState in2;
+            std::array<bool, kActionCount> raw2{};
+            raw2[static_cast<std::size_t>(Action::Magic)] = true;
+            in2.update(raw2);
+            CombatTickInput ci2 = base;
+            ci2.input = &in2;
+            c2.tick(kStep, ci2, noQuery);
+            in2.consumeEdges();
+            bool charging = false;
+            for (int i = 0; i < 90 && !charging; ++i) {
+                c2.tick(kStep, ci2, noQuery);
+                in2.consumeEdges();
+                charging = c2.snapshot().player.castPhase == CastPhase::Charging;
+            }
+            c2.cancelPendingGesture();
+            const bool chargingCancelled = charging && c2.snapshot().player.castPhase == CastPhase::Idle &&
+                                           !c2.magicGesturePending();
+            // 恢复后仍按住也不进入 Charging；松开不进入 Channeling / 不发射
+            for (int i = 0; i < 90; ++i) {
+                c2.tick(kStep, ci2, noQuery);
+                in2.consumeEdges();
+            }
+            raw2[static_cast<std::size_t>(Action::Magic)] = false;
+            in2.update(raw2);
+            c2.tick(kStep, ci2, noQuery);
+            in2.consumeEdges();
+            const bool noChannelAfter = c2.snapshot().player.castPhase == CastPhase::Idle &&
+                                        c2.snapshot().projectiles.empty();
+            ch.check(wasPending && cleared && noRefireHeld && noRefireRelease && chargingCancelled &&
+                         noChannelAfter,
+                     "P1 fix: pause cancels pending/Charging gesture; held-hold resume and release never fire",
+                     fmtv("pending=%d cleared=%d held=%d rel=%d chargeCancel=%d after=%d",
+                          wasPending ? 1 : 0, cleared ? 1 : 0, noRefireHeld ? 1 : 0,
+                          noRefireRelease ? 1 : 0, chargingCancelled ? 1 : 0, noChannelAfter ? 1 : 0));
+        }
+    }
+
+    // =====================================================================
     // M6：主菜单 / 开场与终章叙事 / 村庄对话 / 目标提示 / H 提示开关
     // =====================================================================
     {
