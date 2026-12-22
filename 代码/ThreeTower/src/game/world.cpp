@@ -617,6 +617,14 @@ bool doorOrbGateOpen(const DoorDef& door, bool hasWind, bool hasWater, bool hasF
     return false;   // 未知 requiresOrb：保守拒绝（数据校验已拒绝非法值）
 }
 
+std::string orbForFortressScene(const std::string& toScene)
+{
+    if (toScene == "scene_wind_outpost") return "wind";
+    if (toScene == "scene_tide_fort") return "water";
+    if (toScene == "scene_cinder_ridge") return "fire";
+    return std::string();
+}
+
 DoorTriggerHit resolveOutdoorDoorTrigger(
     const SceneDef& outdoor, const glm::vec3& pos, const std::string& disarmDoorId, bool hasWind,
     bool hasWater, bool hasFire, const std::function<bool(const DoorDef&, glm::vec3&)>& resolveAnchor)

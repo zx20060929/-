@@ -1656,6 +1656,7 @@ void GameSession::resetCombatFeedbackState()
     prevHpHalf_ = hpHalf_;
     prevRolling_ = false;
     prevGrounded_ = true;
+    hasQueuedElement_ = false;
     landSquashTimer_ = 0.0f;
     deadTime_ = 0.0f;
     fallSpeed_ = 0.0f;
@@ -2155,12 +2156,9 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
     // ---- C4：1 / 2 / 3 直接切换元素（非模态、不冻结世界；对话/轮盘分支优先消费数字键）----
     if (!paused_) {
-        Element hotkeyEl = Element::Wind;
-        bool switched = false;
-        if (input_.pressed(Action::WheelSlot1) && elementFromHotkeySlot(1, hotkeyEl)) switched = true;
-        else if (input_.pressed(Action::WheelSlot2) && elementFromHotkeySlot(2, hotkeyEl)) switched = true;
-        else if (input_.pressed(Action::WheelSlot3) && elementFromHotkeySlot(3, hotkeyEl)) switched = true;
-        if (switched && combat_.selectElement(hotkeyEl)) audio_.play(Sfx::UiConfirm, 0.55f);
+        if (input_.pressed(Action::WheelSlot1)) handleElementHotkey(1);
+        else if (input_.pressed(Action::WheelSlot2)) handleElementHotkey(2);
+        else if (input_.pressed(Action::WheelSlot3)) handleElementHotkey(3);
     }
 
     if (!paused_) {
@@ -2319,6 +2317,11 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 cin.input = &input_;
                 cin.orbMask = orbMask;
                 combat_.tick(kStep, cin, cquery);
+                // C4：施法中排队的数字键元素在回到 Idle 后立即生效。
+                if (hasQueuedElement_ && combat_.snapshot().player.castPhase == CastPhase::Idle &&
+                    !combat_.snapshot().player.dead) {
+                    if (combat_.selectElement(queuedElement_)) hasQueuedElement_ = false;
+                }
                 // ---- VFX：弹体拖尾 + 基础弹体命中/消散事件 ----
                 {
                     const CombatSnapshot& csNow = combat_.snapshot();
@@ -2481,6 +2484,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 handleWorldTriggers();
             }
             updateContextualHints();   // A5：情境提示（事件/状态驱动，once 只弹一次）
+            flushHintQueue();
 
             // ---- actors idle animation (active scene only) ----
             updateActiveActors(dt);
@@ -2517,12 +2521,13 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     // C1：施法期间角色面向相机瞄准方向（避免倒着跑施法）。
     const bool castingFace = pcsR.castPhase != CastPhase::Idle || combat_.magicGesturePending();
     player.yaw = (castingFace && !pcsR.dead) ? std::atan2(-std::cos(camYaw_), std::sin(camYaw_)) : ps.yaw;
-    player.speed = 1.0f;
+    // C2：按实际移速缩放 Run 播放速度（避免 Idle/Run 硬切与固定步频的“机器人感”）。
+    player.speed = std::clamp(ps.speed / 6.0f, 0.35f, 1.35f);
     int wantClip = player.findClip(ps.speed > 0.1f ? "Run" : "Idle");
     if (wantClip < 0) wantClip = 0;
     if (wantClip != player.curClip) {
         player.curClip = wantClip;
-        player.curTime = 0.0f;
+        // 保留 curTime 以减轻硬切（不重置到 0 帧）。
         player.finished = false;
     }
     player.playing = true;
@@ -3649,7 +3654,9 @@ std::string GameSession::objectiveText() const
         glm::vec3 bestPos(0.0f);
         if (outDef) {
             for (const DoorDef& door : outDef->doors) {
-                if (door.requiresOrb.empty() || hasOrb(door.requiresOrb)) continue;
+                if (!door.requiresOrb.empty()) continue;   // 仅堡垒入口（无宝珠门控）；建筑门不是宝珠目标
+                const std::string orb = orbForFortressScene(door.toScene);
+                if (orb.empty() || hasOrb(orb)) continue;
                 const Anchor* a = scene_->findAnchor(0, door.anchor);
                 if (!a) continue;
                 const float dx = a->world.x - pp.x;
@@ -3680,6 +3687,26 @@ std::string GameSession::objectiveText() const
     return out;
 }
 
+bool GameSession::handleElementHotkey(int slot)
+{
+    Element el = Element::Wind;
+    if (!elementFromHotkeySlot(slot, el)) return false;
+    if (combat_.snapshot().player.dead) return false;
+    if (combat_.selectElement(el)) {
+        hasQueuedElement_ = false;
+        audio_.play(Sfx::UiConfirm, 0.55f);
+        return true;
+    }
+    // 施法（Charging / Channeling）期间：记录为下一次施法元素，施法结束（回到 Idle）立即切换。
+    if (combat_.snapshot().player.castPhase != CastPhase::Idle) {
+        queuedElement_ = el;
+        hasQueuedElement_ = true;
+        audio_.play(Sfx::UiConfirm, 0.45f);
+        return true;
+    }
+    return false;
+}
+
 std::string GameSession::doorCompassSuffix(const std::string& doorId)
 {
     const std::size_t pos = doorId.find('_');
@@ -3704,7 +3731,21 @@ void GameSession::showHint(const std::string& id, float duration)
     if (!h) return;
     if (h->once && shownHints_.count(id) > 0) return;
     shownHints_.insert(id);
+    // 高优先级 toast（宝珠获得等）显示期间先排队，结束后再弹提示，避免覆盖重要信息。
+    if (saveToast_ > 0.0f && saveToastPriority_ >= 1) {
+        hintQueue_.push_back(id);
+        return;
+    }
     showToast(texts_.get(h->textKey), duration, 1);
+}
+
+void GameSession::flushHintQueue()
+{
+    if (saveToast_ > 0.0f || hintQueue_.empty()) return;
+    const std::string id = hintQueue_.front();
+    hintQueue_.erase(hintQueue_.begin());
+    const HintDef* h = texts_.findHint(id);
+    if (h) showToast(texts_.get(h->textKey), 4.0f, 1);
 }
 
 void GameSession::updateContextualHints()
@@ -3767,6 +3808,8 @@ void GameSession::resetProgressForNewGame()
     wheel_.reset();
     sealLockedToastCooldown_ = 0.0f;
     shownHints_.clear();
+    hintQueue_.clear();
+    hasQueuedElement_ = false;
     landSquashTimer_ = 0.0f;
     deadTime_ = 0.0f;
 }
@@ -4124,10 +4167,10 @@ void GameSession::drawHud()
                             primary = true;
                         }
                     } else {
-                        std::string orb;
-                        if (door.toScene == "scene_wind_outpost") { orb = "wind"; markerEl = Element::Wind; }
-                        else if (door.toScene == "scene_tide_fort") { orb = "water"; markerEl = Element::Water; }
-                        else if (door.toScene == "scene_cinder_ridge") { orb = "fire"; markerEl = Element::Fire; }
+                        const std::string orb = orbForFortressScene(door.toScene);
+                        if (orb == "wind") markerEl = Element::Wind;
+                        else if (orb == "water") markerEl = Element::Water;
+                        else if (orb == "fire") markerEl = Element::Fire;
                         if (!orb.empty() && !hasOrb(orb)) {
                             show = true;
                             primary = true;

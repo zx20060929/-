@@ -4109,7 +4109,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                               GameSession::doorCompassSuffix("door_beacon") == "beacon" &&
                               GameSession::doorCompassSuffix("gate_windwatch") == "windwatch" &&
                               GameSession::doorCompassSuffix("gate_tidegate") == "tidegate" &&
-                              GameSession::doorCompassSuffix("gate_emberhold") == "emberhold";
+                              GameSession::doorCompassSuffix("gate_emberhold") == "emberhold" &&
+                              orbForFortressScene("scene_wind_outpost") == "wind" &&
+                              orbForFortressScene("scene_tide_fort") == "water" &&
+                              orbForFortressScene("scene_cinder_ridge") == "fire" &&
+                              orbForFortressScene("scene_windmill").empty();
         ch.check(bearingOk && dirsOk && keysOk && suffixOk,
                  "A4: compass bearing (north=0, east=+90, west=-90), 8-way direction index, label/text keys",
                  fmtv("bearing=%d dirs=%d keys=%d suffix=%d", bearingOk ? 1 : 0, dirsOk ? 1 : 0,
@@ -4256,24 +4260,28 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const glm::vec3 pp(0.0f, 0.0f, 0.0f);
         ai.tick(1.0f / 60.0f, c.actors(), pp, true, aq);
         const bool idleBefore = ai.state(0) == AiState::Idle;
-        // 用无元素物理命中（不触发风硬直打断 FSM）验证受击警觉通路：9m > detectRadius 8m。
-        c.actors().applyNeutralHit(0, 1.0f);
+        // 真实风弹（9m > detectRadius 8m；风附带的硬直期间状态记为 Chase 但不可移动）。
+        c.debugCastBasic(Element::Wind, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        int hitTick = -1;
+        int chaseTick = -1;
         bool alerted = false;
-        bool chase = false;
-        for (int i = 0; i < 30; ++i) {
+        for (int i = 0; i < 90; ++i) {
             CombatTickInput ci;
             ci.playerPos = pp;
             c.tick(1.0f / 60.0f, ci, cq);
-            c.drainEnemyHitEvents();
+            for (const EnemyHitEvent& ev : c.drainEnemyHitEvents())
+                if (ev.actorIndex == 0 && hitTick < 0) hitTick = i;
             c.drainReactionEvents();
             ai.tick(1.0f / 60.0f, c.actors(), pp, true, aq);
             ai.drainAttackEvents();
             if (c.actors().hitAlerted(0)) alerted = true;
-            if (ai.state(0) == AiState::Chase) chase = true;
+            if (ai.state(0) == AiState::Chase && chaseTick < 0) chaseTick = i;
         }
-        ch.check(idleBefore && alerted && chase,
-                 "B3: enemy hit at 9m (>8m detect radius) becomes alerted and enters Chase within 0.5s",
-                 fmtv("idle=%d alert=%d chase=%d", idleBefore ? 1 : 0, alerted ? 1 : 0, chase ? 1 : 0));
+        const bool chaseFast = hitTick >= 0 && chaseTick >= hitTick && chaseTick - hitTick <= 30;
+        ch.check(idleBefore && alerted && chaseFast,
+                 "B3: real wind hit at 9m (>8m detect) alerts enemy and enters Chase within 0.5s (even during stagger)",
+                 fmtv("idle=%d hit=%d chase=%d dt=%d", idleBefore ? 1 : 0, hitTick, chaseTick,
+                      chaseTick >= 0 && hitTick >= 0 ? chaseTick - hitTick : -1));
     }
 
     // ---- B5: 接触伤害半径 0.5->0.2 与逐敌人配置 ----
@@ -4325,9 +4333,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             glm::length(idle.offset) < 1.0e-5f;
         const bool rollOk = std::fabs(roll.roll) > 1.0f && roll.offset.z < -0.05f;
         const bool jumpOk = jump.scale.z > 1.03f && jump.pitch > 0.01f;
-        const bool hurtOk = hurt.pitch > 0.05f && hurt.offset.z < 0.0f;
+        const bool hurtOk = hurt.pitch < -0.05f && hurt.offset.z < 0.0f;
         const bool deadOk = dead.pitch < -1.0f && dead.offset.z < -0.05f;
-        const bool castOk = cast.pitch < -0.02f;
+        const PlayerPoseDelta channel = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                               0.25f, false, 0.0f, 2);
+        const bool castOk = cast.pitch < -0.02f && channel.pitch > 0.02f;
         ch.check(idleOk && rollOk && jumpOk && hurtOk && deadOk && castOk,
                  "C1: procedural player poses distinct (roll spin 360, jump stretch, hurt lean, death fall, cast tilt)",
                  fmtv("idle=%d roll=%d jump=%d hurt=%d dead=%d cast=%d", idleOk ? 1 : 0, rollOk ? 1 : 0,
@@ -4382,10 +4392,21 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         float dNorth = pc.state().yaw - 3.14159265f;
         dNorth = std::atan2(std::sin(dNorth), std::cos(dNorth));
         if (std::fabs(dNorth) > 0.05f) turnOk = false;
-        ch.check(initOk && accelOk && decelOk && turnOk,
-                 "C2: movement accel 0->90% in 0.1-0.2s, decel <0.25s, yaw turn rate capped at 720deg/s",
-                 fmtv("t90=%.2f tStop=%.2f accel=%d decel=%d turn=%d", static_cast<double>(t90),
-                      static_cast<double>(tStop), accelOk ? 1 : 0, decelOk ? 1 : 0, turnOk ? 1 : 0));
+        // 边界 clamp：持续向外走后速度应归零（不残留向外速度）。
+        PlayerController bc;
+        const bool bcInit = bc.init(terrain, glm::vec3(terrain.xMax() - 2.0f, 0.0f, 0.0f), perr);
+        bool boundaryOk = bcInit;
+        for (int i = 0; i < 120 && bcInit; ++i) {
+            PlayerInput in;
+            in.move = glm::vec2(1.0f, 0.0f);
+            bc.step(1.0f / 60.0f, in);
+        }
+        if (bcInit && (bc.state().speed > 0.2f || bc.state().pos.x > terrain.xMax() - 0.95f)) boundaryOk = false;
+        ch.check(initOk && accelOk && decelOk && turnOk && boundaryOk,
+                 "C2: movement accel 0->90% in 0.1-0.2s, decel <0.25s, yaw turn rate capped at 720deg/s, boundary speed cleared",
+                 fmtv("t90=%.2f tStop=%.2f accel=%d decel=%d turn=%d bound=%d", static_cast<double>(t90),
+                      static_cast<double>(tStop), accelOk ? 1 : 0, decelOk ? 1 : 0, turnOk ? 1 : 0,
+                      boundaryOk ? 1 : 0));
     }
 
     // ---- C4: 1/2/3 直接切换元素映射与即时切换 ----
@@ -4401,9 +4422,22 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                            c.snapshot().player.element == Element::Water &&
                            c.selectElement(Element::Fire) && c.snapshot().player.element == Element::Fire &&
                            c.selectElement(Element::Wind) && c.snapshot().player.element == Element::Wind;
-        ch.check(slotsOk && selOk,
-                 "C4: hotkey slots 1/2/3 map to wind/water/fire and direct element switch works while Idle",
-                 fmtv("slots=%d sel=%d", slotsOk ? 1 : 0, selOk ? 1 : 0));
+        // 会话级：数字键 2 → 水，数字键 3 → 火，数字键 1 → 风（非模态即时切换）。
+        const std::filesystem::path c4Dir = std::filesystem::temp_directory_path() / "threetower_c4_selftest";
+        std::error_code c4ec;
+        std::filesystem::remove_all(c4Dir, c4ec);
+        std::filesystem::create_directories(c4Dir, c4ec);
+        GameSession s4;
+        std::string e4;
+        const bool s4Init = s4.init(assetRoot, c4Dir / "c4.json", true, false, 0.0f, 0.0f, e4);
+        const bool hotOk = s4Init && s4.debugHandleElementHotkey(2) && s4.debugElementIndex() == 1 &&
+                           s4.debugHandleElementHotkey(3) && s4.debugElementIndex() == 2 &&
+                           s4.debugHandleElementHotkey(1) && s4.debugElementIndex() == 0 &&
+                           !s4.debugHandleElementHotkey(9);
+        std::filesystem::remove_all(c4Dir, c4ec);
+        ch.check(slotsOk && selOk && hotOk,
+                 "C4: hotkey slots 1/2/3 map to wind/water/fire; direct switch works in CombatRuntime and GameSession (no freeze)",
+                 fmtv("slots=%d sel=%d session=%d", slotsOk ? 1 : 0, selOk ? 1 : 0, hotOk ? 1 : 0));
     }
 
     bool actorListsOk = true;
@@ -7483,9 +7517,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     // P2：Tab 元素轮盘、模态时停与 P1 审查修复回归
     // =====================================================================
     {
-        // 1) 触发词数据校验：基础=RMB_tap_release / 强化=RMB_hold_release；旧 LMB 坏值必须拒绝。
+        // 1) 触发词数据校验（C3）：基础=RMB_press / 强化=RMB_hold_release；旧 LMB 坏值必须拒绝。
         const SpellDef* fireSpell = magic.findSpell("fire");
-        const bool triggerMetaOk = fireSpell && fireSpell->basic.trigger == "RMB_tap_release" &&
+        const bool triggerMetaOk = fireSpell && fireSpell->basic.trigger == "RMB_press" &&
                                    fireSpell->charged.trigger == "RMB_hold_release";
         const std::filesystem::path p2Dir = std::filesystem::temp_directory_path() /
                                             "threetower_p2_selftest";
@@ -7493,13 +7527,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         std::filesystem::remove_all(p2Dir, p2ec);
         const bool p2Copied = copyMagicDataFiles(dataDir, p2Dir);
         const bool p2Edited = p2Copied && replaceFileTextOnce(
-            p2Dir / "spells.json", "\"trigger\": \"RMB_tap_release\"", "\"trigger\": \"LMB\"");
+            p2Dir / "spells.json", "\"trigger\": \"RMB_press\"", "\"trigger\": \"LMB\"");
         MagicData p2BadMagic;
         std::string p2BadErr;
         const bool badTriggerRejected = p2Edited && !p2BadMagic.load(p2Dir, p2BadErr) && !p2BadErr.empty();
         std::filesystem::remove_all(p2Dir, p2ec);
         ch.check(triggerMetaOk && badTriggerRejected,
-                 "P2/P1: spell trigger metadata uses RMB_tap_release/RMB_hold_release and rejects LMB",
+                 "P2/C3: spell trigger metadata uses RMB_press/RMB_hold_release and rejects LMB",
                  fmtv("meta=%d rejected=%d", triggerMetaOk ? 1 : 0, badTriggerRejected ? 1 : 0));
 
         // 2) WheelRuntime 纯逻辑：打开条件、1/2/3 提交、4/Esc/松开 Tab 取消、数字优先于松开、关闭态无操作。

@@ -365,7 +365,7 @@ void drawControlsHint(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont
     const float alpha = std::clamp(snap.controlsHintAlpha, 0.0f, 1.0f);
     if (alpha <= 0.01f) return;
     static const char* const kHint =
-        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · LMB 普攻 · RMB 元素魔法（轻按基础、按住蓄力） · 按住 Tab + 1–3 选元素 · E 交互 · H 隐藏提示 · Esc 暂停";
+        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · LMB 普攻 · RMB 元素魔法（按下即发基础、按住 0.25s 后蓄力） · 1/2/3 直接切元素 · Tab 轮盘 · E 交互 · H 隐藏提示 · Esc 暂停";
 
     float fontSize = 14.0f;
     ImVec2 size = calcTextSize(font, fontSize, kHint);
@@ -804,7 +804,7 @@ void drawWheel(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
     const ImVec2 ts = calcTextSize(font, kTitleSize, title);
     drawTextAt(dl, font, kTitleSize, ImVec2(x + (panelW - ts.x) * 0.5f, y + 20.0f),
                IM_COL32(246, 236, 210, 250), title);
-    const char* sub = "按住 Tab 打开 · 世界已冻结";
+    const char* sub = "1 / 2 / 3 选择并切换 · 再按 Tab / 4 / Esc 取消 · 世界已冻结";
     constexpr float kSubSize = 13.0f;
     const ImVec2 ss = calcTextSize(font, kSubSize, sub);
     drawTextAt(dl, font, kSubSize, ImVec2(x + (panelW - ss.x) * 0.5f, y + 52.0f),

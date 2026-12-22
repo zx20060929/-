@@ -202,9 +202,10 @@ void AiRuntime::tick(float dt, ActorRuntime& actors, const glm::vec3& playerPos,
             if (d->ai.attackCooldown > 0.0f) {
                 e.attackCooldown = std::max(0.0f, e.attackCooldown - dt);
             }
-            // 硬直（风破盾 / 风破盾风）：打断攻击前摇，站桩直到硬直结束。
+            // 硬直（风破盾）：打断攻击前摇，站桩直到硬直结束。
+            // B3：若处于受击警觉期，状态直接记为 Chase（仍不移动），硬直结束立即追击。
             if (actors.staggered(i)) {
-                e.state = AiState::Hurt;
+                e.state = actors.hitAlerted(i) ? AiState::Chase : AiState::Hurt;
                 e.stateTime = 0.0f;
                 e.attackHitDone = false;
                 continue;

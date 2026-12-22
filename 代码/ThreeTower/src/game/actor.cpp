@@ -201,9 +201,12 @@ void ActorRuntime::applyStatus(int index, const ElementStatusDef& status)
     Actor& a = actors_[index];
     if (!a.alive || a.dormant) return;
 
-    // 硬直（wind_stagger）
+    // 硬直（wind_stagger）：已处于硬直或刚结束的短暂免疫期内不再刷新/重新施加，
+    // 避免连续风弹把杂兵无限锁在硬直里（B3 审查修复）。
     if (status.stagger) {
-        a.status.staggerTime = status.duration;
+        if (a.status.staggerTime <= 0.0f && a.status.staggerImmunity <= 0.0f) {
+            a.status.staggerTime = status.duration;
+        }
     }
 
     // 水湿减速（wet）
@@ -250,7 +253,13 @@ std::vector<int> ActorRuntime::tick(float dt, const MagicData& magic, float dotC
             a.hitAlertTime = std::max(0.0f, a.hitAlertTime - dt);
         }
 
-        stepTimer(a.status.staggerTime, dt);
+        if (a.status.staggerImmunity > 0.0f) {
+            a.status.staggerImmunity = std::max(0.0f, a.status.staggerImmunity - dt);
+        }
+        if (a.status.staggerTime > 0.0f) {
+            a.status.staggerTime = std::max(0.0f, a.status.staggerTime - dt);
+            if (a.status.staggerTime <= 0.0f) a.status.staggerImmunity = 0.35f;
+        }
 
         if (a.status.wetTime > 0.0f) {
             a.status.wetTime = std::max(0.0f, a.status.wetTime - dt);

@@ -7,7 +7,7 @@
     "damage": "hp"
   },
   "controls": {
-    "basic": "RMB_tap_release",
+    "basic": "RMB_press",
     "charged": "RMB_hold_release",
     "chargedDescription": "按住鼠标右键蓄力；达到 chargeTime 后松开，在面前锥形区域持续 activeDuration，每 tickInterval 结算一次。"
   },
@@ -18,7 +18,7 @@
       "name": "风",
       "orb": "wind",
       "basic": {
-        "trigger": "RMB_tap_release",
+        "trigger": "RMB_press",
         "cooldown": 0.5,
         "damage": 0.5,
         "range": 12.0,
@@ -64,7 +64,7 @@
       "name": "水",
       "orb": "water",
       "basic": {
-        "trigger": "RMB_tap_release",
+        "trigger": "RMB_press",
         "cooldown": 0.6,
         "damage": 1.0,
         "range": 14.0,
@@ -108,7 +108,7 @@
       "name": "火",
       "orb": "fire",
       "basic": {
-        "trigger": "RMB_tap_release",
+        "trigger": "RMB_press",
         "cooldown": 0.8,
         "damage": 1.0,
         "range": 14.0,

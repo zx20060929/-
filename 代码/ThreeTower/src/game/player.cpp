@@ -59,10 +59,10 @@ PlayerPoseDelta computePlayerPoseDelta(float rollTime, float rollDuration, bool 
         p.scale = glm::vec3(1.0f + 0.07f * s, 1.0f + 0.07f * s, 1.0f - 0.12f * s);
         p.offset.z -= 0.05f * s;
     }
-    // 受击：后仰 + 轻微下沉。
+    // 受击：后仰 + 轻微下沉（yaw=0 面朝 -Y，正 pitch 绕 +X 为前倾，后仰需负值）。
     if (hurtFlash > 0.0f && hurtFlashDuration > 1.0e-4f) {
         const float s = std::clamp(hurtFlash / hurtFlashDuration, 0.0f, 1.0f);
-        p.pitch += 0.22f * s;
+        p.pitch -= 0.22f * s;
         p.offset.z -= 0.03f * s;
     }
     // 施法：蓄力后仰 / 通道前倾（轻微，不抢动作）。
@@ -70,7 +70,7 @@ PlayerPoseDelta computePlayerPoseDelta(float rollTime, float rollDuration, bool 
         p.pitch -= 0.06f;
         p.scale.z *= 1.02f;
     } else if (castPhase == 2) {
-        p.pitch -= 0.09f;
+        p.pitch += 0.09f;
         p.offset.z += 0.02f;
     }
     (void)airTime;
@@ -156,6 +156,8 @@ void PlayerController::step(float dt, const PlayerInput& input)
 
 void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm::vec2& dir, float inLen)
 {
+    const float startX = state_.pos.x;
+    const float startY = state_.pos.y;
     const float g = config_.gravity;
     const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
 
@@ -216,10 +218,6 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm
         const float maxStep = config_.turnRateDeg > 0.0f ? glm::radians(config_.turnRateDeg) * dt : 1.0e9f;
         state_.yaw = turnTowardYaw(state_.yaw, targetYaw, maxStep);
     }
-    state_.vel.x = curVel.x;
-    state_.vel.y = curVel.y;
-    state_.speed = (state_.grounded ? movedHorizontally : true) ? glm::length(curVel) : 0.0f;
-
     // ---- vertical movement ----
     if (state_.grounded) {
         if (jumpTimer_ > 0.0f && coyote_ > 0.0f) {
@@ -263,10 +261,21 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm
             state_.pos.z = terrain_->heightAt(state_.pos.x, state_.pos.y);
         }
     }
+    // C2：按最终实际位移更新速度（边界 clamp / 墙体推离后不残留向外速度与全速动画）。
+    const float invDt = dt > 1.0e-6f ? 1.0f / dt : 0.0f;
+    const glm::vec2 actual((state_.pos.x - startX - input.externalDisplacement.x) * invDt,
+                           (state_.pos.y - startY - input.externalDisplacement.y) * invDt);
+    if (state_.grounded && glm::length(actual) < glm::length(curVel) * 0.5f) curVel = actual;
+    state_.vel.x = curVel.x;
+    state_.vel.y = curVel.y;
+    state_.speed = state_.grounded ? glm::length(actual) : glm::length(curVel);
+    (void)movedHorizontally;
 }
 
 void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::vec2& dir, float inLen)
 {
+    const float startX = state_.pos.x;
+    const float startY = state_.pos.y;
     const float g = config_.gravity;
     const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
     const bool hasWorld = collision_ && !collision_->empty();
@@ -335,10 +344,6 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
         const float maxStep = config_.turnRateDeg > 0.0f ? glm::radians(config_.turnRateDeg) * dt : 1.0e9f;
         state_.yaw = turnTowardYaw(state_.yaw, targetYaw, maxStep);
     }
-    state_.vel.x = curVel.x;
-    state_.vel.y = curVel.y;
-    state_.speed = (state_.grounded ? movedHorizontally : true) ? glm::length(curVel) : 0.0f;
-
     // ---- wall / ceiling push-out ----
     if (hasWorld) {
         bool hitCeiling = false;
@@ -381,6 +386,15 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
                                        state_.grounded, hitCeiling);
         }
     }
+    // C2：按最终实际位移更新速度（墙推离 / 台面阻挡后不残留全速）。
+    const float invDt = dt > 1.0e-6f ? 1.0f / dt : 0.0f;
+    const glm::vec2 actual((state_.pos.x - startX - input.externalDisplacement.x) * invDt,
+                           (state_.pos.y - startY - input.externalDisplacement.y) * invDt);
+    if (state_.grounded && glm::length(actual) < glm::length(curVel) * 0.5f) curVel = actual;
+    state_.vel.x = curVel.x;
+    state_.vel.y = curVel.y;
+    state_.speed = state_.grounded ? glm::length(actual) : glm::length(curVel);
+    (void)movedHorizontally;
 }
 
 } // namespace game

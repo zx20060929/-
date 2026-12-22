@@ -40,6 +40,9 @@ struct DoorTriggerHit {
     const DoorDef* door = nullptr;
     const DoorDef* lockedDoor = nullptr;
 };
+// 堡垒场景 id → 对应宝珠（scene_wind_outpost→wind / scene_tide_fort→water / scene_cinder_ridge→fire）；其他返回空。
+std::string orbForFortressScene(const std::string& toScene);
+
 DoorTriggerHit resolveOutdoorDoorTrigger(
     const SceneDef& outdoor, const glm::vec3& pos, const std::string& disarmDoorId, bool hasWind,
     bool hasWater, bool hasFire,

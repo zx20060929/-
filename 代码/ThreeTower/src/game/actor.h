@@ -15,6 +15,7 @@ namespace game {
 // 敌人元素状态计时（M2）：wind=破盾硬直、wet=水湿减速、burn=灼烧 DoT。
 struct ActorStatus {
     float staggerTime = 0.0f;    // 剩余硬直（wind_stagger）
+    float staggerImmunity = 0.0f; // 硬直结束后的短暂免疫（防止连续风弹无限硬直）
     float wetTime = 0.0f;        // 剩余水湿
     float wetSlowMul = 1.0f;     // 水湿期间速度倍率（1 - slowPercent/100）
     float burnTime = 0.0f;       // 剩余灼烧

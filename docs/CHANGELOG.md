@@ -3,6 +3,18 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · fix: 可玩性阶段 2 审查修复（A4 目标筛选 / B3 真实风弹警觉 / A5 提示排队 / C1 后仰方向 / C2 碰撞速度 / C3 触发词 / C4 施法排队与文案）
+
+- **A4 目标筛选修正**：`objectiveText()` 之前误把带 `requiresOrb` 的建筑门当作未取宝珠目标；新增 `orbForFortressScene()`（scene_wind_outpost→wind / scene_tide_fort→water / scene_cinder_ridge→fire），目标文本只遍历无 `requiresOrb` 的堡垒门，按未取宝珠筛选最近堡垒；罗盘标记同步复用该映射。自检补 `orbForFortressScene` 断言。
+- **B3 真实风弹回归 + 防无限硬直**：`ActorRuntime` 硬直施加改为「已硬直或 0.35s 免疫期内不刷新/不重施」（`ActorStatus.staggerImmunity`），避免连续风弹把杂兵永久锁在硬直；`AiRuntime` 在受击警觉期间处于硬直时状态记为 Chase（仍不移动），硬直结束立即追击。自检改为真实 `CombatRuntime` 风弹 9m 命中：命中当帧即进入 Chase（dt=0），不再用无元素物理命中绕过。
+- **A5 提示排队**：`showHint` 遇到高优先级 toast（宝珠获得等）时把提示放入 `hintQueue_`，待当前 toast 结束后由 `flushHintQueue()` 依次弹出，避免覆盖宝珠提示或同帧多条提示互相覆盖。
+- **C1 后仰方向**：受击姿态 pitch 改为负值（yaw=0 面朝 -Y 时正 pitch 为前倾），通道姿态改为前倾；自检断言 hurt.pitch < 0、蓄力后仰、通道前倾。
+- **C2 碰撞后速度**：地形/网格模式在位置与胶囊推离解析后按实际位移回写水平速度（边界 clamp / 墙体推离后清除残留速度，贴墙不再全速 Run）；Run 播放速度随实际移速缩放（0.35–1.35×）且切换 clip 不再清零时间；自检补边界处 speed 归零断言。
+- **C3 触发词元数据**：`spells.json` 基础 trigger 改为 `RMB_press`（controls 同步），`magic.cpp` 校验期望值更新，自检元数据断言同步；不再与「按下即发」行为矛盾。
+- **C4 施法期间排队 + 文案**：新增 `GameSession::handleElementHotkey()`：Idle 立即切换；Charging/Channeling 期间记录为 `queuedElement_`，施法回到 Idle 的固定 tick 立即切换；HUD 底部提示与轮盘副标题更新为「1/2/3 直接切元素 / 再按 Tab 取消」；自检补会话级热键切换断言。
+- **改了哪些路径**：`代码/ThreeTower/src/game/{actor.h,actor.cpp,ai.cpp,player.cpp,session.h,session.cpp,hud.cpp,magic.cpp,world.h,world.cpp,selftest.cpp}`、`资源/玩法数据/spells.json`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
+- **验证**：MinGW 构建通过；`--game-selftest` **242 PASS / 0 failure(s)**；`--selftest selftest_shots` 23 张截图 / 0 failure(s)。
+
 ## 2026-12-23 · feat: 可玩性阶段 2 — P1 引导与手感（A4/A5/A6/A7/B3/B5/C1/C2/C3/C4）
 
 - **A4 罗盘 / 目标方向**：`hud.h/.cpp` 新增 `compassBearingDeg()`（相机前向 `(-cos yaw,-sin yaw)`，0=正前、+右）、`compassDirectionIndex()`（8 向索引）、`projectWorldToScreen()`；`HudSnapshot` 新增 `compassVisible/compassMarkers`，`drawHud` 顶部绘制罗盘条（外景三堡垒未取宝珠 / 已取宝珠后未解放建筑，方位 + 距离 + 元素色）；`objectiveText()` 追加「最近的未取宝珠堡垒：名称（方向 Nm）」；`texts.json` 新增 6 个罗盘名 + 8 个方向 + `ui.objective.nearest`。

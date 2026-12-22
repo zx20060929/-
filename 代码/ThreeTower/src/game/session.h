@@ -168,6 +168,9 @@ public:
     bool debugShowHint(const std::string& id) { return showHintOnce(id); }
     // A4/A6：罗盘标签（door id → texts 后缀）。
     static std::string doorCompassSuffix(const std::string& doorId);
+    // C4：数字键 1/2/3 直接切换元素（施法中则排队到施法结束；返回是否接受）。
+    bool handleElementHotkey(int slot);
+    bool debugHandleElementHotkey(int slot) { return handleElementHotkey(slot); }
     // ---- P6：元素反应瞬态 FOV / Bloom 调制（不永久覆盖用户设置）----
     float effectiveFovDeg() const;
     float bloomIntensityScale() const;
@@ -243,6 +246,7 @@ private:
     // A5：情境提示（texts.json hints；once 只弹一次）。
     bool showHintOnce(const std::string& id);
     void showHint(const std::string& id, float duration = 4.0f);
+    void flushHintQueue();
     void updateContextualHints();
     // 已彻底解放的建筑数（clean_[i] 且其守护者 defeatFlag 已写入）；目标与终章共用同一完成条件。
     int liberatedBuildingCount() const;
@@ -444,6 +448,9 @@ private:
     int dialogueReplyOption_ = -1;                       // -1 选选项；>=0 显示 reply
     bool controlsHintEnabled_ = true;                    // H 开关底部操作提示
     std::unordered_set<std::string> shownHints_;         // A5：已弹过的情境提示 id
+    std::vector<std::string> hintQueue_;                 // A5：被高优先级 toast 占用时的提示排队
+    bool hasQueuedElement_ = false;                      // C4：施法中按下的数字键排队
+    Element queuedElement_ = Element::Wind;
     float landSquashTimer_ = 0.0f;                       // C1：落地压缩剩余（0.12s）
     float deadTime_ = 0.0f;                              // C1：死亡演出已时长
     WheelRuntime wheel_;                                 // P2 Tab 元素轮盘（打开时冻结世界）
