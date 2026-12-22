@@ -1804,6 +1804,18 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         }
     }
 
+    // ---- M6：日记纸张弹窗（模态：世界冻结；E / Esc 关闭，不再同时触发暂停）----
+    if (diaryOpen_) {
+        if (input_.pressed(Action::Interact) || input_.pressed(Action::Pause)) {
+            diaryOpen_ = false;
+            diaryKey_.clear();
+            promptText_.clear();
+        }
+        input_.consumeEdges();
+        updateCamera(dt);
+        return;
+    }
+
     // ---- pause toggle (Esc) ----
     if (input_.pressed(Action::Pause)) {
         paused_ = !paused_;
@@ -1812,15 +1824,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         audio_.play(paused_ ? Sfx::UiOpen : Sfx::UiClose, 0.7f);
     }
 
-    if (diaryOpen_) {
-        // 日记纸张弹窗：世界冻结，E / Esc 关闭。
-        if (input_.pressed(Action::Interact) || input_.pressed(Action::Pause)) {
-            diaryOpen_ = false;
-            diaryKey_.clear();
-            promptText_.clear();
-        }
-        input_.consumeEdges();
-    } else if (!paused_) {
+    if (!paused_) {
         // F2 调试：获得全部宝珠（F3 切换调试信息面板，默认隐藏）。
         if (input_.pressed(Action::DebugOrbs)) {
             debugGrantAllOrbs();
@@ -2065,11 +2069,17 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 input_.consumeEdges();   // 边沿只被第一个固定 tick 消费
                 accumulator_ -= kStep;
                 ++steps;
-                if (cinematic_.active() || storyActive_) break;
+                if (cinematic_.active() || storyActive_ || dialogueOpen_ || diaryOpen_) {
+                    if (dialogueOpen_ || diaryOpen_) accumulator_ = 0.0f;   // 模态开启：丢弃剩余步长
+                    break;
+                }
             }
             // 保留未消费的 accumulator_ 余量（dt 已 clamp 0.1s，最多 6 步，不会无限累积）。
 
             updateCamera(dt);
+            if (dialogueOpen_ || diaryOpen_) {
+                // M6 审查修复：本帧刚打开对话 / 日记时即刻冻结世界（不推进交互提示、触发、动画与终章）。
+            } else {
             updateInteractionPrompt();
 
             // ---- world triggers: doors / exit / checkpoint / death ----
@@ -2085,6 +2095,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             // ---- actors idle animation (active scene only) ----
             updateActiveActors(dt);
             updateEndingTrigger();
+            }
             }
         }
     } else {
@@ -3157,9 +3168,7 @@ void GameSession::updateInteractionPrompt()
 std::string GameSession::objectiveText() const
 {
     const int orbCount = (hasOrb("wind") ? 1 : 0) + (hasOrb("water") ? 1 : 0) + (hasOrb("fire") ? 1 : 0);
-    int cleanCount = 0;
-    for (int i = 0; i < kBuildings; ++i)
-        if (clean_[i]) ++cleanCount;
+    const int cleanCount = liberatedBuildingCount();
     const char* baseKey = cleanCount >= kBuildings
                               ? "ui.objective.finale"
                               : (orbCount == 0 ? "ui.objective.start" : "ui.objective.liberate");
@@ -3275,10 +3284,28 @@ void GameSession::advanceStory(float dt)
     }
 }
 
+int GameSession::liberatedBuildingCount() const
+{
+    int count = 0;
+    for (int i = 0; i < kBuildings; ++i) {
+        if (!clean_[i]) continue;
+        bool guardiansDone = true;
+        for (const EnemyDef& ed : combatData_.enemies()) {
+            const BossDef& bd = ed.boss;
+            if (!bd.defined || bd.cleanBuilding != i) continue;
+            if (!bd.defeatFlag.empty() && save_.flags.count(bd.defeatFlag) == 0) {
+                guardiansDone = false;
+                break;
+            }
+        }
+        if (guardiansDone) ++count;
+    }
+    return count;
+}
+
 void GameSession::updateEndingTrigger()
 {
-    for (int i = 0; i < kBuildings; ++i)
-        if (!clean_[i]) return;
+    if (liberatedBuildingCount() < kBuildings) return;
     if (save_.flags.count("m6:finale") > 0) return;
     save_.flags.insert("m6:finale");
     std::string werr;

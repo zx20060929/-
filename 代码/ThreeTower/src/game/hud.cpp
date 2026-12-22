@@ -361,7 +361,9 @@ void drawToast(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 // 10. 底部居中操作提示（PT-07：去掉调试键；开场一段时间后由会话淡出；M6 H 开关）
 void drawControlsHint(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 {
-    if (!snap.showControlsHint || snap.paused || snap.storyMode || snap.dialogueOpen) return;
+    if (!snap.showControlsHint || snap.paused || snap.storyMode || snap.dialogueOpen ||
+        snap.fadeAlpha > 0.02f)
+        return;
     const float alpha = std::clamp(snap.controlsHintAlpha, 0.0f, 1.0f);
     if (alpha <= 0.01f) return;
     static const char* const kHint =
@@ -563,7 +565,7 @@ void drawBossBar(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* fon
 // 11a. M3 E 交互提示（底部居中，操作提示上方）
 void drawInteractPrompt(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 {
-    if (snap.prompt.empty()) return;
+    if (snap.prompt.empty() || snap.fadeAlpha > 0.02f) return;
     constexpr float kFontSize = 17.0f;
     const ImVec2 textSize = calcTextSize(font, kFontSize, snap.prompt.c_str());
     const float badge = 30.0f;
@@ -591,7 +593,7 @@ void drawInteractPrompt(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFo
 // 11b. M3 序列进度（右上角小面板）
 void drawSequenceProgress(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 {
-    if (snap.sequenceProgress.empty()) return;
+    if (snap.sequenceProgress.empty() || snap.fadeAlpha > 0.02f) return;
     constexpr float kFontSize = 15.0f;
     const ImVec2 size = calcTextSize(font, kFontSize, snap.sequenceProgress.c_str());
     const float padX = 12.0f;
@@ -662,7 +664,8 @@ void drawLetterbox(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* f
 // 15. M6：当前目标（左上角；故事 / 对话 / 暂停时隐藏）
 void drawObjective(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 {
-    if (snap.objective.empty() || snap.paused || snap.storyMode || snap.dialogueOpen || snap.titleMenu)
+    if (snap.objective.empty() || snap.paused || snap.storyMode || snap.dialogueOpen || snap.titleMenu ||
+        snap.fadeAlpha > 0.02f)
         return;
     constexpr float kFontSize = 15.0f;
     const ImVec2 size = calcTextSize(font, kFontSize, snap.objective.c_str());
@@ -681,7 +684,7 @@ void drawObjective(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* f
 // 16. M6：村庄 NPC 对话（底部面板；1..2 选项 → reply）
 void drawDialogue(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 {
-    if (!snap.dialogueOpen) return;
+    if (!snap.dialogueOpen || snap.fadeAlpha > 0.02f) return;
     dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(0, 0, 0, 110));
     const float panelW = std::min(840.0f, ds.x - 120.0f);
     const float padX = 30.0f;

@@ -5011,11 +5011,28 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
         const bool narrativeOk = m6TextsOk && m6Texts.narrative("opening").size() == 3 &&
                                  m6Texts.narrative("ending").size() == 2;
+        // 负向校验：户外交互不得同时携带 anchor（审查补充）。
+        const std::filesystem::path m6BadDir = m6Dir / "bad_outdoor";
+        std::filesystem::create_directories(m6BadDir, ec);
+        std::error_code cpec;
+        std::filesystem::copy_file(dataDir / "puzzles.json", m6BadDir / "puzzles.json",
+                                   std::filesystem::copy_options::overwrite_existing, cpec);
+        const bool badEdited = !cpec && replaceFileTextOnce(
+            m6BadDir / "puzzles.json",
+            "\"id\": \"M6_npc_chief\",\n      \"scene\": \"outdoor\",",
+            "\"id\": \"M6_npc_chief\",\n      \"scene\": \"outdoor\",\n      \"anchor\": \"ANCHOR_orb\",");
+        PuzzleData m6BadPuzzles;
+        std::string m6BadErr;
+        const bool rejectsOutdoorAnchor = badEdited &&
+                                          !m6BadPuzzles.load(m6BadDir, exportDir, world, combatData, magic,
+                                                             &m6Texts, m6BadErr) &&
+                                          m6BadErr.find("anchor") != std::string::npos;
         ch.check(m6PuzzlesOk && dialoguesOk && narrativeOk && npcOutdoor == 4 &&
-                     diaryInteractions == 11 && diaryKeys.size() == 11,
+                     diaryInteractions == 11 && diaryKeys.size() == 11 && rejectsOutdoorAnchor,
                  "M6: dialogues/narratives/village interactions and 11 diaries present and validated",
-                 fmtv("dlg=%d npc=%d diaries=%d unique=%d", static_cast<int>(m6Texts.dialogues().size()),
-                      npcOutdoor, diaryInteractions, static_cast<int>(diaryKeys.size())));
+                 fmtv("dlg=%d npc=%d diaries=%d unique=%d rejectAnchor=%d",
+                      static_cast<int>(m6Texts.dialogues().size()), npcOutdoor, diaryInteractions,
+                      static_cast<int>(diaryKeys.size()), rejectsOutdoorAnchor ? 1 : 0));
 
         // 2) 无存档普通启动：主菜单（继续不可用）；新游戏重置、写档并进入 3 句开场叙事。
         GameSession menuSess;
@@ -5036,18 +5053,30 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool openingDone = !menuSess.storyActive();
         const bool newSaveExists = std::filesystem::exists(noSavePath);
 
-        // 3) 再次启动：检测到存档，主菜单可继续；继续后关闭菜单恢复游玩。
+        // 3) 再次启动：检测到存档，主菜单可继续；继续后关闭菜单并恢复进度；
+        //    主菜单新游戏重置旧进度（宝珠清空）并写档。
+        const bool grantedBefore = menuSess.grantOrb("wind");
         GameSession contSess;
         const bool contInit = contSess.init(assetRoot, noSavePath, false, false, 0.0f, 0.0f, gerr);
         const bool contMenu = contInit && contSess.titleMenuActive() && contSess.hasSaveFile();
         contSess.debugMenuContinue();
         const bool contClosed = !contSess.titleMenuActive();
+        const bool contRestored = grantedBefore && contSess.hasOrb("wind") &&
+                                  contSess.objectiveText().find("宝珠 1/3") != std::string::npos;
+        contSess.debugMenuNewGame();
+        const bool resetByNew = !contSess.hasOrb("wind") && contSess.storyActive() &&
+                                contSess.storyName() == "opening";
+        GameSession resetCheck;
+        const bool resetInit = resetCheck.init(assetRoot, noSavePath, false, false, 0.0f, 0.0f, gerr);
+        const bool resetPersisted = resetInit && resetCheck.titleMenuActive() &&
+                                    resetCheck.hasSaveFile() && !resetCheck.hasOrb("wind");
         ch.check(menuShown && continueIgnored && newStarted && line2 && openingDone && newSaveExists &&
-                     contMenu && contClosed,
+                     contMenu && contClosed && contRestored && resetByNew && resetPersisted,
                  "M6: main menu new game/continue flow, opening 3-line narrative and save detection",
-                 fmtv("menu=%d ignored=%d new=%d openingDone=%d continue=%d closed=%d",
+                 fmtv("menu=%d ignored=%d new=%d openingDone=%d continue=%d closed=%d restored=%d reset=%d persisted=%d",
                       menuShown ? 1 : 0, continueIgnored ? 1 : 0, newStarted ? 1 : 0,
-                      openingDone ? 1 : 0, contMenu ? 1 : 0, contClosed ? 1 : 0));
+                      openingDone ? 1 : 0, contMenu ? 1 : 0, contClosed ? 1 : 0,
+                      contRestored ? 1 : 0, resetByNew ? 1 : 0, resetPersisted ? 1 : 0));
 
         // 4) --new：跳过主菜单直接开场叙事；对话选项（1..2）与 reply 状态；H 提示开关。
         GameSession fresh;
@@ -5076,23 +5105,40 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("new=%d open=%d pick=%d closed=%d hint=%d", newSkipsMenu ? 1 : 0, dlgOpen ? 1 : 0,
                       optionPicked ? 1 : 0, dlgClosed ? 1 : 0, hintToggled ? 1 : 0));
 
-        // 5) 目标提示随宝珠/解放进度变化；三塔全解放触发一次 2 句终章并写 m6:finale flag。
+        // 5) 目标提示随宝珠/解放进度变化；三塔全解放触发一次 2 句终章并写 m6:finale flag；
+        //    仅取得三宝珠但未击败守护者时不得提前触发终章（审查修复）。
         const std::string objStart = fresh.objectiveText();
-        const bool objStartOk = objStart.find("0/3") != std::string::npos;
+        const bool objStartOk = objStart.find("宝珠 0/3") != std::string::npos;
         fresh.debugGrantAllOrbs();
-        const std::string objDone = fresh.objectiveText();
-        const bool objDoneOk = objDone.find("3/3") != std::string::npos;
+        fresh.debugUpdateEndingTrigger();
+        const bool notYet = !fresh.storyActive() && !fresh.hasFlag("m6:finale");
+        const std::string objOrbs = fresh.objectiveText();
+        const bool objOrbsOk = objOrbs.find("宝珠 3/3") != std::string::npos &&
+                               objOrbs.find("建筑解放 0/3") != std::string::npos;
+        int guardianFlags = 0;
+        for (const EnemyDef& ed : combatData.enemies()) {
+            const BossDef& bd = ed.boss;
+            if (!bd.defined || bd.cleanBuilding < 0 || bd.cleanBuilding >= kBuildings ||
+                bd.defeatFlag.empty())
+                continue;
+            fresh.debugSetFlag(bd.defeatFlag);
+            ++guardianFlags;
+        }
         fresh.debugUpdateEndingTrigger();
         const bool endingStarted = fresh.storyActive() && fresh.storyName() == "ending" &&
                                    fresh.storyLineCount() == 2 && fresh.hasFlag("m6:finale");
+        const std::string objDone = fresh.objectiveText();
+        const bool objDoneOk = objDone.find("建筑解放 3/3") != std::string::npos;
         fresh.debugAdvanceStory(9.0f);
         const bool endingDone = !fresh.storyActive();
         fresh.debugUpdateEndingTrigger();
         const bool endingOnce = !fresh.storyActive();
-        ch.check(objStartOk && objDoneOk && endingStarted && endingDone && endingOnce,
-                 "M6: objective updates with progress; three liberated buildings trigger ending once",
-                 fmtv("start=%d done=%d ending=%d ended=%d once=%d", objStartOk ? 1 : 0,
-                      objDoneOk ? 1 : 0, endingStarted ? 1 : 0, endingDone ? 1 : 0, endingOnce ? 1 : 0));
+        ch.check(objStartOk && notYet && objOrbsOk && guardianFlags == 3 && endingStarted && objDoneOk &&
+                     endingDone && endingOnce,
+                 "M6: objective tracks orbs/guardians; finale waits for all guardians and triggers once",
+                 fmtv("start=%d notYet=%d objOrbs=%d guardians=%d ending=%d objDone=%d ended=%d once=%d",
+                      objStartOk ? 1 : 0, notYet ? 1 : 0, objOrbsOk ? 1 : 0, guardianFlags,
+                      endingStarted ? 1 : 0, objDoneOk ? 1 : 0, endingDone ? 1 : 0, endingOnce ? 1 : 0));
 
         std::filesystem::remove_all(m6Dir, ec);
     }

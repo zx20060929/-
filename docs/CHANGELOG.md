@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · fix: M6 独立审查问题修复（终章门槛 / 模态冻结 / 渐黑 HUD / 校验）
+
+- 审查（只读 subagent）发现：终章仅按 `clean_[0..2]`（宝珠即置真）触发会早于室内守护者；日记中 Esc 会先开暂停菜单；对话/日记打开后同帧剩余固定步仍推进；渐黑期间新 HUD 元素叠在黑幕上；户外交互可同时带 anchor；自检未覆盖继续恢复/新游戏清理与户外 anchor 负向校验。
+- `session.h/.cpp` + `enemies.json`：新增 `liberatedBuildingCount()`（`clean_[i]` 为真且该建筑对应守护者 `defeatFlag` 已写入；`Sludge` 补 `cleanBuilding: 1`），`updateEndingTrigger()` 与 `objectiveText()` 统一使用该完成条件；仅取得三宝珠但未击败守护者不再触发终章，目标显示「宝珠 3/3 · 建筑解放 0/3」，三守护者全部完成后才写 `m6:finale` 并播终章。
+- `session.cpp`：日记纸张弹窗改为独立模态分支并优先于 Esc 暂停切换（E/Esc 只关闭日记，提前返回）；对话/日记在固定步内打开时立刻 `accumulator_ = 0` 退出本帧剩余步，并跳过本帧交互提示 / 世界触发 / Actor 动画 / 终章检查。
+- `hud.cpp`：渐黑期间（`fadeAlpha > 0.02`）隐藏目标 / 交互提示 / 序列进度 / 对话 / 操作提示；`puzzle_data.cpp`：户外 `position` 交互拒绝同时出现非空 `anchor`。
+- `selftest.cpp`：M6 断言强化（仍 188 项）：新游戏重置/继续恢复宝珠与目标进度、主菜单新游戏清理旧进度并写档、三宝珠不得提前触发终章、守护者 flag 齐全后只触发一次、户外交互带 anchor 负向校验拒绝。
+- 验证：MSVC `Release|x64` 构建通过；`--game-selftest` 188 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`。
+
 ## 2026-12-22 · feat: M6 主菜单、开场/终章叙事、村庄对话与目标提示
 
 - **主菜单（标题画面）**：`GameSession::init` 在无 `--new`/`--spawn` 时进入 `titleMenu_`，`drawHud` 绘制标题、副标题、新游戏 / 继续游戏（仅在启动时检测到有效存档时可点，否则置灰提示暂无存档）；`update` 在标题画面冻结世界、保持光标可见，处理按钮回调后切回捕获；新游戏重置 SaveData（清宝珠 / clean / 水位 / flags）、原子写档、重置战斗并开始开场叙事；继续关闭菜单恢复存档位置。`--new` / `--spawn` 保持原行为跳过主菜单。

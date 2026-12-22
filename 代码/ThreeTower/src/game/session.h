@@ -219,6 +219,8 @@ private:
     void beginStory(const std::string& name);
     void advanceStory(float dt);
     void updateEndingTrigger();
+    // 已彻底解放的建筑数（clean_[i] 且其守护者 defeatFlag 已写入）；目标与终章共用同一完成条件。
+    int liberatedBuildingCount() const;
     void openDialogue(const std::string& id);
     bool chooseDialogueOption(int idx);
     void closeDialogue();

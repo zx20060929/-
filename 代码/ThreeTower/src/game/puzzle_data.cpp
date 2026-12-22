@@ -595,6 +595,10 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                     error = ctx + ": outdoor interaction requires 'position' (no glb anchors outdoors)";
                     return false;
                 }
+                if (!in.anchor.empty()) {
+                    error = ctx + ": outdoor interaction cannot use 'anchor' together with 'position'";
+                    return false;
+                }
                 if (std::fabs(in.position.x) > 149.0f || std::fabs(in.position.y) > 149.0f) {
                     error = ctx + ": outdoor position outside ±149m safe bounds";
                     return false;

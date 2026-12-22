@@ -166,6 +166,7 @@
         "introCinematic": "S2_sludge_intro",
         "endCinematic": "S2_sludge_end",
         "defeatFlag": "boss:S2_sludge",
+        "cleanBuilding": 1,
         "moveSpeed": 1.6,
         "meleeClip": "Attack_Fling",
         "chargeStyle": "leap",
