@@ -38,7 +38,25 @@ struct AiAttackEvent {
     float damageHalf = 0.0f;
     glm::vec3 dir{0.0f, -1.0f, 0.0f};  // 水平击退方向（单位向量）
     glm::vec3 pos{0.0f};
+    // B1：命中帧判定参数（与 Boss 共用 meleeHitTest）。
+    float range = 0.0f;
+    float arcDeg = 120.0f;
+    glm::vec3 facing{0.0f, -1.0f, 0.0f};
 };
+
+// B1 公共近战命中判定：水平距离 <= range + extraRange、目标在朝向扇形 arcDeg 内、高度差 < maxHeightDiff。
+// 会话（杂兵）与 BossRuntime（队长 / 守护者）共用同一实现，保证同一游戏内判定规则一致。
+bool meleeHitTest(const glm::vec3& attackerPos, const glm::vec3& facing, const glm::vec3& targetPos,
+                  float range, float arcDeg, float extraRange = 0.35f, float maxHeightDiff = 1.8f);
+
+// B2/B4 带滑动与绕行的水平移动一步：
+// - 直接朝 target 走；被 blocked 或（非飞行）脚下无地面时尝试切向滑动（±90° 与 45° 混合）；
+// - 持续被挡 > 0.3s 进入 1.2s 绕行子状态，按 seed 稳定选择绕行方向；
+// - flying=true 时允许 ground 返回 false（Shade 悬空）；
+// - 返回是否移动，outPos 为移动后的位置（z 按 ground 更新或保持）。
+bool slideMoveToward(const glm::vec3& pos, const glm::vec3& target, float step, bool flying,
+                     const AiQuery& query, int seed, float dt, float& blockedTime, int& detourSide,
+                     float& detourTime, glm::vec3& outPos);
 
 class AiRuntime {
 public:
@@ -72,6 +90,10 @@ public:
         float attackCooldown = 0.0f;
         bool attackHitDone = false;
         bool moving = false;
+        // B2：滑动 / 绕行状态
+        float blockedTime = 0.0f;
+        int detourSide = 0;
+        float detourTime = 0.0f;
     };
 
 private:

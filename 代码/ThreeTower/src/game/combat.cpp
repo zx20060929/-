@@ -1187,11 +1187,13 @@ void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier,
     float damageToApply = hasDamage ? (damage + (hitsMode ? 0.0f : bonusDamage)) : 0.0f;
     bool applyDamage = hasDamage && damageToApply > 0.0f;
     const bool gated = damageGateRemaining_ >= 0.0f && !hitsMode;
+    bool gatedBlocked = false;
     if (applyDamage && gated) {
         damageToApply = std::min(damageToApply, std::max(0.0f, damageGateRemaining_));
         if (damageToApply <= 1.0e-5f) {
             applyDamage = false;
             damageToApply = 0.0f;
+            gatedBlocked = true;   // A2：本次命中被护盾伤害门完全拦截
         }
     }
     if (applyDamage) {
@@ -1236,6 +1238,7 @@ void CombatRuntime::hitActorWithSpell(int index, Element element, CastTier tier,
     ev.combo = combo;
     ev.spreadTargets = spreadTargets;
     ev.pos = actors_.spawn(index).pos;
+    ev.gated = gatedBlocked;
     enemyHitEvents_.push_back(std::move(ev));
 }
 

@@ -25,7 +25,11 @@ struct DoorDef {
     std::string returnAnchor;    // outdoor anchor used when leaving the scene
     glm::vec3 returnOffset{0.0f, -2.4f, 0.0f};
     float radius = 1.2f;
+    std::string requiresOrb;     // A1：为空 = 无门控；否则 "wind" / "water" / "fire"（需持有对应宝珠）
 };
+
+// A1：门宝珠门控判定（纯逻辑，供会话与自检共用）：requiresOrb 为空或已持有对应宝珠时放行。
+bool doorOrbGateOpen(const DoorDef& door, bool hasWind, bool hasWater, bool hasFire);
 
 struct SceneActorDef {
     std::string id;              // stable id, unique across all scenes (e.g. "S4_knight_01")

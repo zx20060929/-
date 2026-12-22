@@ -27,7 +27,8 @@
         "attackRecover": 0.6,
         "attackCooldown": 1.2,
         "attackDamageHalf": 2,
-        "leashRadius": 12.0
+        "leashRadius": 12.0,
+        "attackArcDeg": 120.0
       }
     },
     {
@@ -50,7 +51,9 @@
         "detectRadius": 8.0,
         "attackRange": 1.2,
         "attackDamageHalf": 0,
-        "leashRadius": 12.0
+        "leashRadius": 12.0,
+        "attackArcDeg": 120.0,
+        "flying": true
       }
     },
     {

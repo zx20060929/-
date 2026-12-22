@@ -246,12 +246,24 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 !readNumber(*aiValue, "attackRecover", ai.attackRecover, false, error, actx) ||
                 !readPositive(*aiValue, "attackCooldown", ai.attackCooldown, false, error, actx) ||
                 !readNumber(*aiValue, "attackDamageHalf", ai.attackDamageHalf, false, error, actx) ||
-                !readPositive(*aiValue, "leashRadius", ai.leashRadius, false, error, actx)) {
+                !readPositive(*aiValue, "leashRadius", ai.leashRadius, false, error, actx) ||
+                !readPositive(*aiValue, "attackArcDeg", ai.attackArcDeg, false, error, actx)) {
                 return false;
             }
             if (ai.attackRecover < 0.0f || ai.attackDamageHalf < 0.0f) {
                 error = actx + ": attackRecover / attackDamageHalf must be non-negative";
                 return false;
+            }
+            if (ai.attackArcDeg <= 0.0f || ai.attackArcDeg > 360.0f) {
+                error = actx + ": attackArcDeg must be in (0, 360]";
+                return false;
+            }
+            if (const json::Value* fly = aiValue->find("flying")) {
+                if (!fly->isBool()) {
+                    error = actx + ": flying must be a bool";
+                    return false;
+                }
+                ai.flying = fly->boolean;
             }
         }
 

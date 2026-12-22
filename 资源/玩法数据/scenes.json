@@ -16,7 +16,8 @@
           "toEntry": "ANCHOR_entry",
           "returnAnchor": "ANCHOR_Windmill_door_enter",
           "returnOffset": [0.0, -2.4, 0.0],
-          "radius": 1.25
+          "radius": 1.25,
+          "requiresOrb": "wind"
         },
         {
           "id": "door_watermill",
@@ -25,7 +26,8 @@
           "toEntry": "ANCHOR_entry_Watermill",
           "returnAnchor": "ANCHOR_Watermill_door_enter",
           "returnOffset": [0.0, -2.4, 0.0],
-          "radius": 1.25
+          "radius": 1.25,
+          "requiresOrb": "water"
         },
         {
           "id": "door_beacon",
@@ -34,7 +36,8 @@
           "toEntry": "ANCHOR_entry_Beacon",
           "returnAnchor": "ANCHOR_door_enter",
           "returnOffset": [0.0, -5.2, 0.0],
-          "radius": 4.4
+          "radius": 4.4,
+          "requiresOrb": "fire"
         },
         {
           "id": "gate_windwatch",

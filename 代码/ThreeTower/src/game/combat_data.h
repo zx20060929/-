@@ -33,6 +33,8 @@ struct EnemyAiDef {
     float attackCooldown = 1.2f;    // 攻击冷却 s
     float attackDamageHalf = 0.0f;  // 近战伤害（半心，0 = 无主动近战，仅接触伤害）
     float leashRadius = 12.0f;      // 离出生点超过此水平距离则脱战回巡逻
+    float attackArcDeg = 120.0f;    // B1：近战扇形角度（度）；命中帧按距离 + 扇形判定
+    bool flying = false;            // B4：飞行单位（Shade）允许在无地面区域悬空移动
 };
 
 struct EnemyShieldDef {

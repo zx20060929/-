@@ -530,6 +530,17 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     clearNodeStyles();
     resetCombatFeedbackState();
     syncCombatScene(*def);
+    // A1 室内保险：若以无宝珠状态进入守护者场景（旧存档 / 调试），开场提示需要对应强化魔法。
+    if (!def->isOutdoor() && !def->element.empty() &&
+        !hasOrb(def->element) && (def->element == "wind" || def->element == "water" || def->element == "fire")) {
+        bool hasGuardian = false;
+        for (const SceneActorDef& actor : def->actors)
+            if (actor.role == "boss") hasGuardian = true;
+        if (hasGuardian) {
+            const std::string key = "toast.need_orb_" + def->element;
+            if (texts_.has(key)) showToast(texts_.get(key), 2.6f, 1);
+        }
+    }
     // M3 谜题：载入已解集合 + 幂等重放已解谜题效果（门保持开启 / OVERLAY 保持隐藏）。
     // counter 谜题（S5 水位）以存档 tideLevel 作为计数初值恢复。
     std::unordered_map<std::string, int> counterInit;
@@ -672,6 +683,17 @@ void GameSession::handleWorldTriggers()
             if (!a) continue;
             const float dist = glm::length(horizontal2(pos, a->world));
             if (dist > door.radius || std::fabs(pos.z - a->world.z) > 3.5f) continue;
+            // A1：建筑门宝珠门控——未持有对应宝珠时不传送，每 2s 提示一次“封印未破”。
+            if (!doorOrbGateOpen(door, hasOrb("wind"), hasOrb("water"), hasOrb("fire"))) {
+                if (sealLockedToastCooldown_ <= 0.0f) {
+                    const std::string key = "toast.seal_locked_" + door.requiresOrb;
+                    showToast(texts_.has(key) ? texts_.get(key)
+                                             : ("封印未破：需要" + door.requiresOrb + "之宝珠"),
+                              2.0f, 1);
+                    sealLockedToastCooldown_ = 2.0f;
+                }
+                continue;
+            }
             const SceneDef* target = world_.findScene(door.toScene);
             if (!target) continue;
             // B4 修复：首次加载推迟到渐黑中点（applySceneSwitch 内 ensureSceneLoaded），
@@ -1231,6 +1253,22 @@ void GameSession::handleCombatEvents()
             if (!e.physical) audio_.play(Sfx::HitHeavy, 0.55f, 1.25f);
             continue;
         }
+        if (e.gated) {
+            // A2：护盾期伤害门拦截 → 显示「护盾」+ 盾面火花 + 低沉音效，不播命中音 / 闪白。
+            // 强化通道每 0.1s tick 命中护盾：每 0.35s 最多弹一次「护盾」，避免刷屏。
+            const float now = simTime_;
+            auto git = gatedTextTime_.find(e.actorIndex);
+            if (git == gatedTextTime_.end() || now - git->second >= 0.35f) {
+                gatedTextTime_[e.actorIndex] = now;
+                glm::vec3 facing(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
+                const glm::vec3 shieldPos = sp.pos + glm::vec3(0.0f, 0.0f, 1.05f) + facing * 0.55f;
+                vfx_.blockSpark(shieldPos, facing);
+                vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.15f), "护盾",
+                               glm::vec4(0.62f, 0.78f, 0.95f, 1.0f), 0.9f, false, 0.65f);
+                audio_.play(Sfx::HitHeavy, 0.4f, 0.75f);
+            }
+            continue;
+        }
         // 受击闪白 + 命中反馈（飘字 / 顿帧 / 震屏 / 音效 / 元素状态）。
         actorHitFlash_[aid] = 0.16f;
         const bool charged = e.tier == CastTier::Charged;
@@ -1598,6 +1636,7 @@ void GameSession::resetCombatFeedbackState()
     vfx_.clear();
     channelActive_ = false;
     actorStatusMask_.clear();
+    gatedTextTime_.clear();
     aiPrevState_.clear();
     prevCastPhase_ = CastPhase::Idle;
     prevCooldown_ = 0.0f;
@@ -2131,6 +2170,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             saveNoticeTime_ = std::max(0.0f, saveNoticeTime_ - dt);
             if (saveNoticeTime_ <= 0.0f) saveNotice_.clear();
         }
+        if (sealLockedToastCooldown_ > 0.0f) sealLockedToastCooldown_ = std::max(0.0f, sealLockedToastCooldown_ - dt);
         for (auto& kv : sceneLoadFailures_) kv.second = std::max(0.0f, kv.second - dt);
         if (transitionCooldown_ > 0.0f) transitionCooldown_ = std::max(0.0f, transitionCooldown_ - dt);
 
@@ -2273,6 +2313,11 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     ai_.tick(kStep, combat_.actors(), player_.state().pos,
                              !combat_.snapshot().player.dead, aq);
                     for (const AiAttackEvent& aev : ai_.drainAttackEvents()) {
+                        // B1：命中帧按当前玩家位置做距离 + 扇形判定（走出圈 / 弧外不再必中）。
+                        if (!meleeHitTest(aev.pos, aev.facing, player_.state().pos, aev.range, aev.arcDeg,
+                                          0.35f, 1.8f)) {
+                            continue;
+                        }
                         combat_.tryEnemyHitPlayer(aev.damageHalf, aev.dir, 0.0f);
                     }
                     // 普通敌人近战前摇预警：进入 Attack 状态的那一帧在脚下生成收缩红环（命中帧收拢）。
@@ -2287,7 +2332,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                             const EnemyDef* edef = combat_.actors().def(i);
                             const ActorSpawn& sp = combat_.actors().spawn(i);
                             if (edef && edef->ai.attackDamageHalf > 0.0f && edef->ai.attackWindup > 0.05f) {
-                                vfx_.ring(sp.pos, edef->ai.attackRange + 0.4f, 0.25f,
+                                // B1：预警圈半径 = 实际命中距离（圈 = 危险区，不再 +0.4）。
+                                vfx_.ring(sp.pos, edef->ai.attackRange, 0.25f,
                                           std::min(0.85f, edef->ai.attackWindup),
                                           glm::vec4(1.6f, 0.28f, 0.14f, 0.55f), VfxTex::Ring);
                                 audio_.play(Sfx::Charge, 0.28f, 0.8f);
@@ -3573,6 +3619,7 @@ void GameSession::resetProgressForNewGame()
     diaryKey_.clear();
     pendingTitleAction_ = 0;
     wheel_.reset();
+    sealLockedToastCooldown_ = 0.0f;
 }
 
 void GameSession::startNewGameFromTitle()
@@ -3900,6 +3947,8 @@ void GameSession::drawHud()
     }
     snap.objective = objectiveText();
     snap.wheelOpen = wheel_.open();
+    snap.showCrosshair = !cinematic_.active() && !storyActive_ && !dialogueOpen_ && !diaryOpen_ &&
+                         !paused_ && fade_.alpha() < 0.5f;
     if (diaryOpen_ && !diaryKey_.empty()) {
         snap.diaryTitle = texts_.get("ui.diary_title");
         snap.diaryText = texts_.get(diaryKey_);

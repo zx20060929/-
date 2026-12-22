@@ -46,6 +46,16 @@ struct HudBossBar {
     bool burning = false;
 };
 
+// A3：准星状态（纯逻辑计算，自检可断言）。
+struct CrosshairState {
+    bool visible = false;
+    glm::vec3 color{1.0f, 1.0f, 1.0f};   // 当前元素色（sRGB 0..1）
+    float cooldownFrac = 0.0f;           // 冷却剩余比例 0..1（0 = 就绪）
+    float chargeFrac = 0.0f;             // 蓄力进度 0..1（仅 Charging）
+    bool charging = false;
+    bool channeling = false;
+};
+
 // HUD 快照：会话每帧构造，纯数据；drawHud 只读快照 + 写回暂停菜单交互（非 const）。
 struct HudSnapshot {
     int hpHalf = 10;                 // 当前半心（10 = 5 心）
@@ -99,6 +109,7 @@ struct HudSnapshot {
     std::string dialogueReply;
     // P2：Tab 元素轮盘（打开时只绘制轮盘 UI）
     bool wheelOpen = false;
+    bool showCrosshair = false;      // A3：屏幕中心准星（标题/轮盘/暂停/叙事/对话/渐黑时隐藏）
     float flashAlpha = 0.0f;         // 全屏闪光强度 0..1
     glm::vec3 flashColor{1.0f, 1.0f, 1.0f};
     bool showControlsHint = true;    // 底部操作提示（开场一段时间后淡出）
@@ -115,6 +126,9 @@ struct HudSnapshot {
     bool pauseRespawn = false;
     bool pauseQuit = false;
 };
+
+// A3：由 HudSnapshot 计算准星状态（颜色随元素、冷却比例、蓄力进度；纯函数，自检可断言）。
+CrosshairState computeCrosshair(const HudSnapshot& snap);
 
 // 用 ImGui 绘制全部 HUD（须在 ImGui::NewFrame() 之后、ImGui::Render() 之前调用）。
 // 内容：渐黑遮罩 / 全屏闪光 / 受击红边 / 生命心 / 元素宝珠 + 冷却环 / 蓄力通道条 /

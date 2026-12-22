@@ -146,6 +146,11 @@ private:
     float summonCooldown_ = 0.0f;
     float slamCooldown_ = 0.0f;
     float extinguishCooldown_ = 0.0f;
+    // B2：滑动 / 绕行状态与冲刺撞墙硬直
+    float blockedTime_ = 0.0f;
+    int detourSide_ = 0;
+    float detourTime_ = 0.0f;
+    bool wallStun_ = false;
 
     // 守护者护盾点 / 窗口 / Liberate（点数由 BossDef.rootsCount 数据驱动，上限 4）
     static constexpr int kMaxShieldPoints = 4;

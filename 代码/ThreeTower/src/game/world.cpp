@@ -430,6 +430,15 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
                 double radius = 1.2;
                 if (!readNumber(dv, "radius", radius, false, error, dctx)) return false;
                 dd.radius = static_cast<float>(radius);
+                // A1：可选宝珠门控 requiresOrb（"wind" / "water" / "fire"）。
+                if (dv.find("requiresOrb")) {
+                    if (!readString(dv, "requiresOrb", dd.requiresOrb, false, error, dctx)) return false;
+                    if (!dd.requiresOrb.empty() && dd.requiresOrb != "wind" && dd.requiresOrb != "water" &&
+                        dd.requiresOrb != "fire") {
+                        error = dctx + ": requiresOrb must be wind / water / fire";
+                        return false;
+                    }
+                }
                 def.doors.push_back(std::move(dd));
             }
         }
@@ -597,6 +606,15 @@ const DoorDef* World::findDoorTo(const std::string& sceneId) const
     for (const DoorDef& door : out->doors)
         if (door.toScene == sceneId) return &door;
     return nullptr;
+}
+
+bool doorOrbGateOpen(const DoorDef& door, bool hasWind, bool hasWater, bool hasFire)
+{
+    if (door.requiresOrb.empty()) return true;
+    if (door.requiresOrb == "wind") return hasWind;
+    if (door.requiresOrb == "water") return hasWater;
+    if (door.requiresOrb == "fire") return hasFire;
+    return false;   // 未知 requiresOrb：保守拒绝（数据校验已拒绝非法值）
 }
 
 std::vector<const PartDef*> World::partsForScene(const std::string& sceneId) const

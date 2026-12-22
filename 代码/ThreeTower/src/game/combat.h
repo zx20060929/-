@@ -107,6 +107,7 @@ struct EnemyHitEvent {
     bool wet = false;
     bool burning = false;
     bool blocked = false;   // M3: 被 Knight 正面盾挡下（免伤免状态，供火花 VFX）
+    bool gated = false;     // A2: 被 Boss 护盾伤害门拦截（0 伤害；会话显示「护盾」而非「命中」）
     // P1：无元素物理普攻（左边三段）——不施加元素状态；Shade 计 otherHits；命中/格挡事件供会话反馈。
     bool physical = false;
     int meleeStage = 0;     // 1..3；非近战为 0

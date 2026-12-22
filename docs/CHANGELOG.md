@@ -3,6 +3,17 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · feat: 可玩性阶段 1 — P0 阻断修复（A1 门控 / B1 近战判定 / B2 绕障 / A2 护盾反馈 / A3 准星，含 B4）
+
+- **A1 建筑门宝珠门控**：`scenes.json` 的 `door_windmill / door_watermill / door_beacon` 增加 `requiresOrb`（wind/water/fire），三座堡垒门不设门控；`world.h/.cpp` 新增 `DoorDef::requiresOrb`、`doorOrbGateOpen()` 与非法值拒绝；`session.cpp::handleWorldTriggers` 未持对应宝珠时不传送并每 2s 提示 `toast.seal_locked_*`，室内以无宝珠状态进入守护者场景时开场提示 `toast.need_orb_*`；`texts.json` 新增 6 条文本。自检断言数据/纯逻辑/文本/会话状态（无宝珠三建筑门关闭、风宝珠仅开风车、全宝珠全开）与非法 `requiresOrb` 拒绝。
+- **B1 杂兵近战距离 + 扇形判定**：`AiAttackEvent` 增加 `range / arcDeg / facing`；`ai.h/.cpp` 新增公共 `meleeHitTest()`（水平距离 ≤ range+extra、扇形 arcDeg、高度差 < 1.8m），会话消费 AI 攻击事件时按当前玩家位置判定，Boss 近战改为同一实现；预警红环半径改为 `attackRange`（圈 = 危险区）；`enemies.json` Knight/Shade 增加 `attackArcDeg=120`。自检断言圈外/弧外/高度差落空、事件字段、翻滚无敌帧仍免疫。
+- **B2/B4 遇障碍滑动+绕行、无地面拒绝、Boss 冲刺撞墙硬直**：`ai.h/.cpp` 新增 `slideMoveToward()`：直接朝目标走 → 被挡时先完整试探绕行侧扇形 ±30°..±150°、再试探反侧 → 持续被挡 >0.3s 进入 1.2s 绕行（按 actor seed 稳定选边）；非飞行单位 `ground` 无结果视为阻挡；AI `moveToward`、Boss 队长/守护者逼近与冲刺全部接入；Boss 冲刺撞墙改为 0.6s 硬直且不再在墙边结算落点 AoE；`enemies.json` Shade `flying=true`，`EnemyAiDef` 增加 `flying / attackArcDeg` 解析与校验。自检：AI 隔墙 6s 内绕行到攻击距离；非飞行单位被无地面挡住、飞行单位通过；Boss 冲刺撞墙无位移无伤害且 6s 内不重复冲刺。
+- **A2 护盾期命中反馈**：`EnemyHitEvent` 增加 `gated`（伤害门完全拦截标记）；`session.cpp` 对 gated 命中显示「护盾」飘字 + 盾面火花 + 低沉音效（0.35s 节流），不播命中音效/受击闪白。自检：伤害门 0 时事件 gated 且 0 伤害、血量不变；关闭伤害门后同一发命中不再 gated 且有伤害。
+- **A3 屏幕准星**：`hud.h` 新增 `CrosshairState` 与 `computeCrosshair()`，`HudSnapshot` 增加 `showCrosshair`；`drawHud` 在屏幕中心绘制元素色圆点 + 四向刻度，蓄力外扩进度环、冷却暗环、通道双环；暂停/渐黑/叙事/对话/轮盘/标题隐藏。自检：三元素颜色不同、冷却比例、蓄力进度、通道状态、暂停/渐黑隐藏。
+- **改了哪些路径**：`代码/ThreeTower/src/game/{world.h,world.cpp,ai.h,ai.cpp,boss.h,boss.cpp,combat.h,combat.cpp,combat_data.h,combat_data.cpp,hud.h,hud.cpp,session.h,session.cpp,selftest.cpp}`、`资源/玩法数据/{scenes.json,texts.json,enemies.json}`、`docs/CHANGELOG.md`、`docs/项目现状.md`。
+- **验证**：MinGW g++ 构建通过；`ThreeTower.exe --game-selftest` **232 PASS / 0 failure(s)**（227 → 232，新增 5 条）；`ThreeTower.exe --selftest selftest_shots` 23 张截图 / 109 项 / `0 failure(s)`。既有 227 项断言全部保持通过。
+- **备注**：B4（敌人不进入无地面区域 / Shade 飞行）原属阶段 2，因与 B2 共用 `slideMoveToward()` 一并实现并验证。
+
 ## 2026-12-23 · fix: 可玩性阶段 0 审查修复（BFS 边碰撞 / 严格步进 / 指标真实化）
 
 - **审查修复（阶段 0 独立审查 warning）**：

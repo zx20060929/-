@@ -29,8 +29,8 @@ float yawToward(const glm::vec3& from, const glm::vec3& to, float fallback)
     return std::atan2(dx, -dy);
 }
 
-// 水平朝目标移动；返回是否实际移动。
-bool moveToward(const AiRuntime::Entry& e, ActorRuntime& actors, const glm::vec3& target, float speed,
+// 水平朝目标移动（B2：委托 slideMoveToward 做滑动 / 绕行 / 无地面拒绝）；返回是否实际移动。
+bool moveToward(AiRuntime::Entry& e, ActorRuntime& actors, const glm::vec3& target, float speed,
                 float stopDist, const AiQuery& query, float dt)
 {
     const int i = e.actorIndex;
@@ -42,17 +42,98 @@ bool moveToward(const AiRuntime::Entry& e, ActorRuntime& actors, const glm::vec3
     if (dist <= stopDist + 1.0e-4f) return false;
     const float step = std::min(speed * dt, dist - stopDist);
     if (!(step > 1.0e-5f)) return false;
-    glm::vec3 next(pos.x + dx / dist * step, pos.y + dy / dist * step, pos.z);
-    if (query.blocked && query.blocked(pos, next)) return false;
-    if (query.ground) {
-        float gz = next.z;
-        if (query.ground(next.x, next.y, gz)) next.z = gz;
+    const bool flying = e.def && e.def->ai.flying;
+    glm::vec3 next;
+    if (!slideMoveToward(pos, target, step, flying, query, i, dt, e.blockedTime, e.detourSide,
+                         e.detourTime, next)) {
+        return false;
     }
     actors.setPose(i, next, yawToward(pos, target, sp.yaw));
     return true;
 }
 
 } // namespace
+
+bool meleeHitTest(const glm::vec3& attackerPos, const glm::vec3& facing, const glm::vec3& targetPos,
+                  float range, float arcDeg, float extraRange, float maxHeightDiff)
+{
+    const float dx = targetPos.x - attackerPos.x;
+    const float dy = targetPos.y - attackerPos.y;
+    if (std::fabs(targetPos.z - attackerPos.z) >= maxHeightDiff) return false;
+    const float hd = std::sqrt(dx * dx + dy * dy);
+    if (hd > range + extraRange) return false;
+    if (hd < 1.0e-4f) return true;
+    glm::vec3 f(facing.x, facing.y, 0.0f);
+    const float fl = glm::length(f);
+    if (fl < 1.0e-5f) f = glm::vec3(0.0f, -1.0f, 0.0f);
+    else f /= fl;
+    const float halfDeg = std::clamp(arcDeg, 0.0f, 360.0f) * 0.5f;
+    const float cosHalf = std::cos(halfDeg * 3.14159265358979323846f / 180.0f);
+    return ((dx * f.x + dy * f.y) / hd) >= cosHalf;
+}
+
+bool slideMoveToward(const glm::vec3& pos, const glm::vec3& target, float step, bool flying,
+                     const AiQuery& query, int seed, float dt, float& blockedTime, int& detourSide,
+                     float& detourTime, glm::vec3& outPos)
+{
+    if (!(step > 1.0e-5f)) return false;
+    const float dx = target.x - pos.x;
+    const float dy = target.y - pos.y;
+    const float dist = std::sqrt(dx * dx + dy * dy);
+    if (dist < 1.0e-4f) return false;
+    const glm::vec2 dir(dx / dist, dy / dist);
+
+    auto tryStep = [&](const glm::vec2& d, float len, glm::vec3& out) -> bool {
+        glm::vec3 next(pos.x + d.x * len, pos.y + d.y * len, pos.z);
+        if (query.blocked && query.blocked(pos, next)) return false;
+        if (query.ground) {
+            float gz = next.z;
+            if (query.ground(next.x, next.y, gz)) {
+                next.z = gz;
+            } else if (!flying) {
+                return false;   // B4：非飞行单位不走进无地面区域（水池 / 深沟上空）
+            }
+        }
+        out = next;
+        return true;
+    };
+
+    // 1) 直接朝目标走
+    glm::vec3 next;
+    const float directLen = std::min(step, dist);
+    if (tryStep(dir, directLen, next)) {
+        outPos = next;
+        blockedTime = 0.0f;
+        detourTime = 0.0f;
+        return true;
+    }
+    blockedTime += dt;
+    // 2) 持续被挡 > 0.3s：进入 1.2s 绕行，按 seed 稳定选边（同一 actor 始终同侧，避免来回抖动）。
+    if (blockedTime > 0.3f && detourTime <= 0.0f) {
+        detourSide = ((std::abs(seed) % 2) == 0) ? 1 : -1;
+        detourTime = 1.2f;
+    }
+    if (detourTime > 0.0f) detourTime = std::max(0.0f, detourTime - dt);
+    const int firstSide = (detourTime > 0.0f && detourSide != 0) ? detourSide : (((std::abs(seed) % 2) == 0) ? 1 : -1);
+    // 3) 扇形滑动：绕期望方向 ±30°..±150° 依次试探（先绕行侧、再反侧），取第一个可走方向。
+    //    比固定 ±90° 切向更稳：任意墙角的朝向都能找到沿墙滑动的分量，且不会在墙角来回抖动。
+    constexpr float kFanStep = 0.52359878f;   // 30°
+    // 先完整试探绕行侧（±30°..±150°），都不可走再试探反侧；避免 +90° 受阻时过早反向抖动。
+    for (int s = 0; s < 2; ++s) {
+        const int sign = (s == 0) ? firstSide : -firstSide;
+        for (int k = 1; k <= 5; ++k) {
+            const float ang = static_cast<float>(sign) * static_cast<float>(k) * kFanStep;
+            const float cs = std::cos(ang);
+            const float sn = std::sin(ang);
+            const glm::vec2 d(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
+            if (tryStep(d, directLen, next)) {
+                outPos = next;
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 void AiRuntime::loadScene(const std::vector<AiActorInit>& init, const CombatData& data)
 {
@@ -71,6 +152,9 @@ void AiRuntime::loadScene(const std::vector<AiActorInit>& init, const CombatData
         e.attackCooldown = 0.0f;
         e.attackHitDone = false;
         e.moving = false;
+        e.blockedTime = 0.0f;
+        e.detourSide = 0;
+        e.detourTime = 0.0f;
         entries_.push_back(std::move(e));
     }
 }
@@ -85,6 +169,9 @@ void AiRuntime::resetAfterRespawn()
         e.attackCooldown = 0.0f;
         e.attackHitDone = false;
         e.moving = false;
+        e.blockedTime = 0.0f;
+        e.detourSide = 0;
+        e.detourTime = 0.0f;
     }
 }
 
@@ -217,6 +304,9 @@ void AiRuntime::tick(float dt, ActorRuntime& actors, const glm::vec3& playerPos,
                         AiAttackEvent ev;
                         ev.actorIndex = i;
                         ev.damageHalf = d->ai.attackDamageHalf;
+                        ev.range = d->ai.attackRange;
+                        ev.arcDeg = d->ai.attackArcDeg;
+                        ev.facing = glm::vec3(std::sin(cur.yaw), -std::cos(cur.yaw), 0.0f);
                         const glm::vec2 d2 = horizontal(playerPos, cur.pos);
                         const float len = std::sqrt(d2.x * d2.x + d2.y * d2.y);
                         if (len > 1.0e-4f) ev.dir = glm::vec3(d2.x / len, d2.y / len, 0.0f);

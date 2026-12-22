@@ -8,6 +8,7 @@
 #include "game/combat.h"
 #include "game/combat_data.h"
 #include "game/glbscan.h"
+#include "game/hud.h"
 #include "game/input.h"
 #include "game/magic.h"
 #include "game/player.h"
@@ -3645,6 +3646,370 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
     ch.check(doorsOk, "world: 6 door/gate mappings outdoor <-> indoor (3 buildings + 3 fortresses)", doorIssue);
 
+    // ---- A1: 建筑门宝珠门控（数据 + 纯逻辑 + 文本 + 非法值拒绝）----
+    {
+        bool gateDataOk = world.outdoor() != nullptr;
+        const DoorDef* windDoor = world.findDoorTo("scene_windmill");
+        const DoorDef* waterDoor = world.findDoorTo("scene_watermill");
+        const DoorDef* fireDoor = world.findDoorTo("scene_beacon");
+        const DoorDef* windGate = world.findDoorTo("scene_wind_outpost");
+        const DoorDef* tideGate = world.findDoorTo("scene_tide_fort");
+        const DoorDef* emberGate = world.findDoorTo("scene_cinder_ridge");
+        const bool requiresOk = windDoor && waterDoor && fireDoor && windGate && tideGate && emberGate &&
+                                windDoor->requiresOrb == "wind" && waterDoor->requiresOrb == "water" &&
+                                fireDoor->requiresOrb == "fire" && windGate->requiresOrb.empty() &&
+                                tideGate->requiresOrb.empty() && emberGate->requiresOrb.empty();
+        const bool gateLogicOk =
+            windDoor && waterDoor && fireDoor && windGate &&
+            !doorOrbGateOpen(*windDoor, false, false, false) &&
+            doorOrbGateOpen(*windDoor, true, false, false) &&
+            !doorOrbGateOpen(*windDoor, false, true, true) &&
+            !doorOrbGateOpen(*waterDoor, true, false, false) &&
+            doorOrbGateOpen(*waterDoor, false, true, false) &&
+            !doorOrbGateOpen(*fireDoor, true, true, false) &&
+            doorOrbGateOpen(*fireDoor, false, false, true) &&
+            doorOrbGateOpen(*windGate, false, false, false);
+        TextData a1Texts;
+        std::string a1Terr;
+        const bool a1TextLoad = a1Texts.load(dataDir, a1Terr);
+        const bool a1TextOk = a1TextLoad && a1Texts.has("toast.seal_locked_wind") &&
+                              a1Texts.has("toast.seal_locked_water") && a1Texts.has("toast.seal_locked_fire") &&
+                              a1Texts.has("toast.need_orb_wind") && a1Texts.has("toast.need_orb_water") &&
+                              a1Texts.has("toast.need_orb_fire") &&
+                              a1Texts.get("toast.seal_locked_wind").find("风之宝珠") != std::string::npos;
+        // 会话状态：无宝珠时三扇建筑门关闭，持风宝珠仅开风车，全宝珠全开。
+        const std::filesystem::path a1Dir = std::filesystem::temp_directory_path() / "threetower_a1_selftest";
+        std::error_code a1ec;
+        std::filesystem::remove_all(a1Dir, a1ec);
+        std::filesystem::create_directories(a1Dir, a1ec);
+        GameSession a1Sess;
+        std::string a1Gerr;
+        const bool a1Init = a1Sess.init(assetRoot, a1Dir / "a1.json", true, false, 0.0f, 0.0f, a1Gerr);
+        auto gateStates = [&](const GameSession& ss) {
+            const bool w = windDoor && doorOrbGateOpen(*windDoor, ss.hasOrb("wind"), ss.hasOrb("water"),
+                                                       ss.hasOrb("fire"));
+            const bool wa = waterDoor && doorOrbGateOpen(*waterDoor, ss.hasOrb("wind"), ss.hasOrb("water"),
+                                                         ss.hasOrb("fire"));
+            const bool f = fireDoor && doorOrbGateOpen(*fireDoor, ss.hasOrb("wind"), ss.hasOrb("water"),
+                                                       ss.hasOrb("fire"));
+            return std::array<bool, 3>{w, wa, f};
+        };
+        bool a1SessOk = a1Init;
+        if (a1Init) {
+            const auto none = gateStates(a1Sess);
+            a1SessOk = a1SessOk && !none[0] && !none[1] && !none[2];
+            a1Sess.debugSetActiveScene("outdoor");
+            // 通过真实 grantOrb 发放风之宝珠：仅风车门开启。
+            std::string werr;
+            a1SessOk = a1SessOk && a1Sess.grantOrb("wind");
+            const auto windOnly = gateStates(a1Sess);
+            a1SessOk = a1SessOk && windOnly[0] && !windOnly[1] && !windOnly[2];
+            a1Sess.debugGrantAllOrbs();
+            const auto all = gateStates(a1Sess);
+            a1SessOk = a1SessOk && all[0] && all[1] && all[2];
+        }
+        // 非法 requiresOrb 必须被 World::load 拒绝。
+        bool badOrbRejected = false;
+        {
+            const std::filesystem::path badDir = a1Dir / "bad";
+            std::filesystem::create_directories(badDir, a1ec);
+            std::filesystem::copy_file(dataDir / "scenes.json", badDir / "scenes.json",
+                                       std::filesystem::copy_options::overwrite_existing, a1ec);
+            std::filesystem::copy_file(dataDir / "parts.json", badDir / "parts.json",
+                                       std::filesystem::copy_options::overwrite_existing, a1ec);
+            const bool replaced = replaceFileTextOnce(badDir / "scenes.json", "\"requiresOrb\": \"wind\"",
+                                                      "\"requiresOrb\": \"earth\"");
+            World badWorld;
+            std::string berr;
+            badOrbRejected = replaced && !badWorld.load(badDir, berr) && !berr.empty();
+        }
+        std::filesystem::remove_all(a1Dir, a1ec);
+        ch.check(requiresOk && gateLogicOk && a1TextOk && a1SessOk && badOrbRejected,
+                 "A1: building doors gated by matching orb (data/logic/texts/session), fortresses ungated, bad requiresOrb rejected",
+                 fmtv("req=%d logic=%d text=%d sess=%d bad=%d", requiresOk ? 1 : 0, gateLogicOk ? 1 : 0,
+                      a1TextOk ? 1 : 0, a1SessOk ? 1 : 0, badOrbRejected ? 1 : 0));
+    }
+
+    // ---- B1: 杂兵近战距离 + 扇形判定（与 Boss 共用 meleeHitTest；翻滚无敌仍免疫）----
+    {
+        const glm::vec3 origin(0.0f, 0.0f, 0.0f);
+        const glm::vec3 facing(0.0f, 1.0f, 0.0f);
+        const bool inRange = meleeHitTest(origin, facing, glm::vec3(0.0f, 2.0f, 0.0f), 2.2f, 120.0f);
+        const bool outRange = !meleeHitTest(origin, facing, glm::vec3(0.0f, 3.2f, 0.0f), 2.2f, 120.0f);
+        const bool outArc = !meleeHitTest(origin, facing, glm::vec3(2.0f, -1.0f, 0.0f), 2.2f, 120.0f);
+        const bool heightReject = !meleeHitTest(origin, facing, glm::vec3(0.0f, 1.0f, 2.0f), 2.2f, 120.0f);
+        // AI 攻击事件携带 range/arc/facing；命中帧按当前玩家位置判定。
+        CombatRuntime c;
+        std::vector<ActorSpawn> spawns;
+        spawns.push_back(ActorSpawn{"b1_knight", "Knight", "wind", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+        c.loadScene({}, spawns, combatData, magic);
+        AiRuntime ai;
+        AiActorInit aiI;
+        aiI.actorIndex = 0;
+        aiI.kind = "Knight";
+        aiI.home = glm::vec3(0.0f, 0.0f, 0.0f);
+        ai.loadScene({aiI}, combatData);
+        AiQuery aq;
+        aq.blocked = [](const glm::vec3&, const glm::vec3&) { return false; };
+        aq.ground = [](float, float, float& outZ) { outZ = 0.0f; return true; };
+        CombatQuery cq;
+        AiAttackEvent ev;
+        bool gotEv = false;
+        const glm::vec3 playerPos(0.0f, 1.6f, 0.0f);
+        for (int i = 0; i < 120 && !gotEv; ++i) {
+            CombatTickInput ci;
+            ci.playerPos = playerPos;
+            c.tick(1.0f / 60.0f, ci, cq);
+            ai.tick(1.0f / 60.0f, c.actors(), playerPos, true, aq);
+            for (const AiAttackEvent& e : ai.drainAttackEvents()) {
+                ev = e;
+                gotEv = true;
+            }
+        }
+        const bool evFieldsOk = gotEv && std::fabs(ev.range - 2.2f) < 1.0e-4f &&
+                                std::fabs(ev.arcDeg - 120.0f) < 1.0e-3f &&
+                                glm::length(glm::vec2(ev.facing.x, ev.facing.y)) > 0.99f;
+        const bool hitIn = gotEv && meleeHitTest(ev.pos, ev.facing, playerPos, ev.range, ev.arcDeg, 0.35f, 1.8f);
+        const bool missOut = gotEv && !meleeHitTest(ev.pos, ev.facing, glm::vec3(0.0f, 4.0f, 0.0f), ev.range,
+                                                    ev.arcDeg, 0.35f, 1.8f);
+        // 翻滚无敌帧：敌人命中请求被无敌帧免疫。
+        CombatRuntime rc;
+        rc.loadScene({}, {}, combatData, magic);
+        InputState in;
+        std::array<bool, kActionCount> raw{};
+        raw[static_cast<size_t>(Action::Roll)] = true;
+        in.update(raw);
+        CombatTickInput ci;
+        ci.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+        ci.playerYaw = 0.0f;
+        ci.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
+        ci.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
+        ci.moveDir = glm::vec2(0.0f, 1.0f);
+        ci.input = &in;
+        rc.tick(1.0f / 60.0f, ci, cq);
+        in.consumeEdges();
+        const bool rollInvuln = rc.snapshot().player.rolling && rc.snapshot().player.invulnerable > 0.0f;
+        const bool hitBlocked = !rc.tryEnemyHitPlayer(2.0f, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+        const bool immuneOk = rollInvuln && hitBlocked && rc.snapshot().player.hpHalf == 10;
+        ch.check(inRange && outRange && outArc && heightReject && evFieldsOk && hitIn && missOut && immuneOk,
+                 "B1: minion melee uses range+arc hit test (out-of-range/out-of-arc miss, event carries range/arc/facing, roll i-frames immune)",
+                 fmtv("in=%d out=%d arc=%d h=%d ev=%d hit=%d miss=%d roll=%d",
+                      inRange ? 1 : 0, outRange ? 1 : 0, outArc ? 1 : 0, heightReject ? 1 : 0,
+                      evFieldsOk ? 1 : 0, hitIn ? 1 : 0, missOut ? 1 : 0, immuneOk ? 1 : 0));
+    }
+
+    // ---- B2 / B4: 敌人遇障碍滑动+绕行、无地面拒绝（飞行例外）、Boss 冲刺撞墙硬直 ----
+    {
+        // 1) AI 绕墙：敌人 (0,0)，玩家 (6,0)，墙 x=3 且 y∈[-1.2,1.2] 阻挡直线。
+        CombatRuntime c;
+        std::vector<ActorSpawn> spawns;
+        spawns.push_back(ActorSpawn{"b2_knight", "Knight", "wind", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+        c.loadScene({}, spawns, combatData, magic);
+        AiRuntime ai;
+        AiActorInit aiI;
+        aiI.actorIndex = 0;
+        aiI.kind = "Knight";
+        aiI.home = glm::vec3(0.0f, 0.0f, 0.0f);
+        ai.loadScene({aiI}, combatData);
+        AiQuery aq;
+        aq.blocked = [](const glm::vec3& a, const glm::vec3& b) {
+            // 墙 x=3（|y|<=1.2）：只阻挡“从左侧跨到右侧或反向跨回”的线段；
+            // 贴着墙（x≈2.99）平行滑动不算跨越（与真实 COL 三角面的贴墙滑动一致）。
+            const bool aLeft = a.x < 3.0f;
+            const bool bLeft = b.x < 3.0f;
+            if (aLeft == bLeft) return false;
+            if (std::fabs(b.x - a.x) < 1.0e-6f) return false;
+            const float t = (3.0f - a.x) / (b.x - a.x);
+            if (t < 0.0f || t > 1.0f) return false;
+            const float y = a.y + (b.y - a.y) * t;
+            return std::fabs(y) <= 1.2f;
+        };
+        aq.ground = [](float, float, float& outZ) { outZ = 0.0f; return true; };
+        CombatQuery cq;
+        const glm::vec3 playerPos(6.0f, 0.0f, 0.0f);
+        float minDist = 1.0e9f;
+        bool monotonicMostly = true;
+        float prevDist = 6.0f;
+        int worseCount = 0;
+        for (int i = 0; i < 60 * 6; ++i) {
+            CombatTickInput ci;
+            ci.playerPos = playerPos;
+            c.tick(1.0f / 60.0f, ci, cq);
+            ai.tick(1.0f / 60.0f, c.actors(), playerPos, true, aq);
+            const glm::vec3 p = c.actors().spawn(0).pos;
+            const float d = std::sqrt((p.x - playerPos.x) * (p.x - playerPos.x) + (p.y - playerPos.y) * (p.y - playerPos.y));
+            minDist = std::min(minDist, d);
+            if (d > prevDist + 0.05f) ++worseCount;
+            prevDist = d;
+        }
+        const bool slideOk = minDist <= 2.7f && worseCount < 180;
+        const glm::vec3 slideEndPos = c.actors().spawn(0).pos;
+        const AiState slideEndState = ai.state(0);
+        // 2) 无地面拒绝：非飞行单位不能越过 x>2（无地面），飞行单位可通过。
+        AiQuery groundQ;
+        groundQ.ground = [](float x, float, float& outZ) {
+            if (x > 2.0f) return false;
+            outZ = 0.0f;
+            return true;
+        };
+        glm::vec3 p(0.0f, 0.0f, 0.0f);
+        float bt = 0.0f, dtm = 0.0f;
+        int ds = 0;
+        for (int i = 0; i < 200; ++i) {
+            glm::vec3 next;
+            if (!slideMoveToward(p, glm::vec3(5.0f, 0.0f, 0.0f), 0.05f, false, groundQ, 0, 1.0f / 60.0f,
+                                 bt, ds, dtm, next))
+                break;
+            p = next;
+        }
+        const bool noGroundBlocked = p.x <= 2.05f;
+        glm::vec3 fp(0.0f, 0.0f, 0.0f);
+        bt = 0.0f; dtm = 0.0f; ds = 0;
+        for (int i = 0; i < 200; ++i) {
+            glm::vec3 next;
+            if (!slideMoveToward(fp, glm::vec3(5.0f, 0.0f, 0.0f), 0.05f, true, groundQ, 0, 1.0f / 60.0f,
+                                 bt, ds, dtm, next))
+                break;
+            fp = next;
+        }
+        const bool flyingCrosses = fp.x > 4.0f;
+        // 3) Boss 冲刺撞墙：不结算伤害/位移，进入 0.6s 硬直（6s 内不会立刻再次冲刺）。
+        bool bossStunOk = false;
+        if (const EnemyDef* capDef = combatData.findEnemy("CaptainMessenger")) {
+            if (capDef->boss.defined) {
+                std::vector<ActorSpawn> bs;
+                bs.push_back(ActorSpawn{"cap", "CaptainMessenger", "wind", glm::vec3(0.0f, 0.0f, 0.0f), 0.0f});
+                CombatRuntime bc;
+                bc.loadScene({}, bs, combatData, magic);
+                BossConfig cfg;
+                cfg.actorId = "cap";
+                cfg.kind = "CaptainMessenger";
+                cfg.actorIndex = 0;
+                cfg.def = capDef->boss;
+                cfg.def.introCinematic.clear();
+                cfg.def.endCinematic.clear();
+                cfg.home = glm::vec3(0.0f, 0.0f, 0.0f);
+                cfg.hasTrigger = true;
+                cfg.triggerPos = glm::vec3(0.0f, 6.0f, 0.0f);
+                BossRuntime boss;
+                boss.configure(cfg);
+                AiQuery wallQ;
+                wallQ.blocked = [](const glm::vec3&, const glm::vec3&) { return true; };
+                wallQ.ground = [](float, float, float& outZ) { outZ = 0.0f; return true; };
+                const glm::vec3 pPos(0.0f, 6.0f, 0.0f);
+                int telegraphs = 0;
+                for (int i = 0; i < 60 * 6; ++i) {
+                    CombatTickInput ci;
+                    ci.playerPos = pPos;
+                    bc.tick(1.0f / 60.0f, ci, cq);
+                    boss.tick(1.0f / 60.0f, bc, pPos, true, wallQ);
+                    for (const BossEvent& e : boss.drainEvents())
+                        if (e.type == BossEvent::Type::ChargeTelegraph) ++telegraphs;
+                }
+                const glm::vec3 bp = bc.actors().spawn(0).pos;
+                const bool noMove = std::fabs(bp.x) < 1.0e-4f && std::fabs(bp.y) < 1.0e-4f;
+                const bool noHit = bc.snapshot().player.hpHalf == 10;
+                // 冲刺 1.0s 前摇 + 0.6s 撞墙硬直 + 6s 冷却：6s 内至多 1 次冲刺预警。
+                bossStunOk = noMove && noHit && telegraphs <= 1 && boss.phase() == BossPhase::Combat;
+            }
+        }
+        ch.check(slideOk && noGroundBlocked && flyingCrosses && bossStunOk,
+                 "B2/B4: enemy slides+detours around wall, refuses no-ground cells unless flying, boss charge wall-stuns without hit",
+                 fmtv("slide=%d(minD=%.1f,pos=%.1f,%.1f,st=%d,worse=%d) noground=%d flying=%d boss=%d", slideOk ? 1 : 0,
+                      static_cast<double>(minDist), static_cast<double>(slideEndPos.x),
+                      static_cast<double>(slideEndPos.y), static_cast<int>(slideEndState), worseCount,
+                      noGroundBlocked ? 1 : 0, flyingCrosses ? 1 : 0, bossStunOk ? 1 : 0));
+    }
+
+    // ---- A2: 护盾期命中事件带 gated 标记（0 伤害）----
+    {
+        bool gateEventOk = false;
+        if (const EnemyDef* millDef = combatData.findEnemy("Millstone")) {
+            if (millDef->boss.defined) {
+                CombatRuntime c;
+                std::vector<ActorSpawn> spawns;
+                spawns.push_back(ActorSpawn{"a2_mill", "Millstone", "wind", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f});
+                c.loadScene({}, spawns, combatData, magic);
+                c.setDamageGate(0.0f);
+                CombatQuery cq;
+                c.debugCastBasic(Element::Wind, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                bool sawGated = false;
+                bool gatedZeroDamage = true;
+                for (int i = 0; i < 60; ++i) {
+                    CombatTickInput ci;
+                    ci.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                    c.tick(1.0f / 60.0f, ci, cq);
+                    for (const EnemyHitEvent& e : c.drainEnemyHitEvents()) {
+                        if (e.gated) {
+                            sawGated = true;
+                            if (e.damage > 1.0e-4f) gatedZeroDamage = false;
+                        }
+                    }
+                }
+                const bool hpUnchanged = std::fabs(c.actors().hp(0) - 20.0f) < 1.0e-4f;
+                // 关闭伤害门后同一发命中不再 gated 且有伤害。
+                c.setDamageGate(-1.0f);
+                c.debugCastBasic(Element::Wind, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                bool sawNormal = false;
+                bool normalNotGated = true;
+                float normalDamage = 0.0f;
+                for (int i = 0; i < 60; ++i) {
+                    CombatTickInput ci;
+                    ci.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
+                    c.tick(1.0f / 60.0f, ci, cq);
+                    for (const EnemyHitEvent& e : c.drainEnemyHitEvents()) {
+                        if (!e.gated && e.damage > 0.0f) {
+                            sawNormal = true;
+                            normalDamage = e.damage;
+                        } else if (e.damage > 0.0f && e.gated) {
+                            normalNotGated = false;
+                        }
+                    }
+                }
+                gateEventOk = sawGated && gatedZeroDamage && hpUnchanged && sawNormal && normalNotGated &&
+                              normalDamage > 0.0f;
+            }
+        }
+        ch.check(gateEventOk, "A2: shielded hit event carries gated flag with zero damage; normal hit is not gated");
+    }
+
+    // ---- A3: 准星快照随元素 / 冷却 / 蓄力变化 ----
+    {
+        HudSnapshot snap;
+        snap.showCrosshair = true;
+        snap.element = Element::Wind;
+        const CrosshairState cw = computeCrosshair(snap);
+        snap.element = Element::Water;
+        const CrosshairState cwa = computeCrosshair(snap);
+        snap.element = Element::Fire;
+        const CrosshairState cf = computeCrosshair(snap);
+        const bool colorsDiffer = cw.visible && cwa.visible && cf.visible &&
+                                  glm::length(cw.color - cwa.color) > 0.05f &&
+                                  glm::length(cwa.color - cf.color) > 0.05f &&
+                                  glm::length(cw.color - cf.color) > 0.05f;
+        snap.cooldown = 1.0f;
+        snap.cooldownTotal = 2.0f;
+        const CrosshairState cc = computeCrosshair(snap);
+        const bool cooldownOk = std::fabs(cc.cooldownFrac - 0.5f) < 1.0e-4f;
+        snap.castPhase = 1;
+        snap.chargeTime = 0.6f;
+        snap.chargeThreshold = 1.2f;
+        const CrosshairState chg = computeCrosshair(snap);
+        const bool chargeOk = chg.charging && !chg.channeling && std::fabs(chg.chargeFrac - 0.5f) < 1.0e-4f;
+        snap.castPhase = 2;
+        const CrosshairState chan = computeCrosshair(snap);
+        const bool channelOk = chan.channeling;
+        snap.paused = true;
+        const bool hiddenPaused = !computeCrosshair(snap).visible;
+        snap.paused = false;
+        snap.fadeAlpha = 0.6f;
+        const bool hiddenFade = !computeCrosshair(snap).visible;
+        ch.check(colorsDiffer && cooldownOk && chargeOk && channelOk && hiddenPaused && hiddenFade,
+                 "A3: crosshair snapshot varies by element color, cooldown fraction, charge progress; hidden when paused/faded",
+                 fmtv("col=%d cd=%d chg=%d ch=%d pause=%d fade=%d", colorsDiffer ? 1 : 0, cooldownOk ? 1 : 0,
+                      chargeOk ? 1 : 0, channelOk ? 1 : 0, hiddenPaused ? 1 : 0, hiddenFade ? 1 : 0));
+    }
+
     bool actorListsOk = true;
     std::string actorIssue;
     std::set<std::string> actorIds;
@@ -4358,6 +4723,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         in.consumeEdges();
                         ai.tick(kDt, c.actors(), pc.state().pos, !c.snapshot().player.dead, aq);
                         for (const AiAttackEvent& ev : ai.drainAttackEvents()) {
+                            if (!meleeHitTest(ev.pos, ev.facing, pc.state().pos, ev.range, ev.arcDeg,
+                                              0.35f, 1.8f)) {
+                                continue;
+                            }
                             if (c.tryEnemyHitPlayer(ev.damageHalf, ev.dir, 0.0f)) ++aiHits;
                         }
                         c.drainReactionEvents();

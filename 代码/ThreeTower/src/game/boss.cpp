@@ -47,6 +47,10 @@ void BossRuntime::configure(const BossConfig& config)
     summonCooldown_ = 0.0f;
     slamCooldown_ = 0.0f;
     extinguishCooldown_ = 0.0f;
+    blockedTime_ = 0.0f;
+    detourSide_ = 0;
+    detourTime_ = 0.0f;
+    wallStun_ = false;
     shieldCount_ = std::clamp(config.def.rootsCount, 1, kMaxShieldPoints);
     resetShieldPoints();
     pendingWindow_ = false;
@@ -82,6 +86,10 @@ void BossRuntime::resetAfterRespawn()
     summonCooldown_ = 0.0f;
     slamCooldown_ = 0.0f;
     extinguishCooldown_ = 0.0f;
+    blockedTime_ = 0.0f;
+    detourSide_ = 0;
+    detourTime_ = 0.0f;
+    wallStun_ = false;
     resetShieldPoints();
     pendingWindow_ = false;
     windowTime_ = 0.0f;
@@ -358,9 +366,9 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
                 if (!actionHitDone_) {
                     actionHitDone_ = true;
                     const glm::vec3 facing(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
-                    const float cosHalf = std::cos(std::min(180.0f, d.attackArcDeg) * 0.5f * kPi / 180.0f);
-                    const bool inArc = glm::dot(facing, toPlayer) >= cosHalf;
-                    if (playerAlive && dist <= d.attackRange + 0.5f && inArc) {
+                    // B1：与杂兵共用 meleeHitTest（Boss 保留 0.5m 额外容差与 1.8m 高度差）。
+                    if (playerAlive && meleeHitTest(pos, facing, playerPos, d.attackRange, d.attackArcDeg,
+                                                    0.5f, 1.8f)) {
                         combat.tryEnemyHitPlayer(d.attackDamageHalf, toPlayer, 0.0f);
                     }
                 }
@@ -407,20 +415,27 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
             moving_ = true;
             const float step = chargeSpeed * dt;
             glm::vec3 next(pos.x + actionDir_.x * step, pos.y + actionDir_.y * step, pos.z);
-            const bool blocked = query.blocked && query.blocked(pos, next);
-            if (!blocked) {
-                if (query.ground) {
-                    float gz = next.z;
-                    if (query.ground(next.x, next.y, gz)) next.z = gz;
-                }
-                actors.setPose(idx, next, std::atan2(actionDir_.x, -actionDir_.y));
+            bool blocked = query.blocked && query.blocked(pos, next);
+            if (!blocked && query.ground) {
+                float gz = next.z;
+                if (query.ground(next.x, next.y, gz)) next.z = gz;
+                else blocked = true;   // B4：冲刺不进入无地面区域
             }
+            if (blocked) {
+                // B2：撞墙硬直 0.6s（不再在墙边结算落地 AoE / 命中）。
+                wallStun_ = true;
+                action_ = Action::ChargeRecover;
+                actionTime_ = 0.0f;
+                moving_ = false;
+                break;
+            }
+            actors.setPose(idx, next, std::atan2(actionDir_.x, -actionDir_.y));
             if (dashTargetsHit_ == 0 && playerAlive && horizDist(next, playerPos) <= d.chargeHitRadius) {
                 if (combat.tryEnemyHitPlayer(d.chargeDamageHalf, actionDir_, 0.0f)) dashTargetsHit_ = 1;
             }
-            if (blocked || actionTime_ >= chargeDuration) {
+            if (actionTime_ >= chargeDuration) {
                 // leap（泥沼怪跃砸）：位移结束在落点放淤泥池 AoE（用本 tick 移动后的落点）。
-                const glm::vec3 land = blocked ? pos : next;
+                const glm::vec3 land = next;
                 if (guardian && d.rollAoE) {
                     if (playerAlive && horizDist(land, playerPos) <= d.slamRadius) {
                         combat.tryEnemyHitPlayer(d.slamDamageHalf, dirTo(land, playerPos), 0.0f);
@@ -438,7 +453,8 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
         case Action::ChargeRecover: {
             clip_ = "Idle_loop";
             clipOnce_ = false;
-            if (actionTime_ >= 0.4f) {
+            if (actionTime_ >= (wallStun_ ? 0.6f : 0.4f)) {
+                wallStun_ = false;
                 action_ = Action::None;
                 chargeCooldown_ = d.chargeCooldown;
             }
@@ -577,6 +593,7 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
         } else if (dist > d.attackRange && dist <= d.chargeTriggerDist) {
             action_ = Action::ChargeWindup;
             actionTime_ = 0.0f;
+            wallStun_ = false;
             actionDir_ = dirTo(pos, playerPos);
             clip_ = d.chargeClip;
             clipOnce_ = true;
@@ -606,13 +623,9 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
         const float step = std::min(speed * dt, dist - d.attackRange * 0.8f);
         if (step > 1.0e-5f) {
             const glm::vec3 dir = dirTo(pos, playerPos);
-            glm::vec3 next(pos.x + dir.x * step, pos.y + dir.y * step, pos.z);
-            const bool blocked = query.blocked && query.blocked(pos, next);
-            if (!blocked) {
-                if (query.ground) {
-                    float gz = next.z;
-                    if (query.ground(next.x, next.y, gz)) next.z = gz;
-                }
+            glm::vec3 next;
+            if (slideMoveToward(pos, playerPos, step, false, query, cfg_.actorIndex, dt, blockedTime_,
+                                detourSide_, detourTime_, next)) {
                 actors.setPose(idx, next, std::atan2(dir.x, -dir.y));
                 moving_ = true;
             }
@@ -727,6 +740,7 @@ void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3&
         dist <= d.chargeTriggerDist) {
         action_ = Action::ChargeWindup;
         actionTime_ = 0.0f;
+        wallStun_ = false;
         actionDir_ = dirTo(pos, playerPos);
         clip_ = d.rollClip;
         clipOnce_ = true;
@@ -750,19 +764,16 @@ void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3&
         return;
     }
 
-    // 缓慢逼近
+    // 缓慢逼近（B2：带滑动 / 绕行；B4：不进入无地面区域）
     const float speedMul = std::max(0.0f, actors.speedMultiplier(idx));
     const float speed = d.moveSpeed * speedMul;
     if (dist > d.attackRange * 0.85f && speed > 0.0f) {
         const float step = std::min(speed * dt, dist - d.attackRange * 0.8f);
         if (step > 1.0e-5f) {
             const glm::vec3 dir = dirTo(pos, playerPos);
-            glm::vec3 next(pos.x + dir.x * step, pos.y + dir.y * step, pos.z);
-            if (!(query.blocked && query.blocked(pos, next))) {
-                if (query.ground) {
-                    float gz = next.z;
-                    if (query.ground(next.x, next.y, gz)) next.z = gz;
-                }
+            glm::vec3 next;
+            if (slideMoveToward(pos, playerPos, step, false, query, cfg_.actorIndex, dt, blockedTime_,
+                                detourSide_, detourTime_, next)) {
                 actors.setPose(idx, next, std::atan2(dir.x, -dir.y));
                 moving_ = true;
             }

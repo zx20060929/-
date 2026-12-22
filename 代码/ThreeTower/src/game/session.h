@@ -364,6 +364,7 @@ private:
     glm::vec3 channelDir_{0.0f, 1.0f, 0.0f};
     glm::vec3 channelEnd_{0.0f};
     std::unordered_map<int, int> actorStatusMask_;   // actorIndex -> 已弹字的状态位掩码（1 硬直 / 2 湿 / 4 灼烧）
+    std::unordered_map<int, float> gatedTextTime_;   // A2：护盾拦截飘字节流（simTime_，每 0.35s 最多一次）
     std::unordered_map<int, int> aiPrevState_;       // actorIndex -> 上一帧 AI 状态（攻击前摇预警用）
     struct ShadeVisual {
         std::string assetId;
@@ -383,6 +384,7 @@ private:
     MoveGate moveGate_;                 // PT-04/PT-05：切场景/重生后松开方向键才恢复移动
     std::string disarmDoorId_;          // PT-04：刚离开的门外景门锁存（离开触发圈后才重新可用）
     bool disarmExit_ = false;           // PT-04：刚进入室内的出口触发锁存（离开触发圈后才重新可用）
+    float sealLockedToastCooldown_ = 0.0f;   // A1：未持有宝珠时的“封印未破”提示节流（每 2s 一次）
     int hpHalf_ = 10;
     int maxHpHalf_ = 10;
 

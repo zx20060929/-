@@ -883,7 +883,64 @@ void drawWheel(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
                IM_COL32(214, 218, 226, 190), hint);
 }
 
+// A3：屏幕中心准星（元素色圆点 + 四向短刻度；蓄力外扩进度环；冷却时暗环）。
+void drawCrosshair(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds)
+{
+    const CrosshairState cs = computeCrosshair(snap);
+    if (!cs.visible) return;
+    const ImVec2 c(ds.x * 0.5f, ds.y * 0.5f);
+    const ImU32 col = IM_COL32(static_cast<int>(std::clamp(cs.color.r, 0.0f, 1.0f) * 255.0f),
+                               static_cast<int>(std::clamp(cs.color.g, 0.0f, 1.0f) * 255.0f),
+                               static_cast<int>(std::clamp(cs.color.b, 0.0f, 1.0f) * 255.0f), 235);
+    const float gap = 5.0f + (cs.charging ? cs.chargeFrac * 6.0f : 0.0f);
+    const float len = 5.0f;
+    // 中心圆点 + 四向刻度
+    dl->AddCircleFilled(c, cs.channeling ? 2.6f : 2.0f, col, 12);
+    dl->AddLine(ImVec2(c.x - gap - len, c.y), ImVec2(c.x - gap, c.y), col, 2.0f);
+    dl->AddLine(ImVec2(c.x + gap, c.y), ImVec2(c.x + gap + len, c.y), col, 2.0f);
+    dl->AddLine(ImVec2(c.x, c.y - gap - len), ImVec2(c.x, c.y - gap), col, 2.0f);
+    dl->AddLine(ImVec2(c.x, c.y + gap), ImVec2(c.x, c.y + gap + len), col, 2.0f);
+    // 外圈：蓄力进度 / 冷却 / 通道
+    if (cs.charging) {
+        const float r = 16.0f + cs.chargeFrac * 6.0f;
+        dl->AddCircle(c, r, withAlpha(col, 70), 32, 1.5f);
+        dl->PathArcTo(c, r, -kPi * 0.5f, -kPi * 0.5f + kTwoPi * cs.chargeFrac, 32);
+        dl->PathStroke(withAlpha(col, 235), 0, 2.4f);
+    } else if (cs.channeling) {
+        dl->AddCircle(c, 15.0f, withAlpha(col, 150), 32, 1.8f);
+        dl->AddCircle(c, 20.0f, withAlpha(col, 70), 32, 1.2f);
+    } else if (cs.cooldownFrac > 0.001f) {
+        dl->AddCircle(c, 16.0f, IM_COL32(160, 165, 175, 80), 32, 1.5f);
+        dl->PathArcTo(c, 16.0f, -kPi * 0.5f, -kPi * 0.5f + kTwoPi * (1.0f - cs.cooldownFrac), 32);
+        dl->PathStroke(withAlpha(col, 150), 0, 1.8f);
+    }
+}
+
 } // namespace
+
+CrosshairState computeCrosshair(const HudSnapshot& snap)
+{
+    CrosshairState cs;
+    cs.visible = snap.showCrosshair && !snap.paused && !snap.titleMenu && !snap.wheelOpen &&
+                 !snap.storyMode && !snap.dialogueOpen && !snap.storyMode && snap.fadeAlpha < 0.5f;
+    const int idx = std::clamp(static_cast<int>(snap.element), 0, 2);
+    // sRGB 元素色（与 kElementColors 同源：风 #2E9C8B / 水 #3B7FC4 / 火 #D9742B）
+    static const float kCols[3][3] = {
+        {46.0f / 255.0f, 156.0f / 255.0f, 139.0f / 255.0f},
+        {59.0f / 255.0f, 127.0f / 255.0f, 196.0f / 255.0f},
+        {217.0f / 255.0f, 116.0f / 255.0f, 43.0f / 255.0f},
+    };
+    cs.color = glm::vec3(kCols[idx][0], kCols[idx][1], kCols[idx][2]);
+    if (snap.cooldownTotal > 1.0e-4f && snap.cooldown > 0.0f) {
+        cs.cooldownFrac = std::clamp(snap.cooldown / snap.cooldownTotal, 0.0f, 1.0f);
+    }
+    cs.charging = (snap.castPhase == 1);
+    cs.channeling = (snap.castPhase == 2);
+    if (cs.charging && snap.chargeThreshold > 1.0e-4f) {
+        cs.chargeFrac = std::clamp(snap.chargeTime / snap.chargeThreshold, 0.0f, 1.0f);
+    }
+    return cs;
+}
 
 void drawHud(HudSnapshot& snap)
 {
@@ -915,6 +972,7 @@ void drawHud(HudSnapshot& snap)
     drawEnemyBars(dl, snap, font);                                  // 13 敌人头顶血条
     drawHearts(dl, snap, ds);                                       // 3
     drawElementCluster(dl, snap, ds, font, currentIdx);             // 4 + 5
+    drawCrosshair(dl, snap, ds);                                    // A3 屏幕中心准星
     drawCastBar(dl, snap, ds, font, currentElementColor);           // 6
     drawInfoPanel(snap);                                            // 7（F3 调试信息，默认隐藏）
     drawObjective(dl, snap, ds, font);                              // 15 当前目标
