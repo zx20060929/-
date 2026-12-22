@@ -164,6 +164,12 @@ public:
     std::string objectiveText() const;
     bool controlsHintEnabled() const { return controlsHintEnabled_; }
     void debugToggleControlsHint() { controlsHintEnabled_ = !controlsHintEnabled_; }
+    // ---- P6：元素反应瞬态 FOV / Bloom 调制（不永久覆盖用户设置）----
+    float effectiveFovDeg() const;
+    float bloomIntensityScale() const;
+    void debugTriggerReactionPunch(float strength) { triggerReactionPunch(strength); }
+    void debugAdvanceReactionModulation(float dt) { advanceReactionModulation(dt); }
+    float debugReactionPunchEnvelope() const { return reactionPunchEnvelope(); }
     // ---- P2 元素轮盘 debug 与自检入口 ----
     bool debugWheelCanOpen() const { return wheelCanOpen(); }
     bool debugWheelOpen();
@@ -269,6 +275,11 @@ private:
     // P3：环境可燃点事件表现与持续火焰/烟/点光。
     void handleIgnitableEvents();
     void updateIgnitablePresentation(float dt);
+    // P6：状态表现（燃烧火苗/红脉冲、水湿水滴/高光）与反应 FOV/Bloom 调制。
+    void updateStatusPresentation(float dt);
+    void triggerReactionPunch(float strength);
+    void advanceReactionModulation(float dt);
+    float reactionPunchEnvelope() const;
     void resetCombatFeedbackState();
     // 提示条与通知：notice 带 6s 超时且成功写档即清空；toast 按优先级避免死亡提示被自动存档覆盖。
     void setSaveNotice(const std::string& text);
@@ -344,6 +355,10 @@ private:
     float meleeReturnTimer_ = 0.0f;     // 转向到位后平滑回移动朝向（0.08s）
     float meleeReturnFromYaw_ = 0.0f;
     float meleeReturnToYaw_ = 0.0f;
+    // P6：元素反应 FOV / Bloom 瞬态调制（固定步长推进；暂停/轮盘等冻结时不衰减）
+    float reactionPunchTimer_ = 0.0f;
+    float reactionPunchStrength_ = 0.0f;
+    float reactionPunchCooldown_ = 0.0f;
     bool channelActive_ = false;
     glm::vec3 channelOrigin_{0.0f};
     glm::vec3 channelDir_{0.0f, 1.0f, 0.0f};

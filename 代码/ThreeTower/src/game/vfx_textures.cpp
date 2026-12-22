@@ -133,7 +133,10 @@ void generateGlyphTextures(std::vector<unsigned char>& out)
                     // 以极角局部坐标画几何符号：每个扇区不同形状。
                     const float ang = (static_cast<float>(sector) + 0.5f) * step;
                     const float pr = r - 0.78f;                  // 径向局部
-                    const float pt = (theta - ang) * 0.78f;      // 切向局部（约 -0.15..0.15）
+                    float dAng = th - ang;                       // 用归一化 th（0..2π）避免下半圆扇区丢失
+                    if (dAng > kPi) dAng -= 2.0f * kPi;
+                    if (dAng < -kPi) dAng += 2.0f * kPi;
+                    const float pt = dAng * 0.78f;               // 切向局部（约 -0.15..0.15）
                     const int type = sector % 4;
                     float d = 1.0f;
                     if (type == 0) {          // 十字

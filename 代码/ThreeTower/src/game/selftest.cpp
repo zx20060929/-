@@ -5951,15 +5951,16 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool badType = testBadWorld("\"type\": \"hay\"", "\"type\": \"stone\"");
         const bool badRadius = testBadWorld("[-38.53, 22.07, 12.0], \"radius\": 1.4", "[-38.53, 22.07, 12.0], \"radius\": 0.0");
         const bool badOutPos = testBadWorld("[-38.53, 22.07, 12.0]", "[200.0, 22.07, 12.0]");
+        const bool badMissingPos = testBadWorld("\"position\": [-42.45, 21.45, 12.0], ", "");
         ch.check(outdoorCount >= 3 && spreadEdges >= 1 && outdoorPosOk && s4Count >= 1 && s4NearEnemy &&
                      s4SafeFromTargets && s4BoundsOk && s4Scanned && badSelfRef && badUnknownRef && badDupId && badType &&
-                     badRadius && badOutPos,
-                 "P3: scene ignitables coverage/coords validated and invalid refs/id/type/radius/out-of-bounds rejected",
-                 fmtv("outdoor=%d edges=%d posZ=%d s4=%d near=%d safe=%d bounds=%d bad=%d/%d/%d/%d/%d/%d",
+                     badRadius && badOutPos && badMissingPos,
+                 "P3: scene ignitables coverage/coords validated and invalid refs/id/type/radius/out-of-bounds/position rejected",
+                 fmtv("outdoor=%d edges=%d posZ=%d s4=%d near=%d safe=%d bounds=%d bad=%d/%d/%d/%d/%d/%d/%d",
                       outdoorCount, spreadEdges, outdoorPosOk ? 1 : 0, s4Count, s4NearEnemy ? 1 : 0,
                       s4SafeFromTargets ? 1 : 0, s4BoundsOk ? 1 : 0, badSelfRef ? 1 : 0,
                       badUnknownRef ? 1 : 0, badDupId ? 1 : 0, badType ? 1 : 0, badRadius ? 1 : 0,
-                      badOutPos ? 1 : 0));
+                      badOutPos ? 1 : 0, badMissingPos ? 1 : 0));
 
         // 3) 纯逻辑状态机：Fire→Burning→Ember→Scorched→Unlit；水熄灭；风单跳扩散；火重燃；
         //    环形 spreadTo 不无限递归。
@@ -6033,13 +6034,46 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
         }
         const bool lifecycle = sawEmber && sawScorched && sawCleared && ir.state(2) == IgnitableState::Unlit;
+        // 补充边界：Ember 水熄；单次大 dt 跨越多状态；事务式 IgnitableData 失败保留旧值。
+        ir.load({chain[1]});   // 单点 B
+        ir.applyHit(0, Element::Fire, fast);
+        ir.tick(fast.burningSeconds + 0.2f, fast, magic, emptyActors);   // Burning → Ember
+        const bool emberState = ir.state(0) == IgnitableState::Ember;
+        ir.drainEvents();
+        ir.applyHit(0, Element::Water, fast);
+        const auto emberDouseEvs = ir.drainEvents();
+        const bool emberDouse = emberState && ir.state(0) == IgnitableState::Scorched &&
+                                emberDouseEvs.size() == 1 &&
+                                emberDouseEvs[0].type == IgnitableEventType::Doused;
+        IgnitableRuntime irBig;
+        irBig.load({chain[0]});
+        irBig.applyHit(0, Element::Fire, fast);
+        irBig.tick(100.0f, fast, magic, emptyActors);
+        const auto bigEvs = irBig.drainEvents();
+        bool bigEmber = false, bigScorch = false, bigClear = false;
+        for (const IgnitableEvent& e : bigEvs) {
+            if (e.type == IgnitableEventType::Ember) bigEmber = true;
+            if (e.type == IgnitableEventType::Scorched) bigScorch = true;
+            if (e.type == IgnitableEventType::Cleared) bigClear = true;
+        }
+        const bool bigDt = irBig.state(0) == IgnitableState::Unlit && bigEmber && bigScorch && bigClear;
+        IgnitableData keep = igData;
+        std::filesystem::copy_file(dataDir / "ignitables.json", igBadDir / "ignitables.json",
+                                   std::filesystem::copy_options::overwrite_existing, p3ec);
+        const bool keepEdited = !p3ec && replaceFileTextOnce(igBadDir / "ignitables.json",
+                                                             "\"burningSeconds\": 8.0",
+                                                             "\"burningSeconds\": -1.0");
+        std::string keepErr;
+        const bool keepRejected = keepEdited && !keep.load(igBadDir, magic, keepErr) &&
+                                  std::fabs(keep.burningSeconds - 8.0f) < 1.0e-5f &&
+                                  std::fabs(keep.burnZoneRadius - 2.5f) < 1.0e-5f;
         ch.check(startUnlit && fireLit && refreshNoEvent && windOneHop && windNextHop && cycleSafe &&
-                     dousedOk && waterNoop && relight && lifecycle,
-                 "P3: ignitable state machine burn/ember/scorch/clear, water douse, wind one-hop spread, relight, cycle-safe",
-                 fmtv("start=%d fire=%d refresh=%d wind=%d/%d cycle=%d douse=%d relight=%d life=%d",
+                     dousedOk && waterNoop && relight && lifecycle && emberDouse && bigDt && keepRejected,
+                 "P3: ignitable state machine burn/ember/scorch/clear, water douse(Burning+Ember), wind one-hop, relight, big-dt, transactional",
+                 fmtv("start=%d fire=%d refresh=%d wind=%d/%d cycle=%d douse=%d relight=%d life=%d emberDouse=%d bigDt=%d keep=%d",
                       startUnlit ? 1 : 0, fireLit ? 1 : 0, refreshNoEvent ? 1 : 0, windOneHop ? 1 : 0,
                       windNextHop ? 1 : 0, cycleSafe ? 1 : 0, dousedOk ? 1 : 0, relight ? 1 : 0,
-                      lifecycle ? 1 : 0));
+                      lifecycle ? 1 : 0, emberDouse ? 1 : 0, bigDt ? 1 : 0, keepRejected ? 1 : 0));
 
         // 4) 基础弹体最近命中：可燃点 vs 世界 / 地形 / 敌人；命中可燃点后弹体终止并点燃。
         std::vector<IgnitableDef> igDefs;
@@ -6234,7 +6268,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             c.resetAfterRespawn(combatData, magic);
             const bool resetClears = c.ignitables().state(0) == IgnitableState::Unlit &&
                                      c.ignitables().drainEvents().empty() && !c.actors().burning(0);
-            zoneOk = inZone && leftExpired && noMoreDamage && gateBlocksDot && resetClears;
+            // 重新 loadScene 也清空点燃状态
+            c.loadScene({}, {e}, combatData, magic, zoneDefs, &fast);
+            c.ignitables().applyHit(0, Element::Fire, fast);
+            c.drainIgnitableEvents();
+            const bool litBeforeReload = c.ignitables().state(0) == IgnitableState::Burning;
+            c.loadScene({}, {e}, combatData, magic, zoneDefs, &fast);
+            const bool loadResets = litBeforeReload && c.ignitables().state(0) == IgnitableState::Unlit &&
+                                    c.drainIgnitableEvents().empty();
+            zoneOk = inZone && leftExpired && noMoreDamage && gateBlocksDot && resetClears && loadResets;
         }
         ch.check(zoneOk, "P3: burn zone damages enemies via DoT/gate only, player immune, expires on leave, reset clears");
 
@@ -6468,18 +6510,27 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             windDefs = {e, f};
             CombatRuntime cWind;
             cWind.loadScene({}, {}, combatData, magic, windDefs, &p4Data);
-            cWind.ignitables().applyHit(0, Element::Fire, p4Data);
-            cWind.ignitables().applyHit(1, Element::Fire, p4Data);
+            cWind.ignitables().applyHit(0, Element::Fire, p4Data);   // E 燃烧，邻点 F 未燃 → 可扩散
             cWind.drainIgnitableEvents();
             cWind.debugCastBasicWithQuery(Element::Wind, castOrigin, aim, CombatQuery{});
             const Projectile pwi = cWind.snapshot().projectiles.empty() ? Projectile{} : cWind.snapshot().projectiles[0];
             const bool windPick = pwi.homing && pwi.homingKind == 2 && pwi.homingId == "burn_spread";
-            ignitableTargetOk = ignitableTargetOk && firePick && straightAfter && waterPick && waterStraight && windPick;
+            // 邻点 F 也点燃后无可扩散邻点：不再将 E 作为风追踪候选（P4/P3 审查修复）。
+            CombatRuntime cWind2;
+            cWind2.loadScene({}, {}, combatData, magic, windDefs, &p4Data);
+            cWind2.ignitables().applyHit(0, Element::Fire, p4Data);
+            cWind2.ignitables().applyHit(1, Element::Fire, p4Data);
+            cWind2.drainIgnitableEvents();
+            cWind2.debugCastBasicWithQuery(Element::Wind, castOrigin, aim, CombatQuery{});
+            const Projectile pwi2 = cWind2.snapshot().projectiles.empty() ? Projectile{} : cWind2.snapshot().projectiles[0];
+            const bool windAllBurningSkipped = !pwi2.homing;
+            ignitableTargetOk = ignitableTargetOk && firePick && straightAfter && waterPick && waterStraight &&
+                                windPick && windAllBurningSkipped;
             ch.check(ignitableTargetOk,
                      "P4: ignitable homing candidates filter by element action; invalidated target drops homing straight",
-                     fmtv("firePick=%d fireStraight=%d waterPick=%d waterStraight=%d windPick=%d",
+                     fmtv("firePick=%d fireStraight=%d waterPick=%d waterStraight=%d windPick=%d windNoTarget=%d",
                           firePick ? 1 : 0, straightAfter ? 1 : 0, waterPick ? 1 : 0, waterStraight ? 1 : 0,
-                          windPick ? 1 : 0));
+                          windPick ? 1 : 0, windAllBurningSkipped ? 1 : 0));
         }
 
         // 4) 手动谜题 ReactionTarget 优先：原始瞄准射线命中 ReactionTarget 时不启动追踪，弹体直线命中它。
@@ -6523,21 +6574,27 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 return std::nullopt;
             };
             ActorSpawn closeEnemy = enemySpawn("enemy_before_wall", glm::vec3(0.0f, 1.6f, 0.0f));
-            CombatRuntime c3;
-            c3.loadScene({off}, {closeEnemy}, combatData, magic, {}, &p4Data);
-            // 换用手动目标在墙后（y=4）且瞄准射线先撞墙：用被墙遮挡的 rt 场景
+            // 墙后 ReactionTarget：不算直接命中，应锁定墙前敌人。
             CombatRuntime c3b;
             c3b.loadScene({rt}, {closeEnemy}, combatData, magic, {}, &p4Data);
             c3b.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, blockedQ);
             const bool blockedManualDoesNotSuppress =
                 !c3b.snapshot().projectiles.empty() && c3b.snapshot().projectiles[0].homing &&
                 c3b.snapshot().projectiles[0].homingId == "enemy_before_wall";
-            manualOk = noLock && hitManual && enemyUntouched && locksEnemy && blockedManualDoesNotSuppress;
+            // P4 审查修复：敌人位于 ReactionTarget 之前时 RT 不是实际首命中 → 不抑制追踪。
+            CombatRuntime c3c;
+            c3c.loadScene({rt}, {closeEnemy}, combatData, magic, {}, &p4Data);
+            c3c.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
+            const bool enemyFirstAllowsHoming =
+                !c3c.snapshot().projectiles.empty() && c3c.snapshot().projectiles[0].homing &&
+                c3c.snapshot().projectiles[0].homingId == "enemy_before_wall";
+            manualOk = noLock && hitManual && enemyUntouched && locksEnemy && blockedManualDoesNotSuppress &&
+                       enemyFirstAllowsHoming;
             ch.check(manualOk,
-                     "P4: direct aim ray at ReactionTarget wins; off-ray or wall-blocked target allows homing",
-                     fmtv("noLock=%d hitManual=%d enemyUntouched=%d offRayHom=%d blockedStillHoming=%d",
+                     "P4: direct aim ray at ReactionTarget wins; off-ray/wall-blocked/enemy-first allows homing",
+                     fmtv("noLock=%d hitManual=%d enemyUntouched=%d offRayHom=%d blockedStillHoming=%d enemyFirstHoming=%d",
                           noLock ? 1 : 0, hitManual ? 1 : 0, enemyUntouched ? 1 : 0, locksEnemy ? 1 : 0,
-                          blockedManualDoesNotSuppress ? 1 : 0));
+                          blockedManualDoesNotSuppress ? 1 : 0, enemyFirstAllowsHoming ? 1 : 0));
         }
 
         // 5) 转向：每 tick 最大角速度 6 rad/s；速度与最大射程不变；最终命中追踪目标；
@@ -6672,6 +6729,19 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             // 线框/符文覆盖率合理（非全空、非实心块），包含抗锯齿半透明像素。
             if (solid < 400 || solid > kGlyphTexSize * kGlyphTexSize / 2 || partial < 100 || minA != 0)
                 layersOk = false;
+            // 审查修复回归：Layer 2 的上下半圆都必须有符号像素（防止负角度扇区丢失）。
+            if (layer == 2 && px) {
+                int upper = 0, lower = 0;
+                for (int y = 0; y < kGlyphTexSize; ++y) {
+                    for (int x = 0; x < kGlyphTexSize; ++x) {
+                        const unsigned char a = px[(static_cast<size_t>(y) * kGlyphTexSize + x) * 4 + 3];
+                        if (a <= 128) continue;
+                        if (y < kGlyphTexSize / 2) ++upper;
+                        else ++lower;
+                    }
+                }
+                if (upper < 300 || lower < 300) layersOk = false;
+            }
         }
         for (int i = 0; i < kGlyphLayerCount; ++i)
             for (int j = i + 1; j < kGlyphLayerCount; ++j)
@@ -6794,10 +6864,128 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                      fmtv("melee=%d impact=%d projRibbon=%d glint=%d clear=%d", meleeOk ? 1 : 0,
                           impactOk ? 1 : 0, projRibbonOk ? 1 : 0, glintOk ? 1 : 0, clearOk ? 1 : 0));
         }
-        // 5) 顶点预算上界：32 ribbons × 23 segments × 2层 × 6 verts = 8832 verts（含外层+核心）。
-        constexpr int kBudget = 32 * (24 - 1) * 2 * 6;
-        ch.check(kBudget == 8832, "P5: ribbon worst-case vertex budget bounded (32x23x2x6 = 8832)",
-                 fmtv("budget=%d", kBudget));
+        // 5) 顶点预算上界：用统一常量与真实 buildFrame 满上限输出计算（非恒真式）。
+        {
+            VfxSystem vb;
+            for (int r = 0; r < kVfxMaxRibbons; ++r) {
+                VfxSystem::RibbonDesc rb;
+                for (int i = 0; i < kVfxMaxRibbonPoints; ++i)
+                    rb.points.push_back(glm::vec3(static_cast<float>(i) * 0.1f,
+                                                  static_cast<float>(r) * 0.2f, 1.0f));
+                rb.life = 1.0f;
+                vb.ribbon(rb);
+            }
+            std::vector<VfxSprite> bs; std::vector<VfxBeam> bb; std::vector<VfxGlyph> bg; std::vector<VfxRibbon> br;
+            vb.buildFrame(bs, bb, bg, br);
+            int totalVerts = 0;
+            for (const VfxRibbon& r : br) {
+                const int seg = std::max(0, static_cast<int>(r.points.size()) - 1);
+                const int layers = r.coreColor.a > 0.005f ? 2 : 1;
+                totalVerts += seg * layers * 6;
+            }
+            const bool budgetOk = br.size() == static_cast<size_t>(kVfxMaxRibbons) &&
+                                  totalVerts == kVfxRibbonMaxVerts && totalVerts == 8832 &&
+                                  kVfxMaxRibbons == 32 && kVfxMaxRibbonPoints == 24 && kVfxMaxGlyphs == 16;
+            ch.check(budgetOk, "P5: ribbon worst-case vertex budget bounded by shared caps (32x23x2x6 = 8832)",
+                     fmtv("ribbons=%d verts=%d max=%d", static_cast<int>(br.size()), totalVerts,
+                          kVfxRibbonMaxVerts));
+        }
+    }
+
+    // =====================================================================
+    // P6：扩展 VFX（死亡/状态/护盾碎片）与反应 FOV/Bloom 瞬态调制
+    // =====================================================================
+    {
+        // 1) VfxSystem：死亡（粒子+双环+20s 焦痕）、焦痕上限/过期、状态持续粒子、破盾碎片。
+        VfxSystem vd;
+        vd.enemyDeath(Element::Fire, glm::vec3(1.0f, 2.0f, 0.0f), false);
+        const int deathParticles = vd.particleCount();
+        const int deathScorch = vd.scorchCount();
+        std::vector<VfxSprite> sp; std::vector<VfxBeam> bm; std::vector<VfxGlyph> gl; std::vector<VfxRibbon> rb;
+        vd.buildFrame(sp, bm, gl, rb);
+        int flatRings = 0;
+        int scorchSprites = 0;
+        for (const VfxSprite& s : sp) {
+            if (s.flat && (s.tex == static_cast<unsigned char>(VfxTex::RingSoft) ||
+                           s.tex == static_cast<unsigned char>(VfxTex::Ring)))
+                ++flatRings;
+            if (s.flat && s.tex == static_cast<unsigned char>(VfxTex::SmokeRing) && !s.additive) ++scorchSprites;
+        }
+        const bool deathOk = deathParticles >= 20 && deathScorch == 1 && flatRings >= 2 && scorchSprites == 1;
+        VfxSystem vs;
+        for (int i = 0; i < 20; ++i)
+            vs.scorchMark(glm::vec3(static_cast<float>(i), 0.0f, 0.0f), glm::vec4(0.05f, 0.04f, 0.04f, 0.6f),
+                          1.0f, 20.0f);
+        const bool scorchCapOk = vs.scorchCount() == 16;   // kMaxScorch 上限回收
+        vs.update(20.1f);
+        const bool scorchExpire = vs.scorchCount() == 0;
+        VfxSystem va;
+        for (int i = 0; i < 120; ++i) va.statusAmbient(0, glm::vec3(0.0f, 0.0f, 1.8f), 1.0f / 60.0f);
+        const int burnAmbient = va.particleCount();
+        VfxSystem vw;
+        for (int i = 0; i < 120; ++i) vw.statusAmbient(1, glm::vec3(0.0f, 0.0f, 1.0f), 1.0f / 60.0f);
+        const int wetAmbient = vw.particleCount();
+        VfxSystem vf;
+        vf.shieldFragments(glm::vec3(0.0f), glm::vec4(0.7f, 0.32f, 1.1f, 0.95f));
+        const int fragParticles = vf.particleCount();
+        const bool statusOk = burnAmbient >= 8 && wetAmbient >= 6 && fragParticles >= 20;
+        ch.check(deathOk && scorchCapOk && scorchExpire && statusOk,
+                 "P6: enemy death burst/two rings/20s scorch cap+expiry; burn/wet ambient particles; shield fragments",
+                 fmtv("death=%d(cap=%d scorch=%d rings=%d) scorchCap=%d expire=%d burn=%d wet=%d frag=%d",
+                      deathOk ? 1 : 0, deathParticles, deathScorch, flatRings, scorchCapOk ? 1 : 0,
+                      scorchExpire ? 1 : 0, burnAmbient, wetAmbient, fragParticles));
+
+        // 2) 反应 FOV / Bloom 瞬态：峰值 +3° / ×1.5，平滑回落并精确回到用户基准（无残留）；
+        //    连续触发受冷却与强度控制；重生/重置清零。
+        GameSession sx;
+        std::error_code p6ec;
+        const std::filesystem::path p6Dir = std::filesystem::temp_directory_path() /
+                                            "threetower_p6_selftest";
+        std::filesystem::remove_all(p6Dir, p6ec);
+        std::filesystem::create_directories(p6Dir, p6ec);
+        std::string gerr;
+        const bool initOk = sx.init(assetRoot, p6Dir / "s.json", true, false, 0.0f, 0.0f, gerr);
+        const bool baseOk = std::fabs(sx.effectiveFovDeg() - 45.0f) < 1.0e-5f &&
+                            std::fabs(sx.bloomIntensityScale() - 1.0f) < 1.0e-5f &&
+                            sx.debugReactionPunchEnvelope() == 0.0f;
+        sx.debugTriggerReactionPunch(1.0f);
+        const float fovPeak = sx.effectiveFovDeg();
+        const float bloomPeak = sx.bloomIntensityScale();
+        const bool peakOk = std::fabs(fovPeak - 48.0f) < 1.0e-3f && std::fabs(bloomPeak - 1.5f) < 1.0e-3f;
+        sx.debugAdvanceReactionModulation(0.2f);
+        const float fovMid = sx.effectiveFovDeg();
+        const float bloomMid = sx.bloomIntensityScale();
+        const bool midOk = fovMid > 45.0f && fovMid < fovPeak && bloomMid > 1.0f && bloomMid < bloomPeak;
+        sx.debugAdvanceReactionModulation(0.3f);
+        const bool returnedExact = std::fabs(sx.effectiveFovDeg() - 45.0f) < 1.0e-6f &&
+                                   std::fabs(sx.bloomIntensityScale() - 1.0f) < 1.0e-6f &&
+                                   sx.debugReactionPunchEnvelope() == 0.0f;
+        // 连续触发：冷却期内不叠加；冷却后新触发覆盖强度且最终仍归零
+        sx.debugTriggerReactionPunch(1.0f);
+        sx.debugAdvanceReactionModulation(0.05f);
+        sx.debugTriggerReactionPunch(0.4f);   // 仍处于冷却：应被忽略
+        const bool cooldownIgnored = std::fabs(sx.effectiveFovDeg() - 45.0f) <= 3.0f &&
+                                     std::fabs(sx.effectiveFovDeg() - 45.0f) > 2.0f;
+        sx.debugAdvanceReactionModulation(0.2f);
+        sx.debugTriggerReactionPunch(0.6f);
+        const bool strengthOverridden = std::fabs(sx.effectiveFovDeg() - 46.8f) < 1.0e-3f;
+        sx.debugAdvanceReactionModulation(2.0f);
+        const bool finalZero = std::fabs(sx.effectiveFovDeg() - 45.0f) < 1.0e-6f &&
+                               std::fabs(sx.bloomIntensityScale() - 1.0f) < 1.0e-6f;
+        // 重生重置：触发后重生立即清除调制
+        sx.debugTriggerReactionPunch(1.0f);
+        sx.debugTriggerRespawn();
+        const bool respawnResets = std::fabs(sx.effectiveFovDeg() - 45.0f) < 1.0e-6f &&
+                                   std::fabs(sx.bloomIntensityScale() - 1.0f) < 1.0e-6f;
+        std::filesystem::remove_all(p6Dir, p6ec);
+        ch.check(initOk && baseOk && peakOk && midOk && returnedExact && cooldownIgnored &&
+                     strengthOverridden && finalZero && respawnResets,
+                 "P6: reaction FOV +3deg / Bloom x1.5 punch decays smoothly to exact user baseline, no residual after respawn",
+                 fmtv("init=%d base=%d peak=%.2f/%.2f mid=%.2f/%.2f exact=%d cd=%d override=%d final=%d respawn=%d",
+                      initOk ? 1 : 0, baseOk ? 1 : 0, static_cast<double>(fovPeak),
+                      static_cast<double>(bloomPeak), static_cast<double>(fovMid),
+                      static_cast<double>(bloomMid), returnedExact ? 1 : 0, cooldownIgnored ? 1 : 0,
+                      strengthOverridden ? 1 : 0, finalZero ? 1 : 0, respawnResets ? 1 : 0));
     }
 
     // =====================================================================

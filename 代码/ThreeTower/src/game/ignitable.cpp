@@ -147,6 +147,24 @@ const IgnitableDef* IgnitableRuntime::def(int index) const
     return &points_[static_cast<size_t>(index)].def;
 }
 
+bool IgnitableRuntime::hasUnburningSpreadTarget(int index) const
+{
+    if (index < 0 || index >= count()) return false;
+    const Point& p = points_[static_cast<size_t>(index)];
+    for (int ni : p.spread) {
+        if (ni < 0 || ni >= count() || ni == index) continue;
+        if (points_[static_cast<size_t>(ni)].state != IgnitableState::Burning) return true;
+    }
+    return false;
+}
+
+int IgnitableRuntime::indexOf(const std::string& id) const
+{
+    for (int i = 0; i < count(); ++i)
+        if (points_[static_cast<size_t>(i)].def.id == id) return i;
+    return -1;
+}
+
 void IgnitableRuntime::ignite(int index, const IgnitableData& data, const glm::vec3& sourcePos,
                               const std::string& sourceId, bool spread)
 {

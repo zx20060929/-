@@ -28,6 +28,10 @@ constexpr float kYawNorth = kPi;   // PlayerState yaw: 0 = facing -Y (south), pi
 constexpr float kYawSouth = 0.0f;
 constexpr float kKillPlaneZ = -25.0f;
 constexpr float kCheckpointRadius = 1.5f;
+constexpr float kFovPunchDeg = 3.0f;              // P6：元素反应 FOV 基准峰值 +3°
+constexpr float kBloomPunchScale = 0.5f;          // P6：Bloom 峰值 = 用户当前基准 × 1.5
+constexpr float kReactionPunchDuration = 0.45f;   // 峰值后平滑回落到用户设置的时长
+constexpr float kReactionPunchCooldown = 0.12f;   // 连续反应触发最小间隔（防刷屏/叠加）
 constexpr float kShoulderOffset = 1.15f;          // 越肩相机：室外目标点向右肩侧偏移（米）
 constexpr float kShoulderOffsetIndoor = 0.65f;    // 室内收窄，避免相机贴墙
 
@@ -1016,6 +1020,8 @@ void GameSession::applyBossEvents()
                 vfx_.burst(c + glm::vec3(0.0f, 0.0f, 0.4f), col, 12, 3.0f, 0.36f,
                            roots ? VfxTex::Sparkle : VfxTex::Star, 0.55f, 1.8f, 0.5f, 1.8f);
                 vfx_.ring(c, 0.4f, 2.2f, 0.4f, col);
+                vfx_.shieldFragments(c + glm::vec3(0.0f, 0.0f, 0.5f), col);
+                triggerReactionPunch(0.8f);
                 vfx_.addShake(0.07f, 0.25f);
                 vfx_.addHitstop(0.05f);
                 audio_.play(Sfx::ExplosionSmall, 0.75f, 1.25f);
@@ -1258,6 +1264,7 @@ void GameSession::handleCombatEvents()
         }
         if (e.combo == 1) {
             // 水火蒸发：蒸汽爆发 + 「蒸发！」飘字（e.damage 已含 bonusDamage）。
+            triggerReactionPunch(1.0f);
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.85f), "蒸发！",
                            glm::vec4(0.72f, 0.92f, 1.0f, 1.0f), 1.15f, true, 0.95f);
             vfx_.steamBurst(center, 1.25f);
@@ -1267,6 +1274,7 @@ void GameSession::handleCombatEvents()
             audio_.play(Sfx::Steam, 0.9f, 1.0f);
         } else if (e.combo == 2) {
             // 风助火势：灼烧刷新并蔓延到附近敌人。
+            triggerReactionPunch(1.0f);
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.85f), "扩散！",
                            glm::vec4(1.0f, 0.72f, 0.35f, 1.0f), 1.05f, true, 0.9f);
             vfx_.ring(sp.pos, 0.4f, 4.0f, 0.45f, glm::vec4(1.5f, 0.55f, 0.12f, 0.75f));
@@ -1278,16 +1286,8 @@ void GameSession::handleCombatEvents()
         if (e.died) {
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.35f), "击破！",
                            glm::vec4(1.0f, 0.88f, 0.45f, 1.0f), 1.35f, true, 1.15f);
-            if (e.physical) {
-                // P1 审查修复：物理近战击杀用中性效果，不按当前元素播放弹体命中特效。
-                vfx_.burst(center, glm::vec4(1.6f, 1.4f, 0.85f, 0.95f), 14, 4.0f, 0.3f, VfxTex::Star, 0.45f,
-                           1.5f, 0.4f, 1.8f);
-                vfx_.ring(sp.pos, 0.4f, 2.6f, 0.45f, glm::vec4(1.45f, 1.25f, 0.8f, 0.8f));
-                vfx_.addFlash(0.05f, glm::vec3(1.0f, 0.9f, 0.7f), 0.14f);
-            } else {
-                vfx_.projectileImpact(e.element, center, glm::vec3(0.0f, 0.0f, 1.0f), 1.25f, true);
-                vfx_.ring(sp.pos, 0.4f, 2.6f, 0.45f, VfxSystem::elementColor(e.element, 0.8f));
-            }
+            // P6：死亡 = 元素粒子爆散 + 外扩/内收环 + 约 20s 渐淡焦痕（物理击杀仍用中性色）。
+            vfx_.enemyDeath(e.element, sp.pos, e.physical);
             vfx_.addHitstop(0.075f);
             vfx_.addShake(0.08f, 0.26f);
             audio_.play(Sfx::EnemyHurt, 0.85f, 0.95f);
@@ -1355,6 +1355,7 @@ void GameSession::handleCombatEvents()
 
 void GameSession::handleReactionEvent(const ReactionEvent& e)
 {
+    if (e.tier == CastTier::Basic) triggerReactionPunch(0.7f);
     const std::size_t visualHashBefore = sceneVisualStateHash();
     // M2 幂等演示：只驱动部件 / 着色，不解门、不记谜题序列（序列与开门归 M3 puzzles.json）。
     // M3：先交给谜题运行时（序列 / 进度 / 计数），再应用其效果（开门三效果等）。
@@ -1611,7 +1612,63 @@ void GameSession::resetCombatFeedbackState()
     meleeReturnTimer_ = 0.0f;
     meleeReturnFromYaw_ = 0.0f;
     meleeReturnToYaw_ = 0.0f;
+    reactionPunchTimer_ = 0.0f;
+    reactionPunchStrength_ = 0.0f;
+    reactionPunchCooldown_ = 0.0f;
     hitStopFrozen_ = false;
+}
+
+void GameSession::updateStatusPresentation(float dt)
+{
+    if (!(dt > 0.0f)) return;
+    const ActorRuntime& actors = combat_.actors();
+    const glm::vec3& pp = player_.state().pos;
+    for (int i = 0; i < actors.count(); ++i) {
+        if (!actors.alive(i)) continue;
+        const ActorSpawn& sp = actors.spawn(i);
+        if (glm::distance(sp.pos, pp) > 28.0f) continue;
+        if (actors.burning(i)) vfx_.statusAmbient(0, sp.pos + glm::vec3(0.0f, 0.0f, 1.75f), dt);
+        if (actors.wet(i)) vfx_.statusAmbient(1, sp.pos + glm::vec3(0.0f, 0.0f, 1.0f), dt);
+    }
+}
+
+float GameSession::reactionPunchEnvelope() const
+{
+    if (reactionPunchTimer_ <= 0.0f || reactionPunchStrength_ <= 0.0f) return 0.0f;
+    const float p = std::clamp(reactionPunchTimer_ / kReactionPunchDuration, 0.0f, 1.0f);
+    return reactionPunchStrength_ * p * p * (3.0f - 2.0f * p);   // 峰值 1 → 平滑回落到 0
+}
+
+float GameSession::effectiveFovDeg() const
+{
+    return 45.0f + kFovPunchDeg * reactionPunchEnvelope();
+}
+
+float GameSession::bloomIntensityScale() const
+{
+    return 1.0f + kBloomPunchScale * reactionPunchEnvelope();
+}
+
+void GameSession::triggerReactionPunch(float strength)
+{
+    if (strength <= 0.0f) return;
+    if (reactionPunchCooldown_ > 0.0f && reactionPunchTimer_ > 0.0f) return;
+    reactionPunchStrength_ = std::clamp(strength, 0.0f, 1.0f);
+    reactionPunchTimer_ = kReactionPunchDuration;
+    reactionPunchCooldown_ = kReactionPunchCooldown;
+}
+
+void GameSession::advanceReactionModulation(float dt)
+{
+    if (!(dt > 0.0f)) return;
+    if (reactionPunchCooldown_ > 0.0f) reactionPunchCooldown_ = std::max(0.0f, reactionPunchCooldown_ - dt);
+    if (reactionPunchTimer_ > 0.0f) {
+        reactionPunchTimer_ = std::max(0.0f, reactionPunchTimer_ - dt);
+        if (reactionPunchTimer_ <= 0.0f) {
+            reactionPunchTimer_ = 0.0f;
+            reactionPunchStrength_ = 0.0f;   // 完全归零：无 FOV/Bloom 残留
+        }
+    }
 }
 
 void GameSession::handleIgnitableEvents()
@@ -1898,7 +1955,7 @@ glm::mat4 GameSession::hudViewProj(const glm::vec2& displaySize) const
     const float cp = std::cos(pitch);
     const glm::vec3 eye = target + dist * glm::vec3(cp * std::cos(yaw), cp * std::sin(yaw), std::sin(pitch));
     const glm::mat4 v = glm::lookAt(eye, target, glm::vec3(0.0f, 0.0f, 1.0f));
-    const glm::mat4 p = glm::perspective(glm::radians(45.0f), aspect, 0.4f, 2000.0f);
+    const glm::mat4 p = glm::perspective(glm::radians(effectiveFovDeg()), aspect, 0.4f, 2000.0f);
     return p * v;
 }
 
@@ -2026,9 +2083,6 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         return;
     }
 
-    // 非模态正常 gameplay 才推进程序化世界时钟（轮盘/叙事/对话/日记/主菜单冻结，暂停行为保持原样）。
-    simTime_ += dt;
-
     // ---- pause toggle (Esc) ----
     if (input_.pressed(Action::Pause)) {
         paused_ = !paused_;
@@ -2042,6 +2096,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     }
 
     if (!paused_) {
+        // 非模态正常 gameplay 才推进程序化世界时钟（轮盘/叙事/对话/日记/主菜单/暂停均冻结）。
+        simTime_ += dt;
         // F2 调试：获得全部宝珠（F3 切换调试信息面板，默认隐藏）。
         if (input_.pressed(Action::DebugOrbs)) {
             debugGrantAllOrbs();
@@ -2183,6 +2239,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             const float kStep = 1.0f / 60.0f;
             int steps = 0;
             while (accumulator_ >= kStep && steps < 6) {
+                advanceReactionModulation(kStep);
                 if (input_.pressed(Action::Help)) controlsHintEnabled_ = !controlsHintEnabled_;
                 CombatTickInput cin;
                 cin.playerPos = player_.state().pos;
@@ -2352,6 +2409,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             // ---- actors idle animation (active scene only) ----
             updateActiveActors(dt);
             updateIgnitablePresentation(dt);
+            updateStatusPresentation(dt);
             updateEndingTrigger();
             }
             }

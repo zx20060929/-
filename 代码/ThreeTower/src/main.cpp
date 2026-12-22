@@ -154,10 +154,10 @@ struct OrbitCam {
         float cp = std::cos(pitch);
         return target + dist * glm::vec3(cp * std::cos(yaw), cp * std::sin(yaw), std::sin(pitch));
     }
-    glm::mat4 viewProj(float aspect) const
+    glm::mat4 viewProj(float aspect, float fovDeg = 45.0f) const
     {
         glm::mat4 v = glm::lookAt(eye(), target, glm::vec3(0, 0, 1));
-        glm::mat4 p = glm::perspective(glm::radians(45.0f), aspect, 0.4f, 2000.0f);
+        glm::mat4 p = glm::perspective(glm::radians(fovDeg), aspect, 0.4f, 2000.0f);
         return p * v;
     }
     void apply(const ViewPreset& p)
@@ -279,11 +279,12 @@ static glm::mat4 computeShadowVP(const glm::vec3& sunDir, const glm::vec3& targe
     return lp * lv;
 }
 
-static FrameState makeFrameState(const ViewerState& v, int fbW, int fbH, const PostFX& post)
+static FrameState makeFrameState(const ViewerState& v, int fbW, int fbH, const PostFX& post,
+                                 float fovDeg = 45.0f)
 {
     FrameState st;
     float aspect = fbH > 0 ? (float)fbW / (float)fbH : 16.0f / 9.0f;
-    st.viewProj = v.cam.viewProj(aspect);
+    st.viewProj = v.cam.viewProj(aspect, fovDeg);
     st.camPos = v.cam.eye();
     st.time = v.animTime;
 
@@ -302,7 +303,7 @@ static FrameState makeFrameState(const ViewerState& v, int fbW, int fbH, const P
     st.targetFbo = post.hdrFbo();
     st.viewportW = fbW;
     st.viewportH = fbH;
-    st.glowPxPerMeter = (float)fbH / (2.0f * std::tan(glm::radians(22.5f)));
+    st.glowPxPerMeter = (float)fbH / (2.0f * std::tan(glm::radians(fovDeg * 0.5f)));
 
     // fire point lights
     st.lightCount = 0;
@@ -1327,10 +1328,13 @@ int main(int argc, char** argv)
         if (gameMode) gameSession.syncCamera(view.cam.target, view.cam.yaw, view.cam.pitch, view.cam.dist);
 
         post.exposure = view.exposure;
-        post.bloomIntensity = view.bloomIntensity;
+        // P6：元素反应瞬态 Bloom 峰值 ×1.5，然后逐帧回到用户当前 slider 值（不覆盖设置）。
+        const float gameBloomScale = gameMode ? gameSession.bloomIntensityScale() : 1.0f;
+        const float gameFovDeg = gameMode ? gameSession.effectiveFovDeg() : 45.0f;
+        post.bloomIntensity = view.bloomIntensity * gameBloomScale;
         post.bloomEnabled = view.bloom;
         const bool postReady = ensurePostTargets(post, fbW, fbH);
-        FrameState st = makeFrameState(view, fbW, fbH, post);
+        FrameState st = makeFrameState(view, fbW, fbH, post, gameFovDeg);
         if (gameMode) gameSession.applyFrameState(st);
         drawSceneFrame(renderer, scene, post, st, postReady, fbW, fbH);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

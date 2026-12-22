@@ -315,6 +315,10 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
                     error = gctx + ": duplicate ignitable id '" + ig.id + "' in scene";
                     return false;
                 }
+                if (gv.find("position") == nullptr) {
+                    error = gctx + ": missing 'position'";
+                    return false;
+                }
                 if (!readVec3(gv, "position", ig.position, error, gctx)) return false;
                 double radius = 1.0;
                 if (!readNumber(gv, "radius", radius, true, error, gctx)) return false;

@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: P6 扩展 VFX（死亡/状态/破盾碎片 + 反应 FOV/Bloom 瞬态，含 P3/P4/P5 审查修复）
+
+- **死亡表现**：`VfxSystem::enemyDeath` —— 元素色粒子爆散（18+8，物理击杀中性色）+ 外扩环 + 内收环 + 元素补充粒子 + 轻闪光 + 约 20s 渐淡贴地焦痕（`scorchMark` 独立 `SmokeRing` 贴花，上限 16 回收最旧、寿命到期清除，不计入 900 粒子上限）；会话 `EnemyHitEvent.died` 改调 `enemyDeath`，保持击破飘字/顿帧/震屏/音效。
+- **状态表现**：`VfxSystem::statusAmbient(kind,pos,dt)`：kind 0 燃烧 = 上浮小火苗（~9/s）+ 红色脉冲光（~2.5/s）；kind 1 水湿 = 蓝色水滴下落（~6/s）+ 高光星点（~1.8/s）。会话新增 `updateStatusPresentation(dt)` 每帧按 Actor 状态在头顶/身中发射（世界空间 VFX，不改材质/GLB），状态消失即停止；`clear()` 干净清理。
+- **守护者破盾碎片**：`VfxSystem::shieldFragments`（Star/Slash 元素色碎片 + 内收环）；接入 `BossEvent::RootBroken`（磨盘/泥沼怪/灰烬守卫共用）。
+- **反应 FOV / Bloom 瞬态通道**：`GameSession` 新增 `reactionPunchTimer_/Strength_/Cooldown_`，固定步长推进（暂停/轮盘/叙事/对话等冻结不衰减）；`triggerReactionPunch` 由元素连携（蒸发/扩散）、基础弹体元素反应与守护者破盾触发，0.12s 冷却防刷屏；包络 `smoothstep(remaining/duration)` 从峰值平滑归零。`effectiveFovDeg() = 45 + 3° * envelope`；`bloomIntensityScale() = 1 + 0.5 * envelope`（峰值 ×1.5）。`hudViewProj` 与 `main.cpp` 相机 `makeFrameState(view,...,fov)` 使用同一有效 FOV；`post.bloomIntensity = view.bloomIntensity * scale` 每帧重新乘用户当前值，结束后精确回到用户设置；重生/切场景 `resetCombatFeedbackState` 清零。
+- **审查修复（P3/P4/P5）**：
+  - P3：`scenes.json` ignitables `position` 字段改为必填（缺失拒绝）；新增 Ember 水熄、单次大 dt 跨多状态、重新 loadScene 清空、IgnitableData 失败保留旧值自检。
+  - P4：风系追踪候选仅当燃烧点存在未燃 `spreadTo` 邻点（邻点全燃不锁定）；`aimRayHitsReactionTarget` 比较世界/地形/敌人/可燃点最近命中，仅 ReactionTarget 实际首命中才抑制追踪；新增墙后/敌人先于目标/邻点全燃回归；180° 锥与正反向退化已在前提交修复。
+  - P5：修复 layer 2 符号环负角度扇区丢失（改用归一化角度差）并增加上下半圆符号覆盖断言；Ribbon 增加起止颜色 `colorEnd` 纵向渐变并用于弹体拖尾/近战弧光；预算断言改为由共享上限常量与真实 buildFrame 满上限输出计算（`kVfxRibbonMaxVerts`）；暂停时 `simTime_` 不再推进（锁定 glyph 等程序化 VFX 冻结）。
+- **自检**：`--game-selftest` 222 → **224 项**（新增 2 项：与 P3/P4/P5 回归断言合并执行；P6 两项：死亡爆散双环+20s 焦痕上限/到期+燃烧/水湿环境粒子+破盾碎片；反应 FOV+3°/Bloom×1.5 峰值→平滑回落精确回到 45°/1.0、冷却/强度覆盖/重生零残留）。`--selftest` 23 图 / 109 项不变。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 224 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`。
+
 ## 2026-12-22 · feat: P5 VFX 核心（法阵 glyph / Ribbon / 施法-弹体-命中编排，含 P4 审查修复）
 
 - **CPU 法阵纹理**：新增 `src/game/vfx_textures.h/.cpp`（登记 vcxproj）：`generateGlyphTextures` 确定性生成 4 层 512×512 RGBA8 纯几何符文（0 符文环 / 1 六芒星多边形 / 2 符号环 / 3 核心星芒；无字体/GLB，约 1px 抗锯齿边）；自检校验尺寸、确定性、逐层覆盖率与非零半透明、四层哈希互异。

@@ -135,8 +135,9 @@ bool sweepAabb(const glm::vec3& a, const glm::vec3& b, const glm::vec3& mn, cons
     return true;
 }
 
-// P4：当前元素对该可燃点状态是否构成有效动作（供自动追踪候选筛选）。
-bool ignitableTargetable(Element element, IgnitableState state, const IgnitableDef& def)
+// P4：当前元素对该可燃点状态是否构成有效动作（供自动追踪候选 / 失效筛选）。
+bool ignitableTargetable(Element element, IgnitableState state, const IgnitableDef& def,
+                         bool hasUnburningNeighbor = true)
 {
     switch (element) {
     case Element::Fire:
@@ -144,7 +145,8 @@ bool ignitableTargetable(Element element, IgnitableState state, const IgnitableD
     case Element::Water:
         return state == IgnitableState::Burning || state == IgnitableState::Ember;  // 可熄灭
     case Element::Wind:
-        return state == IgnitableState::Burning && !def.spreadTo.empty();           // 可扩散
+        // 燃烧且有 spreadTo 邻点可扩散（邻点全部已燃时不选，避免无效锁定）。
+        return state == IgnitableState::Burning && !def.spreadTo.empty() && hasUnburningNeighbor;
     }
     return false;
 }
@@ -445,6 +447,22 @@ bool CombatRuntime::aimRayHitsReactionTarget(const glm::vec3& origin, const glm:
     };
     if (query.worldSweep) considerBlock(query.worldSweep(origin, end));
     if (query.terrainSweep) considerBlock(query.terrainSweep(origin, end));
+    // 弹体实际还会与敌人/可燃点竞争最近命中：它们挡在前面时 ReactionTarget 不是首命中。
+    for (int i = 0; i < actors_.count(); ++i) {
+        if (!actors_.alive(i)) continue;
+        const EnemyDef* def = actors_.def(i);
+        if (!def) continue;
+        float t = 0.0f;
+        if (sweepSphere(origin, end, actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ),
+                        def->radius, t))
+            limit = std::min(limit, t * range);
+    }
+    for (int k = 0; k < ignitables_.count(); ++k) {
+        const IgnitableDef* ig = ignitables_.def(k);
+        if (!ig) continue;
+        float t = 0.0f;
+        if (sweepSphere(origin, end, ig->position, ig->radius, t)) limit = std::min(limit, t * range);
+    }
     for (const ReactionTarget& target : targets_) {
         const glm::vec3 mn = target.center - target.halfExtents;
         const glm::vec3 mx = target.center + target.halfExtents;
@@ -498,7 +516,9 @@ bool CombatRuntime::findHomingTarget(Element element, const SpellCastDef& basic,
         for (int k = 0; k < ignitables_.count(); ++k) {
             const IgnitableDef* ig = ignitables_.def(k);
             if (!ig) continue;
-            if (!ignitableTargetable(element, ignitables_.state(k), *ig)) continue;
+            if (!ignitableTargetable(element, ignitables_.state(k), *ig,
+                                     ignitables_.hasUnburningSpreadTarget(k)))
+                continue;
             consider(2, ig->id, ig->position, ig->radius);
         }
     }
@@ -934,7 +954,8 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
                 for (int k = 0; k < ignitables_.count(); ++k) {
                     const IgnitableDef* ig = ignitables_.def(k);
                     if (!ig || ig->id != p.homingId) continue;
-                    if (ignitableTargetable(p.element, ignitables_.state(k), *ig)) {
+                    if (ignitableTargetable(p.element, ignitables_.state(k), *ig,
+                                            ignitables_.hasUnburningSpreadTarget(k))) {
                         valid = true;
                         targetPos = ig->position;
                     }

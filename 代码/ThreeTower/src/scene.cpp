@@ -2448,8 +2448,15 @@ void SceneRenderer::drawRibbonPass(const FrameState& st)
                 const float t1 = static_cast<float>(i + 1) / static_cast<float>(n - 1);
                 const float w0 = glm::mix(rb.widthStart, rb.widthEnd, t0) * 0.5f;
                 const float w1 = glm::mix(rb.widthStart, rb.widthEnd, t1) * 0.5f;
-                pushQuad(p0 - side * w0, {0.0f, t0}, p0 + side * w0, {1.0f, t0},
-                         p1 + side * w1, {1.0f, t1}, p1 - side * w1, {0.0f, t1}, rb.color, layer);
+                // 纵向起止颜色渐变（colorEnd.a=0 时保持纯色）。
+                const glm::vec4 col0 = rb.colorEnd.a > 0.0f ? glm::mix(rb.color, rb.colorEnd, t0) : rb.color;
+                const glm::vec4 col1 = rb.colorEnd.a > 0.0f ? glm::mix(rb.color, rb.colorEnd, t1) : rb.color;
+                verts.push_back(VfxVert{p0 - side * w0, {0.0f, t0}, col0, layer});
+                verts.push_back(VfxVert{p0 + side * w0, {1.0f, t0}, col0, layer});
+                verts.push_back(VfxVert{p1 + side * w1, {1.0f, t1}, col1, layer});
+                verts.push_back(VfxVert{p0 - side * w0, {0.0f, t0}, col0, layer});
+                verts.push_back(VfxVert{p1 + side * w1, {1.0f, t1}, col1, layer});
+                verts.push_back(VfxVert{p1 - side * w1, {0.0f, t1}, col1, layer});
                 if (rb.coreColor.a > 0.005f) {
                     const float cw0 = w0 * 0.42f;
                     const float cw1 = w1 * 0.42f;

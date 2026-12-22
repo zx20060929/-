@@ -9,9 +9,10 @@ namespace {
 
 constexpr float kTwoPi = 6.28318530718f;
 constexpr std::size_t kMaxParticles = 900;
-constexpr std::size_t kMaxGlyphs = 16;
-constexpr std::size_t kMaxRibbons = 32;
-constexpr std::size_t kMaxRibbonPoints = 24;
+constexpr std::size_t kMaxGlyphs = static_cast<std::size_t>(kVfxMaxGlyphs);
+constexpr std::size_t kMaxRibbons = static_cast<std::size_t>(kVfxMaxRibbons);
+constexpr std::size_t kMaxRibbonPoints = static_cast<std::size_t>(kVfxMaxRibbonPoints);
+constexpr std::size_t kMaxScorch = 16;
 
 // 方块图标（HUD 伤害飘字）用：与 VFX 同一套元素主色。
 glm::vec4 withAlpha(const glm::vec4& c, float a)
@@ -58,6 +59,7 @@ void VfxSystem::clear()
     texts_.clear();
     glyphs_.clear();
     ribbons_.clear();
+    scorches_.clear();
     hitStop_ = 0.0f;
     shakeTime_ = 0.0f;
     shakeDur_ = 0.0f;
@@ -117,6 +119,10 @@ void VfxSystem::update(float dt)
     ribbons_.erase(std::remove_if(ribbons_.begin(), ribbons_.end(),
                                   [](const RibbonFx& r) { return r.life <= 0.0f; }),
                    ribbons_.end());
+    for (ScorchFx& sc : scorches_) sc.life = std::max(0.0f, sc.life - dt);
+    scorches_.erase(std::remove_if(scorches_.begin(), scorches_.end(),
+                                   [](const ScorchFx& sc) { return sc.life <= 0.0f; }),
+                    scorches_.end());
 }
 
 void VfxSystem::spawn(const ParticleDesc& d)
@@ -325,8 +331,9 @@ void VfxSystem::projectileRibbon(Element element, const glm::vec3& pos, const gl
     rd.points = {pos - d * 0.72f, pos - d * 0.36f, pos};
     rd.widthStart = element == Element::Fire ? 0.30f : 0.26f;
     rd.widthEnd = 0.05f;
-    const glm::vec4 col = elementColor(element, 0.85f);
-    rd.color = col;
+    const glm::vec4 col = elementColor(element, 0.95f);
+    rd.color = glm::vec4(col.r * 0.62f, col.g * 0.62f, col.b * 0.62f, 0.45f);
+    rd.colorEnd = col;
     rd.coreColor = glm::vec4(col.r * 1.35f + 0.12f, col.g * 1.35f + 0.12f, col.b * 1.35f + 0.12f, 0.78f);
     rd.tex = VfxTex::Streak;
     rd.additive = true;
@@ -372,6 +379,20 @@ void VfxSystem::buildFrame(std::vector<VfxSprite>& sprites, std::vector<VfxBeam>
         out.widthB = b.b.widthB * (0.4f + 0.6f * k);
         beams.push_back(out);
     }
+    // P6：贴地焦痕（暗色 SmokeRing 平面贴花；随寿命渐淡）。
+    sprites.reserve(sprites.size() + scorches_.size());
+    for (const ScorchFx& sc : scorches_) {
+        const float k = std::clamp(sc.life / std::max(0.01f, sc.maxLife), 0.0f, 1.0f);
+        VfxSprite s;
+        s.pos = glm::vec3(sc.pos.x, sc.pos.y, sc.pos.z + 0.045f);
+        s.size = glm::vec2(sc.radius * 2.0f, sc.radius * 2.0f);
+        s.rot = sc.rot;
+        s.color = glm::vec4(sc.color.r, sc.color.g, sc.color.b, sc.color.a * k);
+        s.tex = static_cast<unsigned char>(VfxTex::SmokeRing);
+        s.additive = false;
+        s.flat = true;
+        if (s.color.a > 0.003f) sprites.push_back(s);
+    }
     glyphs.reserve(glyphs_.size());
     for (const GlyphFx& g : glyphs_) {
         const float k = std::clamp(g.life / std::max(0.01f, g.maxLife), 0.0f, 1.0f);
@@ -388,6 +409,8 @@ void VfxSystem::buildFrame(std::vector<VfxSprite>& sprites, std::vector<VfxBeam>
         out.widthEnd = r.d.widthEnd * (0.45f + 0.55f * k);
         out.color = r.d.color;
         out.color.a *= k;
+        out.colorEnd = r.d.colorEnd;
+        if (out.colorEnd.a > 0.0f) out.colorEnd.a *= k;
         out.coreColor = r.d.coreColor;
         out.coreColor.a *= k;
         out.tex = static_cast<unsigned char>(r.d.tex);
@@ -797,7 +820,8 @@ void VfxSystem::meleeSlash(const glm::vec3& origin, float yaw, int stage, bool h
     rd.points = arcPts;
     rd.widthStart = finisher ? 0.22f : 0.15f;
     rd.widthEnd = finisher ? 0.34f : 0.22f;
-    rd.color = col;
+    rd.color = glm::vec4(col.r * 0.75f, col.g * 0.75f, col.b * 0.75f, col.a * 0.55f);
+    rd.colorEnd = col;
     rd.coreColor = glm::vec4(1.75f, 1.7f, 1.55f, hit ? 0.9f : 0.45f);
     rd.tex = VfxTex::Streak;
     rd.additive = true;
@@ -923,6 +947,154 @@ void VfxSystem::ignitableAmbient(const glm::vec3& pos, float radius, int state, 
             spawn(sm);
         }
     }
+}
+
+void VfxSystem::scorchMark(const glm::vec3& pos, const glm::vec4& color, float radius, float life)
+{
+    if (!enabled_ || life <= 0.0f) return;
+    if (scorches_.size() >= kMaxScorch) scorches_.erase(scorches_.begin());
+    ScorchFx sc;
+    sc.pos = pos;
+    sc.color = color;
+    sc.radius = std::max(0.1f, radius);
+    sc.rot = rand01() * kTwoPi;
+    sc.life = life;
+    sc.maxLife = life;
+    scorches_.push_back(sc);
+}
+
+void VfxSystem::enemyDeath(Element element, const glm::vec3& pos, bool physical)
+{
+    if (!enabled_) return;
+    const glm::vec4 col = physical ? glm::vec4(1.55f, 1.38f, 0.85f, 0.95f) : elementColor(element, 0.95f);
+    const glm::vec3 center = pos + glm::vec3(0.0f, 0.0f, 0.85f);
+    // 元素色粒子爆散
+    const VfxTex mainTex = physical ? VfxTex::Star
+                                    : (element == Element::Fire ? VfxTex::Flame
+                                       : (element == Element::Water ? VfxTex::Sparkle : VfxTex::Twirl));
+    burst(center, col, 18, 4.4f, 0.34f, mainTex, 0.55f, 2.2f, 0.7f, 1.6f);
+    burst(center, withAlpha(col, 0.85f), 8, 2.8f, 0.24f, VfxTex::Sparkle, 0.45f, 1.2f, 0.5f, 1.8f);
+    // 外扩环
+    ring(pos, 0.35f, 2.4f, 0.42f, withAlpha(col, 0.75f));
+    // 内收环（大 → 小）
+    {
+        ParticleDesc d;
+        d.pos = glm::vec3(pos.x, pos.y, pos.z + 0.07f);
+        d.size0 = glm::vec2(4.4f, 4.4f);
+        d.size1 = glm::vec2(0.4f, 0.4f);
+        d.color0 = withAlpha(col, 0.68f);
+        d.color1 = withAlpha(col, 0.0f);
+        d.tex = VfxTex::RingSoft;
+        d.flat = true;
+        d.additive = true;
+        d.life = 0.34f;
+        spawn(d);
+    }
+    // 元素专属补充
+    if (!physical) {
+        if (element == Element::Fire) {
+            burst(center, glm::vec4(1.8f, 0.62f, 0.14f, 0.9f), 8, 2.6f, 0.3f, VfxTex::FireBurst, 0.45f,
+                  -0.7f, 0.5f, 1.8f);
+        } else if (element == Element::Water) {
+            burst(center, glm::vec4(0.25f, 0.62f, 1.4f, 0.9f), 8, 2.8f, 0.22f, VfxTex::Sparkle, 0.42f, 6.0f,
+                  0.4f, 1.6f);
+        } else {
+            burst(center, glm::vec4(0.16f, 1.05f, 0.88f, 0.9f), 8, 3.4f, 0.26f, VfxTex::StarFour, 0.42f, 0.8f,
+                  0.3f, 2.2f);
+        }
+    }
+    // 约 20s 渐淡焦痕
+    scorchMark(pos, glm::vec4(0.055f, 0.048f, 0.042f, 0.58f), 1.15f, 20.0f);
+    addFlash(0.045f, glm::vec3(std::clamp(col.r * 0.55f, 0.0f, 1.0f),
+                               std::clamp(col.g * 0.55f, 0.0f, 1.0f),
+                               std::clamp(col.b * 0.55f, 0.0f, 1.0f)),
+             0.16f);
+}
+
+void VfxSystem::statusAmbient(int kind, const glm::vec3& pos, float dt)
+{
+    if (!enabled_ || !(dt > 0.0f)) return;
+    if (kind == 0) {
+        // 燃烧：小火苗上浮（~9/s）+ 红色脉冲光（~2.5/s）
+        if (rand01() < 9.0f * dt) {
+            ParticleDesc d;
+            d.pos = pos + glm::vec3((rand01() - 0.5f) * 0.35f, (rand01() - 0.5f) * 0.35f, 0.05f);
+            d.vel = glm::vec3((rand01() - 0.5f) * 0.4f, (rand01() - 0.5f) * 0.4f, 1.4f + rand01() * 0.8f);
+            d.size0 = glm::vec2(0.32f, 0.42f);
+            d.size1 = glm::vec2(0.1f, 0.14f);
+            d.rot = rand01() * kTwoPi;
+            d.rotVel = (rand01() - 0.5f) * 3.0f;
+            d.color0 = glm::vec4(1.75f, 0.58f, 0.12f, 0.85f);
+            d.color1 = glm::vec4(0.9f, 0.16f, 0.03f, 0.0f);
+            d.tex = VfxTex::Flame;
+            d.additive = true;
+            d.gravity = -0.7f;
+            d.life = 0.34f + rand01() * 0.2f;
+            spawn(d);
+        }
+        if (rand01() < 2.5f * dt) {
+            ParticleDesc p;
+            p.pos = pos + glm::vec3(0.0f, 0.0f, 0.1f);
+            p.size0 = glm::vec2(0.75f, 0.75f);
+            p.size1 = glm::vec2(1.5f, 1.5f);
+            p.rot = rand01() * kTwoPi;
+            p.color0 = glm::vec4(1.4f, 0.22f, 0.08f, 0.42f);
+            p.color1 = glm::vec4(0.8f, 0.08f, 0.02f, 0.0f);
+            p.tex = VfxTex::Glow;
+            p.additive = true;
+            p.life = 0.45f;
+            spawn(p);
+        }
+    } else if (kind == 1) {
+        // 水湿：蓝色水滴下落（~6/s）+ 高光星点（~1.8/s）
+        if (rand01() < 6.0f * dt) {
+            ParticleDesc d;
+            d.pos = pos + glm::vec3((rand01() - 0.5f) * 0.6f, (rand01() - 0.5f) * 0.6f, 0.25f + rand01() * 0.6f);
+            d.vel = glm::vec3((rand01() - 0.5f) * 0.4f, (rand01() - 0.5f) * 0.4f, -1.2f - rand01() * 0.8f);
+            d.size0 = glm::vec2(0.14f, 0.22f);
+            d.size1 = glm::vec2(0.05f, 0.08f);
+            d.color0 = glm::vec4(0.3f, 0.68f, 1.5f, 0.78f);
+            d.color1 = glm::vec4(0.2f, 0.5f, 1.2f, 0.0f);
+            d.tex = VfxTex::Sparkle;
+            d.additive = true;
+            d.gravity = 5.0f;
+            d.life = 0.32f + rand01() * 0.15f;
+            spawn(d);
+        }
+        if (rand01() < 1.8f * dt) {
+            ParticleDesc p;
+            p.pos = pos + glm::vec3((rand01() - 0.5f) * 0.7f, (rand01() - 0.5f) * 0.7f, 0.2f);
+            p.size0 = glm::vec2(0.25f, 0.25f);
+            p.size1 = glm::vec2(0.65f, 0.65f);
+            p.rot = rand01() * kTwoPi;
+            p.color0 = glm::vec4(0.45f, 0.82f, 1.7f, 0.7f);
+            p.color1 = glm::vec4(0.25f, 0.55f, 1.2f, 0.0f);
+            p.tex = VfxTex::StarSparkle;
+            p.additive = true;
+            p.life = 0.30f;
+            spawn(p);
+        }
+    }
+}
+
+void VfxSystem::shieldFragments(const glm::vec3& pos, const glm::vec4& color)
+{
+    if (!enabled_) return;
+    // 元素色碎片（棱角星形/斜线）向外飞散 + 内收环
+    burst(pos, color, 14, 4.2f, 0.30f, VfxTex::Star, 0.52f, 3.0f, 0.5f, 1.5f);
+    burst(pos, glm::vec4(color.r * 1.2f, color.g * 1.2f, color.b * 1.2f, color.a), 8, 3.0f, 0.22f,
+          VfxTex::Slash, 0.38f, 1.2f, 0.4f, 1.8f);
+    ParticleDesc d;
+    d.pos = glm::vec3(pos.x, pos.y, pos.z + 0.06f);
+    d.size0 = glm::vec2(3.6f, 3.6f);
+    d.size1 = glm::vec2(0.35f, 0.35f);
+    d.color0 = glm::vec4(color.r, color.g, color.b, color.a * 0.8f);
+    d.color1 = glm::vec4(color.r, color.g, color.b, 0.0f);
+    d.tex = VfxTex::RingSoft;
+    d.flat = true;
+    d.additive = true;
+    d.life = 0.32f;
+    spawn(d);
 }
 
 void VfxSystem::enemyStatusBurst(Element element, const glm::vec3& pos)

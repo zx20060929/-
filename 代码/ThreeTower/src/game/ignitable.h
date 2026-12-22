@@ -61,6 +61,9 @@ public:
     float timer(int index) const;
     const IgnitableDef* def(int index) const;
     const std::vector<IgnitableDef>& defs() const { return defs_; }
+    // 该燃烧点是否存在至少一个尚未燃烧的 spreadTo 邻点（风扩散有效目标）。
+    bool hasUnburningSpreadTarget(int index) const;
+    int indexOf(const std::string& id) const;
 
     // 元素命中（基础弹体 / 强化通道 tick）：只按状态迁移产生事件；返回本次是否点燃/改变。
     void applyHit(int index, Element element, const IgnitableData& data);

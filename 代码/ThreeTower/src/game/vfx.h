@@ -76,12 +76,20 @@ struct VfxGlyph {
     bool additive = true;
 };
 
-// P5：世界空间带状折线 Ribbon（定长采样；宽度 taper / 元素渐变 / 寿命淡出）。
+// P5：世界空间带状折线 Ribbon（定长采样；宽度 taper / 起止颜色渐变 / 寿命淡出）。
+// 上限常量集中于此，供 VfxSystem 与渲染预算自检共同引用。
+inline constexpr int kVfxMaxGlyphs = 16;
+inline constexpr int kVfxMaxRibbons = 32;
+inline constexpr int kVfxMaxRibbonPoints = 24;
+inline constexpr int kVfxRibbonMaxVerts =
+    kVfxMaxRibbons * (kVfxMaxRibbonPoints - 1) * 2 * 6;   // 外层 + 内芯各 6 顶点/段
+
 struct VfxRibbon {
     std::vector<glm::vec3> points;        // 2..24 个世界坐标采样点（尾→头）
     float widthStart = 0.25f;             // 尾部宽度（最旧点）m
     float widthEnd = 0.06f;               // 头部宽度（最新点）m
-    glm::vec4 color{1.0f};                // 外层颜色（alpha 已乘寿命）
+    glm::vec4 color{1.0f};                // 尾部外层颜色（alpha 已乘寿命）
+    glm::vec4 colorEnd{0.0f};             // 头部外层颜色（alpha=0 表示同 color）
     glm::vec4 coreColor{1.0f, 1.0f, 1.0f, 0.8f};  // 内层高光颜色
     unsigned char tex = 0;                // VfxTex 层号
     bool additive = true;
@@ -163,6 +171,7 @@ public:
         float widthStart = 0.25f;
         float widthEnd = 0.06f;
         glm::vec4 color{1.0f};
+        glm::vec4 colorEnd{0.0f};        // 头部颜色（alpha=0 时沿长度不变色）
         glm::vec4 coreColor{1.0f, 1.0f, 1.0f, 0.8f};
         VfxTex tex = VfxTex::Streak;
         bool additive = true;
@@ -174,6 +183,15 @@ public:
     void projectileRibbon(Element element, const glm::vec3& pos, const glm::vec3& dir, float dt);
     // 小额锁定 / 释放 glint 闪光。
     void glint(const glm::vec3& pos, const glm::vec4& color, float size);
+
+    // ---- P6：死亡 / 状态 / 护盾破碎扩展表现 ----
+    // 敌人死亡：元素粒子爆散 + 外扩环 + 内收环 + 约 20s 渐淡贴地焦痕（上限 kMaxScorch）。
+    void enemyDeath(Element element, const glm::vec3& pos, bool physical);
+    void scorchMark(const glm::vec3& pos, const glm::vec4& color, float radius, float life);
+    // 状态持续表现：kind 0=燃烧（小火苗上浮 + 红色脉冲），1=水湿（水滴下落 + 高光）。
+    void statusAmbient(int kind, const glm::vec3& pos, float dt);
+    // 守护者破盾：元素色碎片爆散 + 内收环。
+    void shieldFragments(const glm::vec3& pos, const glm::vec4& color);
     void enemyStatusBurst(Element element, const glm::vec3& pos);
     void playerHurt(const glm::vec3& pos, float yaw);
     void rollDust(const glm::vec3& pos, const glm::vec3& dir);
@@ -198,6 +216,7 @@ public:
     int textCount() const { return static_cast<int>(texts_.size()); }
     int glyphCount() const { return static_cast<int>(glyphs_.size()); }
     int ribbonCount() const { return static_cast<int>(ribbons_.size()); }
+    int scorchCount() const { return static_cast<int>(scorches_.size()); }
     // 元素主色（线性 HDR，供 HUD / 会话着色复用）。
     static glm::vec4 elementColor(Element element, float alpha = 1.0f);
 
@@ -227,11 +246,20 @@ private:
         float life = 0.0f;
         float maxLife = 0.0f;
     };
+    struct ScorchFx {
+        glm::vec3 pos{0.0f};
+        glm::vec4 color{0.0f};
+        float radius = 1.0f;
+        float rot = 0.0f;
+        float life = 0.0f;
+        float maxLife = 20.0f;
+    };
     std::vector<Particle> particles_;
     std::vector<BeamFx> beams_;
     std::vector<VfxFloatText> texts_;
     std::vector<GlyphFx> glyphs_;
     std::vector<RibbonFx> ribbons_;
+    std::vector<ScorchFx> scorches_;
 
     float hitStop_ = 0.0f;
     float shakeTime_ = 0.0f;
