@@ -137,6 +137,29 @@ public:
     void debugStartCinematic(const std::string& id) { startCinematic(id); }
     const CombatData& combatData() const { return combatData_; }
     const MagicData& magicData() const { return magicData_; }
+    const TextData& texts() const { return texts_; }
+    const PuzzleData& puzzleData() const { return puzzleData_; }
+    // ---- M6 主菜单 / 叙事 / 对话 debug 与自检入口 ----
+    bool titleMenuActive() const { return titleMenu_; }
+    bool hasSaveFile() const { return hasSaveFile_; }
+    void debugMenuNewGame();
+    void debugMenuContinue();
+    bool storyActive() const { return storyActive_; }
+    const std::string& storyName() const { return storyName_; }
+    int storyLineIndex() const { return storyLine_; }
+    int storyLineCount() const { return static_cast<int>(storyLineKeys_.size()); }
+    void debugAdvanceStory(float dt) { advanceStory(dt); }
+    bool dialogueOpen() const { return dialogueOpen_; }
+    const std::string& dialogueId() const { return dialogueId_; }
+    int dialogueReplyOption() const { return dialogueReplyOption_; }
+    void debugOpenDialogue(const std::string& id) { openDialogue(id); }
+    bool debugChooseDialogueOption(int idx) { return chooseDialogueOption(idx); }
+    void debugCloseDialogue() { closeDialogue(); }
+    void debugUpdateEndingTrigger() { updateEndingTrigger(); }
+    void debugSetFlag(const std::string& flag) { save_.flags.insert(flag); }
+    std::string objectiveText() const;
+    bool controlsHintEnabled() const { return controlsHintEnabled_; }
+    void debugToggleControlsHint() { controlsHintEnabled_ = !controlsHintEnabled_; }
 
 private:
     bool ensureSceneLoaded(const std::string& sceneId, std::string& error);
@@ -189,6 +212,16 @@ private:
     // M3 演出：开始（解当前场景锚点）与结束（应用 endEffects）。
     void startCinematic(const std::string& id);
     void finishCinematic();
+    // M6：主菜单 / 开场与终章叙事 / 村庄对话 / 目标与 H 提示开关。
+    void startNewGameFromTitle();
+    void resetProgressForNewGame();
+    void closeTitleMenu();
+    void beginStory(const std::string& name);
+    void advanceStory(float dt);
+    void updateEndingTrigger();
+    void openDialogue(const std::string& id);
+    bool chooseDialogueOption(int idx);
+    void closeDialogue();
     // 按演出 id 直接应用其 endEffects（演出起不来时的兜底 / 重进场景时的幂等恢复）。
     void applyCinematicEndEffects(const std::string& id, bool restore);
     // 构建当前场景的战斗场景（ActorSpawn + targets.json 反应目标）并重置敌人动画。
@@ -343,6 +376,19 @@ private:
     std::string promptText_;                             // 当前 E 交互提示
     bool diaryOpen_ = false;                             // 日记纸张弹窗开关
     std::string diaryKey_;                               // 当前日记文本 key
+    // ---- M6：主菜单 / 开场与终章叙事 / 村庄对话 ----
+    bool titleMenu_ = false;                             // 标题主菜单（新游戏 / 继续）
+    bool hasSaveFile_ = false;                           // 启动时存在有效存档（继续可用）
+    int pendingTitleAction_ = 0;                         // drawHud 写入：1 新游戏 / 2 继续
+    bool storyActive_ = false;                           // 开场 / 终章字幕叙事冻结世界
+    std::string storyName_;
+    std::vector<std::string> storyLineKeys_;
+    int storyLine_ = 0;
+    float storyLineTime_ = 0.0f;
+    bool dialogueOpen_ = false;                          // 村庄 NPC 对话弹窗
+    std::string dialogueId_;
+    int dialogueReplyOption_ = -1;                       // -1 选选项；>=0 显示 reply
+    bool controlsHintEnabled_ = true;                    // H 开关底部操作提示
     CinematicRuntime cinematic_;                         // M3 演出时间线
     std::vector<PuzzleEffectDef> cinematicEndEffects_;   // 当前演出结束（或跳过后）效果
 

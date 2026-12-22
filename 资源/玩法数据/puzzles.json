@@ -491,6 +491,38 @@
       "radius": 2.2,
       "promptKey": "prompt.diary",
       "diaryKey": "diary.Beacon_01"
+    },
+    {
+      "id": "M6_npc_chief",
+      "scene": "outdoor",
+      "position": [4.5, 3.0, 10.0],
+      "radius": 2.6,
+      "promptKey": "prompt.talk",
+      "dialogueKey": "village_chief"
+    },
+    {
+      "id": "M6_npc_miller",
+      "scene": "outdoor",
+      "position": [-4.5, 2.5, 10.0],
+      "radius": 2.6,
+      "promptKey": "prompt.talk",
+      "dialogueKey": "village_miller"
+    },
+    {
+      "id": "M6_npc_wheelwright",
+      "scene": "outdoor",
+      "position": [4.5, -4.0, 10.0],
+      "radius": 2.6,
+      "promptKey": "prompt.talk",
+      "dialogueKey": "village_wheelwright"
+    },
+    {
+      "id": "M6_npc_keeper",
+      "scene": "outdoor",
+      "position": [-4.5, -3.5, 10.0],
+      "radius": 2.6,
+      "promptKey": "prompt.talk",
+      "dialogueKey": "village_keeper"
     }
   ]
 }

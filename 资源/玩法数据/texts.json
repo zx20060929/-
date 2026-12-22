@@ -70,7 +70,72 @@
     "prompt.skip": "按 E / 空格 跳过",
     "ui.diary_title": "手记",
     "ui.bell_gate": "风铃之门",
-    "hint.letterbox": ""
+    "hint.letterbox": "",
+    "opening.1": "很久以前，三座高塔以风、水、火三枚宝珠镇守麦溪村。",
+    "opening.2": "如今黯蚀侵入塔中，三座堡垒的空甲把守着被夺走的宝珠。",
+    "opening.3": "作为返乡的旅行魔法师，你要闯过三座堡垒，取回元素宝珠，解放三座建筑。",
+    "ending.1": "风车转动，水车复流，烽火重新照亮山巅——三座塔的封印尽数解开。",
+    "ending.2": "麦溪村的夜色散去，旅行魔法师收起手记，继续走向下一段旅途。",
+    "ui.menu_title": "三塔之村",
+    "ui.menu_subtitle": "ThreeTower · 旅行魔法师的归乡",
+    "ui.menu_new": "新游戏",
+    "ui.menu_continue": "继续游戏",
+    "ui.menu_nosave": "暂无存档，请开始新游戏",
+    "ui.menu_hint": "点击按钮开始 · 新游戏会覆盖当前存档",
+    "ui.objective.start": "目标：前往三座堡垒通过试炼，取得风 / 水 / 火宝珠",
+    "ui.objective.liberate": "目标：进入已取得宝珠的建筑，击败守护者并解放它",
+    "ui.objective.finale": "目标：三塔已解放，终章开启",
+    "ui.objective.progress": "宝珠 %d/3 · 建筑解放 %d/3",
+    "ui.dialogue_title": "交谈",
+    "ui.dialogue_close": "按 E 关闭",
+    "prompt.talk": "按 E 交谈",
+    "toast.game_clear": "终 · 三塔重新转动，旅途暂歇",
+    "dialogue.chief.name": "村长",
+    "dialogue.chief.text": "你终于回来了，旅行魔法师。三座塔的黯蚀越来越重，连夜里都听得见空甲在走动。",
+    "dialogue.chief.opt1": "三座塔出了什么事？",
+    "dialogue.chief.reply1": "风语哨垒、潮闸堡、余烬岗——三座堡垒各藏着一枚元素宝珠。取回宝珠，再进对应建筑击败守护者，才能让三座塔重新转动。",
+    "dialogue.chief.opt2": "我该从哪里开始？",
+    "dialogue.chief.reply2": "先去西北的风语哨垒、东北的潮闸堡，或正北的余烬岗都可以。三线互不相扰，取得宝珠后可随时回来。",
+    "dialogue.miller.name": "磨坊主",
+    "dialogue.miller.text": "风车磨坊停了好些日子，风轮被黯蚀的根须缠死了。你要是取回风之宝珠，就能进磨坊里看看。",
+    "dialogue.miller.opt1": "风车磨坊怎么走？",
+    "dialogue.miller.reply1": "出村往西北走，看见山坡上的大风车就是。记得用强化风通道吹断根须。",
+    "dialogue.miller.opt2": "有什么要提醒的？",
+    "dialogue.miller.reply2": "老磨盘的护盾只露出一根根须时才有用——对准根须吹上两秒，护盾就会破开。",
+    "dialogue.wheelwright.name": "水车匠",
+    "dialogue.wheelwright.text": "潮闸堡的水位一直不对劲，水车也快转不动了。水位要正好停在第二条金线，浮桥才会升起。",
+    "dialogue.wheelwright.opt1": "水位该怎么调？",
+    "dialogue.wheelwright.reply1": "左岸注水阀加水，右岸排水阀放水。水漫过桥头就放掉一格，少了就补回来。",
+    "dialogue.wheelwright.opt2": "水车磨坊呢？",
+    "dialogue.wheelwright.reply2": "从潮闸堡取回水之宝珠，再去水车磨坊。里面的水槽被淤泥堵死了，用强化水柱冲开就行。",
+    "dialogue.keeper.name": "守塔人",
+    "dialogue.keeper.text": "余烬岗的传信火盆和烽火塔的灯座是连着的。火若灭了，夜里就再也分不清方向。",
+    "dialogue.keeper.opt1": "传信火盆怎么点？",
+    "dialogue.keeper.reply1": "壁画上画着四团火，由近到远依次点火。点错了整圈都会灭，得从最近的重新来。",
+    "dialogue.keeper.opt2": "灰烬守卫怎么打？",
+    "dialogue.keeper.reply2": "先用强化火把塔顶四座灯座按顺序点亮，破开它的护盾；它还会吹灭灯座，记得重新点亮。"
+  },
+  "dialogues": [
+    {"id": "village_chief", "speakerKey": "dialogue.chief.name", "textKey": "dialogue.chief.text", "options": [
+      {"textKey": "dialogue.chief.opt1", "replyKey": "dialogue.chief.reply1"},
+      {"textKey": "dialogue.chief.opt2", "replyKey": "dialogue.chief.reply2"}
+    ]},
+    {"id": "village_miller", "speakerKey": "dialogue.miller.name", "textKey": "dialogue.miller.text", "options": [
+      {"textKey": "dialogue.miller.opt1", "replyKey": "dialogue.miller.reply1"},
+      {"textKey": "dialogue.miller.opt2", "replyKey": "dialogue.miller.reply2"}
+    ]},
+    {"id": "village_wheelwright", "speakerKey": "dialogue.wheelwright.name", "textKey": "dialogue.wheelwright.text", "options": [
+      {"textKey": "dialogue.wheelwright.opt1", "replyKey": "dialogue.wheelwright.reply1"},
+      {"textKey": "dialogue.wheelwright.opt2", "replyKey": "dialogue.wheelwright.reply2"}
+    ]},
+    {"id": "village_keeper", "speakerKey": "dialogue.keeper.name", "textKey": "dialogue.keeper.text", "options": [
+      {"textKey": "dialogue.keeper.opt1", "replyKey": "dialogue.keeper.reply1"},
+      {"textKey": "dialogue.keeper.opt2", "replyKey": "dialogue.keeper.reply2"}
+    ]}
+  ],
+  "narratives": {
+    "opening": ["opening.1", "opening.2", "opening.3"],
+    "ending": ["ending.1", "ending.2"]
   },
   "cinematics": [
     {

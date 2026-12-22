@@ -28,6 +28,18 @@ struct CinematicDef {
     std::vector<PuzzleEffectDef> endEffects;   // 演出结束（或跳过后）应用的效果
 };
 
+// M6：村庄 NPC 对话（1..2 个选项；文本全部在 strings 中）与开场 / 终章字幕叙事。
+struct DialogueOptionDef {
+    std::string textKey;
+    std::string replyKey;
+};
+struct DialogueDef {
+    std::string id;
+    std::string speakerKey;
+    std::string textKey;
+    std::vector<DialogueOptionDef> options;
+};
+
 class TextData {
 public:
     bool load(const std::filesystem::path& dataDir, std::string& error);
@@ -39,10 +51,16 @@ public:
 
     const std::vector<CinematicDef>& cinematics() const { return cinematics_; }
     const CinematicDef* findCinematic(const std::string& id) const;
+    const std::vector<DialogueDef>& dialogues() const { return dialogues_; }
+    const DialogueDef* findDialogue(const std::string& id) const;
+    // 开场 / 终章叙事行（key 列表）；未知名称返回空。
+    const std::vector<std::string>& narrative(const std::string& name) const;
 
 private:
     std::unordered_map<std::string, std::string> strings_;
     std::vector<CinematicDef> cinematics_;
+    std::vector<DialogueDef> dialogues_;
+    std::unordered_map<std::string, std::vector<std::string>> narratives_;
 };
 
 } // namespace game

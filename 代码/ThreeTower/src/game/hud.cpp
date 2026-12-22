@@ -319,7 +319,7 @@ void drawInfoPanel(const HudSnapshot& snap)
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
 
-    ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(16.0f, 56.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.55f);
     ImGui::Begin("##hudinfo", nullptr, windowFlags);
 
@@ -358,14 +358,14 @@ void drawToast(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
     drawTextAt(dl, font, kFontSize, ImVec2(x, y), kColText, snap.toast.c_str());
 }
 
-// 10. 底部居中操作提示（PT-07：去掉调试键；开场一段时间后由会话淡出）
+// 10. 底部居中操作提示（PT-07：去掉调试键；开场一段时间后由会话淡出；M6 H 开关）
 void drawControlsHint(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 {
-    if (!snap.showControlsHint || snap.paused) return;
+    if (!snap.showControlsHint || snap.paused || snap.storyMode || snap.dialogueOpen) return;
     const float alpha = std::clamp(snap.controlsHintAlpha, 0.0f, 1.0f);
     if (alpha <= 0.01f) return;
     static const char* const kHint =
-        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 左键施法 · 右键蓄力 · 1/2/3 元素 · E 交互 · Esc 暂停";
+        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 左键施法 · 右键蓄力 · 1/2/3 元素 · E 交互 · H 隐藏提示 · Esc 暂停";
 
     float fontSize = 14.0f;
     ImVec2 size = calcTextSize(font, fontSize, kHint);
@@ -434,7 +434,8 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
         ImGui::BulletText("鼠标左键：基础魔法（风 / 水 / 火）");
         ImGui::BulletText("按住鼠标右键：蓄力；蓄满松开进入强化通道");
         ImGui::BulletText("1 / 2 / 3：切换风 / 水 / 火元素");
-        ImGui::BulletText("E：调查 / 拾取 / 关闭手记");
+        ImGui::BulletText("E：调查 / 拾取 / 对话 / 关闭手记");
+        ImGui::BulletText("H：开关底部操作提示");
         ImGui::BulletText("滚轮：调整镜头距离；F3：调试信息");
     }
 
@@ -658,6 +659,134 @@ void drawLetterbox(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* f
     drawTextAt(dl, font, kFontSize, ImVec2(x, y), IM_COL32(246, 244, 238, 255), snap.subtitle.c_str());
 }
 
+// 15. M6：当前目标（左上角；故事 / 对话 / 暂停时隐藏）
+void drawObjective(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (snap.objective.empty() || snap.paused || snap.storyMode || snap.dialogueOpen || snap.titleMenu)
+        return;
+    constexpr float kFontSize = 15.0f;
+    const ImVec2 size = calcTextSize(font, kFontSize, snap.objective.c_str());
+    const float padX = 12.0f;
+    const float padY = 7.0f;
+    const float x = 16.0f;
+    const float y = 16.0f;
+    const ImVec2 bmax(x + size.x + padX * 2.0f, y + size.y + padY * 2.0f);
+    dl->AddRectFilled(ImVec2(x, y), bmax, IM_COL32(0, 0, 0, 140), 8.0f);
+    dl->AddRect(ImVec2(x, y), bmax, IM_COL32(255, 255, 255, 34), 8.0f, 0, 1.0f);
+    drawTextAt(dl, font, kFontSize, ImVec2(x + padX, y + padY), IM_COL32(246, 240, 222, 240),
+               snap.objective.c_str());
+    (void)ds;
+}
+
+// 16. M6：村庄 NPC 对话（底部面板；1..2 选项 → reply）
+void drawDialogue(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (!snap.dialogueOpen) return;
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(0, 0, 0, 110));
+    const float panelW = std::min(840.0f, ds.x - 120.0f);
+    const float padX = 30.0f;
+    const float padY = 22.0f;
+    const float wrapW = std::max(180.0f, panelW - padX * 2.0f);
+    const float bodySize = 18.0f;
+    const ImVec2 bodyMeasure = calcTextSize(font, bodySize, snap.dialogueText.c_str());
+    const int bodyLines = std::max(1, static_cast<int>(std::ceil(bodyMeasure.x / wrapW)));
+    const float bodyH = static_cast<float>(bodyLines) * (bodySize * 1.5f);
+    const std::string& bodyText = snap.dialogueReply.empty() ? snap.dialogueText : snap.dialogueReply;
+    const ImVec2 replyMeasure = calcTextSize(font, bodySize, bodyText.c_str());
+    const int replyLines = std::max(1, static_cast<int>(std::ceil(replyMeasure.x / wrapW)));
+    const float replyH = static_cast<float>(replyLines) * (bodySize * 1.5f);
+    const float optH = snap.dialogueOptions.empty() ? 0.0f
+                                                    : 10.0f + 30.0f * static_cast<float>(snap.dialogueOptions.size());
+    const float panelH = padY * 2.0f + 24.0f + 10.0f + bodyH + std::max(optH, replyH) + 26.0f;
+    const float x = (ds.x - panelW) * 0.5f;
+    const float y = ds.y - panelH - 54.0f;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + panelW, y + panelH), IM_COL32(14, 16, 22, 232), 12.0f);
+    dl->AddRect(ImVec2(x, y), ImVec2(x + panelW, y + panelH), IM_COL32(240, 226, 190, 70), 12.0f, 0, 1.5f);
+    const ImU32 gold = IM_COL32(244, 214, 150, 255);
+    drawTextAt(dl, font, 20.0f, ImVec2(x + padX, y + padY), gold, snap.dialogueSpeaker.c_str());
+    dl->AddLine(ImVec2(x + padX, y + padY + 30.0f), ImVec2(x + panelW - padX, y + padY + 30.0f),
+                IM_COL32(240, 226, 190, 48), 1.0f);
+    float ty = y + padY + 40.0f;
+    if (snap.dialogueReply.empty()) {
+        dl->AddText(font, bodySize, ImVec2(x + padX, ty), IM_COL32(244, 242, 236, 250),
+                    snap.dialogueText.c_str(), nullptr, wrapW);
+        ty += bodyH + 10.0f;
+        for (size_t i = 0; i < snap.dialogueOptions.size(); ++i) {
+            char buf[8];
+            std::snprintf(buf, sizeof(buf), "%d. ", static_cast<int>(i) + 1);
+            std::string line = std::string(buf) + snap.dialogueOptions[i];
+            drawTextAt(dl, font, 17.0f, ImVec2(x + padX + 6.0f, ty), IM_COL32(214, 228, 246, 240), line.c_str());
+            ty += 30.0f;
+        }
+    } else {
+        dl->AddText(font, bodySize, ImVec2(x + padX, ty), IM_COL32(244, 242, 236, 250),
+                    snap.dialogueReply.c_str(), nullptr, wrapW);
+    }
+    const char* closeHint = "1 / 2 选择 · E / Esc 关闭";
+    const ImVec2 chSize = calcTextSize(font, 13.0f, closeHint);
+    drawTextAt(dl, font, 13.0f, ImVec2(x + panelW - padX - chSize.x, y + panelH - 26.0f), IM_COL32(220, 214, 196, 160), closeHint);
+}
+
+// 17. M6：主菜单 / 标题画面（新游戏 / 继续游戏）
+void drawTitleMenu(HudSnapshot& snap, ImVec2 ds)
+{
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    if (dl) {
+        // 深色背景 + 三元素色带（风 / 水 / 火）
+        dl->AddRectFilled(ImVec2(0.0f, 0.0f), ds, IM_COL32(8, 10, 16, 238));
+        const float bandY = ds.y * 0.16f;
+        const float w = ds.x / 3.0f;
+        dl->AddRectFilledMultiColor(ImVec2(0.0f, bandY), ImVec2(w, bandY + 5.0f),
+                                    IM_COL32(46, 156, 139, 220), IM_COL32(46, 156, 139, 30),
+                                    IM_COL32(46, 156, 139, 30), IM_COL32(46, 156, 139, 220));
+        dl->AddRectFilled(ImVec2(w, bandY), ImVec2(w * 2.0f, bandY + 5.0f),
+                          IM_COL32(59, 127, 196, 200));
+        dl->AddRectFilled(ImVec2(w * 2.0f, bandY), ImVec2(ds.x, bandY + 5.0f),
+                          IM_COL32(217, 116, 43, 200));
+    }
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.52f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36.0f, 30.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f, 12.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 12.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.05f, 0.06f, 0.09f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.95f, 0.86f, 0.65f, 0.28f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.22f, 0.30f, 0.96f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.38f, 0.50f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.32f, 0.44f, 1.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoNav;
+    ImGui::Begin("##titlemenu", nullptr, flags);
+    constexpr float kMenuW = 320.0f;
+    auto centerText = [&](const char* text, float scale) {
+        ImGui::SetWindowFontScale(scale);
+        const float tw = ImGui::CalcTextSize(text).x;
+        if (tw < kMenuW) ImGui::SetCursorPosX((kMenuW - tw) * 0.5f + 12.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::SetWindowFontScale(1.0f);
+    };
+    centerText(snap.titleText.empty() ? "三塔之村" : snap.titleText.c_str(), 2.4f);
+    centerText(snap.titleSubtitle.empty() ? "ThreeTower" : snap.titleSubtitle.c_str(), 1.05f);
+    ImGui::Dummy(ImVec2(0.0f, 12.0f));
+    if (ImGui::Button(snap.titleNewLabel.empty() ? "新游戏" : snap.titleNewLabel.c_str(), ImVec2(-1.0f, 48.0f)))
+        snap.menuNew = true;
+    if (!snap.titleCanContinue) ImGui::BeginDisabled();
+    if (ImGui::Button(snap.titleContinueLabel.empty() ? "继续游戏" : snap.titleContinueLabel.c_str(),
+                      ImVec2(-1.0f, 48.0f)))
+        snap.menuContinue = true;
+    if (!snap.titleCanContinue) ImGui::EndDisabled();
+    if (!snap.titleCanContinue) {
+        const char* ns = snap.titleNoSave.empty() ? "暂无存档" : snap.titleNoSave.c_str();
+        centerText(ns, 0.95f);
+    }
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+    centerText(snap.titleHint.empty() ? "点击按钮开始" : snap.titleHint.c_str(), 0.95f);
+    ImGui::End();
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(4);
+}
+
 } // namespace
 
 void drawHud(HudSnapshot& snap)
@@ -668,6 +797,12 @@ void drawHud(HudSnapshot& snap)
     ImFont* font = ImGui::GetFont();
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     if (font == nullptr || dl == nullptr) return;
+
+    if (snap.titleMenu) {
+        drawFadeOverlay(dl, snap, ds);
+        drawTitleMenu(snap, ds);
+        return;
+    }
 
     const int currentIdx = std::clamp(static_cast<int>(snap.element), 0, 2);
     const ImU32 currentElementColor = kElementColors[currentIdx];
@@ -681,10 +816,12 @@ void drawHud(HudSnapshot& snap)
     drawElementCluster(dl, snap, ds, font, currentIdx);             // 4 + 5
     drawCastBar(dl, snap, ds, font, currentElementColor);           // 6
     drawInfoPanel(snap);                                            // 7（F3 调试信息，默认隐藏）
+    drawObjective(dl, snap, ds, font);                              // 15 当前目标
     drawSequenceProgress(dl, snap, ds, font);                       // 11b
     drawToast(dl, snap, ds, font);                                  // 8
     drawFloatTexts(dl, snap, font);                                 // 12 伤害/状态飘字
     drawInteractPrompt(dl, snap, ds, font);                         // 11a
+    drawDialogue(dl, snap, ds, font);                               // 16 村庄对话
     drawLetterbox(dl, snap, ds, font);                              // 11d
     drawDiaryPopup(dl, snap, ds, font);                             // 11c
     drawControlsHint(dl, snap, ds, font);                           // 10

@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: M6 主菜单、开场/终章叙事、村庄对话与目标提示
+
+- **主菜单（标题画面）**：`GameSession::init` 在无 `--new`/`--spawn` 时进入 `titleMenu_`，`drawHud` 绘制标题、副标题、新游戏 / 继续游戏（仅在启动时检测到有效存档时可点，否则置灰提示暂无存档）；`update` 在标题画面冻结世界、保持光标可见，处理按钮回调后切回捕获；新游戏重置 SaveData（清宝珠 / clean / 水位 / flags）、原子写档、重置战斗并开始开场叙事；继续关闭菜单恢复存档位置。`--new` / `--spawn` 保持原行为跳过主菜单。
+- **开场 / 终章叙事**：`texts.json` 新增 `narratives`（`opening` 3 句、`ending` 2 句）与 `opening.1..3` / `ending.1..2`；`TextData` 解析校验 key 存在。`GameSession` 在 `--new` / 主菜单新游戏时进入开场字幕（黑边 + 逐句 2.8s，E / 空格 / Esc 跳过，世界冻结）；三座建筑 `clean[0..2]` 全为真时触发一次终章（写 `m6:finale` flag 并存档），结束后弹「终 · 三塔重新转动，旅途暂歇」toast。
+- **村庄 NPC 对话**：`texts.json` 新增 `dialogues`（村长 / 磨坊主 / 水车匠 / 守塔人，每人 1..2 个选项与 reply，文本全在 strings）；`TextData` 校验选项数 1..2 与文本引用。`InteractionDef` / `puzzles.json` 新增 `dialogueKey` 与可选 `position`（户外数据化世界坐标，由 `PuzzleData` 校验 ±149m 边界且无锚点也可用）；新增 `M6_npc_*` 4 个户外交互点。`GameSession` 新增对话弹窗状态（世界冻结；1/2 选择显示 reply，E / Esc 关闭），`hud.cpp` 绘制说话人 / 正文 / 选项或 reply 面板。
+- **HUD 目标与提示**：`HudSnapshot` 新增 `objective`（随宝珠 0..3 / 建筑解放 0..3 切换起点 / 解放 / 终章文案与进度）、`dialogue*`、`title*`、`storyMode`；左上角目标面板（暂停/对话/叙事时隐藏），F3 调试面板下移避让；`Action::Help` 绑定 H 切换底部操作提示（`controlsHintEnabled_`，暂停菜单按键说明同步）。11 个场景日记交互全部存在于 `puzzles.json` 并由对话/日记数据校验覆盖。
+- **自检**：`--game-selftest` 184 → **188 项**（新增 4 项：对话 4 个 / 叙事 3+2 句 / 4 个户外 NPC 交互 / 11 条日记覆盖；无存档主菜单禁继续 + 新游戏写档/开场/存档检测与继续；`--new` 开场 + 对话 1/2 选项/reply/关闭 + H 开关；目标随进度变化 + 三塔全解放只触发一次终章并写 `m6:finale`）。`--selftest` 23 图 / 109 项不变。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 188 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`；真实运行窗口 + 键鼠截图确认开场字幕、标题主菜单（新游戏/继续可点）、继续恢复、左上角目标与 H 提示、村长对话选项 1/2 与 reply 面板。
+
 ## 2026-12-22 · docs: 细化 M6 后战斗魔法升级实施计划
 
 - 将 `.trae/documents/战斗魔法视觉与玩法升级计划.md` 改为可交接实施计划：明确 M5 人工/MSVC 验收与 M6 完成为前置门槛，记录 Tab 数字元素轮盘、LMB 三段普攻、RMB 轻按/蓄力、移除 burst 和常驻 1/2/3、点燃/追踪/VFX 分阶段范围。

@@ -123,6 +123,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
 
     if (!player_.init(terrain_, village, error)) return false;
 
+    bool validSave = false;
     initialScene_ = world_.outdoorSceneId();
     initialAnchor_.clear();
     initialSpawn_ = village;
@@ -135,6 +136,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
         const SaveLoadResult res = loadSave(savePathFs_, loaded, serr);
         if (res == SaveLoadResult::Ok) {
             const SceneDef* sd = world_.findScene(loaded.currentScene);
+            validSave = (sd != nullptr);
             if (!sd) {
                 setSaveNotice("存档场景无效，已回退新游戏：" + loaded.currentScene);
             } else if (sd->isOutdoor()) {
@@ -193,6 +195,10 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
         if (!writeSaveAtomic(savePathFs_, save_, werr)) setSaveNotice("存档写入失败：" + werr);
     }
     applyOrbCleanState();
+    // M6：主菜单（无 --new/--spawn 时先显示标题菜单）；--new 直接进入开场叙事。
+    hasSaveFile_ = validSave;
+    titleMenu_ = (!startNew && !hasSpawn);
+    if (startNew && !hasSpawn) beginStory("opening");
     return true;
 }
 
@@ -531,18 +537,26 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     syncLinkedParts();
     syncTideLevel();
     syncSceneVisualState();
-    // M3 E 交互点：解析当前场景交互锚点（含可选 offset）。
+    // M3 E 交互点：解析当前场景交互锚点（含可选 offset）或 M6 数据化世界坐标 position。
     sceneInteractions_.clear();
     for (const InteractionDef& in : puzzleData_.interactions()) {
         if (in.scene != activeScene_) continue;
         glm::vec3 ipos(0.0f);
-        if (!anchorPosition(activeScene_, in.anchor, ipos)) continue;
-        ipos += in.offset;
+        if (in.hasPosition) {
+            ipos = in.position;
+            if (def->isOutdoor()) ipos.z = terrain_.heightAt(ipos.x, ipos.y);
+        } else {
+            if (!anchorPosition(activeScene_, in.anchor, ipos)) continue;
+            ipos += in.offset;
+        }
         sceneInteractions_.push_back(ActiveInteraction{&in, ipos});
     }
     promptText_.clear();
     diaryOpen_ = false;
     diaryKey_.clear();
+    dialogueOpen_ = false;
+    dialogueId_.clear();
+    dialogueReplyOption_ = -1;
     updateActiveActors(0.0f);
     return true;
 }
@@ -1719,12 +1733,59 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
     if (firstUpdate_) {
         firstUpdate_ = false;
-        setCursorCaptured(window, true);
+        setCursorCaptured(window, !titleMenu_);
     }
 
     // ---- input sampling ----
     simTime_ += dt;
     input_.poll(window, true);
+
+    // ---- M6：主菜单（标题画面）冻结世界，只处理按钮回调 ----
+    if (titleMenu_) {
+        if (pendingTitleAction_ != 0) {
+            const int action = pendingTitleAction_;
+            pendingTitleAction_ = 0;
+            if (action == 1) startNewGameFromTitle();
+            else if (action == 2 && hasSaveFile_) closeTitleMenu();
+        }
+        if (!titleMenu_) setCursorCaptured(window, true);
+        input_.consumeEdges();
+        updateCamera(dt);
+        return;
+    }
+
+    // ---- M6：开场 / 终章字幕叙事（世界冻结，E / 空格 / Esc 跳过）----
+    if (storyActive_) {
+        if (input_.pressed(Action::Interact) || input_.pressed(Action::Jump) ||
+            input_.pressed(Action::Pause)) {
+            storyActive_ = false;
+            storyLineKeys_.clear();
+            storyName_.clear();
+        } else {
+            advanceStory(dt);
+        }
+        input_.consumeEdges();
+        updateCamera(dt);
+        return;
+    }
+
+    // ---- M6：村庄 NPC 对话（世界冻结；1/2 选择选项，选择后 E / Esc 关闭）----
+    if (dialogueOpen_) {
+        if (dialogueReplyOption_ < 0) {
+            int choice = -1;
+            if (input_.pressed(Action::Wind)) choice = 0;        // 数字键 1
+            else if (input_.pressed(Action::Water)) choice = 1;  // 数字键 2
+            if (choice >= 0) chooseDialogueOption(choice);
+            else if (input_.pressed(Action::Pause) || input_.pressed(Action::Interact))
+                closeDialogue();
+        } else if (input_.pressed(Action::Interact) || input_.pressed(Action::Pause) ||
+                   input_.pressed(Action::Jump)) {
+            closeDialogue();
+        }
+        input_.consumeEdges();
+        updateCamera(dt);
+        return;
+    }
 
     // ---- 暂停菜单交互（drawHud 在上一帧写入 pendingPauseAction_）----
     if (!diaryOpen_ && pendingPauseAction_ != 0) {
@@ -1901,6 +1962,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             const float kStep = 1.0f / 60.0f;
             int steps = 0;
             while (accumulator_ >= kStep && steps < 6) {
+                if (input_.pressed(Action::Help)) controlsHintEnabled_ = !controlsHintEnabled_;
                 CombatTickInput cin;
                 cin.playerPos = player_.state().pos;
                 cin.playerYaw = player_.state().yaw;
@@ -2003,7 +2065,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 input_.consumeEdges();   // 边沿只被第一个固定 tick 消费
                 accumulator_ -= kStep;
                 ++steps;
-                if (cinematic_.active()) break;
+                if (cinematic_.active() || storyActive_) break;
             }
             // 保留未消费的 accumulator_ 余量（dt 已 clamp 0.1s，最多 6 步，不会无限累积）。
 
@@ -2022,6 +2084,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
             // ---- actors idle animation (active scene only) ----
             updateActiveActors(dt);
+            updateEndingTrigger();
             }
         }
     } else {
@@ -2825,6 +2888,10 @@ bool GameSession::runInteraction(const InteractionDef& in)
     if (!in.solvePuzzle.empty()) {
         if (puzzles_.onInteract(in.solvePuzzle)) applyPuzzleEffects(false);
     }
+    if (!in.dialogueKey.empty()) {
+        openDialogue(in.dialogueKey);
+        promptText_.clear();
+    }
     if (!in.teleportAnchor.empty()) {
         glm::vec3 dst(0.0f);
         if (anchorPosition(activeScene_, in.teleportAnchor, dst)) {
@@ -3087,6 +3154,165 @@ void GameSession::updateInteractionPrompt()
     if (best) promptText_ = texts_.get(best->promptKey);
 }
 
+std::string GameSession::objectiveText() const
+{
+    const int orbCount = (hasOrb("wind") ? 1 : 0) + (hasOrb("water") ? 1 : 0) + (hasOrb("fire") ? 1 : 0);
+    int cleanCount = 0;
+    for (int i = 0; i < kBuildings; ++i)
+        if (clean_[i]) ++cleanCount;
+    const char* baseKey = cleanCount >= kBuildings
+                              ? "ui.objective.finale"
+                              : (orbCount == 0 ? "ui.objective.start" : "ui.objective.liberate");
+    std::string out = texts_.get(baseKey);
+    const std::string& fmt = texts_.get("ui.objective.progress");
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), fmt.c_str(), orbCount, cleanCount);
+    out += "  ";
+    out += buf;
+    return out;
+}
+
+void GameSession::resetProgressForNewGame()
+{
+    save_ = defaultSave();
+    save_.currentScene = world_.outdoorSceneId();
+    hpHalf_ = maxHpHalf_;
+    save_.hpHalf = hpHalf_;
+    tideLevel_ = 0;
+    for (int i = 0; i < kBuildings; ++i) clean_[i] = false;
+    for (int i = 0; i < kFortresses; ++i) corrupt_[i] = true;
+    controlsHintEnabled_ = true;
+    storyActive_ = false;
+    storyName_.clear();
+    storyLineKeys_.clear();
+    storyLine_ = 0;
+    storyLineTime_ = 0.0f;
+    dialogueOpen_ = false;
+    dialogueId_.clear();
+    dialogueReplyOption_ = -1;
+    diaryOpen_ = false;
+    diaryKey_.clear();
+    pendingTitleAction_ = 0;
+}
+
+void GameSession::startNewGameFromTitle()
+{
+    resetProgressForNewGame();
+    titleMenu_ = false;
+    hasSaveFile_ = true;
+    std::string werr;
+    if (!writeSaveAtomic(savePathFs_, save_, werr)) setSaveNotice("存档写入失败：" + werr);
+    if (scene_ && renderer_) {
+        TransitionRequest req;
+        req.sceneId = world_.outdoorSceneId();
+        glm::vec3 spawn(0.0f, 0.0f, terrain_.heightAt(0.0f, 0.0f));
+        if (const Landmark* lm = terrain_.findLandmark("village"))
+            spawn = glm::vec3(lm->x, lm->y, terrain_.heightAt(lm->x, lm->y));
+        req.spawn = spawn;
+        req.yaw = kYawSouth;
+        req.indoor = false;
+        std::string serr;
+        if (!applySceneSwitch(req, false, serr)) setSaveNotice(serr);
+        combat_.resetAfterRespawn(combatData_, magicData_);
+        hpHalf_ = maxHpHalf_;
+        save_.hpHalf = hpHalf_;
+        applyOrbCleanState();
+        clearNodeStyles();
+    }
+    beginStory("opening");
+}
+
+void GameSession::closeTitleMenu()
+{
+    titleMenu_ = false;
+    pendingTitleAction_ = 0;
+}
+
+void GameSession::debugMenuNewGame()
+{
+    startNewGameFromTitle();
+}
+
+void GameSession::debugMenuContinue()
+{
+    if (hasSaveFile_) closeTitleMenu();
+}
+
+void GameSession::beginStory(const std::string& name)
+{
+    const std::vector<std::string>& lines = texts_.narrative(name);
+    if (lines.empty()) {
+        storyActive_ = false;
+        return;
+    }
+    storyName_ = name;
+    storyLineKeys_ = lines;
+    storyLine_ = 0;
+    storyLineTime_ = 0.0f;
+    storyActive_ = true;
+    promptText_.clear();
+    player_.state().speed = 0.0f;
+    player_.state().vel = glm::vec3(0.0f);
+}
+
+void GameSession::advanceStory(float dt)
+{
+    if (!storyActive_) return;
+    constexpr float kLineHold = 2.8f;
+    storyLineTime_ += dt;
+    while (storyActive_ && storyLineTime_ >= kLineHold) {
+        storyLineTime_ -= kLineHold;
+        ++storyLine_;
+        if (storyLine_ >= static_cast<int>(storyLineKeys_.size())) {
+            const bool ending = storyName_ == "ending";
+            storyActive_ = false;
+            storyLineKeys_.clear();
+            storyName_.clear();
+            storyLine_ = 0;
+            storyLineTime_ = 0.0f;
+            if (ending) showToast(texts_.get("toast.game_clear"), 3.2f, 1);
+        }
+    }
+}
+
+void GameSession::updateEndingTrigger()
+{
+    for (int i = 0; i < kBuildings; ++i)
+        if (!clean_[i]) return;
+    if (save_.flags.count("m6:finale") > 0) return;
+    save_.flags.insert("m6:finale");
+    std::string werr;
+    saveNow(werr);
+    if (!storyActive_) beginStory("ending");
+}
+
+void GameSession::openDialogue(const std::string& id)
+{
+    if (!texts_.findDialogue(id)) return;
+    dialogueOpen_ = true;
+    dialogueId_ = id;
+    dialogueReplyOption_ = -1;
+    promptText_.clear();
+    player_.state().speed = 0.0f;
+    player_.state().vel = glm::vec3(0.0f);
+}
+
+bool GameSession::chooseDialogueOption(int idx)
+{
+    if (!dialogueOpen_) return false;
+    const DialogueDef* dlg = texts_.findDialogue(dialogueId_);
+    if (!dlg || idx < 0 || idx >= static_cast<int>(dlg->options.size())) return false;
+    dialogueReplyOption_ = idx;
+    return true;
+}
+
+void GameSession::closeDialogue()
+{
+    dialogueOpen_ = false;
+    dialogueId_.clear();
+    dialogueReplyOption_ = -1;
+}
+
 void GameSession::syncCamera(glm::vec3& target, float& yaw, float& pitch, float& dist) const
 {
     if (cinematic_.active()) {
@@ -3130,6 +3356,22 @@ void GameSession::debugSetPosition(glm::vec3 pos)
 
 void GameSession::drawHud()
 {
+    if (titleMenu_) {
+        HudSnapshot snap;
+        snap.titleMenu = true;
+        snap.titleText = texts_.get("ui.menu_title");
+        snap.titleSubtitle = texts_.get("ui.menu_subtitle");
+        snap.titleCanContinue = hasSaveFile_;
+        snap.titleNewLabel = texts_.get("ui.menu_new");
+        snap.titleContinueLabel = texts_.get("ui.menu_continue");
+        snap.titleNoSave = texts_.get("ui.menu_nosave");
+        snap.titleHint = texts_.get("ui.menu_hint");
+        snap.fadeAlpha = fade_.alpha();
+        game::drawHud(snap);
+        if (snap.menuNew) pendingTitleAction_ = 1;
+        else if (snap.menuContinue) pendingTitleAction_ = 2;
+        return;
+    }
     const PlayerCombatState& pcs = combat_.snapshot().player;
     HudSnapshot snap;
     snap.hpHalf = pcs.hpHalf;
@@ -3163,6 +3405,30 @@ void GameSession::drawHud()
         snap.prompt.clear();
         snap.sequenceProgress.clear();
     }
+    if (storyActive_ && !storyLineKeys_.empty()) {
+        const int li = std::clamp(storyLine_, 0, static_cast<int>(storyLineKeys_.size()) - 1);
+        snap.subtitle = texts_.get(storyLineKeys_[static_cast<size_t>(li)]);
+        snap.letterbox = true;
+        snap.storyMode = true;
+        snap.prompt.clear();
+        snap.sequenceProgress.clear();
+        snap.dialogueOpen = false;
+    }
+    if (dialogueOpen_) {
+        if (const DialogueDef* dlg = texts_.findDialogue(dialogueId_)) {
+            snap.dialogueOpen = true;
+            snap.dialogueSpeaker = texts_.get(dlg->speakerKey);
+            snap.dialogueText = texts_.get(dlg->textKey);
+            if (dialogueReplyOption_ >= 0 &&
+                dialogueReplyOption_ < static_cast<int>(dlg->options.size())) {
+                snap.dialogueReply = texts_.get(dlg->options[static_cast<size_t>(dialogueReplyOption_)].replyKey);
+            } else {
+                for (const DialogueOptionDef& o : dlg->options)
+                    snap.dialogueOptions.push_back(texts_.get(o.textKey));
+            }
+        }
+    }
+    snap.objective = objectiveText();
     if (diaryOpen_ && !diaryKey_.empty()) {
         snap.diaryTitle = texts_.get("ui.diary_title");
         snap.diaryText = texts_.get(diaryKey_);
@@ -3184,7 +3450,7 @@ void GameSession::drawHud()
     snap.showDebugHud = debugHudVisible_;
     snap.flashAlpha = vfx_.flashStrength();
     snap.flashColor = vfx_.flashColor();
-    snap.showControlsHint = true;
+    snap.showControlsHint = controlsHintEnabled_;
     snap.controlsHintAlpha = playTime_ < 26.0f ? 1.0f : std::clamp((34.0f - playTime_) / 8.0f, 0.0f, 1.0f);
     snap.mouseSensitivity = mouseSensitivity_;
     snap.masterVolume = audio_.masterVolume();

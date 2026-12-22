@@ -4975,6 +4975,128 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("tex=%d wav=%d", texCount, wavCount));
     }
 
+    // =====================================================================
+    // M6：主菜单 / 开场与终章叙事 / 村庄对话 / 目标提示 / H 提示开关
+    // =====================================================================
+    {
+        std::error_code ec;
+        const std::filesystem::path m6Dir = std::filesystem::temp_directory_path() /
+                                            "threetower_m6_selftest";
+        std::filesystem::remove_all(m6Dir, ec);
+        std::filesystem::create_directories(m6Dir, ec);
+
+        // 1) 数据：对话 4 个（1..2 选项）、开场 3 句 / 终章 2 句、村庄 4 个交互、场景日记覆盖 11 条。
+        TextData m6Texts;
+        PuzzleData m6Puzzles;
+        std::string m6Err;
+        const bool m6TextsOk = m6Texts.load(dataDir, m6Err);
+        const bool m6PuzzlesOk = m6TextsOk && m6Puzzles.load(dataDir, exportDir, world, combatData, magic,
+                                                              &m6Texts, m6Err);
+        bool dialoguesOk = m6TextsOk && m6Texts.dialogues().size() == 4;
+        for (const DialogueDef& d : m6Texts.dialogues()) {
+            dialoguesOk = dialoguesOk && !d.options.empty() && d.options.size() <= 2 &&
+                          m6Texts.has(d.speakerKey) && m6Texts.has(d.textKey);
+            for (const DialogueOptionDef& o : d.options)
+                dialoguesOk = dialoguesOk && m6Texts.has(o.textKey) && m6Texts.has(o.replyKey);
+        }
+        int npcOutdoor = 0, diaryInteractions = 0;
+        std::set<std::string> diaryKeys;
+        for (const InteractionDef& in : m6Puzzles.interactions()) {
+            if (!in.dialogueKey.empty() && in.scene == world.outdoorSceneId() && in.hasPosition)
+                ++npcOutdoor;
+            if (!in.diaryKey.empty()) {
+                ++diaryInteractions;
+                diaryKeys.insert(in.diaryKey);
+            }
+        }
+        const bool narrativeOk = m6TextsOk && m6Texts.narrative("opening").size() == 3 &&
+                                 m6Texts.narrative("ending").size() == 2;
+        ch.check(m6PuzzlesOk && dialoguesOk && narrativeOk && npcOutdoor == 4 &&
+                     diaryInteractions == 11 && diaryKeys.size() == 11,
+                 "M6: dialogues/narratives/village interactions and 11 diaries present and validated",
+                 fmtv("dlg=%d npc=%d diaries=%d unique=%d", static_cast<int>(m6Texts.dialogues().size()),
+                      npcOutdoor, diaryInteractions, static_cast<int>(diaryKeys.size())));
+
+        // 2) 无存档普通启动：主菜单（继续不可用）；新游戏重置、写档并进入 3 句开场叙事。
+        GameSession menuSess;
+        std::string gerr;
+        const std::filesystem::path noSavePath = m6Dir / "nosave.json";
+        const bool menuInit = menuSess.init(assetRoot, noSavePath, false, false, 0.0f, 0.0f, gerr);
+        const bool menuShown = menuInit && menuSess.titleMenuActive() && !menuSess.hasSaveFile();
+        menuSess.debugMenuContinue();
+        const bool continueIgnored = menuSess.titleMenuActive();
+        menuSess.debugMenuNewGame();
+        const bool newStarted = !menuSess.titleMenuActive() && menuSess.hasSaveFile() &&
+                                menuSess.storyActive() && menuSess.storyName() == "opening" &&
+                                menuSess.storyLineCount() == 3;
+        menuSess.debugAdvanceStory(2.9f);
+        const bool line2 = menuSess.storyActive() && menuSess.storyLineIndex() == 1;
+        menuSess.debugAdvanceStory(2.9f);
+        menuSess.debugAdvanceStory(2.9f);
+        const bool openingDone = !menuSess.storyActive();
+        const bool newSaveExists = std::filesystem::exists(noSavePath);
+
+        // 3) 再次启动：检测到存档，主菜单可继续；继续后关闭菜单恢复游玩。
+        GameSession contSess;
+        const bool contInit = contSess.init(assetRoot, noSavePath, false, false, 0.0f, 0.0f, gerr);
+        const bool contMenu = contInit && contSess.titleMenuActive() && contSess.hasSaveFile();
+        contSess.debugMenuContinue();
+        const bool contClosed = !contSess.titleMenuActive();
+        ch.check(menuShown && continueIgnored && newStarted && line2 && openingDone && newSaveExists &&
+                     contMenu && contClosed,
+                 "M6: main menu new game/continue flow, opening 3-line narrative and save detection",
+                 fmtv("menu=%d ignored=%d new=%d openingDone=%d continue=%d closed=%d",
+                      menuShown ? 1 : 0, continueIgnored ? 1 : 0, newStarted ? 1 : 0,
+                      openingDone ? 1 : 0, contMenu ? 1 : 0, contClosed ? 1 : 0));
+
+        // 4) --new：跳过主菜单直接开场叙事；对话选项（1..2）与 reply 状态；H 提示开关。
+        GameSession fresh;
+        const bool freshInit = fresh.init(assetRoot, m6Dir / "new.json", true, false, 0.0f, 0.0f, gerr);
+        const bool newSkipsMenu = freshInit && !fresh.titleMenuActive() && fresh.storyActive() &&
+                                  fresh.storyName() == "opening";
+        fresh.debugAdvanceStory(9.0f);
+        const bool openingSkipped = !fresh.storyActive();
+        fresh.debugOpenDialogue("village_chief");
+        const bool dlgOpen = fresh.dialogueOpen() && fresh.dialogueId() == "village_chief" &&
+                             fresh.dialogueReplyOption() == -1;
+        const bool badOptionRejected = !fresh.debugChooseDialogueOption(2) &&
+                                       !fresh.debugChooseDialogueOption(-1) &&
+                                       fresh.dialogueReplyOption() == -1;
+        const bool optionPicked = fresh.debugChooseDialogueOption(1) &&
+                                  fresh.dialogueReplyOption() == 1;
+        fresh.debugCloseDialogue();
+        const bool dlgClosed = !fresh.dialogueOpen();
+        const bool hintDefault = fresh.controlsHintEnabled();
+        fresh.debugToggleControlsHint();
+        const bool hintToggled = !fresh.controlsHintEnabled();
+        fresh.debugToggleControlsHint();
+        ch.check(newSkipsMenu && openingSkipped && dlgOpen && badOptionRejected && optionPicked &&
+                     dlgClosed && hintDefault && hintToggled && fresh.controlsHintEnabled(),
+                 "M6: --new opening, village dialogue 2-option selection/reply/close, H hint toggle",
+                 fmtv("new=%d open=%d pick=%d closed=%d hint=%d", newSkipsMenu ? 1 : 0, dlgOpen ? 1 : 0,
+                      optionPicked ? 1 : 0, dlgClosed ? 1 : 0, hintToggled ? 1 : 0));
+
+        // 5) 目标提示随宝珠/解放进度变化；三塔全解放触发一次 2 句终章并写 m6:finale flag。
+        const std::string objStart = fresh.objectiveText();
+        const bool objStartOk = objStart.find("0/3") != std::string::npos;
+        fresh.debugGrantAllOrbs();
+        const std::string objDone = fresh.objectiveText();
+        const bool objDoneOk = objDone.find("3/3") != std::string::npos;
+        fresh.debugUpdateEndingTrigger();
+        const bool endingStarted = fresh.storyActive() && fresh.storyName() == "ending" &&
+                                   fresh.storyLineCount() == 2 && fresh.hasFlag("m6:finale");
+        fresh.debugAdvanceStory(9.0f);
+        const bool endingDone = !fresh.storyActive();
+        fresh.debugUpdateEndingTrigger();
+        const bool endingOnce = !fresh.storyActive();
+        ch.check(objStartOk && objDoneOk && endingStarted && endingDone && endingOnce,
+                 "M6: objective updates with progress; three liberated buildings trigger ending once",
+                 fmtv("start=%d done=%d ending=%d ended=%d once=%d", objStartOk ? 1 : 0,
+                      objDoneOk ? 1 : 0, endingStarted ? 1 : 0, endingDone ? 1 : 0, endingOnce ? 1 : 0));
+
+        std::filesystem::remove_all(m6Dir, ec);
+    }
+
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
     return ch.failures;
 }

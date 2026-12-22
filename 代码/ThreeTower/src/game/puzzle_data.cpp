@@ -540,7 +540,7 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
             const std::string base = "puzzles.json.interactions";
             if (!readString(value, "id", in.id, true, error, base) ||
                 !readString(value, "scene", in.scene, true, error, base) ||
-                !readString(value, "anchor", in.anchor, true, error, base) ||
+                !readString(value, "anchor", in.anchor, false, error, base) ||
                 !readNumber(value, "radius", in.radius, false, error, base) ||
                 !readString(value, "promptKey", in.promptKey, true, error, base)) {
                 return false;
@@ -552,6 +552,27 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
             }
             if (in.radius <= 0.0f) {
                 error = ctx + ": radius must be positive";
+                return false;
+            }
+            // M6：可选数据化世界坐标 position = [x, y, z]（村庄 NPC 等无锚点交互点）。
+            if (const json::Value* posv = value.find("position")) {
+                if (!posv->isArray() || posv->array.size() != 3 || !posv->array[0].isNumber() ||
+                    !posv->array[1].isNumber() || !posv->array[2].isNumber()) {
+                    error = ctx + ": 'position' must be [x, y, z] numbers";
+                    return false;
+                }
+                in.position = glm::vec3(static_cast<float>(posv->array[0].number),
+                                        static_cast<float>(posv->array[1].number),
+                                        static_cast<float>(posv->array[2].number));
+                if (!std::isfinite(in.position.x) || !std::isfinite(in.position.y) ||
+                    !std::isfinite(in.position.z)) {
+                    error = ctx + ": position entries must be finite";
+                    return false;
+                }
+                in.hasPosition = true;
+            }
+            if (in.anchor.empty() && !in.hasPosition) {
+                error = ctx + ": requires 'anchor' or 'position'";
                 return false;
             }
             if (const json::Value* off = value.find("offset")) {
@@ -568,16 +589,33 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                 }
             }
             SceneScan* scan = nullptr;
-            if (!validateScene(in.scene, ctx, scan)) return false;
-            if (scan->anchors.find(in.anchor) == scan->anchors.end()) {
-                error = ctx + ": anchor '" + in.anchor + "' not found in scene glb";
-                return false;
+            const bool outdoorInteraction = (in.scene == world.outdoorSceneId());
+            if (outdoorInteraction) {
+                if (!in.hasPosition) {
+                    error = ctx + ": outdoor interaction requires 'position' (no glb anchors outdoors)";
+                    return false;
+                }
+                if (std::fabs(in.position.x) > 149.0f || std::fabs(in.position.y) > 149.0f) {
+                    error = ctx + ": outdoor position outside ±149m safe bounds";
+                    return false;
+                }
+                if (!in.teleportAnchor.empty()) {
+                    error = ctx + ": outdoor interaction cannot use teleportAnchor";
+                    return false;
+                }
+            } else {
+                if (!validateScene(in.scene, ctx, scan)) return false;
+                if (!in.anchor.empty() && scan->anchors.find(in.anchor) == scan->anchors.end()) {
+                    error = ctx + ": anchor '" + in.anchor + "' not found in scene glb";
+                    return false;
+                }
             }
             if (!readString(value, "requiresPuzzle", in.requiresPuzzle, false, error, ctx) ||
                 !readString(value, "requiresFlag", in.requiresFlag, false, error, ctx) ||
                 !readString(value, "solvePuzzle", in.solvePuzzle, false, error, ctx) ||
                 !readString(value, "grantOrb", in.grantOrb, false, error, ctx) ||
                 !readString(value, "diaryKey", in.diaryKey, false, error, ctx) ||
+                !readString(value, "dialogueKey", in.dialogueKey, false, error, ctx) ||
                 !readString(value, "teleportAnchor", in.teleportAnchor, false, error, ctx)) {
                 return false;
             }
@@ -594,7 +632,7 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                     in.teleportOffset[k] = static_cast<float>(toff->array[static_cast<size_t>(k)].number);
                 }
             }
-            if (!in.teleportAnchor.empty() && scan->anchors.find(in.teleportAnchor) == scan->anchors.end()) {
+            if (!in.teleportAnchor.empty() && scan && scan->anchors.find(in.teleportAnchor) == scan->anchors.end()) {
                 error = ctx + ": teleportAnchor '" + in.teleportAnchor + "' not found in scene glb";
                 return false;
             }
@@ -622,6 +660,10 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
                 }
                 if (!in.diaryKey.empty() && !texts->has(in.diaryKey)) {
                     error = ctx + ": diaryKey '" + in.diaryKey + "' not found in texts.json";
+                    return false;
+                }
+                if (!in.dialogueKey.empty() && !texts->findDialogue(in.dialogueKey)) {
+                    error = ctx + ": dialogueKey '" + in.dialogueKey + "' not found in texts.json";
                     return false;
                 }
             }

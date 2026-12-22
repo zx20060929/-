@@ -78,6 +78,25 @@ struct HudSnapshot {
 
     // ---- PT-07 / 战斗手感新增 ----
     bool showDebugHud = false;       // F3 调试面板（正式游玩默认隐藏）
+    std::string objective;           // M6: 当前目标提示（左上角）
+    bool storyMode = false;          // M6: 开场 / 终章字幕模式（隐藏目标与提示）
+    // M6 主菜单（标题画面；继续游戏需有存档）
+    bool titleMenu = false;
+    std::string titleText;
+    std::string titleSubtitle;
+    bool titleCanContinue = false;
+    std::string titleNewLabel;
+    std::string titleContinueLabel;
+    std::string titleNoSave;
+    std::string titleHint;
+    bool menuNew = false;
+    bool menuContinue = false;
+    // M6 村庄 NPC 对话（选项 1..2；选择后显示 reply）
+    bool dialogueOpen = false;
+    std::string dialogueSpeaker;
+    std::string dialogueText;
+    std::vector<std::string> dialogueOptions;
+    std::string dialogueReply;
     float flashAlpha = 0.0f;         // 全屏闪光强度 0..1
     glm::vec3 flashColor{1.0f, 1.0f, 1.0f};
     bool showControlsHint = true;    // 底部操作提示（开场一段时间后淡出）

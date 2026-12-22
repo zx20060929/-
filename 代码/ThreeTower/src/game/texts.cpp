@@ -111,6 +111,92 @@ bool TextData::load(const std::filesystem::path& dataDir, std::string& error)
         return false;
     }
 
+    // ---- dialogues（M6 村庄 NPC 对话）：每个对话 1..2 个选项，所有文本 key 必须在 strings 中 ----
+    if (const json::Value* dlgValues = root.find("dialogues")) {
+        if (!dlgValues->isArray()) {
+            error = "texts.json: 'dialogues' must be an array";
+            return false;
+        }
+        std::unordered_set<std::string> ids;
+        int di = 0;
+        for (const json::Value& dv : dlgValues->array) {
+            const std::string ctx = "texts.json.dialogues[" + std::to_string(di++) + "]";
+            if (!dv.isObject()) {
+                error = ctx + ": must be an object";
+                return false;
+            }
+            DialogueDef def;
+            if (!readStr(dv, "id", def.id, true, error, ctx) ||
+                !readStr(dv, "speakerKey", def.speakerKey, true, error, ctx) ||
+                !readStr(dv, "textKey", def.textKey, true, error, ctx)) {
+                return false;
+            }
+            if (!ids.insert(def.id).second) {
+                error = ctx + ": duplicate dialogue id '" + def.id + "'";
+                return false;
+            }
+            for (const char* key : {def.speakerKey.c_str(), def.textKey.c_str()}) {
+                if (candidate.strings_.find(key) == candidate.strings_.end()) {
+                    error = ctx + ": text key '" + key + "' not found in strings";
+                    return false;
+                }
+            }
+            const json::Value* opts = dv.find("options");
+            if (!opts || !opts->isArray() || opts->array.empty() || opts->array.size() > 2) {
+                error = ctx + ": requires 1 or 2 'options'";
+                return false;
+            }
+            int oi = 0;
+            for (const json::Value& ov : opts->array) {
+                const std::string octx = ctx + ".options[" + std::to_string(oi++) + "]";
+                if (!ov.isObject()) {
+                    error = octx + ": must be an object";
+                    return false;
+                }
+                DialogueOptionDef opt;
+                if (!readStr(ov, "textKey", opt.textKey, true, error, octx) ||
+                    !readStr(ov, "replyKey", opt.replyKey, true, error, octx)) {
+                    return false;
+                }
+                if (candidate.strings_.find(opt.textKey) == candidate.strings_.end() ||
+                    candidate.strings_.find(opt.replyKey) == candidate.strings_.end()) {
+                    error = octx + ": option/reply text key not found in strings";
+                    return false;
+                }
+                def.options.push_back(std::move(opt));
+            }
+            candidate.dialogues_.push_back(std::move(def));
+        }
+    }
+
+    // ---- narratives（M6 开场 / 终章字幕行）：名称 -> strings key 列表（非空） ----
+    if (const json::Value* nar = root.find("narratives")) {
+        if (!nar->isObject()) {
+            error = "texts.json: 'narratives' must be an object";
+            return false;
+        }
+        for (const auto& kv : nar->object) {
+            if (kv.first.empty() || !kv.second.isArray() || kv.second.array.empty()) {
+                error = "texts.json.narratives['" + kv.first + "'] must be a non-empty array";
+                return false;
+            }
+            std::vector<std::string> lines;
+            for (const json::Value& lv : kv.second.array) {
+                if (!lv.isString() || lv.string.empty()) {
+                    error = "texts.json.narratives['" + kv.first + "'] entries must be non-empty strings";
+                    return false;
+                }
+                if (candidate.strings_.find(lv.string) == candidate.strings_.end()) {
+                    error = "texts.json.narratives['" + kv.first + "'] text key '" + lv.string +
+                            "' not found in strings";
+                    return false;
+                }
+                lines.push_back(lv.string);
+            }
+            candidate.narratives_[kv.first] = std::move(lines);
+        }
+    }
+
     // ---- cinematics（可选）：演出时间线 ----
     if (const json::Value* cines = root.find("cinematics")) {
         if (!cines->isArray()) {
@@ -219,6 +305,20 @@ const CinematicDef* TextData::findCinematic(const std::string& id) const
     for (const CinematicDef& c : cinematics_)
         if (c.id == id) return &c;
     return nullptr;
+}
+
+const DialogueDef* TextData::findDialogue(const std::string& id) const
+{
+    for (const DialogueDef& d : dialogues_)
+        if (d.id == id) return &d;
+    return nullptr;
+}
+
+const std::vector<std::string>& TextData::narrative(const std::string& name) const
+{
+    static const std::vector<std::string> kEmpty;
+    auto it = narratives_.find(name);
+    return it == narratives_.end() ? kEmpty : it->second;
 }
 
 } // namespace game

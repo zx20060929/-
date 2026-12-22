@@ -65,8 +65,11 @@ struct InteractionDef {
     std::string scene;
     std::string anchor;
     glm::vec3 offset{0.0f};      // 可选：相对锚点的世界偏移（引擎 Z-up 坐标）
+    bool hasPosition = false;    // M6：数据化世界坐标（外景村庄 NPC / 无锚点交互点）
+    glm::vec3 position{0.0f};    // outdoor：x/y 地形高度取地面；indoor：场景局部 Blender 坐标
     float radius = 2.0f;
     std::string promptKey;
+    std::string dialogueKey;     // M6：可选，texts.json dialogues 对话 id
     std::string requiresPuzzle;   // 空 = 无依赖
     std::string requiresFlag;
     std::string solvePuzzle;      // 可选：交互后解开某谜题

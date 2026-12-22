@@ -39,6 +39,7 @@ enum class Action : unsigned char {
     Pause,         // Escape
     DebugOrbs,     // F2
     DebugHud,      // F3（切换调试信息面板）
+    Help,          // H（开关底部操作提示）
     Count
 };
 

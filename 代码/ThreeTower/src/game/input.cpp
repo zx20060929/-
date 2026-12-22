@@ -37,6 +37,8 @@ bool readRaw(GLFWwindow* window, Action action)
         return glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
     case Action::DebugHud:
         return glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
+    case Action::Help:
+        return glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
     case Action::Count:
         break;
     }
