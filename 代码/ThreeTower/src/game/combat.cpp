@@ -135,6 +135,20 @@ bool sweepAabb(const glm::vec3& a, const glm::vec3& b, const glm::vec3& mn, cons
     return true;
 }
 
+// P4：当前元素对该可燃点状态是否构成有效动作（供自动追踪候选筛选）。
+bool ignitableTargetable(Element element, IgnitableState state, const IgnitableDef& def)
+{
+    switch (element) {
+    case Element::Fire:
+        return state != IgnitableState::Burning;   // 未燃 / 余烬 / 焦痕可重燃
+    case Element::Water:
+        return state == IgnitableState::Burning || state == IgnitableState::Ember;  // 可熄灭
+    case Element::Wind:
+        return state == IgnitableState::Burning && !def.spreadTo.empty();           // 可扩散
+    }
+    return false;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -273,7 +287,7 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
         }
 
         // P1：右键手势（轻按释放基础弹体 / 按住达到 chargeTime 且有宝珠进入 Charging）。
-        if (input != nullptr) processMagicGesture(dt, in);
+        if (input != nullptr) processMagicGesture(dt, in, query);
         else if (player_.castPhase == CastPhase::Charging) player_.chargeTime += dt;
 
         // 强化通道推进
@@ -407,18 +421,82 @@ bool CombatRuntime::orbUnlocked(Element element) const
     return (mask & (1u << static_cast<unsigned>(element))) != 0u;
 }
 
-bool CombatRuntime::tryBasicCast(Element element, const glm::vec3& origin, const glm::vec3& dir)
+bool CombatRuntime::tryBasicCast(Element element, const glm::vec3& origin, const glm::vec3& dir,
+                                 const CombatQuery& query)
 {
     if (player_.dead || player_.castPhase != CastPhase::Idle || player_.cooldown > 0.0f) return false;
     player_.element = element;
     const SpellDef* spell = currentSpell();
     if (!spell || !spell->basic.hasDamage) return false;
-    spawnBasicProjectile(element, spell->basic, origin, dir);
+    spawnBasicProjectile(element, spell->basic, origin, dir, query);
     return true;
 }
 
+bool CombatRuntime::aimRayHitsReactionTarget(const glm::vec3& origin, const glm::vec3& dir,
+                                             float range) const
+{
+    const glm::vec3 end = origin + dir * range;
+    for (const ReactionTarget& target : targets_) {
+        const glm::vec3 mn = target.center - target.halfExtents;
+        const glm::vec3 mx = target.center + target.halfExtents;
+        float t = 0.0f;
+        if (sweepAabb(origin, end, mn, mx, t)) return true;
+    }
+    return false;
+}
+
+bool CombatRuntime::findHomingTarget(Element element, const SpellCastDef& basic, const glm::vec3& origin,
+                                     const glm::vec3& dir, const CombatQuery& query, int& outKind,
+                                     std::string& outId, glm::vec3& outPos) const
+{
+    const glm::vec3 dirN = normalizeOr(dir, glm::vec3(0.0f, 1.0f, 0.0f));
+    const float range = basic.range;
+    const float coneDeg = std::clamp(basic.homingConeDeg, 0.0f, 180.0f);
+    const float cosCone = coneDeg >= 179.99f ? -2.0f : std::cos(coneDeg * kPi / 180.0f);
+    bool have = false;
+    float bestScore = -1.0e9f;
+    std::string bestKey;
+    auto consider = [&](int kind, const std::string& id, const glm::vec3& center, float radius) {
+        const glm::vec3 delta = center - origin;
+        const float d = glm::length(delta);
+        if (d <= 1.0e-4f) return;
+        if (d > range + radius) return;   // 基础弹射程内
+        const float c = glm::dot(delta / d, dirN);
+        if (cosCone > -1.5f && c < cosCone) return;   // 初始方向 ±homingConeDeg 锥内
+        if (!channelPathClear(origin, center, radius, query)) return;   // 无碰撞/地形遮挡
+        // 评分：s = c - d / (range * 4)；同分按稳定 actor/id 顺序。
+        const float score = c - d / std::max(0.001f, range * 4.0f);
+        const std::string key = (kind == 1 ? "actor:" : "ignitable:") + id;
+        if (!have || score > bestScore + 1.0e-6f ||
+            (std::fabs(score - bestScore) <= 1.0e-6f && key < bestKey)) {
+            have = true;
+            bestScore = score;
+            bestKey = key;
+            outKind = kind;
+            outId = id;
+            outPos = center;
+        }
+    };
+    for (int i = 0; i < actors_.count(); ++i) {
+        if (!actors_.alive(i) || actors_.invulnerable(i)) continue;
+        const EnemyDef* def = actors_.def(i);
+        if (!def) continue;
+        const ActorSpawn& sp = actors_.spawn(i);
+        consider(1, sp.id, sp.pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ), def->radius);
+    }
+    if (ignitableData_) {
+        for (int k = 0; k < ignitables_.count(); ++k) {
+            const IgnitableDef* ig = ignitables_.def(k);
+            if (!ig) continue;
+            if (!ignitableTargetable(element, ignitables_.state(k), *ig)) continue;
+            consider(2, ig->id, ig->position, ig->radius);
+        }
+    }
+    return have;
+}
+
 void CombatRuntime::spawnBasicProjectile(Element element, const SpellCastDef& basic, const glm::vec3& origin,
-                                         const glm::vec3& dir)
+                                         const glm::vec3& dir, const CombatQuery& query)
 {
     Projectile p;
     p.element = element;
@@ -432,6 +510,20 @@ void CombatRuntime::spawnBasicProjectile(Element element, const SpellCastDef& ba
     p.damage = basic.damage;
     p.hasDamage = basic.hasDamage;
     p.appliesStatus = basic.appliesStatus;
+    p.homingTurnRadPerSec = basic.homingTurnRadPerSec;
+    // P4：基础弹体自动追踪；原始瞄准射线直接命中 ReactionTarget 时手动目标优先，不抢瞄。
+    if (basic.homing && basic.homingTurnRadPerSec > 0.0f &&
+        !aimRayHitsReactionTarget(origin, p.dir, basic.range)) {
+        int kind = 0;
+        std::string id;
+        glm::vec3 tpos(0.0f);
+        if (findHomingTarget(element, basic, origin, p.dir, query, kind, id, tpos)) {
+            p.homing = true;
+            p.homingKind = kind;
+            p.homingId = std::move(id);
+            p.homingLastPos = tpos;
+        }
+    }
     projectiles_.push_back(std::move(p));
 
     player_.cooldown = basic.cooldown;
@@ -503,7 +595,7 @@ float CombatRuntime::meleeBaseDamage() const
     return std::max(0.0f, fire->basic.damage * data_->player().melee.baseDamageScaleVsFireBasic);
 }
 
-void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in)
+void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in, const CombatQuery& query)
 {
     const InputState* input = in.input;
     if (!input) return;
@@ -549,7 +641,7 @@ void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in)
         const Element el = rmbElement_;
         rmbPending_ = false;
         rmbHoldTime_ = 0.0f;
-        tryBasicCast(el, in.aimOrigin, in.aimDir);
+        tryBasicCast(el, in.aimOrigin, in.aimDir, query);
         return;
     }
     if (!input->held(Action::Magic)) {
@@ -813,6 +905,58 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
         if (p.maxRange <= 0.0f) continue;
         const float remaining = p.maxRange - p.traveled;
         if (remaining <= 1.0e-6f) continue;
+
+        // P4：自动追踪转向（每 tick 最大角速度 homingTurnRadPerSec*dt；速度 / 射程不变）。
+        // 目标失效（死亡 / 休眠 / 无敌 / 熄灭 / 卸载）时仅取消追踪，保留最后方向直飞，不重选目标。
+        if (p.homing) {
+            bool valid = false;
+            glm::vec3 targetPos = p.homingLastPos;
+            if (p.homingKind == 1) {
+                for (int i = 0; i < actors_.count(); ++i) {
+                    if (actors_.spawn(i).id != p.homingId) continue;
+                    if (actors_.alive(i) && !actors_.invulnerable(i)) {
+                        valid = true;
+                        targetPos = actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
+                    }
+                    break;
+                }
+            } else if (p.homingKind == 2 && ignitableData_) {
+                for (int k = 0; k < ignitables_.count(); ++k) {
+                    const IgnitableDef* ig = ignitables_.def(k);
+                    if (!ig || ig->id != p.homingId) continue;
+                    if (ignitableTargetable(p.element, ignitables_.state(k), *ig)) {
+                        valid = true;
+                        targetPos = ig->position;
+                    }
+                    break;
+                }
+            }
+            if (valid) {
+                p.homingLastPos = targetPos;
+                const glm::vec3 cur = normalizeOr(p.dir, glm::vec3(0.0f, 1.0f, 0.0f));
+                const glm::vec3 desired = normalizeOr(targetPos - p.pos, cur);
+                const float maxTurn = p.homingTurnRadPerSec * dt;
+                const float dot = std::clamp(glm::dot(cur, desired), -1.0f, 1.0f);
+                const float angle = std::acos(dot);
+                if (angle <= 1.0e-5f) {
+                    p.dir = desired;
+                } else if (angle <= maxTurn) {
+                    p.dir = desired;
+                } else {
+                    const glm::vec3 axis = glm::cross(cur, desired);
+                    const float al = glm::length(axis);
+                    if (al > 1.0e-6f) {
+                        const glm::vec3 n = axis / al;
+                        const float s = std::sin(maxTurn);
+                        const float c = std::cos(maxTurn);
+                        glm::vec3 nd = cur * c + glm::cross(n, cur) * s + n * glm::dot(n, cur) * (1.0f - c);
+                        p.dir = normalizeOr(nd, cur);
+                    }
+                }
+            } else {
+                p.homing = false;
+            }
+        }
 
         const glm::vec3 dir = normalizeOr(p.dir, glm::vec3(0.0f, 1.0f, 0.0f));
         float step = p.speed * dt;
@@ -1132,9 +1276,15 @@ void CombatRuntime::debugSetHp(int hpHalf)
 
 void CombatRuntime::debugCastBasic(Element element, const glm::vec3& origin, const glm::vec3& dir)
 {
+    debugCastBasicWithQuery(element, origin, dir, CombatQuery{});
+}
+
+void CombatRuntime::debugCastBasicWithQuery(Element element, const glm::vec3& origin,
+                                            const glm::vec3& dir, const CombatQuery& query)
+{
     if (player_.dead || player_.castPhase != CastPhase::Idle) return;
     player_.element = element;
-    tryBasicCast(element, origin, dir);
+    tryBasicCast(element, origin, dir, query);
     syncSnapshot();
 }
 

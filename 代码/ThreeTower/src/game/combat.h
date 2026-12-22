@@ -51,6 +51,12 @@ struct Projectile {
     float damage = 0.0f;
     bool hasDamage = false;
     std::string appliesStatus;
+    // P4：自动追踪（仅基础弹体；使用稳定 kind/id，不保留裸指针）。
+    bool homing = false;
+    int homingKind = 0;            // 1 敌人 actor / 2 可燃点 ignitable
+    std::string homingId;
+    float homingTurnRadPerSec = 0.0f;
+    glm::vec3 homingLastPos{0.0f}; // 最后已知目标位置（调试 / 观测用）
 };
 
 struct CombatHit {
@@ -181,6 +187,9 @@ public:
     // 测试用：手动请求一次基础施法 / 开始蓄力 / 释放蓄力（等价于输入边沿；供 headless 测试）。
     // debugCastBasic 等价于切换到 element 并按下一次 Basic（需存活、Idle、冷却结束、basic.hasDamage）。
     void debugCastBasic(Element element, const glm::vec3& origin, const glm::vec3& dir);
+    // P4 自检：带碰撞/地形查询的基础施法（用于 LOS 追踪候选过滤验证）。
+    void debugCastBasicWithQuery(Element element, const glm::vec3& origin, const glm::vec3& dir,
+                                 const CombatQuery& query);
     // debugBeginCharge 等价于切换到 element 并按下一次 Charge（需存活、Idle、冷却结束、对应宝珠已解锁）。
     void debugBeginCharge(Element element);
     // debugReleaseCharge 等价于释放 Charge 边沿（蓄力达标进入 Channeling，否则回 Idle）。
@@ -190,9 +199,14 @@ private:
     void syncSnapshot();
     const SpellDef* currentSpell() const;
     bool orbUnlocked(Element element) const;
-    bool tryBasicCast(Element element, const glm::vec3& origin, const glm::vec3& dir);
+    bool tryBasicCast(Element element, const glm::vec3& origin, const glm::vec3& dir,
+                      const CombatQuery& query);
     void spawnBasicProjectile(Element element, const SpellCastDef& basic, const glm::vec3& origin,
-                              const glm::vec3& dir);
+                              const glm::vec3& dir, const CombatQuery& query);
+    bool aimRayHitsReactionTarget(const glm::vec3& origin, const glm::vec3& dir, float range) const;
+    bool findHomingTarget(Element element, const SpellCastDef& basic, const glm::vec3& origin,
+                          const glm::vec3& dir, const CombatQuery& query, int& outKind,
+                          std::string& outId, glm::vec3& outPos) const;
     bool tryBeginCharge(Element element);
     void startCharge(Element element);
     void releaseCharge();
@@ -200,7 +214,7 @@ private:
     // P1：左键三段无元素近战与右键手势。
     float meleeBaseDamage() const;
     void tryMeleeSwing(const CombatTickInput& in, const CombatQuery& query);
-    void processMagicGesture(float dt, const CombatTickInput& in);
+    void processMagicGesture(float dt, const CombatTickInput& in, const CombatQuery& query);
     void updateChannel(float dt, const CombatTickInput& in, const CombatQuery& query);
     void settleChannelTick(const SpellCastDef& charged, const glm::vec3& origin, const glm::vec3& dir,
                            const CombatQuery& query);

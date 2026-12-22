@@ -6259,6 +6259,360 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
 
     // =====================================================================
+    // P4：基础弹体自动追踪（配置、候选/评分/锥/LOS、稳定目标、转向与失效直飞）
+    // =====================================================================
+    {
+        std::error_code p4ec;
+        const std::filesystem::path p4Dir = std::filesystem::temp_directory_path() /
+                                            "threetower_p4_selftest";
+        std::filesystem::remove_all(p4Dir, p4ec);
+        std::filesystem::create_directories(p4Dir, p4ec);
+
+        // 1) 配置：三系 basic 均带 homing=true / turn=6 / cone=60；非法/缺失 homing 配置拒绝；
+        //    homing=false 合法。
+        bool homingMetaOk = true;
+        for (const char* id : {"wind", "water", "fire"}) {
+            const SpellDef* sp = magic.findSpell(id);
+            homingMetaOk = homingMetaOk && sp && sp->basic.homing &&
+                           std::fabs(sp->basic.homingTurnRadPerSec - 6.0f) < 1.0e-5f &&
+                           std::fabs(sp->basic.homingConeDeg - 60.0f) < 1.0e-5f;
+        }
+        auto badSpell = [&](const char* from, const char* to, bool expectLoadOk = false) -> bool {
+            std::filesystem::remove_all(p4Dir / "magic", p4ec);
+            if (!copyMagicDataFiles(dataDir, p4Dir / "magic")) return false;
+            if (!replaceFileTextOnce(p4Dir / "magic" / "spells.json", from, to)) return false;
+            MagicData m;
+            std::string e;
+            const bool ok = m.load(p4Dir / "magic", e);
+            if (expectLoadOk) return ok && !e.empty() == false;
+            return !ok && !e.empty();
+        };
+        const bool badCone = badSpell("\"homingConeDeg\": 60.0", "\"homingConeDeg\": 200.0");
+        const bool badTurn = badSpell("\"homingTurnRadPerSec\": 6.0", "\"homingTurnRadPerSec\": 0.0");
+        const bool badMissingHoming = badSpell("        \"homing\": true,\n", "");
+        MagicData noHomingMagic;
+        {
+            std::filesystem::remove_all(p4Dir / "magic", p4ec);
+            const bool copied = copyMagicDataFiles(dataDir, p4Dir / "magic");
+            const bool edited = copied && replaceFileTextOnce(p4Dir / "magic" / "spells.json",
+                                                              "\"homing\": true", "\"homing\": false");
+            std::string e;
+            const bool loaded = edited && noHomingMagic.load(p4Dir / "magic", e);
+            const SpellDef* wind = loaded ? noHomingMagic.findSpell("wind") : nullptr;
+            const bool falseOk = wind && !wind->basic.homing;
+            ch.check(homingMetaOk && badCone && badTurn && badMissingHoming && falseOk,
+                     "P4: basic homing config defaults validated; bad cone/turn/missing rejected; homing=false accepted",
+                     fmtv("meta=%d badCone=%d badTurn=%d badMissing=%d falseOk=%d", homingMetaOk ? 1 : 0,
+                          badCone ? 1 : 0, badTurn ? 1 : 0, badMissingHoming ? 1 : 0, falseOk ? 1 : 0));
+        }
+
+        IgnitableData p4Data;
+        std::string p4Err;
+        const bool p4DataOk = p4Data.load(dataDir, magic, p4Err);
+        auto enemySpawn = [](const std::string& id, const glm::vec3& pos) {
+            ActorSpawn s;
+            s.id = id;
+            s.kind = "CaptainMessenger";
+            s.element = "wind";
+            s.pos = pos;
+            return s;
+        };
+        const glm::vec3 castOrigin(0.0f, 0.0f, 1.0f);
+        const glm::vec3 aim(0.0f, 1.0f, 0.0f);
+        CombatTickInput baseCin;
+        baseCin.playerPos = glm::vec3(0.0f);
+        baseCin.aimOrigin = castOrigin;
+        baseCin.aimDir = aim;
+        auto castAndInspect = [&](Element el, const std::vector<ActorSpawn>& spawns,
+                                  const std::vector<IgnitableDef>& defs, const CombatQuery& q,
+                                  CombatRuntime& c) -> Projectile {
+            c.loadScene({}, spawns, combatData, magic, defs, &p4Data);
+            c.debugCastBasicWithQuery(el, castOrigin, aim, q);
+            const auto& ps = c.snapshot().projectiles;
+            return ps.empty() ? Projectile{} : ps[0];
+        };
+
+        // 2) 评分排序与稳定 tie-break / 锥外排除 / 超射程排除 / 无敌休眠排除 / LOS 阻挡。
+        bool candidateOk = p4DataOk;
+        {
+            // 评分：s = c - d/(range*4)；近处 30° 目标胜过远处正前目标。
+            std::vector<ActorSpawn> spawns;
+            spawns.push_back(enemySpawn("far_straight", glm::vec3(0.0f, 12.0f, 0.0f)));
+            spawns.push_back(enemySpawn("near_angled", glm::vec3(1.5f, 2.598f, 0.0f)));
+            CombatRuntime c;
+            const Projectile p = castAndInspect(Element::Fire, spawns, {}, CombatQuery{}, c);
+            const bool scoreOk = p.homing && p.homingKind == 1 && p.homingId == "near_angled";
+            // 同分 tie-break：左右对称同分 → 按稳定 id 字典序（"a_target" < "z_target"）
+            std::vector<ActorSpawn> tie;
+            tie.push_back(enemySpawn("z_target", glm::vec3(0.5f, 3.0f, 0.0f)));
+            tie.push_back(enemySpawn("a_target", glm::vec3(-0.5f, 3.0f, 0.0f)));
+            CombatRuntime ct;
+            const Projectile pt = castAndInspect(Element::Fire, tie, {}, CombatQuery{}, ct);
+            const bool tieOk = pt.homing && pt.homingId == "a_target";
+            // 锥外（65°）不锁定；锥内（55°）锁定
+            const float a65 = 65.0f * 3.14159265f / 180.0f;
+            const float a55 = 55.0f * 3.14159265f / 180.0f;
+            CombatRuntime cOut;
+            const Projectile pOut = castAndInspect(
+                Element::Fire, {enemySpawn("out65", glm::vec3(std::sin(a65) * 3.0f, std::cos(a65) * 3.0f, 0.0f))},
+                {}, CombatQuery{}, cOut);
+            CombatRuntime cIn;
+            const Projectile pIn = castAndInspect(
+                Element::Fire, {enemySpawn("in55", glm::vec3(std::sin(a55) * 3.0f, std::cos(a55) * 3.0f, 0.0f))},
+                {}, CombatQuery{}, cIn);
+            const bool coneOk = !pOut.homing && pIn.homing && pIn.homingId == "in55";
+            // 超射程（15.5m > range 14 + radius 0.7）不锁定
+            CombatRuntime cRange;
+            const Projectile pRange = castAndInspect(Element::Fire, {enemySpawn("too_far", glm::vec3(0.0f, 15.5f, 0.0f))},
+                                                     {}, CombatQuery{}, cRange);
+            const bool rangeOk = !pRange.homing;
+            // 无敌 / 休眠排除
+            CombatRuntime cInv;
+            cInv.loadScene({}, {enemySpawn("inv", glm::vec3(0.0f, 5.0f, 0.0f))}, combatData, magic, {}, &p4Data);
+            cInv.actors().setInvulnerable(0, true);
+            cInv.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
+            const bool invOk = !cInv.snapshot().projectiles.empty() && !cInv.snapshot().projectiles[0].homing;
+            ActorSpawn dorm = enemySpawn("dormant", glm::vec3(0.0f, 5.0f, 0.0f));
+            dorm.dormant = true;
+            CombatRuntime cDorm;
+            const Projectile pDorm = castAndInspect(Element::Fire, {dorm}, {}, CombatQuery{}, cDorm);
+            const bool dormOk = !pDorm.homing;
+            // 世界 / 地形遮挡不锁定
+            CombatQuery wallQ;
+            wallQ.worldSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (a.y < 3.0f && b.y > 3.0f) {
+                    CombatHit h;
+                    h.t = (3.0f - a.y) / std::max(1.0e-5f, b.y - a.y);
+                    h.point = a + (b - a) * h.t;
+                    h.normal = glm::vec3(0.0f, -1.0f, 0.0f);
+                    return h;
+                }
+                return std::nullopt;
+            };
+            CombatRuntime cWall;
+            const Projectile pWall = castAndInspect(Element::Fire, {enemySpawn("behind_wall", glm::vec3(0.0f, 6.0f, 0.0f))},
+                                                    {}, wallQ, cWall);
+            CombatQuery terrQ;
+            terrQ.terrainSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                if (a.y < 2.0f && b.y > 2.0f) {
+                    CombatHit h;
+                    h.t = (2.0f - a.y) / std::max(1.0e-5f, b.y - a.y);
+                    h.point = a + (b - a) * h.t;
+                    h.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                    return h;
+                }
+                return std::nullopt;
+            };
+            CombatRuntime cTerr;
+            const Projectile pTerr = castAndInspect(Element::Fire, {enemySpawn("behind_hill", glm::vec3(0.0f, 6.0f, 0.0f))},
+                                                    {}, terrQ, cTerr);
+            const bool losOk = !pWall.homing && !pTerr.homing;
+            candidateOk = candidateOk && scoreOk && tieOk && coneOk && rangeOk && invOk && dormOk && losOk;
+            ch.check(candidateOk,
+                     "P4: homing candidates use score c-d/(4*range), stable id tie-break, cone/range/LOS/invuln/dormant filters",
+                     fmtv("score=%d tie=%d cone=%d range=%d inv=%d dorm=%d los=%d", scoreOk ? 1 : 0,
+                          tieOk ? 1 : 0, coneOk ? 1 : 0, rangeOk ? 1 : 0, invOk ? 1 : 0, dormOk ? 1 : 0,
+                          losOk ? 1 : 0));
+        }
+
+        // 3) 可燃点候选按元素有效动作筛选；手动瞄 ReactionTarget 优先不抢锁；熄灭/失效后直飞不重选。
+        bool ignitableTargetOk = p4DataOk;
+        {
+            std::vector<IgnitableDef> defs;
+            IgnitableDef a; a.id = "unlit_A"; a.position = glm::vec3(0.0f, 4.0f, 0.0f); a.radius = 0.6f; a.type = "wood";
+            a.spreadTo = {"burn_B"};
+            IgnitableDef b; b.id = "burn_B"; b.position = glm::vec3(1.3f, 4.0f, 0.0f); b.radius = 0.6f; b.type = "hay";
+            b.spreadTo = {"unlit_A"};
+            defs = {a, b};
+            // 火：A 未燃可重燃；B 已燃不选 → 锁 A
+            CombatRuntime cFire;
+            cFire.loadScene({}, {}, combatData, magic, defs, &p4Data);
+            cFire.ignitables().applyHit(1, Element::Fire, p4Data);
+            cFire.drainIgnitableEvents();
+            cFire.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
+            const Projectile pf = cFire.snapshot().projectiles.empty() ? Projectile{} : cFire.snapshot().projectiles[0];
+            const bool firePick = pf.homing && pf.homingKind == 2 && pf.homingId == "unlit_A";
+            // 火弹飞行中 A 被别的东西点燃 → 失效直飞（homing 变 false 且方向保持）
+            cFire.ignitables().applyHit(0, Element::Fire, p4Data);
+            cFire.drainIgnitableEvents();
+            const glm::vec3 dirBefore = pf.dir;
+            cFire.tick(1.0f / 60.0f, baseCin, CombatQuery{});
+            bool straightAfter = false;
+            if (!cFire.snapshot().projectiles.empty()) {
+                const Projectile& pr = cFire.snapshot().projectiles[0];
+                straightAfter = !pr.homing && glm::dot(pr.dir, dirBefore) > 0.9999f;
+            }
+            // 水：B 已燃可灭；A 未燃不选 → 锁 B
+            std::vector<IgnitableDef> wdefs = defs;
+            CombatRuntime cWater;
+            cWater.loadScene({}, {}, combatData, magic, wdefs, &p4Data);
+            cWater.ignitables().applyHit(1, Element::Fire, p4Data);
+            cWater.drainIgnitableEvents();
+            cWater.debugCastBasicWithQuery(Element::Water, castOrigin, aim, CombatQuery{});
+            const Projectile pw = cWater.snapshot().projectiles.empty() ? Projectile{} : cWater.snapshot().projectiles[0];
+            const bool waterPick = pw.homing && pw.homingKind == 2 && pw.homingId == "burn_B";
+            // 水弹飞行中 B 被水浇灭（外部）→ homing 取消，直飞不重选 A
+            cWater.ignitables().applyHit(1, Element::Water, p4Data);
+            cWater.drainIgnitableEvents();
+            const glm::vec3 wdirBefore = pw.dir;
+            for (int i = 0; i < 3; ++i) cWater.tick(1.0f / 60.0f, baseCin, CombatQuery{});
+            bool waterStraight = !cWater.snapshot().projectiles.empty() &&
+                                 !cWater.snapshot().projectiles[0].homing &&
+                                 glm::dot(cWater.snapshot().projectiles[0].dir, wdirBefore) > 0.9999f;
+            // 风：仅「燃烧且有 spreadTo」选；燃烧但 spreadTo 空的不选
+            std::vector<IgnitableDef> windDefs;
+            IgnitableDef e; e.id = "burn_spread"; e.position = glm::vec3(1.4f, 3.8f, 0.0f); e.radius = 0.6f; e.type = "wood";
+            e.spreadTo = {"burn_nospread"};
+            IgnitableDef f; f.id = "burn_nospread"; f.position = glm::vec3(0.0f, 4.0f, 0.0f); f.radius = 0.6f; f.type = "wood";
+            windDefs = {e, f};
+            CombatRuntime cWind;
+            cWind.loadScene({}, {}, combatData, magic, windDefs, &p4Data);
+            cWind.ignitables().applyHit(0, Element::Fire, p4Data);
+            cWind.ignitables().applyHit(1, Element::Fire, p4Data);
+            cWind.drainIgnitableEvents();
+            cWind.debugCastBasicWithQuery(Element::Wind, castOrigin, aim, CombatQuery{});
+            const Projectile pwi = cWind.snapshot().projectiles.empty() ? Projectile{} : cWind.snapshot().projectiles[0];
+            const bool windPick = pwi.homing && pwi.homingKind == 2 && pwi.homingId == "burn_spread";
+            ignitableTargetOk = ignitableTargetOk && firePick && straightAfter && waterPick && waterStraight && windPick;
+            ch.check(ignitableTargetOk,
+                     "P4: ignitable homing candidates filter by element action; invalidated target drops homing straight",
+                     fmtv("firePick=%d fireStraight=%d waterPick=%d waterStraight=%d windPick=%d",
+                          firePick ? 1 : 0, straightAfter ? 1 : 0, waterPick ? 1 : 0, waterStraight ? 1 : 0,
+                          windPick ? 1 : 0));
+        }
+
+        // 4) 手动谜题 ReactionTarget 优先：原始瞄准射线命中 ReactionTarget 时不启动追踪，弹体直线命中它。
+        bool manualOk = true;
+        {
+            ReactionTarget rt;
+            rt.id = "manual_target";
+            rt.center = glm::vec3(0.0f, 4.0f, 1.0f);
+            rt.halfExtents = glm::vec3(0.6f, 0.6f, 0.6f);
+            CombatRuntime c;
+            c.loadScene({rt}, {enemySpawn("enemy_behind", glm::vec3(0.0f, 8.0f, 0.0f))}, combatData, magic, {}, &p4Data);
+            c.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
+            const bool noLock = !c.snapshot().projectiles.empty() && !c.snapshot().projectiles[0].homing;
+            bool hitManual = false;
+            for (int i = 0; i < 60; ++i) {
+                c.tick(1.0f / 60.0f, baseCin, CombatQuery{});
+                for (const ProjectileImpactEvent& ev : c.drainProjectileImpactEvents())
+                    if (ev.kind == 4) hitManual = true;
+            }
+            const bool enemyUntouched = std::fabs(c.actors().hp(0) - 20.0f) < 1.0e-6f;
+            // 偏离瞄准射线的 ReactionTarget 不阻止自动追踪
+            ReactionTarget off;
+            off.id = "off_ray";
+            off.center = glm::vec3(4.0f, 4.0f, 1.0f);
+            off.halfExtents = glm::vec3(0.6f, 0.6f, 0.6f);
+            CombatRuntime c2;
+            c2.loadScene({off}, {enemySpawn("enemy_ahead", glm::vec3(0.0f, 6.0f, 0.0f))}, combatData, magic, {}, &p4Data);
+            c2.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
+            const bool locksEnemy = !c2.snapshot().projectiles.empty() && c2.snapshot().projectiles[0].homing &&
+                                    c2.snapshot().projectiles[0].homingId == "enemy_ahead";
+            manualOk = noLock && hitManual && enemyUntouched && locksEnemy;
+            ch.check(manualOk,
+                     "P4: direct aim ray at ReactionTarget wins (straight, hits manual target, no enemy lock); off-ray allows homing",
+                     fmtv("noLock=%d hitManual=%d enemyUntouched=%d offRayHom=%d", noLock ? 1 : 0,
+                          hitManual ? 1 : 0, enemyUntouched ? 1 : 0, locksEnemy ? 1 : 0));
+        }
+
+        // 5) 转向：每 tick 最大角速度 6 rad/s；速度与最大射程不变；最终命中追踪目标；
+        //    目标死亡后取消追踪并保持最后方向直飞、不重选其他敌人。
+        bool turnOk = true;
+        {
+            const float a30 = 30.0f * 3.14159265f / 180.0f;
+            ActorSpawn target = enemySpawn("turn_target", glm::vec3(std::sin(a30) * 4.0f, std::cos(a30) * 4.0f, 0.0f));
+            CombatRuntime c;
+            c.loadScene({}, {target}, combatData, magic, {}, &p4Data);
+            c.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
+            if (!c.snapshot().projectiles.empty()) {
+                const float speed0 = c.snapshot().projectiles[0].speed;
+                const float maxRange0 = c.snapshot().projectiles[0].maxRange;
+                glm::vec3 prevDir = c.snapshot().projectiles[0].dir;
+                float prevTraveled = 0.0f;
+                float maxPerTick = 0.0f;
+                float minPerTick = 10.0f;
+                bool speedOk = true;
+                bool turnMonotonic = true;
+                float prevAngle = 0.0f;
+                bool hitTarget = false;
+                for (int i = 0; i < 60 && !hitTarget; ++i) {
+                    c.tick(1.0f / 60.0f, baseCin, CombatQuery{});
+                    for (const ProjectileImpactEvent& ev : c.drainProjectileImpactEvents())
+                        if (ev.kind == 3) hitTarget = true;
+                    if (c.snapshot().projectiles.empty()) break;
+                    const Projectile& p = c.snapshot().projectiles[i == 0 ? 0 : 0];
+                    const float stepAngle = std::acos(std::clamp(glm::dot(prevDir, p.dir), -1.0f, 1.0f));
+                    const float travel = p.traveled - prevTraveled;
+                    if (i < 4) {
+                        maxPerTick = std::max(maxPerTick, stepAngle);
+                        if (stepAngle < 1.0e-4f) {
+                            // 已对准后允许 0 转角
+                        } else {
+                            minPerTick = std::min(minPerTick, stepAngle);
+                        }
+                    }
+                    if (std::fabs(travel - speed0 / 60.0f) > 1.0e-3f) speedOk = false;
+                    // 与目标方向夹角应逐步减小（前 3 帧）
+                    const glm::vec3 toTarget = (c.actors().spawn(0).pos + glm::vec3(0.0f, 0.0f, 0.9f)) - p.pos;
+                    const float angToTarget = std::acos(std::clamp(
+                        glm::dot(p.dir, glm::normalize(toTarget)), -1.0f, 1.0f));
+                    if (i < 3 && i > 0 && angToTarget > prevAngle + 1.0e-3f) turnMonotonic = false;
+                    prevAngle = angToTarget;
+                    prevDir = p.dir;
+                    prevTraveled = p.traveled;
+                }
+                const bool turnLimits = maxPerTick <= 6.0f / 60.0f + 1.0e-3f && minPerTick > 0.0f &&
+                                        maxPerTick > 0.01f;
+                const bool unchanged = std::fabs(speed0 - 14.0f) < 1.0e-5f && std::fabs(maxRange0 - 14.0f) < 1.0e-5f;
+                const bool firstTurnOk = speedOk && turnLimits && unchanged && turnMonotonic && hitTarget;
+                // 目标死亡后直飞不重选：放两个敌人，锁定 A；立刻让 A 休眠，B 在侧后方；应取消追踪且保持方向
+                ActorSpawn a = enemySpawn("lock_A", glm::vec3(0.0f, 6.0f, 0.0f));
+                ActorSpawn b = enemySpawn("other_B", glm::vec3(2.5f, 2.0f, 0.0f));
+                CombatRuntime c2;
+                c2.loadScene({}, {a, b}, combatData, magic, {}, &p4Data);
+                c2.debugCastBasicWithQuery(Element::Fire, castOrigin, aim, CombatQuery{});
+                const Projectile p0 = c2.snapshot().projectiles.empty() ? Projectile{} : c2.snapshot().projectiles[0];
+                const bool lockedA = p0.homing && p0.homingId == "lock_A";
+                c2.actors().setDormant(0, true);   // A 失效
+                c2.tick(1.0f / 60.0f, baseCin, CombatQuery{});
+                const Projectile p1 = c2.snapshot().projectiles.empty() ? Projectile{} : c2.snapshot().projectiles[0];
+                const bool straightAway = !p1.homing && !p1.homingId.empty() &&
+                                          std::fabs(p1.dir.x) < 1.0e-6f && p1.dir.y > 0.999f;
+                // 继续数帧仍不重选 B、也不改方向
+                bool staysStraight = true;
+                for (int i = 0; i < 10 && !c2.snapshot().projectiles.empty(); ++i) {
+                    c2.tick(1.0f / 60.0f, baseCin, CombatQuery{});
+                    if (!c2.snapshot().projectiles.empty()) {
+                        const Projectile& pr = c2.snapshot().projectiles[0];
+                        if (pr.homing || std::fabs(pr.dir.x) > 1.0e-6f || pr.dir.y < 0.999f)
+                            staysStraight = false;
+                    }
+                }
+                const bool bUntouched = std::fabs(c2.actors().hp(1) - 20.0f) < 1.0e-6f;
+                const bool deathStraightOk = lockedA && straightAway && staysStraight && bUntouched;
+                turnOk = firstTurnOk && deathStraightOk;
+                ch.check(turnOk,
+                         "P4: homing turns at <=6 rad/s, keeps speed/range, converges to target; target death keeps straight dir without retarget",
+                         fmtv("speed=%d lim=%d unchanged=%d monotonic=%d hit=%d deathStraight=%d",
+                              speedOk ? 1 : 0, turnLimits ? 1 : 0, unchanged ? 1 : 0, turnMonotonic ? 1 : 0,
+                              hitTarget ? 1 : 0, deathStraightOk ? 1 : 0));
+            } else {
+                ch.check(false, "P4: homing turns at <=6 rad/s, keeps speed/range, converges to target; target death keeps straight dir without retarget", "no projectile");
+            }
+        }
+        // 6) homing=false 配置：有目标也保持直线（用临时数据加载的 MagicData）。
+        if (noHomingMagic.findSpell("wind")) {
+            CombatRuntime c;
+            c.loadScene({}, {enemySpawn("ahead", glm::vec3(0.0f, 5.0f, 0.0f))}, combatData, noHomingMagic, {}, &p4Data);
+            c.debugCastBasicWithQuery(Element::Wind, castOrigin, aim, CombatQuery{});
+            const bool noHom = !c.snapshot().projectiles.empty() && !c.snapshot().projectiles[0].homing;
+            ch.check(noHom, "P4: homing=false keeps straight projectile even with in-cone target");
+        }
+        std::filesystem::remove_all(p4Dir, p4ec);
+    }
+
+    // =====================================================================
     // M6：主菜单 / 开场与终章叙事 / 村庄对话 / 目标提示 / H 提示开关
     // =====================================================================
     {

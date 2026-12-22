@@ -228,6 +228,20 @@ bool parseCast(const json::Value& value, bool charged, const std::string& ctx,
             error = ctx + ": projectileSpeed/projectileRadius/impactRadius must be positive";
             return false;
         }
+        // P4：基础弹体自动追踪配置（必填；turn > 0；cone ∈ (0,180]）。
+        if (!readBool(value, "homing", out.homing, true, error, ctx) ||
+            !readNumber(value, "homingTurnRadPerSec", out.homingTurnRadPerSec, true, error, ctx) ||
+            !readNumber(value, "homingConeDeg", out.homingConeDeg, true, error, ctx)) {
+            return false;
+        }
+        if (out.homingTurnRadPerSec <= 0.0f || out.homingTurnRadPerSec > 60.0f) {
+            error = ctx + ": homingTurnRadPerSec must be in (0, 60]";
+            return false;
+        }
+        if (out.homingConeDeg <= 0.0f || out.homingConeDeg > 180.0f) {
+            error = ctx + ": homingConeDeg must be in (0, 180]";
+            return false;
+        }
     }
     return true;
 }

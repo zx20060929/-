@@ -37,6 +37,10 @@ struct SpellCastDef {
     float coneAngleDeg = 0.0f;      // charged 通道锥角（度）
     bool hasDamagePerTick = false;
     float damagePerTick = 0.0f;     // charged 每 0.1s tick 伤害
+    // P4：仅基础弹体自动追踪参数（spells.json basic 必填）。
+    bool homing = false;
+    float homingTurnRadPerSec = 0.0f;
+    float homingConeDeg = 0.0f;
 };
 
 struct SpellDef {

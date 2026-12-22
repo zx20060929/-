@@ -3,6 +3,18 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-22 · feat: P4 基础弹体自动追踪
+
+- **数据**：`spells.json` 三系 `basic` 新增必填 `homing=true`、`homingTurnRadPerSec=6.0`、`homingConeDeg=60.0`；`SpellCastDef` 增加对应字段，`MagicData::parseCast` 校验 `homing` 布尔、`turn ∈ (0,60]`、`cone ∈ (0,180]`（`homing=false` 合法；缺失/坏值拒绝）。
+- **追踪逻辑（`combat.h/.cpp`）**：`Projectile` 记录 `homing`、稳定目标 `homingKind`（1 敌人 / 2 可燃点）与 `homingId`、`homingTurnRadPerSec`、`homingLastPos`（不存裸指针）。`spawnBasicProjectile` 在发射时锁定目标：
+  - 手动优先：原始瞄准射线经 AABB 直接命中任一 `ReactionTarget` 时不启动追踪（不抢走谜题手瞄）。
+  - 候选：存活非休眠非无敌敌人 + 当前元素有有效动作的可燃点（火=未燃/余烬/焦痕、水=燃烧/余烬、风=燃烧且 `spreadTo` 非空）；排除普通 `ReactionTarget`。
+  - 过滤：距离 ≤ `range + radius`、初始方向 `±homingConeDeg` 锥内、`channelPathClear` 世界/地形无遮挡。
+  - 评分：`s = c - d / (range * 4)`，`c` 为归一化方向点积；同分按稳定 key（`actor:`/`ignitable:` + id）字典序，确定性。
+- **推进**：`updateProjectiles` 每 tick 以最大角速度 `homingTurnRadPerSec * dt` 将 `p.dir` 转向目标（Rodrigues），速度大小 / `traveled` 增量 / `maxRange` 不变，转向后仍走原有 swept 碰撞（世界/地形/敌人/反应目标/可燃点最近命中）。目标失效（死亡/休眠/无敌/熄灭/卸载）时仅 `homing=false` 保留最后方向直飞，不重选目标、不穿墙。新增 `debugCastBasicWithQuery` 供 LOS 自检。
+- **自检**：`--game-selftest` 211 → **217 项**（新增 6 项：配置默认值/坏 cone/坏 turn/缺失 homing 拒绝/homing=false；评分排序+tie-break+锥/射程/无敌休眠/LOS 过滤；可燃点按元素动作筛选与失效直飞；手瞄 ReactionTarget 优先与偏离射线允许追踪；转向角速度上限/速度射程不变/收敛命中/目标死亡直飞不重选；homing=false 直线）。`--selftest` 23 图 / 109 项不变。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 217 PASS / `0 failure(s)`；`--selftest` 23 张 / 109 PASS / `0 failure(s)`。
+
 ## 2026-12-22 · feat: P3 环境可燃点数据、瞬时状态机与燃烧区
 
 - **场景数据**：`scenes.json` 新增 `ignitables`：户外 5 点（风车木桶 `outdoor_windmill_barrel` → 木车 `outdoor_windmill_cart` 的 `spreadTo` 链、水车麻袋 `outdoor_watermill_sacks`（hay）、烽火塔木料堆 `outdoor_beacon_woodpile`、余烬岗木料堆 `outdoor_emberhold_woodpile`；坐标由 `windmill/watermill/beacon_tower/emberhold.glb` 网格包围盒 + terrain 高度核对，z 与地形一致）；S4 `scene_wind_outpost` 新增木桶/木箱点 `S4_barrel_01`（-13.0,29.5,0）→ `S4_crate_01`（-14.2,29.8,0），取自 `PROP_WindOutpost_Barrel_01`/`PROP_Crate_01` 实际网格位置，靠近 S4_knight_01 巡逻点（约 4.6m）且避开日记交互与风铃 ReactionTarget。`world.h/.cpp` 解析 `IgnitableDef` 并校验：场景内唯一 ID、有限坐标、radius ∈ (0,20]、type ∈ tree/wood/hay、spreadTo 引用同场景已定义 ID 且无自引用、outdoor ±149m 且 z ∈ [-8,84]、indoor 局部 ±200m。
