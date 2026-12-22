@@ -198,6 +198,7 @@ public:
     void debugStartDeathSequence(const std::string& toast) { startDeathSequence(toast); }
     bool debugAdvanceDeathSequence(float dt);
     bool debugDeathSequenceActive() const { return deathSequenceActive_; }
+    void debugSetPaused(bool p) { paused_ = p; }
     int debugDeathCount() const { return deathCount_; }
     bool debugEndingSummaryActive() const { return endingSummary_; }
     void debugEndingReturnToTitle() { pendingEndingTitle_ = true; }

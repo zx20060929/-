@@ -4994,10 +4994,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const int radiusMiss = channelHits(Element::Water, 60.0f, 4.0f, 0.2f, 2u);
         // 锥边相交：水锥半角 15° + 吸附 10° = 25°；26° 目标半径 1m（角半径 ~14.5°）与 15° 锥面相交 → 命中。
         const int edgeHit = channelHits(Element::Water, 26.0f, 4.0f, 1.0f, 2u);
-        const bool ok = assistHit > 0 && assistMiss == 0 && radiusHit > 0 && radiusMiss == 0 && edgeHit > 0;
-        ch.check(ok, "B11: charged channel aim-assists +10deg, uses half-extent radius and cone-edge intersection",
-                 fmtv("assist=%d/%d radius=%d/%d edge=%d", assistHit, assistMiss, radiusHit, radiusMiss,
-                      edgeHit));
+        // 有限锥末端反例：水射程 14m，目标 15.5m/22°（吸附锥内）/半径 1m，球未接触端盖 → 不命中。
+        const int endMiss = channelHits(Element::Water, 22.0f, 15.5f, 1.0f, 2u);
+        const bool ok = assistHit > 0 && assistMiss == 0 && radiusHit > 0 && radiusMiss == 0 && edgeHit > 0 &&
+                        endMiss == 0;
+        ch.check(ok, "B11: charged channel aim-assists +10deg, half-extent cone-edge intersection, finite cone end cap respected",
+                 fmtv("assist=%d/%d radius=%d/%d edge=%d endMiss=%d", assistHit, assistMiss, radiusHit,
+                      radiusMiss, edgeHit, endMiss));
     }
 
     // ---- C5: 移动锁 0.25s 自动放行宽限 ----
@@ -5081,10 +5084,17 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool newGameInit = s7c.init(assetRoot, c7Dir / "c7.json", true, false, 0.0f, 0.0f, e7c);
         GameSession s7d;
         std::string e7d;
+        SaveData s7Disk;
+        std::string s7Err;
+        const bool s7DiskOk = loadSave(c7Dir / "c7.json", s7Disk, s7Err) == SaveLoadResult::Ok;
         const bool keptAfterNew = newGameInit &&
                                   std::fabs(s7c.mouseSensitivity() - 0.8f) < 1.0e-4f &&
                                   std::fabs(s7c.fovDeg() - 62.0f) < 1.0e-4f && !s7c.invertY() &&
                                   s7d.init(assetRoot, c7Dir / "c7.json", false, false, 0.0f, 0.0f, e7d) &&
+                                  s7DiskOk && std::fabs(s7Disk.sensitivity - 0.8f) < 1.0e-4f &&
+                                  std::fabs(s7Disk.masterVolume - 0.6f) < 1.0e-4f &&
+                                  std::fabs(s7Disk.fovDeg - 62.0f) < 1.0e-4f && !s7Disk.invertY &&
+                                  std::fabs(s7d.mouseSensitivity() - 0.8f) < 1.0e-4f &&
                                   std::fabs(s7d.fovDeg() - 62.0f) < 1.0e-4f && !s7d.invertY();
         std::filesystem::remove_all(c7Dir, c7ec);
         ch.check(roundOk && readOk && reloadOk && keptAfterNew,
@@ -5109,13 +5119,17 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         s5.debugStartDeathSequence("落水了 · 回到最近检查点");
         const bool started = s5.debugDeathSequenceActive();
         const bool mid = !s5.debugAdvanceDeathSequence(0.4f) && s5.debugDeathSequenceActive();
+        // D5：暂停菜单打开时死亡计时冻结，不会在暂停中重生。
+        s5.debugSetPaused(true);
+        const bool pausedFrozen = !s5.debugAdvanceDeathSequence(0.9f) && s5.debugDeathSequenceActive();
+        s5.debugSetPaused(false);
         const bool done = s5.debugAdvanceDeathSequence(0.5f) && !s5.debugDeathSequenceActive();
         const bool respawned = s5.hpHalf() == s5.maxHpHalf() && s5.debugDeathCount() == 1;
         std::filesystem::remove_all(d5Dir, d5ec);
-        ch.check(textOk && initOk && started && mid && done && respawned,
-                 "D5: death sequence delays respawn ~0.8s, counts death, then respawns with full HP",
-                 fmtv("start=%d mid=%d done=%d respawn=%d", started ? 1 : 0, mid ? 1 : 0, done ? 1 : 0,
-                      respawned ? 1 : 0));
+        ch.check(textOk && initOk && started && mid && pausedFrozen && done && respawned,
+                 "D5: death sequence delays respawn ~0.8s, pauses while menu open, counts death, respawns full HP",
+                 fmtv("start=%d mid=%d pause=%d done=%d respawn=%d", started ? 1 : 0, mid ? 1 : 0,
+                      pausedFrozen ? 1 : 0, done ? 1 : 0, respawned ? 1 : 0));
     }
 
     // ---- D6: 终章摘要（统计 + 返回标题） ----

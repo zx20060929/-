@@ -41,20 +41,32 @@ bool pointInConeRadius(const glm::vec3& origin, const glm::vec3& dir, float rang
 {
     const glm::vec3 v = point - origin;
     const float dist = glm::length(v);
-    if (dist > range + radius) return false;
     if (dist < 1.0e-4f) return true;
-    const float dot = glm::dot(v / dist, dir);
-    if (dot >= cosHalf) return true;
-    if (cosHalf < -1.5f) return true;   // 360° 锥
-    // 目标球与锥面相交：角半径扩展（目标半径 / 距离），覆盖锥边擦到的目标。
-    const float halfAngle = std::acos(std::clamp(cosHalf, -1.0f, 1.0f));
-    const float angle = std::acos(std::clamp(dot, -1.0f, 1.0f));
-    const float angularRadius = std::asin(std::clamp(radius / std::max(dist, 1.0e-4f), 0.0f, 1.0f));
-    if (angle <= halfAngle + angularRadius) return true;
+    if (cosHalf <= -1.5f) return dist <= range + radius;   // 360° 锥
+    if (radius < 0.0f) radius = 0.0f;
     const float along = glm::dot(v, dir);
-    if (along < -radius) return false;
-    const float perp = glm::length(v - dir * along);
-    return perp <= radius;
+    const glm::vec3 perpVec = v - dir * along;
+    const float radial = glm::length(perpVec);
+    if (along < 0.0f) return dist <= radius;   // 顶点端
+    const float half = std::acos(std::clamp(cosHalf, -1.0f, 1.0f));
+    const float sinH = std::sin(half);
+    const float cosH = std::max(std::cos(half), 1.0e-4f);
+    const float tanH = sinH / cosH;
+    // 1) 点位于有限锥内部（0 <= along <= range 且径向 <= along*tan(half)）
+    if (along <= range && radial <= along * tanH + 1.0e-6f) return true;
+    // 2) 端盖（z = range 的圆盘）相交
+    if (along > range) {
+        const float radEnd = range * tanH;
+        const float da = along - range;
+        const float dr = std::max(0.0f, radial - radEnd);
+        if (std::sqrt(da * da + dr * dr) <= radius) return true;
+    }
+    // 3) 侧面（0..range 的有限锥面）相交：点到母线线段距离 <= radius
+    const float sideLen = range / cosH;
+    const float proj = along * cosH + radial * sinH;
+    const float sideDist = std::fabs(radial * cosH - along * sinH);
+    if (proj >= 0.0f && proj <= sideLen && sideDist <= radius) return true;
+    return false;
 }
 
 bool channelPathClear(const glm::vec3& origin, const glm::vec3& target, float targetRadius,

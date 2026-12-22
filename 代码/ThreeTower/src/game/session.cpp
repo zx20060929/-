@@ -660,7 +660,7 @@ void GameSession::startDeathSequence(const std::string& toastText)
 
 bool GameSession::debugAdvanceDeathSequence(float dt)
 {
-    if (!deathSequenceActive_) return false;
+    if (!deathSequenceActive_ || paused_) return false;
     deathTimer_ -= dt;
     if (deathTimer_ <= 0.0f) {
         deathSequenceActive_ = false;
@@ -2716,8 +2716,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             }
             }
         }
-    } else if (deathSequenceActive_) {
-        // D5：死亡演出期间冻结普通玩法（输入 / 交互 / 模拟），只推进演出计时、镜头与死亡姿态。
+    } else if (deathSequenceActive_ && !paused_) {
+        // D5：死亡演出期间冻结普通玩法（输入 / 交互 / 模拟），只推进演出计时、镜头与死亡姿态；暂停时冻结计时。
         deathTimer_ -= dt;
         if (deathTimer_ <= 0.0f) {
             deathSequenceActive_ = false;

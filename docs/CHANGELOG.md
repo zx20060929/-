@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · fix: 可玩性阶段 4 终审修复（死亡暂停冻结 / 有限锥端盖 / 设置回归补全 / 文档同步）
+
+- **D5 暂停冻结死亡计时**：死亡演出分支改为 `deathSequenceActive_ && !paused_`，暂停菜单打开时不再推进 0.8s 计时/重生；`debugAdvanceDeathSequence` 同样在 paused 时返回 false；新增 `debugSetPaused` 自检钩子，D5 断言补「暂停 0.9s 仍演出、恢复后重生」。
+- **B11 有限锥几何**：`pointInConeRadius` 改为有限锥体三段判定（内部 / 端盖圆盘 / 有限侧面母线距离），修复射程外球近似误命中；自检新增 15.5m/22°/1m 端盖反例不命中（水射程 14m）。
+- **C7 设置回归补全**：新游戏后自检读取磁盘 `settings` 断言四项（sensitivity/masterVolume/fovDeg/invertY）全部保留，并验证重载会话字段。
+- **文档**：`docs/项目现状.md` 修正 B8 表述为「硬直或背身均 ×2」；`docs/可玩性审查与修复方案.md` §11 补 D6 统计为当前会话累计、新游戏清零；根 `README.md` 状态/自检计数更新为 258 项与可玩性阶段 0–4 完成。
+- **改了哪些路径**：`代码/ThreeTower/src/game/{session.h,session.cpp,combat.cpp,selftest.cpp}`、`docs/{CHANGELOG.md,项目现状.md,可玩性审查与修复方案.md}`、`README.md`。
+- **验证**：MinGW 构建通过；`--game-selftest` **258 PASS / 0 failure(s)**；`--selftest selftest_shots` 23 张截图 / 0 failure(s)。
+
 ## 2026-12-23 · fix: 可玩性阶段 4 审查修复（新游戏保留设置 / 死亡演出冻结玩法 / 近战背身×2 / 吸附锥边与方向 / 设置 debounce / 文档延期项）
 
 - **C7 新游戏保留设置（P1）**：`init` 在 `startNew / --spawn` 时先读取磁盘存档中的 settings 再重置进度；`resetProgressForNewGame` 暂存并恢复 sensitivity/masterVolume/fovDeg/invertY；自检新增「设置 → 新游戏 → 重载仍保留」断言。
