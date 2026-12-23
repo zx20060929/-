@@ -38,6 +38,12 @@
     <ClCompile Include="src\game\json.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\bgm.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\audio.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\terrain.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -101,6 +107,12 @@
       <Filter>third_party\headers</Filter>
     </ClInclude>
     <ClInclude Include="src\game\json.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\bgm.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\audio.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\game\terrain.h">

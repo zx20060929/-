@@ -312,8 +312,8 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
     // 轻量音效（资源缺失 / 无音频设备时自动降级静音，不影响游戏）。
     audio_.init(assetRoot_ / L"资源" / L"音效");
     audio_.setMasterVolume(std::clamp(save_.masterVolume, 0.0f, 1.0f));
-    std::printf("[audio] sfx loaded %d/%d, ready=%d\n", audio_.loadedCount(), kSfxCount,
-                audio_.ready() ? 1 : 0);
+    std::printf("[audio] sfx loaded %d/%d, bgm generated %d/%d, ready=%d\n", audio_.loadedCount(),
+                kSfxCount, audio_.bgmLoadedCount(), kBgmTrackCount, audio_.ready() ? 1 : 0);
     std::fflush(stdout);
     return true;
 }
@@ -503,6 +503,8 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
 
     activeScene_ = def->id;
     activeSceneGroup_ = def->sceneGroup;
+    bgmCombatHold_ = 0.0f;
+    bgmBossHold_ = 0.0f;
 
     collision_.clear();
     collision_.build(scene_->colMeshes, activeSceneGroup_, def->openings, def->colPatches);
@@ -721,6 +723,8 @@ void GameSession::returnToTitleFromEnding()
     diaryOpen_ = false;
     diaryKey_.clear();
     wheel_.reset();
+    bgmCombatHold_ = 0.0f;
+    bgmBossHold_ = 0.0f;
     if (deathSequenceActive_ || hpHalf_ < 1) {
         deathSequenceActive_ = false;
         deathTimer_ = 0.0f;
@@ -750,6 +754,8 @@ void GameSession::triggerRespawn(const std::string& toastText)
     deathSequenceActive_ = false;
     deathTimer_ = 0.0f;
     wheel_.reset();
+    bgmCombatHold_ = 0.0f;
+    bgmBossHold_ = 0.0f;
     moveGate_.lock();   // PT-05：重生后先松开方向键，避免按住 W 连续掉进同一个水池
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
@@ -2385,6 +2391,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 {
     // dt 钳制在 main.cpp 单一处完成（≤ 0.1s）；会话内不再二次钳制。
     if (!window || !scene_ || !renderer_) return;
+    audio_.update();
+    updateBgm(dt);
 
     if (firstUpdate_) {
         firstUpdate_ = false;
@@ -4280,6 +4288,8 @@ void GameSession::resetProgressForNewGame()
     diaryKey_.clear();
     pendingTitleAction_ = 0;
     wheel_.reset();
+    bgmCombatHold_ = 0.0f;
+    bgmBossHold_ = 0.0f;
     sealLockedToastCooldown_ = 0.0f;
     shownHints_.clear();
     hintQueue_.clear();
@@ -4456,6 +4466,62 @@ bool GameSession::worldFrozenForRender() const
 {
     return titleMenu_ || storyActive_ || dialogueOpen_ || diaryOpen_ || paused_ || fade_.active() ||
            wheel_.open() || cinematic_.active() || endingSummary_ || deathSequenceActive_;
+}
+
+BgmTrack GameSession::desiredBgmTrack() const
+{
+    BgmSelection sel;
+    sel.titleMenu = titleMenu_;
+    sel.openingStory = storyActive_ && storyName_ != "ending";
+    sel.endingStory = storyActive_ && storyName_ == "ending";
+    sel.endingSummary = endingSummary_;
+    sel.bossActive = bgmBossHold_ > 0.0f;
+    sel.combatActive = bgmCombatHold_ > 0.0f;
+    sel.outdoor = activeSceneGroup_ == 0;
+    sel.allBuildingsLiberated = liberatedBuildingCount() >= kBuildings;
+    return selectBgmTrack(sel);
+}
+
+void GameSession::updateBgm(float dt)
+{
+    const bool freeze = paused_ || titleMenu_ || storyActive_ || dialogueOpen_ || diaryOpen_ ||
+                        cinematic_.active() || endingSummary_ || deathSequenceActive_ || fade_.active() ||
+                        wheel_.open();
+    const float sdt = freeze ? 0.0f : dt;
+    bool bossNow = false;
+    if (boss_.configured()) {
+        const BossPhase ph = boss_.phase();
+        bossNow = ph != BossPhase::Dormant && ph != BossPhase::Defeated && ph != BossPhase::Outro &&
+                  ph != BossPhase::Done;
+    }
+    bool combatNow = false;
+    const ActorRuntime& actors = combat_.actors();
+    for (int i = 0; i < actors.count(); ++i) {
+        if (!ai_.managed(i) || !actors.alive(i) || actors.dormant(i)) continue;
+        const AiState st = ai_.state(i);
+        if (st == AiState::Chase || st == AiState::Attack || st == AiState::Hurt) {
+            combatNow = true;
+            break;
+        }
+    }
+    if (bossNow) bgmBossHold_ = 3.0f;
+    else if (sdt > 0.0f) bgmBossHold_ = std::max(0.0f, bgmBossHold_ - sdt);
+    if (combatNow) bgmCombatHold_ = 4.0f;
+    else if (sdt > 0.0f) bgmCombatHold_ = std::max(0.0f, bgmCombatHold_ - sdt);
+    if (titleMenu_ || storyActive_ || endingSummary_) {
+        bgmBossHold_ = 0.0f;
+        bgmCombatHold_ = 0.0f;
+    }
+    const BgmTrack next = desiredBgmTrack();
+    if (next != bgmTrack_) {
+        bgmTrack_ = next;
+        audio_.playBgm(next, 1.2f);
+    }
+    float duck = 1.0f;
+    if (paused_ || deathSequenceActive_) duck = 0.32f;
+    else if (dialogueOpen_ || diaryOpen_ || cinematic_.active() || wheel_.open()) duck = 0.65f;
+    else if (storyActive_ || endingSummary_) duck = 0.85f;
+    audio_.setBgmDuck(duck);
 }
 
 bool GameSession::wheelCanOpen() const

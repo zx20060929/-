@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <memory>
 
+#include "bgm.h"
+
 namespace game {
 
 enum class Sfx : unsigned char {
@@ -52,6 +54,19 @@ public:
     void setMasterVolume(float volume);
     float masterVolume() const;
     bool hasSound(Sfx id) const;
+
+    // ---- 程序化配乐（BGM）----
+    // 每帧调用一次：轮询 waveOut 已完成缓冲并续写下一段（未初始化 / 无设备时安全 no-op）。
+    void update();
+    bool bgmReady() const;
+    bool hasBgm(BgmTrack id) const;
+    int bgmLoadedCount() const;
+    // 交叉淡入淡出切换（同一曲目重复调用为空操作）；fadeSeconds <= 0 立即切换。
+    void playBgm(BgmTrack id, float fadeSeconds = 1.2f);
+    void stopBgm(float fadeSeconds = 0.6f);
+    // 暂停 / 对话 / 死亡时的配乐压低系数（0..1，1 = 正常）。
+    void setBgmDuck(float gain);
+    BgmTrack currentBgm() const;
 
 private:
     struct Impl;

@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 程序化配乐（6 首代码合成曲目 + 场景自适应切换）
+
+- **代码合成（无外部音频资源）**：新增 `代码/ThreeTower/src/game/bgm.h/.cpp`（登记 `ThreeTower.vcxproj` / `.filters`）。C++ 直接合成 22050Hz 单声道 16-bit PCM，6 首确定性循环曲目：`title` 雾中三塔（D 小调 72 BPM / 26.7s）、`overworld` 麦溪晨风（G 大调 100 BPM / 19.2s）、`ruins` 尘封回廊（A 小调 84 BPM / 22.9s）、`combat` 蚀影来袭（E 小调 126 BPM / 15.2s）、`boss` 塔心守卫（D 和声小调 142 BPM / 20.3s）、`ending` 三塔重明（C 大调 88 BPM / 21.8s）。合成器含 Pad / Strings / Choir / Flute / Bell / Pluck / Bass / Brass / Arp / Sine 音色与 Kick / Snare / Hat / Shaker / Rim / Tom / Crash 鼓组；尾音越界回绕到开头实现无缝循环，DC 去除 + 峰值归一 0.86（约 3.5MB 内存，不新增二进制资产）。
+- **流式播放 / 交叉淡化**：`audio.h/.cpp` 扩展 `BgmTrack` 与 `playBgm / stopBgm / setBgmDuck / update / currentBgm / hasBgm / bgmLoadedCount / bgmReady`；独立 waveOut 设备 + 8×1536 采样缓冲轮转，`update()` 每帧补齐完成缓冲；切曲 1.2s 交叉淡化（重置旧队列避免延迟）、停曲 0.6s；暂停/死亡、对话/演出/轮盘、叙事/摘要分级平滑压低；主音量同时作用于音效与配乐（配乐 ×0.34）；未初始化 / 无音频设备 / 无设备句柄时全部安全 no-op。
+- **场景与战况自适应**：`session.h/.cpp` 新增 `BgmSelection` / `selectBgmTrack` 纯逻辑与 `desiredBgmTrack / updateBgm`：标题与开场字幕 → Title；外景探索 → Overworld；室内堡垒/谜题 → Ruins；杂兵 Chase/Attack/Hurt 触发 Combat 并保持 4s 防抖；队长/守护者进入战斗阶段触发 Boss 并保持 3s 防抖（优先于 Combat）；终章字幕/摘要与三建筑全解放外景 → Ending；切场景 / 重生 / 新游戏 / 返回标题清空保持计时。每次切歌 stdout 记录 `[audio] bgm -> <id> (<name>)`。
+- **HUD / 存档**：暂停菜单音量滑块标签改为「主音量（音效 + 配乐）」，继续复用 `masterVolume` 与 0.4s debounce 写盘，不新增存档字段。
+- **自检**：`--game-selftest` 267 → **271 项**（新增 4 条：6 首曲目确定性 / 非静音 / 峰值归一不削波 / 循环接缝 / 校验和互异；上下文选择优先级；未初始化 AudioSystem 的 BGM API 安全 no-op；会话开场/外景/室内/返回标题映射）；`--selftest` 23 张截图 / 109 项 / `0 failure(s)` 保持不变。
+- **改了哪些路径**：新增 `代码/ThreeTower/src/game/bgm.h`、`bgm.cpp`；修改 `代码/ThreeTower/src/game/{audio.h,audio.cpp,session.h,session.cpp,hud.cpp,selftest.cpp}`、`代码/ThreeTower/ThreeTower.vcxproj`、`ThreeTower.vcxproj.filters`；同步 `docs/{CHANGELOG.md,项目现状.md,玩法开发说明.md,下一步开发计划.md,游戏测试问题汇总.md}`、`README.md`、`代码/ThreeTower/README.md`。
+- **验证**：MSVC Visual Studio 18 `Release|x64`（`ThreeTower.slnx`）与 MinGW g++ C++20 `x64/build_gcc.ps1` 均构建通过（0 错误，触及文件消除 C4244）；两套二进制 `ThreeTower.exe --game-selftest` 均 **271 PASS / 0 failure(s)**；`--selftest selftest_shots` 23 张截图 / 109 PASS / 0 failure(s)；实机窗口冒烟 `--game --new` 输出 `sfx loaded 22/22, bgm generated 6/6, ready=1` 与 `bgm -> title (雾中三塔)`，`--game --spawn -45 17.6` 输出 `bgm -> overworld (麦溪晨风)`，stderr 为空。**验证边界**：自动化覆盖合成质量指标、曲目选择与真实设备打开/切曲日志；尚未由人工完成听感验收。
+
 ## 2026-12-23 · fix: 代码审查修复（冻结资产合规恢复 / 部件跨局残留 / 相机穿墙与遮挡残留 / PRNG / 数据校验 / HUD 细节）
 
 - **冻结资产违规改动恢复（AGENTS.md §3）**：HEAD `0e40e37` 曾重导出 `资源/模型/ThreeTowers/export/scene_beacon.glb` 并修改 `资源/模型/ThreeTowers/scripts/build_scene_beacon.py`、`deliver/S3_Beacon/scripts/build_scene_beacon.py`（后者还含 Python 循环变量泄漏 `a0/a1` 导致的重复悬空护栏）。现已将三者字节级恢复为冻结版本（与 `31a964c` 完全一致）；S3 塔内壁与低护栏碰撞修正迁移到 `CollisionWorld::build`（`collision.cpp`）运行时三角覆盖：`COL_BeaconInt_Wall_Inner` 替换为 24 边形圆筒（内顶点半径 7.99m，贴合可见 r=8 塔壁，不再用外接方筒四角 11.31m 留空气墙），`COL_BeaconInt_Railing` 替换为贴合可见扶手的低护栏（坡道 r=4.82 高 ~1m、二/三层与四层平台内侧弧 r=3.3、顶部梯井护栏；去掉原 5 边形贯穿 z=-0.1..36 的全高空气墙，一层平台内侧 150..195° 不设碰撞护栏以保证楼梯处火球跨空洞命中火盆 01，同时去掉原脚本泄漏产生的额外悬空碰撞弧）。对 `GameSession` 与自检所有 `build()` 调用统一生效。

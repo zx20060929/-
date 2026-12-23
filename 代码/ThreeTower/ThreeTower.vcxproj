@@ -179,6 +179,7 @@
     <ClCompile Include="src\game\glbscan.cpp" />
     <ClCompile Include="src\game\vfx.cpp" />
     <ClCompile Include="src\game\vfx_textures.cpp" />
+    <ClCompile Include="src\game\bgm.cpp" />
     <ClCompile Include="src\game\audio.cpp" />
     <ClCompile Include="src\game\wheel.cpp" />
     <ClCompile Include="src\game\ignitable.cpp" />
@@ -216,6 +217,7 @@
     <ClInclude Include="src\game\glbscan.h" />
     <ClInclude Include="src\game\vfx.h" />
     <ClInclude Include="src\game\vfx_textures.h" />
+    <ClInclude Include="src\game\bgm.h" />
     <ClInclude Include="src\game\audio.h" />
     <ClInclude Include="src\game\wheel.h" />
     <ClInclude Include="src\game\ignitable.h" />

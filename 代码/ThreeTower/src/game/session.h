@@ -77,6 +77,8 @@ public:
     bool invertY() const { return invertY_; }
     bool debugHudVisible() const { return debugHudVisible_; }
     const AudioSystem& audio() const { return audio_; }
+    // 自检：当前上下文应播放的配乐（纯逻辑，不依赖音频设备）。
+    BgmTrack debugDesiredBgmTrack() const { return desiredBgmTrack(); }
     const std::string& activeScene() const { return activeScene_; }
     int activeSceneGroup() const { return activeSceneGroup_; }
     float fadeAlpha() const { return fade_.alpha(); }
@@ -312,6 +314,9 @@ private:
     void syncCombatScene(const SceneDef& def);
     // 消费战斗事件：敌人受击/死亡动画、反应事件驱动部件 / 着色。
     void handleCombatEvents();
+    // 配乐：根据标题 / 叙事 / Boss / 战斗 / 场景状态选择曲目并处理淡入淡出与压低。
+    BgmTrack desiredBgmTrack() const;
+    void updateBgm(float dt);
     // 反应事件分派（M2 幂等演示：风铃摆动 / 风轮转动 / 干草燃烧 / 火盆明灭）。
     void handleReactionEvent(const ReactionEvent& e);
     void handleWorldTriggers();
@@ -403,7 +408,10 @@ private:
     std::unordered_map<std::string, PartPulse> partPulses_;       // 部件摆动脉冲（风铃 ring）
     std::unordered_map<std::string, float> actorHitFlash_;        // actorId -> 受击闪白剩余时间
     VfxSystem vfx_;                                               // 世界空间 VFX（粒子 / 光束 / 飘字 / 震屏 / 顿帧）
-    AudioSystem audio_;                                           // 轻量音效
+    AudioSystem audio_;                                           // 轻量音效 + 程序化配乐
+    float bgmCombatHold_ = 0.0f;                                  // 战斗配乐保持时间（防止敌人短暂脱战导致频繁切歌）
+    float bgmBossHold_ = 0.0f;                                    // Boss 配乐保持时间
+    BgmTrack bgmTrack_ = BgmTrack::None;                          // 当前已下发曲目
     bool debugHudVisible_ = false;                                // F3 调试信息面板（PT-07 默认隐藏）
     bool quitRequested_ = false;
     int pendingPauseAction_ = 0;   // 1 继续 / 2 回到最近检查点 / 3 退出（drawHud 写入，update 处理）

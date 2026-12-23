@@ -7842,6 +7842,141 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("tex=%d wav=%d", texCount, wavCount));
     }
 
+    {
+        // 4b) 程序化配乐：6 首代码生成曲目（确定性 / 非静音 / 归一化不削波 / 循环接缝 / 区分度），
+        //     上下文选择优先级，未初始化 BGM API 安全 no-op，会话场景映射。
+        const std::vector<BgmClip> lib = synthesizeBgmLibrary();
+        const std::vector<BgmClip> lib2 = synthesizeBgmLibrary();
+        const bool countOk = lib.size() == static_cast<size_t>(BgmTrack::Count);
+        bool trackOk = countOk;
+        bool metaOk = countOk;
+        bool detOk = countOk;
+        bool distinctOk = true;
+        bool rmsOk = true;
+        bool peakOk = true;
+        bool seamOk = true;
+        double minRms = 1.0;
+        int minPeak = 0;
+        int maxSeam = 0;
+        std::set<std::string> ids;
+        std::vector<uint32_t> sums;
+        for (int ti = 1; ti < static_cast<int>(BgmTrack::Count); ++ti) {
+            const BgmTrack tr = static_cast<BgmTrack>(ti);
+            const BgmClip& c = lib[static_cast<size_t>(ti)];
+            const BgmTrackInfo& info = bgmTrackInfo(tr);
+            const bool shape = c.sampleRate == kBgmSampleRate && c.frames > 0 &&
+                               static_cast<int>(c.samples.size()) == c.frames;
+            if (!shape) {
+                trackOk = false;
+                continue;
+            }
+            const float secs = bgmClipSeconds(c);
+            if (secs < 12.0f || secs > 32.0f || info.id[0] == '\0' || info.name[0] == '\0' ||
+                info.bpm <= 0 || info.bars <= 0)
+                metaOk = false;
+            ids.insert(info.id);
+            double sumSq = 0.0;
+            int peak = 0;
+            for (int16_t s : c.samples) {
+                const double v = static_cast<double>(s) / 32768.0;
+                sumSq += v * v;
+                peak = std::max(peak, std::abs(static_cast<int>(s)));
+            }
+            const double rms = std::sqrt(sumSq / static_cast<double>(c.frames));
+            const int seam = std::abs(static_cast<int>(c.samples.front()) -
+                                      static_cast<int>(c.samples.back()));
+            minRms = std::min(minRms, rms);
+            minPeak = minPeak == 0 ? peak : std::min(minPeak, peak);
+            maxSeam = std::max(maxSeam, seam);
+            if (rms < 0.02) rmsOk = false;
+            if (peak > 32500 || peak < 16000) peakOk = false;
+            if (seam > 4000) seamOk = false;
+            const uint32_t sum = bgmClipChecksum(c);
+            sums.push_back(sum);
+            if (lib2.size() != lib.size() || lib2[static_cast<size_t>(ti)].frames != c.frames ||
+                bgmClipChecksum(lib2[static_cast<size_t>(ti)]) != sum)
+                detOk = false;
+        }
+        for (size_t i = 0; i < sums.size(); ++i)
+            for (size_t j = i + 1; j < sums.size(); ++j)
+                if (sums[i] == sums[j]) distinctOk = false;
+        if (ids.size() != static_cast<size_t>(kBgmTrackCount)) metaOk = false;
+        ch.check(countOk && trackOk && metaOk && detOk && distinctOk && rmsOk && peakOk && seamOk,
+                 "BGM: 6 code-synthesized tracks deterministic, non-silent, normalized, loop-seam safe and distinct",
+                 fmtv("count=%d det=%d rms=%d peak=%d seam=%d distinct=%d", countOk ? 1 : 0, detOk ? 1 : 0,
+                      static_cast<int>(minRms * 1000.0), minPeak, maxSeam, distinctOk ? 1 : 0));
+
+        bool selectionOk = selectBgmTrack(BgmSelection{}) == BgmTrack::Ruins;
+        {
+            BgmSelection s;
+            s.titleMenu = true;
+            s.bossActive = true;
+            selectionOk = selectionOk && selectBgmTrack(s) == BgmTrack::Title;
+            s = BgmSelection{};
+            s.endingStory = true;
+            s.bossActive = true;
+            s.outdoor = true;
+            selectionOk = selectionOk && selectBgmTrack(s) == BgmTrack::Ending;
+            s = BgmSelection{};
+            s.endingSummary = true;
+            selectionOk = selectionOk && selectBgmTrack(s) == BgmTrack::Ending;
+            s = BgmSelection{};
+            s.openingStory = true;
+            s.outdoor = true;
+            selectionOk = selectionOk && selectBgmTrack(s) == BgmTrack::Title;
+            s = BgmSelection{};
+            s.bossActive = true;
+            s.combatActive = true;
+            s.outdoor = true;
+            selectionOk = selectionOk && selectBgmTrack(s) == BgmTrack::Boss;
+            s = BgmSelection{};
+            s.combatActive = true;
+            s.outdoor = true;
+            selectionOk = selectionOk && selectBgmTrack(s) == BgmTrack::Combat;
+            s = BgmSelection{};
+            s.outdoor = true;
+            selectionOk = selectionOk && selectBgmTrack(s) == BgmTrack::Overworld;
+            s.allBuildingsLiberated = true;
+            selectionOk = selectionOk && selectBgmTrack(s) == BgmTrack::Ending;
+        }
+        ch.check(selectionOk,
+                 "BGM: selection priority Title > Ending > Opening > Boss > Combat > Overworld > Ruins; all-liberated outdoor -> Ending");
+
+        AudioSystem bgmAudio;
+        const bool bgmNoop = !bgmAudio.bgmReady() && !bgmAudio.hasBgm(BgmTrack::Title) &&
+                             bgmAudio.bgmLoadedCount() == 0 && bgmAudio.currentBgm() == BgmTrack::None;
+        bgmAudio.playBgm(BgmTrack::Title);
+        bgmAudio.setBgmDuck(0.25f);
+        bgmAudio.update();
+        bgmAudio.stopBgm();
+        bgmAudio.update();
+        ch.check(bgmNoop && bgmAudio.currentBgm() == BgmTrack::None,
+                 "BGM: AudioSystem pre-init BGM API safely no-op");
+
+        const std::filesystem::path bgmDir = std::filesystem::temp_directory_path() /
+                                             "threetower_bgm_selftest";
+        std::error_code bec;
+        std::filesystem::remove_all(bgmDir, bec);
+        std::filesystem::create_directories(bgmDir, bec);
+        GameSession bgmSess;
+        std::string bgmErr;
+        const bool bgmInit = bgmSess.init(assetRoot, bgmDir / "bgm.json", true, false, 0.0f, 0.0f, bgmErr);
+        const bool bgmOpening = bgmSess.storyActive() && bgmSess.debugDesiredBgmTrack() == BgmTrack::Title;
+        bgmSess.debugSkipStory();
+        const bool bgmOverworld = bgmSess.debugDesiredBgmTrack() == BgmTrack::Overworld;
+        bgmSess.debugSetActiveScene("scene_windmill");
+        const bool bgmRuins = bgmSess.debugDesiredBgmTrack() == BgmTrack::Ruins;
+        bgmSess.debugSetActiveScene("outdoor");
+        bgmSess.debugProcessEndingReturn();
+        const bool bgmTitle = bgmSess.titleMenuActive() &&
+                              bgmSess.debugDesiredBgmTrack() == BgmTrack::Title;
+        std::filesystem::remove_all(bgmDir, bec);
+        ch.check(bgmInit && bgmOpening && bgmOverworld && bgmRuins && bgmTitle,
+                 "BGM: session maps opening -> Title, outdoor -> Overworld, indoor -> Ruins, return -> Title",
+                 fmtv("init=%d open=%d outside=%d ruins=%d title=%d", bgmInit ? 1 : 0, bgmOpening ? 1 : 0,
+                      bgmOverworld ? 1 : 0, bgmRuins ? 1 : 0, bgmTitle ? 1 : 0));
+    }
+
     // =====================================================================
     // P1：输入重映射、右键手势、左键三段物理近战与击退
     // =====================================================================

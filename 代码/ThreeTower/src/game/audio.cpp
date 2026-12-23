@@ -1,4 +1,4 @@
-#include "game/audio.h"
+#include "audio.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +48,9 @@ const char* kSfxFiles[kSfxCount] = {
 
 constexpr int kMixRate = 22050;
 constexpr int kVoices = 10;
+constexpr int kBgmBuffers = 8;
+constexpr int kBgmChunkFrames = 1536;   // 8 × 1536 / 22050 ≈ 0.56s 缓冲余量
+constexpr float kBgmMixGain = 0.34f;    // 配乐相对主音量的增益（低于音效）
 
 // 读取 PCM 16-bit WAV（单声道/立体声均可），转成 22050Hz 单声道样本。
 bool loadWavMono(const std::filesystem::path& path, std::vector<int16_t>& out)
@@ -125,6 +128,11 @@ struct AudioSystem::Impl {
     int nextVoice = 0;
     int loaded = 0;
     bool ready = false;
+
+    // ---- 程序化配乐 ----
+    std::vector<BgmClip> bgmClips;   // 按 BgmTrack 下标（[0] = None 空）
+    int bgmLoaded = 0;
+
 #ifdef _WIN32
     struct Voice {
         HWAVEOUT hwo = nullptr;
@@ -157,6 +165,197 @@ struct AudioSystem::Impl {
                 recycle(v);
                 waveOutClose(v.hwo);
                 v.hwo = nullptr;
+            }
+        }
+    }
+
+    // 配乐流：单个 waveOut 设备，多缓冲轮转；每缓冲由源码实时混合（支持交叉淡化 / 音量压低）。
+    struct BgmStream {
+        HWAVEOUT hwo = nullptr;
+        WAVEHDR hdr[kBgmBuffers]{};
+        std::vector<int16_t> buf[kBgmBuffers];
+        bool prepared[kBgmBuffers]{};
+        bool queued[kBgmBuffers]{};
+        bool started = false;
+        int curTrack = 0;    // BgmTrack 枚举整数值（0 = None）
+        int prevTrack = 0;
+        double curPos = 0.0;
+        double prevPos = 0.0;
+        float curGain = 0.0f;
+        float prevGain = 0.0f;
+        float fadeStep = 0.0f;   // 每采样增益步进
+        float duck = 1.0f;       // 当前压低（平滑）
+        float duckTarget = 1.0f;
+        float appliedVol = 0.0f; // 当前总增益（平滑）
+        bool anyActive = false;  // 至少一个缓冲已排队
+    };
+    BgmStream bgm{};
+
+    void resetBgmMix()
+    {
+        bgm.curTrack = 0;
+        bgm.prevTrack = 0;
+        bgm.curPos = 0.0;
+        bgm.prevPos = 0.0;
+        bgm.curGain = 0.0f;
+        bgm.prevGain = 0.0f;
+        bgm.fadeStep = 0.0f;
+        bgm.duck = 1.0f;
+        bgm.duckTarget = 1.0f;
+        bgm.appliedVol = 0.0f;
+    }
+
+    void unprepareBgmBuffers()
+    {
+        if (!bgm.hwo) return;
+        if (bgm.started) {
+            waveOutReset(bgm.hwo);
+            bgm.started = false;
+        }
+        for (int i = 0; i < kBgmBuffers; ++i) {
+            if (bgm.prepared[i]) {
+                waveOutUnprepareHeader(bgm.hwo, &bgm.hdr[i], sizeof(WAVEHDR));
+            }
+            bgm.hdr[i] = WAVEHDR{};
+            bgm.prepared[i] = false;
+            bgm.queued[i] = false;
+        }
+        bgm.anyActive = false;
+    }
+
+    void closeBgm()
+    {
+        if (bgm.hwo) {
+            waveOutReset(bgm.hwo);
+            for (int i = 0; i < kBgmBuffers; ++i) {
+                if (bgm.prepared[i]) waveOutUnprepareHeader(bgm.hwo, &bgm.hdr[i], sizeof(WAVEHDR));
+                bgm.hdr[i] = WAVEHDR{};
+                bgm.prepared[i] = false;
+                bgm.queued[i] = false;
+                bgm.buf[i].clear();
+            }
+            waveOutClose(bgm.hwo);
+            bgm.hwo = nullptr;
+        }
+        bgm.started = false;
+        bgm.anyActive = false;
+        resetBgmMix();
+    }
+
+    bool openBgm()
+    {
+        if (bgm.hwo) return true;
+        if (waveOutOpen(&bgm.hwo, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+            bgm.hwo = nullptr;
+            return false;
+        }
+        resetBgmMix();
+        bgm.started = false;
+        bgm.anyActive = false;
+        return true;
+    }
+
+    void fillBgmChunk(std::vector<int16_t>& out)
+    {
+        out.resize(kBgmChunkFrames);
+        const float targetVol = master * kBgmMixGain;
+        for (int i = 0; i < kBgmChunkFrames; ++i) {
+            float s = 0.0f;
+            if (bgm.prevTrack > 0 && bgm.prevGain > 0.0f) {
+                const size_t idx = static_cast<size_t>(bgm.prevTrack);
+                if (idx < bgmClips.size() && bgmClips[idx].frames > 0) {
+                    const BgmClip& c = bgmClips[idx];
+                    int frame = static_cast<int>(bgm.prevPos);
+                    if (frame < 0 || frame >= c.frames) frame = 0;
+                    s += (static_cast<float>(c.samples[static_cast<size_t>(frame)]) / 32768.0f) * bgm.prevGain;
+                    bgm.prevPos += 1.0;
+                    if (bgm.prevPos >= static_cast<double>(c.frames))
+                        bgm.prevPos -= static_cast<double>(c.frames);
+                }
+                bgm.prevGain -= bgm.fadeStep;
+                if (bgm.prevGain <= 0.0001f) {
+                    bgm.prevGain = 0.0f;
+                    bgm.prevTrack = 0;
+                }
+            }
+            if (bgm.curTrack > 0) {
+                const size_t idx = static_cast<size_t>(bgm.curTrack);
+                if (idx < bgmClips.size() && bgmClips[idx].frames > 0) {
+                    const BgmClip& c = bgmClips[idx];
+                    int frame = static_cast<int>(bgm.curPos);
+                    if (frame < 0 || frame >= c.frames) frame = 0;
+                    s += (static_cast<float>(c.samples[static_cast<size_t>(frame)]) / 32768.0f) * bgm.curGain;
+                    bgm.curPos += 1.0;
+                    if (bgm.curPos >= static_cast<double>(c.frames))
+                        bgm.curPos -= static_cast<double>(c.frames);
+                }
+                if (bgm.curGain < 1.0f) {
+                    bgm.curGain += bgm.fadeStep;
+                    if (bgm.curGain > 1.0f) bgm.curGain = 1.0f;
+                }
+            }
+            bgm.duck += (bgm.duckTarget - bgm.duck) * 0.0025f;
+            const float volTarget = targetVol * bgm.duck;
+            bgm.appliedVol += (volTarget - bgm.appliedVol) * 0.008f;
+            const float v = std::clamp(s * bgm.appliedVol, -1.0f, 1.0f);
+            out[static_cast<size_t>(i)] = static_cast<int16_t>(std::lround(v * 32767.0f));
+        }
+    }
+
+    bool writeBgmBuffer(int i)
+    {
+        if (!bgm.hwo) return false;
+        fillBgmChunk(bgm.buf[i]);
+        bgm.hdr[i] = WAVEHDR{};
+        bgm.hdr[i].lpData = reinterpret_cast<LPSTR>(bgm.buf[i].data());
+        bgm.hdr[i].dwBufferLength = static_cast<DWORD>(bgm.buf[i].size() * sizeof(int16_t));
+        if (waveOutPrepareHeader(bgm.hwo, &bgm.hdr[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+            bgm.prepared[i] = false;
+            bgm.queued[i] = false;
+            return false;
+        }
+        bgm.prepared[i] = true;
+        if (waveOutWrite(bgm.hwo, &bgm.hdr[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+            waveOutUnprepareHeader(bgm.hwo, &bgm.hdr[i], sizeof(WAVEHDR));
+            bgm.hdr[i] = WAVEHDR{};
+            bgm.prepared[i] = false;
+            bgm.queued[i] = false;
+            return false;
+        }
+        bgm.queued[i] = true;
+        return true;
+    }
+
+    // 立即按当前混合状态重建队列（切曲 / 停曲 / 从静音启动时保证无陈旧缓冲延迟）。
+    void restartBgmStream()
+    {
+        if (!bgm.hwo) return;
+        unprepareBgmBuffers();
+        bool any = false;
+        for (int i = 0; i < kBgmBuffers; ++i) any = writeBgmBuffer(i) || any;
+        bgm.started = any;
+        bgm.anyActive = any;
+    }
+
+    void pollBgmStream()
+    {
+        if (!bgm.hwo) return;
+        if (!bgm.started) return;
+        for (int i = 0; i < kBgmBuffers; ++i) {
+            if (!bgm.queued[i]) {
+                if (writeBgmBuffer(i)) bgm.started = true;
+                continue;
+            }
+            if ((bgm.hdr[i].dwFlags & WHDR_DONE) != 0) {
+                if (bgm.prepared[i]) {
+                    waveOutUnprepareHeader(bgm.hwo, &bgm.hdr[i], sizeof(WAVEHDR));
+                    bgm.prepared[i] = false;
+                }
+                bgm.hdr[i] = WAVEHDR{};
+                bgm.queued[i] = false;
+                if (!writeBgmBuffer(i)) {
+                    // 失败时留待下一帧重试（queued=false）。
+                }
             }
         }
     }
@@ -204,6 +403,14 @@ bool AudioSystem::init(const std::filesystem::path& dir)
         im.closeVoices();
         return false;
     }
+    // 程序化配乐：仅在音频设备可用时合成并保留 PCM（约 3.5MB，生成约百毫秒）。
+    im.bgmClips.clear();
+    im.bgmLoaded = 0;
+    if (im.openBgm()) {
+        im.bgmClips = synthesizeBgmLibrary();
+        for (const BgmClip& clip : im.bgmClips)
+            if (!clip.samples.empty()) ++im.bgmLoaded;
+    }
     return true;
 #else
     return false;
@@ -213,12 +420,19 @@ bool AudioSystem::init(const std::filesystem::path& dir)
 void AudioSystem::shutdown()
 {
     if (!impl_) return;
+    Impl& im = *impl_;
 #ifdef _WIN32
-    impl_->closeVoices();
+    im.closeVoices();
+    im.closeBgm();
 #endif
-    impl_->samples.clear();
-    impl_->loaded = 0;
-    impl_->ready = false;
+    im.samples.clear();
+    im.loaded = 0;
+    im.bgmClips.clear();
+    im.bgmLoaded = 0;
+    im.ready = false;
+#ifdef _WIN32
+    im.resetBgmMix();
+#endif
 }
 
 bool AudioSystem::ready() const
@@ -305,6 +519,119 @@ void AudioSystem::play(Sfx id, float volume, float pitch)
 #else
     (void)volume;
     (void)pitch;
+#endif
+}
+
+void AudioSystem::update()
+{
+    if (!impl_) return;
+#ifdef _WIN32
+    impl_->pollBgmStream();
+#endif
+}
+
+bool AudioSystem::bgmReady() const
+{
+#ifdef _WIN32
+    return impl_ && impl_->bgm.hwo != nullptr && impl_->bgmLoaded > 0;
+#else
+    return false;
+#endif
+}
+
+bool AudioSystem::hasBgm(BgmTrack id) const
+{
+    if (!impl_) return false;
+    const int idx = static_cast<int>(id);
+    if (idx <= 0 || idx >= static_cast<int>(impl_->bgmClips.size())) return false;
+    return !impl_->bgmClips[static_cast<size_t>(idx)].samples.empty();
+}
+
+int AudioSystem::bgmLoadedCount() const
+{
+    return impl_ ? impl_->bgmLoaded : 0;
+}
+
+void AudioSystem::playBgm(BgmTrack id, float fadeSeconds)
+{
+    if (!impl_ || !bgmReady()) return;
+    const int idx = static_cast<int>(id);
+    if (idx <= 0 || idx >= static_cast<int>(impl_->bgmClips.size())) return;
+    if (impl_->bgmClips[static_cast<size_t>(idx)].samples.empty()) return;
+#ifdef _WIN32
+    Impl& im = *impl_;
+    Impl::BgmStream& b = im.bgm;
+    if (b.curTrack == idx) return;   // 已在播放 / 正在淡入
+    if (b.curTrack != 0) {
+        // 当前曲目转为淡出源（若前一次交叉淡化尚未结束，合并可闻增益并保留当前进度）。
+        b.prevTrack = b.curTrack;
+        b.prevPos = b.curPos;
+        b.prevGain = std::min(1.0f, b.prevGain + b.curGain);
+    }
+    b.curTrack = idx;
+    b.curPos = 0.0;
+    if (fadeSeconds <= 0.01f) {
+        b.prevTrack = 0;
+        b.prevGain = 0.0f;
+        b.curGain = 1.0f;
+        b.fadeStep = 0.0f;
+    } else {
+        b.curGain = 0.0f;
+        b.fadeStep = 1.0f / std::max(1.0f, fadeSeconds * static_cast<float>(kBgmSampleRate));
+    }
+    im.restartBgmStream();
+    std::printf("[audio] bgm -> %s (%s)\n", bgmTrackInfo(id).id, bgmTrackInfo(id).name);
+    std::fflush(stdout);
+#else
+    (void)fadeSeconds;
+#endif
+}
+
+void AudioSystem::stopBgm(float fadeSeconds)
+{
+    if (!impl_ || !bgmReady()) return;
+#ifdef _WIN32
+    Impl& im = *impl_;
+    Impl::BgmStream& b = im.bgm;
+    if (b.curTrack == 0 && b.prevTrack == 0) return;
+    if (b.curTrack != 0) {
+        b.prevTrack = b.curTrack;
+        b.prevPos = b.curPos;
+        b.prevGain = std::min(1.0f, b.prevGain + b.curGain);
+        b.curTrack = 0;
+        b.curPos = 0.0;
+        b.curGain = 0.0f;
+    }
+    if (fadeSeconds <= 0.01f) {
+        b.prevTrack = 0;
+        b.prevGain = 0.0f;
+        b.fadeStep = 0.0f;
+    } else {
+        b.fadeStep = 1.0f / std::max(1.0f, fadeSeconds * static_cast<float>(kBgmSampleRate));
+    }
+    im.restartBgmStream();
+#else
+    (void)fadeSeconds;
+#endif
+}
+
+void AudioSystem::setBgmDuck(float gain)
+{
+    if (!impl_) return;
+#ifdef _WIN32
+    impl_->bgm.duckTarget = std::clamp(gain, 0.0f, 1.0f);
+#else
+    (void)gain;
+#endif
+}
+
+BgmTrack AudioSystem::currentBgm() const
+{
+#ifdef _WIN32
+    if (!impl_) return BgmTrack::None;
+    return static_cast<BgmTrack>(impl_->bgm.curTrack);
+#else
+    return BgmTrack::None;
 #endif
 }
 

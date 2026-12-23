@@ -3,16 +3,16 @@
 C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都在 `third_party/`（无需 vcpkg）。
 已加载并渲染：`资源/模型/ThreeTowers/export/` 的 9 个外部 glb、主角 Nexo、7 个敌人蒙皮 glb（`*_anim.glb`，44 clip）。
 **已实现玩法底层（M1a–M1c）**：16-bit 高度图采样、胶囊角色控制器（室外贴地形 + `COL_*` 墙体；室内网格地面）、第三人称跟随相机（室内射线避墙）、`--game` / `--game-selftest`；6 个室内 `scene_*.glb` 按 `资源/玩法数据/scenes.json` 懒加载，门/闸门/出口 0.35s 渐黑往返、checkpoint 自动存读档（`资源/玩法数据/parts.json` 含 55 个室内 `PART_*` 与动态 `COL_PART_*` 同步）；渲染补齐（透明 pass / 逐节点 `OVERLAY_*` / 锚点点光与室内光照预设 / 灯上限 16 / per-item tint+emissive）。
-**M2 / M3 / M4 / M5 / M6 已完成（自动化与双向构建通过）；P1–P7 战斗 / 魔法 / 环境点燃 / 视觉升级已实施（2026-12-22）**：三系施法 / 强化通道 / 元素反应 / 玩家战斗 / 世界空间 VFX 与音效 / 正式 HUD 与暂停菜单（M2）；敌人 FSM、Knight 盾挡、风铃序列门、E 交互与宝珠日记、演出系统、队长信使长战、S1 谜题链、老磨盘 Boss、风车外景解放与 S1 净化（M3 风线样板）；S5 潮闸堡水位谜题 / 治水官 / 水车外景解放、S2 谜题链（楼板开口浮台 / 攀台石盘）/ 泥沼怪 Boss / S2 净化（M4 水线，含审查修复）；S6 传信火盆序列 / 守夜长火环战 / 火之宝珠、烽火塔外景解放态、S3 逐层烧藤蔓 / 干草风助燃 / 石桥升 3m、AshGuard 四灯破盾 / 二阶段熄灯重燃 / Liberate（M5 火线）。M6 主菜单 / 开场与终章字幕 / 村庄 4 NPC 对话 / 目标与 H 提示完成；P1 输入重映射 / 右键轻按蓄力 / 左键三段近战、P2 Tab 元素轮盘与模态时停、P3 环境可燃点+燃烧区、P4 基础弹体追踪、P5 法阵 glyph/Ribbon/施法编排、P6 死亡/状态/破盾碎片与反应 FOV/Bloom 瞬态已完成。
+**M2 / M3 / M4 / M5 / M6 已完成（自动化与双向构建通过）；P1–P7 战斗 / 魔法 / 环境点燃 / 视觉升级已实施（2026-12-22）；程序化配乐 6 首已接入（2026-12-24）**：三系施法 / 强化通道 / 元素反应 / 玩家战斗 / 世界空间 VFX 与音效 / 正式 HUD 与暂停菜单（M2）；敌人 FSM、Knight 盾挡、风铃序列门、E 交互与宝珠日记、演出系统、队长信使长战、S1 谜题链、老磨盘 Boss、风车外景解放与 S1 净化（M3 风线样板）；S5 潮闸堡水位谜题 / 治水官 / 水车外景解放、S2 谜题链（楼板开口浮台 / 攀台石盘）/ 泥沼怪 Boss / S2 净化（M4 水线，含审查修复）；S6 传信火盆序列 / 守夜长火环战 / 火之宝珠、烽火塔外景解放态、S3 逐层烧藤蔓 / 干草风助燃 / 石桥升 3m、AshGuard 四灯破盾 / 二阶段熄灯重燃 / Liberate（M5 火线）。M6 主菜单 / 开场与终章字幕 / 村庄 4 NPC 对话 / 目标与 H 提示完成；P1 输入重映射 / 右键轻按蓄力 / 左键三段近战、P2 Tab 元素轮盘与模态时停、P3 环境可燃点+燃烧区、P4 基础弹体追踪、P5 法阵 glyph/Ribbon/施法编排、P6 死亡/状态/破盾碎片与反应 FOV/Bloom 瞬态已完成；`bgm.h/.cpp` 代码合成 6 首循环配乐（标题/外景/室内/战斗/Boss/终章），`audio` 流式交叉淡化并按场景/战况/暂停自适应，无新增外部音频文件。
 
-> 状态同步：2026-12-22。项目整体状态见 `docs/项目现状.md`；已确认决策见 `docs/开工前评审纪要.md`；玩法计划见 `docs/下一步开发计划.md`；试玩问题与修复记录见 `docs/游戏测试问题汇总.md`。
+> 状态同步：2026-12-24。项目整体状态见 `docs/项目现状.md`；已确认决策见 `docs/开工前评审纪要.md`；玩法计划见 `docs/下一步开发计划.md`；试玩问题与修复记录见 `docs/游戏测试问题汇总.md`。项目整体状态见 `docs/项目现状.md`；已确认决策见 `docs/开工前评审纪要.md`；玩法计划见 `docs/下一步开发计划.md`；试玩问题与修复记录见 `docs/游戏测试问题汇总.md`。
 
 ## 快速开始
 
 1. VS 打开 `ThreeTower.slnx`，平台选 **x64**（工具集 v145），F5 运行（1280×720 + ImGui 面板）；或 MSBuild `ThreeTower.slnx /p:Configuration=Release /p:Platform=x64`。MinGW 可用 `powershell -ExecutionPolicy Bypass -File 代码\ThreeTower\x64\build_gcc.ps1`（glob 收集新增 `src/game/*.cpp`）。注意 `x64/` 被 `.gitignore` 忽略，clone 后需先构建，仓库里没有现成 exe。
 2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，109 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
-3. 游戏模式（M1c）：`ThreeTower.exe --game`（显示标题主菜单：新游戏 / 继续；若存在 `saves/save.json` 可继续恢复存档；`--new` 跳过主菜单从开场叙事开始新游戏、`--spawn` 直接出生）；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并打开正式菜单（继续 / 回到最近检查点 / 鼠标灵敏度 / 音效音量 / 退出）；H 开关底部操作提示；F3 切换调试信息面板（默认隐藏）。
-4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，224 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
+3. 游戏模式（M1c）：`ThreeTower.exe --game`（显示标题主菜单：新游戏 / 继续；若存在 `saves/save.json` 可继续恢复存档；`--new` 跳过主菜单从开场叙事开始新游戏、`--spawn` 直接出生）；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并打开正式菜单（继续 / 回到最近检查点 / 鼠标灵敏度 / 主音量（音效 + 配乐） / 退出）；H 开关底部操作提示；F3 切换调试信息面板（默认隐藏）。
+4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，271 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性 / 程序化配乐合成与选择），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
 
 ## 已实现
 
@@ -33,10 +33,11 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
   - `ignitable`：P3 环境可燃点规则与纯逻辑状态机（`Unlit→Burning→Ember→Scorched→Unlit`、水熄、风单跳扩散、燃烧区敌人 burn 刷新、瞬时状态不入档）。
   - `vfx`（P6 扩展）：死亡爆散/焦痕贴花（20s）、状态环境粒子、破盾碎片；会话反应 FOV/Bloom 瞬态通道。
   - `vfx_textures`：P5 CPU 程序化 4 层 512×512 法阵 glyph 生成（纯几何符文，无字体/GLB）。
-  - `audio`：轻量音效（WinMM `waveOut` 声部池 + 22kHz 单声道 WAV 自解码；22 个音效，未初始化 / 无音频设备时安全 no-op；CC0 + 1 个 CC BY 4.0，见 `资源/音效/CREDITS.md`）。
+  - `audio`：轻量音效（WinMM `waveOut` 声部池 + 22kHz 单声道 WAV 自解码；22 个音效，未初始化 / 无音频设备时安全 no-op；CC0 + 1 个 CC BY 4.0，见 `资源/音效/CREDITS.md`）与程序化配乐流式播放（独立 waveOut 设备、8×1536 缓冲轮转、1.2s 交叉淡化、分级压低）。
+  - `bgm`：C++ 代码合成 6 首 22050Hz 单声道循环曲目（Title 雾中三塔 / Overworld 麦溪晨风 / Ruins 尘封回廊 / Combat 蚀影来袭 / Boss 塔心守卫 / Ending 三塔重明，15.2–26.7s），多音色/鼓组合成、尾音回绕无缝循环、峰值归一；`selectBgmTrack` 纯逻辑按标题/叙事/场景/Boss/战斗/解放进度选曲。
   - `hud`：正式 HUD——生命心 / 元素宝珠 + 冷却环 / 蓄力通道条 / Boss 顶部血条与阶段提示 / 敌人头顶血条与状态点 / 伤害与状态飘字 / 全屏闪光 / 受击红边 / 操作提示（约 30s 后淡出）/ 暂停菜单（可交互，含设置）；F3 调试信息面板默认隐藏。
   - `session`：60Hz 固定步长；懒加载室内场景与 0.35s 渐黑往返；checkpoint 自动存读档、坠落回最近 checkpoint；室内 7 锚点点光与光照预设、`OverlayState`/`nodeTints` 写入 `FrameState`、按场景更新 Actor（`Idle_loop`）；越肩第三人称跟随相机（目标=头顶 1.35m 向右肩偏移，室外 1.15m / 室内 0.65m，距离 4.6m 可滚轮 3–12m，室外高度图避障 / 室内 `raycast` 避墙）；施法从角色右手前方发出并收敛到屏幕准星世界瞄准点；`GLFW_CURSOR_DISABLED` 捕获鼠标；切场景 / 重生后移动锁直到松开方向键；门 / 出口触发锁存；切场景与重获焦点时解绑窗口 IME（中文输入法不再吞键）；元素连携（水火蒸发 +0.5 心清状态 / 风助火势把灼烧蔓延到 4m 内干燥敌人）与普通敌人近战前摇收缩红环预警；Esc 暂停菜单；复用 Nexo 蒙皮（`Idle`/`Walk`/`Run` 均为循环 clip，会话中按移动切换 `Run` 或 `Idle`）。
-  - `selftest`：`--game-selftest` 无窗口自检（224 项，含 M5 火线序列 / 动态 COL / AshGuard / 元素连携 / M6 菜单叙事对话 / P1 手势与近战 / P2 轮盘 / P3 环境点燃 / P4 追踪 / P5/P6 视觉与 FOV-Bloom / PT-01/03/04/05/06 回归）。
+  - `selftest`：`--game-selftest` 无窗口自检（271 项，含 M5 火线序列 / 动态 COL / AshGuard / 元素连携 / M6 菜单叙事对话 / P1 手势与近战 / P2 轮盘 / P3 环境点燃 / P4 追踪 / P5/P6 视觉与 FOV-Bloom / 程序化配乐 / PT-01/03/04/05/06 回归）。
 - **主角 Nexo**：GPU 蒙皮 `Idle / Walk / Run`（加载时统一标记为循环，避免移动超过 clip 时长后停在末帧）；查看器模式下 WASD 在固定 z=10 平面移动；`--game` 模式由 `PlayerController` 驱动贴地 / 跳跃 / 相机。
 - **敌人（阶段 B 多蒙皮）**：`SkinnedInstance` 每实例独立骨架 / TBO / 播放状态；`loadSkinned()` 加载全部蒙皮网格与顶点色；`play()` 按名切 clip；`updateSkinned()` 循环 `*_loop`、一次性 clip 停末帧置 `finished`；`ANCHOR_*` 每帧随骨骼重算。
 - **ImGui 面板**：机位、显隐、建筑 / 堡垒状态、水位、光照、角色、敌人动画与覆盖层开关。
@@ -66,7 +67,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 - 角色与 7 个敌人：关节数、网格数、clip 名与时长、采样无 NaN、`Idle/Walk/Run` 循环标志与超过两个周期仍持续播放、`Idle_loop` 首尾一致、一次性 clip 停末帧、锚点随骨骼位移
 - 无 GL 错误；输出 23 张 1280×720 截图（共 109 项 PASS）
 
-## 玩法自检（`--game-selftest`，无窗口，224 项）
+## 玩法自检（`--game-selftest`，无窗口，271 项）
 
 覆盖 M1a 地形与角色控制、M1b 碰撞/场景/存档、M1c 渲染补齐、M2–M6 战斗与三线谜题/Boss/叙事对话、P1–P6 轮盘/近战/环境点燃/追踪/扩展 VFX，以及 PT-01/03/04/05/06 试玩问题回归：
 
@@ -84,6 +85,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 - **P1**：输入 15 个 Action（LMB=普攻 / RMB=元素魔法 / Tab 与 1–4 轮盘模态键）；`player.json.melee` 校验与负向拒绝；RMB tap/hold 阈值边界/无宝珠回落/取消不补发；LMB 单发/按住不连打/连段与重置/弧与 LOS/自动转向/Knight 盾挡/Shade other 计数/无敌与伤害门/第三段伤害与击退/通道不被打断
 - **M6**：对话框 / 叙事句 / 4 个户外 NPC 交互 / 11 条日记覆盖与校验；无存档主菜单禁继续 + 新游戏写档与开场 3 句；存档检测与继续；对话 1/2 选项、reply 与关闭；H 提示开关；目标提示进度；三塔解放只触发一次终章并写 `m6:finale`
 - **PT 回归**：S6 台地支撑与侧向阻挡、S5 落水与浮桥通行、`MoveGate` 移动锁与重生锁、`VfxSystem` 生命周期与确定性、`ProjectileImpactEvent` 三态、20 贴图 + 22 音效资源完整性、音频未初始化 no-op
+- **BGM**：6 首代码合成配乐确定性 / 非静音 / 峰值归一 / 循环接缝 / 校验和互异；场景选择优先级（标题 > 终章 > 开场 > Boss > 战斗 > 全解放外景 > 外景 > 室内）；未初始化 BGM API 安全 no-op；会话开场/外景/室内/返回标题映射
 
 > 断言清单以 `--game-selftest` 实际输出为准；模块职责与各项状态见 `docs/项目现状.md`。
 
@@ -107,10 +109,11 @@ ThreeTower/
 │       ├── save.h/.cpp     版本化 JSON 存档（原子写 / 坏档回退）
 │       ├── glbscan.h/.cpp  无 GL glb 元数据/锚点 extras/COL/alphaMode 扫描（自检）
 │       ├── vfx.h/.cpp      世界空间 VFX 运行时（粒子 / 冲击环 / 光束 / 飘字 / 震屏 / 顿帧 / 闪光）
-│       ├── audio.h/.cpp    轻量音效（waveOut + WAV）
+│       ├── audio.h/.cpp    轻量音效（waveOut + WAV）+ 配乐流式播放（交叉淡化 / 压低）
+│       ├── bgm.h/.cpp      程序化配乐（6 首代码合成循环曲目 + 场景选曲）
 │       ├── hud.h/.cpp      正式 HUD（血条 / 飘字 / 冷却环 / 暂停菜单 / F3 调试面板）
 │       ├── session.h/.cpp  游戏会话：输入、固定步长、场景切换、存档、OverlayState/tint、光照预设、越肩跟随相机、VFX/音效、Nexo 动画、HUD
-│       └── selftest.h/.cpp --game-selftest 无窗口自检（224 项）
+│       └── selftest.h/.cpp --game-selftest 无窗口自检（271 项）
 ├── 资源/玩法数据/     scenes.json、parts.json（55 个室内 PART_*）、spells.json、reactions.json、
 │                      enemies.json、player.json、targets.json、puzzles.json、texts.json
 ├── 资源/特效/         20 张 CC0 VFX 贴图（256×256 PNG）+ CREDITS.md
@@ -124,7 +127,7 @@ ThreeTower/
 - 查看器模式角色仍固定在 z=10 平面（仅 `--game` 使用新控制器）
 - M7 调试与收尾（F1/F4/F5/F6/F12 调试键与全流程自检等，见 `docs/下一步开发计划.md`）
 - 人工完整实机通关走图与长时试玩验收（自动化自检、MSVC/MinGW 双向构建已通过）
-- 音频仅覆盖短音效（无 BGM / 环境音循环；D3 其余暂缓）
+- 音频已覆盖 22 个短音效 + 6 首代码合成程序化配乐（无外部配乐文件）；尚未做人工听感验收，环境音循环仍暂缓（D3 其余部分）
 - 未完成人工全流程实机通关与 S4 barrel 实机燃烧区输入验证（headless 与局部真实窗口覆盖）
 
 ## 模型更新兼容约定

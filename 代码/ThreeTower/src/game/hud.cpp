@@ -460,7 +460,7 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
     ImGui::SetNextItemWidth(210.0f);
     ImGui::SliderFloat("鼠标灵敏度", &snap.mouseSensitivity, 0.3f, 2.5f, "%.2f");
     ImGui::SetNextItemWidth(210.0f);
-    ImGui::SliderFloat("音效音量", &snap.masterVolume, 0.0f, 1.0f, "%.2f");
+    ImGui::SliderFloat("主音量（音效 + 配乐）", &snap.masterVolume, 0.0f, 1.0f, "%.2f");
     ImGui::SetNextItemWidth(210.0f);
     ImGui::SliderFloat("视野 FOV", &snap.fovDeg, 30.0f, 75.0f, "%.0f");
     ImGui::Checkbox("反转 Y 轴", &snap.invertY);
