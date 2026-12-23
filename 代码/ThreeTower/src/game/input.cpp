@@ -63,6 +63,12 @@ void InputState::update(const std::array<bool, kActionCount>& raw)
     }
 }
 
+void InputState::update(const std::array<bool, kActionCount>& raw, glm::vec2 moveAxis)
+{
+    update(raw);
+    move_ = moveAxis;
+}
+
 void InputState::poll(GLFWwindow* window, bool gameplayEnabled)
 {
     if (!window || !gameplayEnabled) {
@@ -79,13 +85,11 @@ void InputState::poll(GLFWwindow* window, bool gameplayEnabled)
     for (std::size_t i = 0; i < kActionCount; ++i)
         raw[i] = readRaw(window, static_cast<Action>(i));
 
-    update(raw);
-
     const float dx = (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS ? 1.0f : 0.0f) -
                      (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS ? 1.0f : 0.0f);
     const float dy = (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS ? 1.0f : 0.0f) -
                      (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS ? 1.0f : 0.0f);
-    move_ = glm::vec2(dx, dy);
+    update(raw, glm::vec2(dx, dy));
 }
 
 void InputState::consumeEdges()

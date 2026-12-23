@@ -1863,11 +1863,14 @@ void GameSession::showToast(const std::string& text, float duration, int priorit
     saveToastText_ = text;
     saveToast_ = duration;
     saveToastPriority_ = priority;
+    lastToastText_ = text;
+    lastToastTime_ = duration;
 }
 
 void GameSession::setCursorCaptured(GLFWwindow* window, bool captured)
 {
     cursorCaptured_ = captured;
+    if (agentInputActive_) return;   // Agent 模式使用虚拟相机/输入，不改真实光标
     if (!window) return;
     if (captured) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
@@ -2400,7 +2403,12 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     }
 
     // ---- input sampling ----
-    input_.poll(window, true);
+    if (agentInputActive_) {
+        input_.update(agentRaw_, agentMove_);
+        agentRaw_.fill(false);   // 按住语义：调用方每帧重新写入；边沿在本帧消费
+    } else {
+        input_.poll(window, true);
+    }
     // C7：设置变更 debounce 写盘（暂停菜单拖动滑块时 0.4s 内合并）。
     if (settingsDirty_) {
         settingsSaveTimer_ -= dt;
@@ -2523,6 +2531,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
     // ---- P2/C4：Tab 元素轮盘（按 Tab 打开并冻结世界，再按 Tab / 4 / Esc 取消；1/2/3 选元素立即提交）----
     auto recenterCursor = [&]() {
+        if (agentInputActive_) { skipMouse_ = true; return; }
         if (!cursorCaptured_) return;
         int ww = 0, wh = 0;
         glfwGetWindowSize(window, &ww, &wh);
@@ -2616,7 +2625,13 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         if (transitionCooldown_ > 0.0f) transitionCooldown_ = std::max(0.0f, transitionCooldown_ - dt);
 
         // ---- mouse look (kept active during fade so the captured cursor stays centered) ----
-        if (cursorCaptured_) {
+        if (agentInputActive_) {
+            // Agent 模式：相机角度由 PlaytestAgent 以世界瞄准/移动方向直接给出（等价鼠标视角）。
+            if (agentLook_) {
+                camYaw_ = agentYaw_;
+                camPitch_ = std::clamp(agentPitch_, -0.75f, 1.15f);
+            }
+        } else if (cursorCaptured_) {
             int ww = 0, wh = 0;
             glfwGetWindowSize(window, &ww, &wh);
             const double cx = double(ww) * 0.5;

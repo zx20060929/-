@@ -157,6 +157,7 @@ public:
     const CombatSnapshot& snapshot() const { return snapshot_; }
     const ActorRuntime& actors() const { return actors_; }
     ActorRuntime& actors() { return actors_; }
+    const std::vector<ReactionTarget>& targets() const { return targets_; }
     std::vector<ReactionEvent> drainReactionEvents();
     std::vector<EnemyHitEvent> drainEnemyHitEvents();
     std::vector<ProjectileImpactEvent> drainProjectileImpactEvents();

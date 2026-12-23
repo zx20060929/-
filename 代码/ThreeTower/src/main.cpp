@@ -34,6 +34,7 @@
 #include "scene.h"
 #include "post.h"
 #include "game/session.h"
+#include "game/agent.h"
 #include "game/selftest.h"
 #include "game/glbscan.h"
 
@@ -543,6 +544,8 @@ int main(int argc, char** argv)
     bool hasSpawn = false;
     bool fpsLog = false;
     bool bgmExport = false;
+    bool agentMode = false;
+    int agentPort = 8765;
     float spawnX = 0.0f, spawnY = 0.0f;
     std::string savePathOverride;
     std::string shotDir = "selftest_shots";
@@ -553,6 +556,10 @@ int main(int argc, char** argv)
             if (i + 1 < argc && argv[i + 1][0] != '-') shotDir = argv[++i];
         } else if (std::strcmp(argv[i], "--game") == 0) {
             gameMode = true;
+        } else if (std::strcmp(argv[i], "--agent") == 0) {
+            agentMode = true;
+        } else if (std::strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            agentPort = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--game-selftest") == 0) {
             gameSelftest = true;
         } else if (std::strcmp(argv[i], "--playtrace") == 0) {
@@ -574,6 +581,18 @@ int main(int argc, char** argv)
             hasSpawn = true;
             i += 2;
         }
+    }
+
+    if (agentMode) {
+        if (agentPort < 1 || agentPort > 65535) {
+            std::fprintf(stderr, "--port must be in [1,65535]\n");
+            return 1;
+        }
+        if (selftest || gameSelftest || bgmExport) {
+            std::fprintf(stderr, "--agent cannot be combined with selftest/bgm-export modes\n");
+            return 1;
+        }
+        gameMode = true;   // Agent 模式复用完整游戏会话与渲染管线
     }
 
     // Headless BGM audition export: synthesize all tracks to WAV and exit (no GL/window).
@@ -623,7 +642,8 @@ int main(int argc, char** argv)
     if (gameMode && !selftest) {
         fs::path rt = findAssetRoot();
         if (rt.empty()) { std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n"); return 1; }
-        fs::path savePath = savePathOverride.empty() ? (rt / L"saves" / L"save.json") : fs::path(savePathOverride);
+        fs::path defaultSave = agentMode ? (rt / L"saves" / L"agent_save.json") : (rt / L"saves" / L"save.json");
+        fs::path savePath = savePathOverride.empty() ? defaultSave : fs::path(savePathOverride);
         std::string gerr;
         if (!gameSession.init(rt, savePath, newGame, hasSpawn, spawnX, spawnY, gerr)) {
             std::fprintf(stderr, "game init failed: %s\n", gerr.c_str());
@@ -637,7 +657,7 @@ int main(int argc, char** argv)
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-    glfwWindowHint(GLFW_VISIBLE, selftest ? GLFW_FALSE : GLFW_TRUE);
+    glfwWindowHint(GLFW_VISIBLE, (selftest || agentMode) ? GLFW_FALSE : GLFW_TRUE);
 
     const int winW = 1280, winH = 720;
     GLFWwindow* window = glfwCreateWindow(winW, winH, "ThreeTowers | 三塔之村 · OpenGL 4.5", nullptr, nullptr);
@@ -655,7 +675,7 @@ int main(int argc, char** argv)
         if (focused) disableWindowIme(w);
     });
 #endif
-    glfwSwapInterval(selftest ? 0 : 1);
+    glfwSwapInterval((selftest || agentMode) ? 0 : 1);
     if (!gladLoadGL((GLADloadfunc)glfwGetProcAddress)) {
         std::fprintf(stderr, "gladLoadGL failed\n");
         return 1;
@@ -1277,6 +1297,80 @@ int main(int argc, char** argv)
         gameSession.syncCamera(view.cam.target, view.cam.yaw, view.cam.pitch, view.cam.dist);
     }
 
+    // ------------------------------------------------------------ game frame (--game / --agent 共用)
+    auto stepGameFrame = [&](float gameDt, bool advance, const std::string& shotPath) -> bool {
+        glfwPollEvents();
+        glfwGetFramebufferSize(window, &fbW, &fbH);
+        if (fbW <= 0 || fbH <= 0) return false;
+        const float animDt = advance ? gameDt : 0.0f;
+        if (!gameSession.worldFrozenForRender()) view.animTime += animDt;
+        if (view.clean[0]) view.angleWindmill += animDt * 0.65f;
+        if (view.clean[1]) view.angleWatermill += animDt * 0.55f;
+        view.angleVane += animDt * 0.35f;
+
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        if (advance) {
+            gameSession.update(window, renderer, gameDt);
+            gameSession.drawHud();
+            if (gameSession.quitRequested()) glfwSetWindowShouldClose(window, GLFW_TRUE);
+        } else {
+            gameSession.drawHud();   // 截图命令：仅按当前状态重绘一帧，不推进模拟
+        }
+        ImGui::Render();
+        gameSession.syncCamera(view.cam.target, view.cam.yaw, view.cam.pitch, view.cam.dist);
+
+        post.exposure = view.exposure;
+        post.bloomIntensity = view.bloomIntensity * gameSession.bloomIntensityScale();
+        post.bloomEnabled = view.bloom;
+        const bool postReady = ensurePostTargets(post, fbW, fbH);
+        FrameState st = makeFrameState(view, fbW, fbH, post, gameSession.effectiveFovDeg());
+        gameSession.applyFrameState(st);
+        drawSceneFrame(renderer, scene, post, st, postReady, fbW, fbH);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+        bool shotOk = true;
+        if (!shotPath.empty()) {
+            std::error_code sec;
+            std::u8string u8;
+            u8.reserve(shotPath.size());
+            for (unsigned char ch : shotPath) u8.push_back(static_cast<char8_t>(ch));
+            fs::path p(u8);
+            if (p.has_parent_path()) fs::create_directories(p.parent_path(), sec);
+            shotOk = captureFrame(fbW, fbH, p.string());
+        }
+        glfwSwapBuffers(window);
+        return shotOk;
+    };
+
+    if (agentMode) {
+        game::PlaytestAgent agent(gameSession, stepGameFrame, agentPort);
+        std::string aerr;
+        if (!agent.listen(aerr)) {
+            std::fprintf(stderr, "agent listen failed: %s\n", aerr.c_str());
+            renderer.releaseScene(scene);
+            renderer.shutdown();
+            post.shutdown();
+            ImGui_ImplOpenGL3_Shutdown();
+            ImGui_ImplGlfw_Shutdown();
+            ImGui::DestroyContext();
+            glfwDestroyWindow(window);
+            glfwTerminate();
+            return 1;
+        }
+        const int rc = agent.serve();
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext();
+        renderer.releaseScene(scene);
+        renderer.shutdown();
+        post.shutdown();
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return rc;
+    }
+
     // ------------------------------------------------------------ interactive loop
     double lastT = glfwGetTime();
     double fpsAccum = 0.0;
@@ -1286,6 +1380,30 @@ int main(int argc, char** argv)
         glfwPollEvents();
         glfwGetFramebufferSize(window, &fbW, &fbH);
         if (fbW <= 0 || fbH <= 0) { glfwWaitEvents(); continue; }
+
+        if (gameMode) {
+            double gameNow = glfwGetTime();
+            float gameDt = static_cast<float>(gameNow - lastT);
+            lastT = gameNow;
+            if (gameDt > 0.1f) gameDt = 0.1f;
+            if (!stepGameFrame(gameDt, true, std::string())) { glfwWaitEvents(); continue; }
+            if (fpsLog) {
+                fpsAccum += gameDt;
+                fpsFrames++;
+                if (gameDt > fpsMaxDt) fpsMaxDt = gameDt;
+                if (fpsAccum >= 2.0) {
+                    std::printf("[fps] avg=%.1f avgMs=%.2f maxMs=%.2f frames=%d\n",
+                                static_cast<double>(fpsFrames) / fpsAccum,
+                                fpsAccum * 1000.0 / static_cast<double>(fpsFrames > 0 ? fpsFrames : 1),
+                                fpsMaxDt * 1000.0, fpsFrames);
+                    std::fflush(stdout);
+                    fpsAccum = 0.0;
+                    fpsMaxDt = 0.0;
+                    fpsFrames = 0;
+                }
+            }
+            continue;
+        }
 
         double now = glfwGetTime();
         float dt = (float)(now - lastT);

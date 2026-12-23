@@ -105,7 +105,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <AdditionalLibraryDirectories>$(ProjectDir)third_party\glfw\lib-vc2022;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>glfw3dll.lib;opengl32.lib;imm32.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>glfw3dll.lib;opengl32.lib;imm32.lib;winmm.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>
@@ -184,6 +184,7 @@
     <ClCompile Include="src\game\wheel.cpp" />
     <ClCompile Include="src\game\ignitable.cpp" />
     <ClCompile Include="src\game\session.cpp" />
+    <ClCompile Include="src\game\agent.cpp" />
     <ClCompile Include="src\game\selftest.cpp" />
     <ClCompile Include="third_party\glad\src\gl.c" />
     <ClCompile Include="third_party\imgui\imgui.cpp" />
@@ -222,6 +223,7 @@
     <ClInclude Include="src\game\wheel.h" />
     <ClInclude Include="src\game\ignitable.h" />
     <ClInclude Include="src\game\session.h" />
+    <ClInclude Include="src\game\agent.h" />
     <ClInclude Include="src\game\selftest.h" />
     <ClInclude Include="third_party\stb\stb_image.h" />
     <ClInclude Include="third_party\stb\stb_image_write.h" />

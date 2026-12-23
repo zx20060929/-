@@ -49,8 +49,13 @@ float cameraShoulderBeforeHit(const CollisionWorld& collision, const glm::vec3& 
 float cameraSphereDistance(const CollisionWorld& collision, const glm::vec3& origin,
                            const glm::vec3& dir, float maxDist, float radius);
 
+class PlaytestAgent;
+struct PlaytestAgentImpl;
+
 class GameSession {
 public:
+    friend class PlaytestAgent;
+    friend struct PlaytestAgentImpl;
     // CPU-only init before GL: terrain, world data (scenes.json / parts.json), save file.
     bool init(const std::filesystem::path& assetRoot, const std::filesystem::path& savePath,
               bool startNew, bool hasSpawn, float spawnX, float spawnY, std::string& error);
@@ -359,6 +364,16 @@ private:
     // 提示条与通知：notice 带 6s 超时且成功写档即清空；toast 按优先级避免死亡提示被自动存档覆盖。
     void setSaveNotice(const std::string& text);
     void showToast(const std::string& text, float duration, int priority);
+
+    // ---- Agent 测试模式（PlaytestAgent）：虚拟输入取代 GLFW 轮询；其余逻辑完全复用 update ----
+    bool agentInputActive_ = false;
+    std::array<bool, kActionCount> agentRaw_{};
+    glm::vec2 agentMove_{0.0f, 0.0f};
+    bool agentLook_ = false;
+    float agentYaw_ = 0.0f;
+    float agentPitch_ = 0.0f;
+    std::string lastToastText_;
+    float lastToastTime_ = 0.0f;
 
     Terrain terrain_;
     World world_;

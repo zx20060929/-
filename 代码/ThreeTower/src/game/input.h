@@ -73,6 +73,8 @@ public:
     // 供 --game-selftest 与 poll 共用的纯逻辑入口：raw[i] 为各 Action 当前是否按下。
     // 不接触 GLFW，可 headless 测试。
     void update(const std::array<bool, kActionCount>& raw);
+    // Agent 测试模式：同时注入相机相对移动轴（x = D-A，y = W-S，未归一化）。
+    void update(const std::array<bool, kActionCount>& raw, glm::vec2 moveAxis);
 
     // 清除 pressed/released 边沿（held 保留）。固定步长循环里第一个 tick 消费完边沿后调用。
     void consumeEdges();
