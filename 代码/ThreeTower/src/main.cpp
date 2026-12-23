@@ -5,6 +5,7 @@
 // CLI:
 //   ThreeTower.exe                     : interactive viewer
 //   ThreeTower.exe --selftest [outDir] : render preset screenshots, validate asset stats, exit
+//   ThreeTower.exe --bgm-export [dir]  : synthesize the 6 BGM tracks to WAV files and exit
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -38,10 +39,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -49,6 +52,39 @@
 namespace fs = std::filesystem;
 
 static int g_failures = 0;
+
+// 写 16-bit 单声道 PCM WAV（用于 --bgm-export 试听导出）。
+static bool writeWavMono16(const fs::path& path, int sampleRate, const std::vector<int16_t>& samples)
+{
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    auto w16 = [&](uint16_t v) {
+        const char b[2] = {static_cast<char>(v & 0xffu), static_cast<char>((v >> 8) & 0xffu)};
+        f.write(b, 2);
+    };
+    auto w32 = [&](uint32_t v) {
+        const char b[4] = {static_cast<char>(v & 0xffu), static_cast<char>((v >> 8) & 0xffu),
+                           static_cast<char>((v >> 16) & 0xffu), static_cast<char>((v >> 24) & 0xffu)};
+        f.write(b, 4);
+    };
+    const uint32_t dataBytes = static_cast<uint32_t>(samples.size() * sizeof(int16_t));
+    f.write("RIFF", 4);
+    w32(36u + dataBytes);
+    f.write("WAVE", 4);
+    f.write("fmt ", 4);
+    w32(16u);
+    w16(1u);
+    w16(1u);
+    w32(static_cast<uint32_t>(sampleRate));
+    w32(static_cast<uint32_t>(sampleRate * 2));
+    w16(2u);
+    w16(16u);
+    f.write("data", 4);
+    w32(dataBytes);
+    if (dataBytes > 0)
+        f.write(reinterpret_cast<const char*>(samples.data()), static_cast<std::streamsize>(dataBytes));
+    return f.good();
+}
 
 #ifdef _WIN32
 // PT-02：把游戏窗口的输入法上下文解绑。这样中文输入法驻留时 WASD/空格/F2/Esc 不会被吞，
@@ -506,9 +542,11 @@ int main(int argc, char** argv)
     bool newGame = false;
     bool hasSpawn = false;
     bool fpsLog = false;
+    bool bgmExport = false;
     float spawnX = 0.0f, spawnY = 0.0f;
     std::string savePathOverride;
     std::string shotDir = "selftest_shots";
+    std::string bgmExportDir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--selftest") == 0) {
             selftest = true;
@@ -527,12 +565,48 @@ int main(int argc, char** argv)
             savePathOverride = argv[++i];
         } else if (std::strcmp(argv[i], "--fpslog") == 0) {
             fpsLog = true;
+        } else if (std::strcmp(argv[i], "--bgm-export") == 0) {
+            bgmExport = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') bgmExportDir = argv[++i];
         } else if (std::strcmp(argv[i], "--spawn") == 0 && i + 2 < argc) {
             spawnX = std::strtof(argv[i + 1], nullptr);
             spawnY = std::strtof(argv[i + 2], nullptr);
             hasSpawn = true;
             i += 2;
         }
+    }
+
+    // Headless BGM audition export: synthesize all tracks to WAV and exit (no GL/window).
+    if (bgmExport) {
+        const fs::path outDir = bgmExportDir.empty() ? fs::path("bgm_preview") : fs::path(bgmExportDir);
+        std::error_code ec;
+        fs::create_directories(outDir, ec);
+        if (ec) {
+            std::fprintf(stderr, "bgm export: cannot create directory %s: %s\n", outDir.string().c_str(),
+                         ec.message().c_str());
+            return 1;
+        }
+        const std::vector<game::BgmClip> lib = game::synthesizeBgmLibrary();
+        int exported = 0;
+        for (int i = 1; i < static_cast<int>(game::BgmTrack::Count); ++i) {
+            const game::BgmTrack tr = static_cast<game::BgmTrack>(i);
+            const game::BgmTrackInfo& info = game::bgmTrackInfo(tr);
+            const game::BgmClip& clip = lib[static_cast<size_t>(i)];
+            char name[64];
+            std::snprintf(name, sizeof(name), "%02d_%s.wav", i, info.id);
+            const fs::path outPath = outDir / name;
+            if (clip.samples.empty() || !writeWavMono16(outPath, clip.sampleRate, clip.samples)) {
+                std::fprintf(stderr, "bgm export failed: %s\n", outPath.string().c_str());
+                continue;
+            }
+            ++exported;
+            std::printf("[bgm] %s (%s, %.2fs) -> %s\n", info.name, info.id,
+                        static_cast<double>(clip.frames) / static_cast<double>(clip.sampleRate),
+                        outPath.string().c_str());
+        }
+        std::printf("bgm export: %d/%d WAV files written to %s\n", exported, game::kBgmTrackCount,
+                    outDir.string().c_str());
+        return exported == game::kBgmTrackCount ? 0 : 1;
     }
 
     // Headless gameplay self-test (no window / GL required).

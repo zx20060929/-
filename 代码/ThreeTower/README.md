@@ -13,6 +13,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，109 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
 3. 游戏模式（M1c）：`ThreeTower.exe --game`（显示标题主菜单：新游戏 / 继续；若存在 `saves/save.json` 可继续恢复存档；`--new` 跳过主菜单从开场叙事开始新游戏、`--spawn` 直接出生）；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并打开正式菜单（继续 / 回到最近检查点 / 鼠标灵敏度 / 主音量（音效 + 配乐） / 退出）；H 开关底部操作提示；F3 切换调试信息面板（默认隐藏）。
 4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，271 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性 / 程序化配乐合成与选择），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
+5. 试听配乐（无窗口）：`ThreeTower.exe --bgm-export bgm_preview`，生成 6 首 WAV（`01_title.wav` … `06_ending.wav`，16-bit 单声道 22050Hz PCM）到 `bgm_preview/`，可直接用系统播放器打开；也可带目录参数指定输出位置。
 
 ## 已实现
 

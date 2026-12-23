@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 配乐试听导出（`--bgm-export [dir]`）
+
+- **无窗口试听导出**：`代码/ThreeTower/src/main.cpp` 新增 `--bgm-export [dir]`，在创建窗口 / GLFW 前直接调用 `synthesizeBgmLibrary()`，把 6 首配乐写成 16-bit 单声道 22050Hz PCM WAV：`01_title.wav`、`02_overworld.wav`、`03_ruins.wav`、`04_combat.wav`、`05_boss.wav`、`06_ending.wav`（默认输出 `bgm_preview/`，可指定目录）；打印曲名 / 时长 / 路径，写完退出。不依赖资产 / GL / 音频设备，方便直接用系统播放器试听。
+- **文档**：`代码/ThreeTower/README.md` 快速开始补充试听命令；`docs/项目现状.md` 运行约定补充 `--bgm-export [dir]`。
+- **改了哪些路径**：`代码/ThreeTower/src/main.cpp`、`代码/ThreeTower/README.md`、`docs/{CHANGELOG.md,项目现状.md}`。
+- **验证**：MinGW g++ 与 MSVC `Release|x64` 构建通过；两套二进制 `--bgm-export <dir>` 均 6/6 WAV（`file` 校验为 RIFF/WAVE PCM 16 bit mono 22050 Hz，约 0.67–1.18 MB/首）；`--game-selftest` 271 PASS / 0 failure(s)；`--selftest selftest_shots` 23 图 / 109 PASS / 0 failure(s)。
+
 ## 2026-12-24 · feat: 程序化配乐（6 首代码合成曲目 + 场景自适应切换）
 
 - **代码合成（无外部音频资源）**：新增 `代码/ThreeTower/src/game/bgm.h/.cpp`（登记 `ThreeTower.vcxproj` / `.filters`）。C++ 直接合成 22050Hz 单声道 16-bit PCM，6 首确定性循环曲目：`title` 雾中三塔（D 小调 72 BPM / 26.7s）、`overworld` 麦溪晨风（G 大调 100 BPM / 19.2s）、`ruins` 尘封回廊（A 小调 84 BPM / 22.9s）、`combat` 蚀影来袭（E 小调 126 BPM / 15.2s）、`boss` 塔心守卫（D 和声小调 142 BPM / 20.3s）、`ending` 三塔重明（C 大调 88 BPM / 21.8s）。合成器含 Pad / Strings / Choir / Flute / Bell / Pluck / Bass / Brass / Arp / Sine 音色与 Kick / Snare / Hat / Shaker / Rim / Tom / Crash 鼓组；尾音越界回绕到开头实现无缝循环，DC 去除 + 峰值归一 0.86（约 3.5MB 内存，不新增二进制资产）。
