@@ -34,6 +34,11 @@ constexpr float kReactionPunchDuration = 0.45f;   // 峰值后平滑回落到用
 constexpr float kReactionPunchCooldown = 0.12f;   // 连续反应触发最小间隔（防刷屏/叠加）
 constexpr float kShoulderOffset = 1.15f;          // 越肩相机：室外目标点向右肩侧偏移（米）
 constexpr float kShoulderOffsetIndoor = 0.65f;    // 室内收窄，避免相机贴墙
+constexpr float kCameraNearMargin = 0.40f;        // 与透视投影 near=0.4 对齐，避免近裁剪面切墙
+constexpr float kCameraProbeRadius = 0.40f;       // 相机防穿墙球半径（米）
+constexpr float kCameraTargetMargin = 0.42f;      // 越肩目标点离墙余量（米）
+constexpr float kCameraMinDistance = 0.10f;       // 最小相机距离，避免 lookAt(eye,target) 重合
+constexpr float kCameraPlayerHideDist = 0.85f;    // 镜头贴脸时隐藏角色，避免看到模型内部
 
 glm::vec2 horizontal2(const glm::vec3& a, const glm::vec3& b)
 {
@@ -465,6 +470,19 @@ void GameSession::refreshPartPoses()
     }
 }
 
+void GameSession::restoreWatermillLiftIfNeeded(const glm::vec3& spawnPos)
+{
+    if (activeScene_ != "scene_watermill") return;
+    if (!puzzles_.isSolved("S2_well")) return;
+    // 一层入口 / 检查点 01 在 z=0，二层平台在 z=7；只在玩家位于一层时把浮台降回登船位。
+    if (spawnPos.z >= 3.0f) return;
+    const std::string part = "PART_WatermillInt_FloatPlatform";
+    partTweens_.erase(part);
+    partPulses_.erase(part);
+    pendingColDisable_.erase(part);
+    setPartValue(part, 0.4815f);   // 与 S2_trough / S2_lift_down 的浮台停靠值一致
+}
+
 bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosave, std::string& error)
 {
     error.clear();
@@ -607,6 +625,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     applyPuzzleEffects(true);
     syncLinkedParts();
     syncTideLevel();
+    if (indoor) restoreWatermillLiftIfNeeded(player_.state().pos);
     syncSceneVisualState();
     // M3 E 交互点：解析当前场景交互锚点（含可选 offset）或 M6 数据化世界坐标 position。
     sceneInteractions_.clear();
@@ -689,6 +708,7 @@ void GameSession::returnToTitleFromEnding()
     settingsDirty_ = false;
     pendingEndingTitle_ = false;
     endingSummary_ = false;
+    endingSummaryTime_ = 0.0f;
     titleMenu_ = true;
     paused_ = false;
     hasSaveFile_ = true;
@@ -724,6 +744,9 @@ void GameSession::triggerRespawn(const std::string& toastText)
     pendingColDisable_.clear();
     for (bool& shown : ashLampToastShown_) shown = false;
     puzzles_.resetUnsolved(save_.solvedPuzzles);
+    // 已解谜题需要重新排队其效果，否则 applyPuzzleEffects(true) 没有可恢复项，
+    // 死亡时正在补间的门/浮台可能停在半途（如 S2 浮台停二层后回一层）。
+    puzzles_.restoreScene(activeScene_);
     applyPuzzleEffects(true);
     syncTideLevel();   // 未解水位谜题复位到 counterMin（并写档），浮桥/水面同步回落
     syncSceneVisualState();
@@ -749,6 +772,7 @@ void GameSession::triggerRespawn(const std::string& toastText)
             ok = anchorPosition(activeScene_, anchor, spawn);
         }
         if (!ok) spawn = glm::vec3(0.0f, 0.0f, 0.0f);
+        restoreWatermillLiftIfNeeded(spawn);
         beginTransition(activeScene_, anchor, spawn, kYawNorth, true);
     } else {
         glm::vec3 spawn(0.0f, 0.0f, terrain_.heightAt(0.0f, 0.0f));
@@ -964,6 +988,31 @@ void GameSession::updateActiveActors(float dt)
             }
         }
         renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
+    }
+    applyCameraOcclusion();
+}
+
+void GameSession::applyCameraOcclusion()
+{
+    if (!scene_ || !cameraInit_) return;
+    const glm::vec3 dir(std::cos(camPitch_) * std::cos(camYaw_),
+                        std::cos(camPitch_) * std::sin(camYaw_),
+                        std::sin(camPitch_));
+    const glm::vec3 eye = camTarget_ + camEffDist_ * dir;
+    const ActorRuntime& actors = combat_.actors();
+    for (int i = 0; i < actors.count(); ++i) {
+        if (!actors.alive(i) || actors.dormant(i)) continue;
+        const ActorSpawn& sp = actors.spawn(i);
+        auto it = actorSkins_.find(sp.id);
+        if (it == actorSkins_.end()) continue;
+        // 敌人近到包住镜头时临时隐藏，避免大盾 / 躯干把整个画面糊黑。
+        // updateActiveActors 每帧会先恢复正常可见性，因此远离镜头后自动还原。
+        const glm::vec3 a = sp.pos;
+        const glm::vec3 b = sp.pos + glm::vec3(0.0f, 0.0f, 2.0f);
+        const glm::vec3 ab = b - a;
+        const float t = std::clamp(glm::dot(eye - a, ab) / glm::dot(ab, ab), 0.0f, 1.0f);
+        const glm::vec3 closest = a + ab * t;
+        if (glm::distance(eye, closest) < 1.2f) scene_->skins[it->second].visible = false;
     }
 }
 
@@ -1783,7 +1832,44 @@ void GameSession::setCursorCaptured(GLFWwindow* window, bool captured)
 
 float cameraDistanceBeforeHit(float hitT)
 {
-    return std::max(hitT - 0.25f, hitT * 0.5f);
+    return std::max(hitT - kCameraNearMargin, hitT * 0.5f);
+}
+
+float cameraShoulderBeforeHit(const CollisionWorld& collision, const glm::vec3& head,
+                              const glm::vec3& right, float baseShoulder, float margin)
+{
+    if (collision.empty() || baseShoulder <= 0.0f) return std::max(0.0f, baseShoulder);
+    const float probe = baseShoulder + std::max(0.0f, margin);
+    RayHit hit;
+    if (!collision.segmentHit(head, head + right * probe, hit)) return baseShoulder;
+    return std::clamp(hit.t - margin, 0.0f, baseShoulder);
+}
+
+float cameraSphereDistance(const CollisionWorld& collision, const glm::vec3& origin,
+                           const glm::vec3& dir, float maxDist, float radius)
+{
+    if (maxDist <= 0.0f) return 0.0f;
+    if (collision.empty()) return maxDist;
+    if (radius <= 0.0f) {
+        float hitT = 0.0f;
+        return collision.raycast(origin, dir, maxDist, hitT) ? cameraDistanceBeforeHit(hitT) : maxDist;
+    }
+    if (collision.overlapSphere(origin, radius)) return 0.0f;
+    RayHit hit;
+    const bool rayHit = collision.raycastHit(origin, dir, maxDist, hit);
+    const bool endBlocked = collision.overlapSphere(origin + dir * maxDist, radius);
+    if (!rayHit && !endBlocked) return maxDist;
+    float lo = 0.0f;
+    float hi = rayHit ? std::min(hit.t, maxDist) : maxDist;
+    if (hi <= 0.0f) return 0.0f;
+    // 沿相机吊臂二分查找球体可安全到达的最远位置；比单射线多留出半径，
+    // 用户贴弧形外墙斜着看时相机也不会让近裁剪面切进墙体。
+    for (int i = 0; i < 10; ++i) {
+        const float mid = 0.5f * (lo + hi);
+        if (collision.overlapSphere(origin + dir * mid, radius)) hi = mid;
+        else lo = mid;
+    }
+    return lo;
 }
 
 void GameSession::updateCamera(float dt)
@@ -1793,14 +1879,39 @@ void GameSession::updateCamera(float dt)
     // 相机前向 f = -(cos yaw, sin yaw)，屏幕右向 right = (f.y, -f.x) = (-sin yaw, cos yaw)。
     // 室外偏移大（弹体/光束与角色在屏幕上拉开距离），室内收窄避免贴墙。
     const glm::vec3 right(-std::sin(camYaw_), std::cos(camYaw_), 0.0f);
-    const float shoulder = (activeSceneGroup_ == 0) ? kShoulderOffset : kShoulderOffsetIndoor;
-    const glm::vec3 goal = head + right * shoulder;
-    if (!cameraInit_) {
-        camTarget_ = goal;
-        cameraInit_ = true;
+    const float baseShoulder = (activeSceneGroup_ == 0) ? kShoulderOffset : kShoulderOffsetIndoor;
+    // 室内越肩先探测：烽火塔螺旋梯贴外墙时，右向偏移正好指向墙，
+    // 必须收窄目标点偏移，否则目标点本身会先进入墙体，后续防穿墙射线就失效了。
+    float targetShoulder = baseShoulder;
+    if (activeSceneGroup_ != 0 && !collision_.empty()) {
+        targetShoulder = cameraShoulderBeforeHit(collision_, head, right, baseShoulder,
+                                                 kCameraTargetMargin);
+    }
+    const bool justInitialized = !cameraInit_;
+    if (justInitialized) {
+        camShoulder_ = targetShoulder;
+    } else if (targetShoulder < camShoulder_) {
+        camShoulder_ = targetShoulder;   // 遇到墙体立即收窄
     } else {
-        const float k = 1.0f - std::exp(-dt * 12.0f);
-        camTarget_ = glm::mix(camTarget_, goal, k);
+        camShoulder_ = glm::mix(camShoulder_, targetShoulder, 1.0f - std::exp(-dt * 6.0f));
+    }
+    const glm::vec3 goal = head + right * camShoulder_;
+    if (justInitialized) {
+        camTarget_ = goal;
+    } else {
+        camTarget_ = glm::mix(camTarget_, goal, 1.0f - std::exp(-dt * 12.0f));
+        // 平滑跟随可能短暂扫过墙角：从头部到目标点再夹一次，保证目标点始终在房内。
+        if (activeSceneGroup_ != 0 && !collision_.empty()) {
+            RayHit hit;
+            if (collision_.segmentHit(head, camTarget_, hit)) {
+                const glm::vec3 delta = camTarget_ - head;
+                const float len = glm::length(delta);
+                if (len > 1.0e-5f) {
+                    const float safe = std::max(0.0f, hit.t - kCameraTargetMargin);
+                    camTarget_ = head + delta * (safe / len);
+                }
+            }
+        }
     }
 
     const glm::vec3 dir(std::cos(camPitch_) * std::cos(camYaw_),
@@ -1808,29 +1919,46 @@ void GameSession::updateCamera(float dt)
                         std::sin(camPitch_));
     // D6：终章摘要时镜头拉远（不修改用户镜头距离设置）。
     const float distLimit = endingSummary_ ? 9.0f : camDist_;
-    float d = distLimit;
-    bool indoorHit = false;
+    float safeDist = distLimit;
     if (activeSceneGroup_ == 0) {
         const int kSamples = 16;
         for (int i = 1; i <= kSamples; ++i) {
             const float t = distLimit * float(i) / float(kSamples);
             const glm::vec3 p = camTarget_ + dir * t;
             if (p.z < terrain_.heightAt(p.x, p.y) + 0.35f) {
-                d = distLimit * float(i - 1) / float(kSamples);
+                safeDist = distLimit * float(i - 1) / float(kSamples);
                 break;
             }
         }
-    } else if (!collision_.empty()) {
-        // Indoor follow camera: pull in before hitting walls / floors (COL_* triangles).
-        float hitT = 0.0f;
-        if (collision_.raycast(camTarget_, dir, distLimit, hitT)) {
-            // Never clamp the camera back past a nearby wall; the helper keeps its distance
-            // strictly before the hit even when the normal 0.8m minimum cannot be maintained.
-            d = cameraDistanceBeforeHit(hitT);
-            indoorHit = true;
+        // 室外除地形外还要避开风车、水车、堡垒等 COL_* 建筑网格。
+        if (!collision_.empty()) {
+            float hitT = 0.0f;
+            if (collision_.raycast(camTarget_, dir, distLimit, hitT)) {
+                const float d = cameraDistanceBeforeHit(hitT);
+                if (d < safeDist) safeDist = d;
+            }
         }
+    } else if (!collision_.empty()) {
+        // 室内跟随相机：球体扫掠代替单射线，给 0.4m 近裁剪面留足离墙余量。
+        safeDist = cameraSphereDistance(collision_, camTarget_, dir, distLimit, kCameraProbeRadius);
     }
-    camEffDist_ = indoorHit ? d : std::clamp(d, 0.8f, distLimit);
+    safeDist = std::clamp(safeDist, kCameraMinDistance, std::max(kCameraMinDistance, distLimit));
+
+    if (justInitialized) {
+        camEffDist_ = safeDist;
+        cameraInit_ = true;
+    } else if (safeDist < camEffDist_) {
+        camEffDist_ = safeDist;          // 障碍收紧立即到位，绝不越过墙面
+    } else {
+        // 离开障碍后缓慢拉回，避免镜头距离突变造成画面弹跳 / 头晕。
+        camEffDist_ = glm::mix(camEffDist_, safeDist, 1.0f - std::exp(-dt * 7.0f));
+        camEffDist_ = std::min(camEffDist_, safeDist);
+    }
+    // 狭窄处镜头被墙压到贴脸时隐藏角色，避免看到模型内部和遮挡视野。
+    if (scene_ && charSkin_ >= 0 && charSkin_ < static_cast<int>(scene_->skins.size())) {
+        scene_->skins[charSkin_].visible =
+            titleMenu_ || cinematic_.active() || camEffDist_ >= kCameraPlayerHideDist;
+    }
 }
 
 void GameSession::resetCombatFeedbackState()
@@ -2241,9 +2369,15 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         return;
     }
 
-    // ---- D6：终章统计摘要（冻结世界；点击返回标题）----
+    // ---- D6：终章统计摘要（冻结世界；鼠标或键盘返回标题）----
     if (endingSummary_) {
-        if (pendingEndingTitle_) {
+        // 摘要出现时立即释放鼠标；原先要等按钮回调才释放，导致按钮永远无法点击。
+        if (cursorCaptured_) setCursorCaptured(window, false);
+        endingSummaryTime_ += dt;
+        const bool keyboardConfirm = endingSummaryTime_ >= 0.4f &&
+                                     (input_.pressed(Action::Interact) || input_.pressed(Action::Jump) ||
+                                      input_.pressed(Action::Pause));
+        if (pendingEndingTitle_ || keyboardConfirm) {
             returnToTitleFromEnding();
             setCursorCaptured(window, false);
         }
@@ -2256,9 +2390,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     if (storyActive_) {
         if (input_.pressed(Action::Interact) || input_.pressed(Action::Jump) ||
             input_.pressed(Action::Pause)) {
-            storyActive_ = false;
-            storyLineKeys_.clear();
-            storyName_.clear();
+            skipStory();
         } else {
             advanceStory(dt);
         }
@@ -2294,7 +2426,13 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             paused_ = false;
             setCursorCaptured(window, true);
             input_.consumeEdges();
-            if (action == 2) triggerRespawn();
+            if (action == 2) {
+                const bool indoor = activeSceneGroup_ != 0;
+                const char* key = indoor ? "toast.respawn_manual" : "toast.respawn_manual_outdoor";
+                const std::string fallback = indoor ? std::string("已回到最近检查点")
+                                                    : std::string("已回到村庄出生点");
+                triggerRespawn(texts_.has(key) ? texts_.get(key) : fallback);
+            }
         } else if (action == 3) {
             audio_.play(Sfx::UiCancel, 0.8f);
             if (settingsDirty_) {
@@ -3635,6 +3773,10 @@ bool GameSession::runInteraction(const InteractionDef& in)
             player_.resetAt(glm::vec3(dst.x, dst.y, dst.z), dst.z, kYawNorth);
             cameraInit_ = false;
             disarmExit_ = true;   // 刚传送到入口时先锁存出口，离开出口圈后恢复
+            // 传送后的实际位置就是新的重生 / 续玩位置；内存与存档必须同步更新。
+            checkpointId_ = curDef->entryAnchor;
+            std::string werr;
+            saveNow(werr);
             const std::string key = "toast.return_entry";
             showToast(texts_.has(key) ? texts_.get(key) : std::string("已传送回堡垒入口"), 2.2f, 1);
         }
@@ -3906,8 +4048,8 @@ std::string GameSession::objectiveText() const
     std::snprintf(buf, sizeof(buf), fmt.c_str(), orbCount, cleanCount);
     out += "  ";
     out += buf;
-    // A4：追加最近的未取宝珠堡垒（方向 + 距离）；headless 无场景绑定时跳过。
-    if (scene_ && orbCount < 3) {
+    // A4：仅在室外追加最近的未取宝珠堡垒；室内本地坐标不能拿来计算室外方向与距离。
+    if (scene_ && activeSceneGroup_ == 0 && orbCount < 3) {
         const SceneDef* outDef = world_.outdoor();
         const glm::vec3 pp = player_.state().pos;
         const DoorDef* best = nullptr;
@@ -4089,6 +4231,7 @@ void GameSession::resetProgressForNewGame()
     playTime_ = 0.0f;   // D6：新游戏重置本局用时统计
     endingSummary_ = false;
     pendingEndingTitle_ = false;
+    endingSummaryTime_ = 0.0f;
     landSquashTimer_ = 0.0f;
     deadTime_ = 0.0f;
 }
@@ -4153,6 +4296,27 @@ void GameSession::beginStory(const std::string& name)
     player_.state().vel = glm::vec3(0.0f);
 }
 
+void GameSession::skipStory()
+{
+    if (!storyActive_) return;
+    const bool ending = storyName_ == "ending";
+    storyActive_ = false;
+    storyLineKeys_.clear();
+    storyName_.clear();
+    storyLine_ = 0;
+    storyLineTime_ = 0.0f;
+    // 跳过终章字幕仍必须进入摘要，否则玩家会直接落回大世界且看不到返回标题入口。
+    if (ending) enterEndingSummary();
+}
+
+void GameSession::enterEndingSummary()
+{
+    showToast(texts_.get("toast.game_clear"), 3.2f, 1);
+    endingSummary_ = true;
+    pendingEndingTitle_ = false;
+    endingSummaryTime_ = 0.0f;
+}
+
 void GameSession::advanceStory(float dt)
 {
     if (!storyActive_) return;
@@ -4168,11 +4332,7 @@ void GameSession::advanceStory(float dt)
             storyName_.clear();
             storyLine_ = 0;
             storyLineTime_ = 0.0f;
-            if (ending) {
-                showToast(texts_.get("toast.game_clear"), 3.2f, 1);
-                endingSummary_ = true;   // D6：终章摘要（统计 + 返回标题）
-                pendingEndingTitle_ = false;
-            }
+            if (ending) enterEndingSummary();
         }
     }
 }
@@ -4391,7 +4551,8 @@ void GameSession::drawHud()
     snap.paused = paused_;
     snap.fadeAlpha = fade_.alpha();
     snap.prompt = promptText_;
-    if (cinematic_.active()) {
+    snap.cinematic = cinematic_.active();
+    if (snap.cinematic) {
         const CinematicFrame cf = cinematic_.frame();
         snap.subtitle = cf.subtitle;
         snap.letterbox = cf.letterbox;
@@ -4531,7 +4692,9 @@ void GameSession::drawHud()
     for (const PuzzleDef& p : puzzleData_.puzzles()) {
         if (p.scene != activeScene_ || p.type != "sequence") continue;
         if (puzzles_.isSolved(p.id)) continue;
-        snap.sequenceProgress = texts_.get("ui.bell_gate") + " " +
+        const std::string labelKey = p.progressLabelKey.empty() ? std::string("ui.bell_gate")
+                                                               : p.progressLabelKey;
+        snap.sequenceProgress = texts_.get(labelKey) + " " +
                                 std::to_string(puzzles_.sequenceIndex(p.id)) + " / " +
                                 std::to_string(p.steps.size());
         break;

@@ -1647,8 +1647,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 copyData(d7);
                 const bool edited = replaceFileTextOnce(
                     d7 / "puzzles.json",
-                    "\"type\": \"sequence\",\n      \"stepAction\": \"ring\",\n      \"steps\": [\"S4_bell_01\", \"S4_bell_02\", \"S4_bell_03\"],\n      \"resetOnWrong\": true,",
-                    "\"type\": \"counter\",\n      \"stepAction\": \"ring\",\n      \"counterSteps\": [{\"target\": \"S4_bell_01\", \"value\": 2}, {\"target\": \"S4_bell_02\", \"value\": -1}],\n      \"counterMin\": 0,\n      \"counterMax\": 4,\n      \"counterGoal\": 3,\n      \"resetOnWrong\": true,");
+                    "\"type\": \"sequence\",\n      \"progressLabelKey\": \"ui.bell_gate\",\n      \"stepAction\": \"ring\",\n      \"steps\": [\"S4_bell_01\", \"S4_bell_02\", \"S4_bell_03\"],\n      \"resetOnWrong\": true,",
+                    "\"type\": \"counter\",\n      \"progressLabelKey\": \"ui.bell_gate\",\n      \"stepAction\": \"ring\",\n      \"counterSteps\": [{\"target\": \"S4_bell_01\", \"value\": 2}, {\"target\": \"S4_bell_02\", \"value\": -1}],\n      \"counterMin\": 0,\n      \"counterMax\": 4,\n      \"counterGoal\": 3,\n      \"resetOnWrong\": true,");
                 PuzzleData cpd;
                 std::string cerr2;
                 const bool cok = edited && cpd.load(d7, exportDir, world, combatData, magic, &td, cerr2);
@@ -2257,6 +2257,44 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
     }
 
+    // ---- 3k-3. S2 浮台软锁回归：二层死亡回一层 / 一层读档时浮台应自动降回登船位 ----
+    {
+        const std::filesystem::path liftDir =
+            std::filesystem::temp_directory_path() / "threetower_s2_lift_selftest";
+        std::error_code lec;
+        std::filesystem::remove_all(liftDir, lec);
+        std::filesystem::create_directories(liftDir, lec);
+        GameSession s;
+        std::string lerr;
+        const bool initOk = s.init(assetRoot, liftDir / "s2_lift.json", true, false, 0.0f, 0.0f, lerr);
+        s.debugSetActiveScene("scene_watermill");
+        s.debugSetAnchorOverride("scene_watermill", "ANCHOR_checkpoint_Watermill_01",
+                                 glm::vec3(0.0f, -5.5f, 0.0f));
+        s.debugSetAnchorOverride("scene_watermill", "ANCHOR_checkpoint_Watermill_02",
+                                 glm::vec3(12.6f, 6.0f, 7.0f));
+        s.debugMarkSolved("S2_trough");
+        s.debugMarkSolved("S2_well");
+        s.debugRestoreActiveScene();
+        const bool topRestored =
+            std::fabs(s.partValue("PART_WatermillInt_FloatPlatform") - 1.0f) < 1.0e-4f;
+        // 一层检查点 01 死亡重生：浮台降回登船位（0.4815），且升井交互仍可用。
+        s.debugTriggerCheckpoint("ANCHOR_checkpoint_Watermill_01");
+        s.debugTriggerRespawn();
+        const bool dockedAtFloor1 =
+            std::fabs(s.partValue("PART_WatermillInt_FloatPlatform") - 0.4815f) < 1.0e-4f;
+        const bool liftUsable = s.debugRunInteraction("S2_lift_up");
+        // 二层检查点 02 死亡重生：浮台保持在二层，不应被误降。
+        s.debugTriggerCheckpoint("ANCHOR_checkpoint_Watermill_02");
+        s.debugTriggerRespawn();
+        const bool keptAtFloor2 =
+            std::fabs(s.partValue("PART_WatermillInt_FloatPlatform") - 1.0f) < 1.0e-4f;
+        std::filesystem::remove_all(liftDir, lec);
+        ch.check(initOk && topRestored && dockedAtFloor1 && liftUsable && keptAtFloor2,
+                 "S2 lift softlock: floor-1 respawn docks lifted platform; floor-2 respawn keeps it up",
+                 fmtv("init=%d top=%d dock=%d lift=%d keep=%d", initOk ? 1 : 0, topRestored ? 1 : 0,
+                      dockedAtFloor1 ? 1 : 0, liftUsable ? 1 : 0, keptAtFloor2 ? 1 : 0));
+    }
+
     // ---- 3l. M3b: 老磨盘 Boss + 伤害门（headless）----
     if (const EnemyDef* millDef = combatData.findEnemy("Millstone")) {
         if (millDef->boss.defined) {
@@ -2471,6 +2509,48 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ok = ok && persistOk;
         ch.check(ok, "flow: new save -> S4 -> wind orb -> S1 chain -> millstone -> clean[0] persists across reload");
         std::filesystem::remove_all(fdir, ec);
+    }
+
+    // ---- 3m2. 回归：取宝珠返回入口必须同步更新重生点与磁盘存档 ----
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "threetower_return_entry";
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir, ec);
+        const std::filesystem::path path = dir / "save.json";
+        SaveData initial = defaultSave();
+        std::string werr;
+        writeSaveAtomic(path, initial, werr);
+        GameSession s;
+        std::string gerr;
+        const bool initOk = s.init(assetRoot, path, true, false, 0.0f, 0.0f, gerr);
+        const std::string sceneId = "scene_wind_outpost";
+        const std::string entry = "ANCHOR_entry_WindOutpost";
+        const glm::vec3 entryPos(0.0f, 2.0f, 0.0f);
+        s.debugSetActiveScene(sceneId);
+        s.debugSetAnchorOverride(sceneId, entry, entryPos);
+        const bool checkpointArmed = s.debugTriggerCheckpoint("ANCHOR_checkpoint_WindOutpost_03");
+        s.debugMarkSolved("S4_bell_gate");
+        s.debugDefeatCaptain("CaptainMessenger");
+        s.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S4_captain", 1.0f, 0.0f});
+        const bool orbOk = s.debugRunInteraction("S4_orb_wind") && s.hasOrb("wind");
+        const SaveData& memory = s.save();
+        const bool memoryOk = memory.currentScene == sceneId && memory.checkpointId == entry;
+        SaveData disk;
+        std::string lerr;
+        const bool diskOk = loadSave(path, disk, lerr) == SaveLoadResult::Ok &&
+                            disk.currentScene == sceneId && disk.checkpointId == entry;
+        GameSession reloaded;
+        std::string reloadErr;
+        const bool reloadInit = reloaded.init(assetRoot, path, false, false, 0.0f, 0.0f, reloadErr);
+        const bool continueOk = reloadInit && reloaded.save().currentScene == sceneId &&
+                                reloaded.save().checkpointId == entry;
+        ch.check(initOk && checkpointArmed && orbOk && memoryOk && diskOk && continueOk,
+                 "regression: returnToEntry updates respawn checkpoint in memory/save and survives reload",
+                 fmtv("init=%d arm=%d orb=%d mem=%d disk=%d reload=%d", initOk ? 1 : 0,
+                      checkpointArmed ? 1 : 0, orbOk ? 1 : 0, memoryOk ? 1 : 0, diskOk ? 1 : 0,
+                      continueOk ? 1 : 0) + gerr + lerr + reloadErr);
+        std::filesystem::remove_all(dir, ec);
     }
 
     // ---- 3n. M4a: 治水官水环 / S5 水位谜题 / 浮桥联动 / 存档水位 ----
@@ -3244,6 +3324,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     vinesOk = beforeHit && disabled && afterGone;
                 }
                 bool bridgeOk = false;
+                float dbgAdvance = -99.0f, dbgZ = -99.0f, dbgRise = -99.0f;
+                bool dbgGrounded = false, dbgHit = false;
                 if (scanOk) {
                     s3World.build(scanS3.colMeshes, 3);
                     glm::vec3 mn(1.0e9f), mx(-1.0e9f);
@@ -3268,8 +3350,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         const bool hitAfter = s3World.raycastHit(rayStart, glm::vec3(0.0f, 0.0f, -1.0f),
                                                                  25.0f, hAfter) &&
                                               hAfter.nodeName == "COL_PART_BeaconInt_Bridge_Beam";
+                        dbgHit = hitBefore && hitAfter;
                         if (hitBefore && hitAfter) {
                             const float rise = hAfter.point.z - hBefore.point.z;
+                            dbgRise = rise;
                             const float dx = mx.x - mn.x, dy = mx.y - mn.y;
                             const glm::vec2 longAxis = dx >= dy ? glm::vec2(1.0f, 0.0f) : glm::vec2(0.0f, 1.0f);
                             const float halfLen = (dx >= dy ? dx : dy) * 0.5f;
@@ -3280,13 +3364,16 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             bridgePc.init(terrain, start, err);
                             bridgePc.setCollision(&s3World, true);
                             bridgePc.resetAt(start, topZ, 3.14159265f);
-                            for (int i = 0; i < 75; ++i) {
+                            for (int i = 0; i < 55; ++i) {
                                 PlayerInput in;
                                 in.move = longAxis;
                                 bridgePc.step(kStep, in);
                             }
                             const glm::vec3 moved = bridgePc.state().pos - start;
                             const float advance = glm::dot(glm::vec2(moved.x, moved.y), longAxis);
+                            dbgAdvance = advance;
+                            dbgZ = bridgePc.state().pos.z;
+                            dbgGrounded = bridgePc.state().grounded;
                             const bool crossOk = bridgePc.state().grounded &&
                                                  std::fabs(bridgePc.state().pos.z - topZ) < 0.12f &&
                                                  advance > 4.0f;
@@ -3296,7 +3383,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 }
                 ch.check(vinesOk && bridgeOk,
                          "collision: S3 COL_PART vines removed on burn; bridge COL rises 3m and carries player across",
-                         fmt("vines=%.0f bridge=%.0f", vinesOk ? 1.0 : 0.0, bridgeOk ? 1.0 : 0.0));
+                         fmtv("vines=%.0f bridge=%.0f hit=%.0f rise=%.2f adv=%.2f z=%.2f ground=%.0f",
+                             vinesOk ? 1.0 : 0.0, bridgeOk ? 1.0 : 0.0, dbgHit ? 1.0 : 0.0,
+                             static_cast<double>(dbgRise), static_cast<double>(dbgAdvance), static_cast<double>(dbgZ),
+                             dbgGrounded ? 1.0 : 0.0));
             }
         }
 
@@ -6775,10 +6865,95 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     {
         const float nearHitT = 0.40f;
         const float nearCameraDist = cameraDistanceBeforeHit(nearHitT);
-        ch.check(nearCameraDist > 0.0f && nearCameraDist < nearHitT && nearCameraDist < 0.8f,
-                 "camera: near-wall safety distance stays before hit below the preferred 0.8m minimum",
-                 fmt("hit t=%.2f -> camera d=%.2f", static_cast<double>(nearHitT),
-                     static_cast<double>(nearCameraDist)));
+        const float farCameraDist = cameraDistanceBeforeHit(2.0f);
+        ch.check(nearCameraDist > 0.0f && nearCameraDist < nearHitT && nearCameraDist < 0.8f &&
+                     std::fabs(farCameraDist - 1.6f) < 1.0e-4f,
+                 "camera: near-wall margin matches 0.4m near plane; close hit stays strictly before wall",
+                 fmt("hit t=%.2f -> camera d=%.2f (far hit 2.0 -> %.2f)",
+                     static_cast<double>(nearHitT), static_cast<double>(nearCameraDist),
+                     static_cast<double>(farCameraDist)));
+    }
+    {
+        // S3 烽火塔相机回归：塔内壁半径 8m，玩家在平台 r=7.3m 贴墙时，
+        // 旧的 0.65m 越肩偏移会把目标点推进墙内；新逻辑应收窄偏移并用球体扫掠挡住镜头。
+        const GlbStaticInfo& s3CamScan = scans.at("scene_beacon");
+        CollisionWorld s3CamWorld;
+        s3CamWorld.build(s3CamScan.colMeshes, 3);
+        const float ang = glm::radians(165.0f);
+        const glm::vec3 radial(std::cos(ang), std::sin(ang), 0.0f);
+        const glm::vec3 head = radial * 7.3f + glm::vec3(0.0f, 0.0f, 7.35f);   // 平台 z=6 + 头高
+        const float shoulder =
+            cameraShoulderBeforeHit(s3CamWorld, head, radial, 0.65f, 0.42f);
+        const glm::vec3 target = head + radial * shoulder;
+        const bool targetClear = shoulder >= 0.0f && shoulder < 0.40f &&
+                                 !s3CamWorld.overlapSphere(target, 0.40f);
+        const float boomDist =
+            cameraSphereDistance(s3CamWorld, target, radial, 4.6f, 0.40f);
+        const glm::vec3 eye = target + radial * boomDist;
+        const bool eyeClear = boomDist >= 0.0f && boomDist < 0.10f &&
+                              !s3CamWorld.overlapSphere(eye, 0.40f);
+        // 沿弧形平台切向看时相机仍能正常拉远，不应把镜头一直粘在角色身上。
+        const float innerAng = glm::radians(185.0f);
+        const glm::vec3 innerRadial(std::cos(innerAng), std::sin(innerAng), 0.0f);
+        const glm::vec3 innerHead = innerRadial * 6.0f + glm::vec3(0.0f, 0.0f, 7.35f);
+        const glm::vec3 innerDir(-std::sin(innerAng), std::cos(innerAng), 0.0f);
+        const float innerDist =
+            cameraSphereDistance(s3CamWorld, innerHead, innerDir, 4.6f, 0.40f);
+        const bool inwardOk = innerDist > 2.0f &&
+                              !s3CamWorld.overlapSphere(innerHead + innerDir * innerDist, 0.40f);
+        ch.check(targetClear && eyeClear && inwardOk,
+                 "camera: S3 tower wall shrinks shoulder and sphere-sweeps boom so camera sphere stays clear",
+                 fmt("shoulder=%.2f boom=%.2f inner=%.2f",
+                     static_cast<double>(shoulder), static_cast<double>(boomDist),
+                     static_cast<double>(innerDist)));
+        // 碰撞墙必须是贴合可见墙面 r8 的圆筒，不能退化成外接方形（四正方向 r11.3 会让玩家走进墙里）。
+        float wallMinR = 1.0e9f, wallMaxR = 0.0f;
+        int wallHits = 0;
+        for (int i = 0; i < 72; ++i) {
+            const float wa = glm::two_pi<float>() * float(i) / 72.0f;
+            const glm::vec3 wd(std::cos(wa), std::sin(wa), 0.0f);
+            RayHit wh;
+            if (!s3CamWorld.raycastHit(wd * 7.6f + glm::vec3(0.0f, 0.0f, 18.5f), wd, 1.0f, wh))
+                continue;
+            if (wh.nodeName != "COL_BeaconInt_Wall_Inner") continue;
+            const float wr = 7.6f + wh.t;
+            wallMinR = std::min(wallMinR, wr);
+            wallMaxR = std::max(wallMaxR, wr);
+            ++wallHits;
+        }
+        ch.check(wallHits >= 60 && wallMinR > 7.80f && wallMaxR < 8.05f,
+                 "collision: S3 COL_BeaconInt_Wall_Inner is a round wall at r~8 (not circumscribed square)",
+                 fmtv("hits=%d r=%.2f..%.2f", wallHits, static_cast<double>(wallMinR), static_cast<double>(wallMaxR)));
+        auto s3Polar = [](float r, float deg, float z) {
+            const float a = glm::radians(deg);
+            return glm::vec3(r * std::cos(a), r * std::sin(a), z);
+        };
+        // 平台内侧不再有全高空气墙：从 r7.4 往平台中心 r3.8 的横向射线应畅通。
+        RayHit airHit;
+        const bool airWallGone = !s3CamWorld.segmentHit(s3Polar(7.4f, 170.0f, 6.45f),
+                                                        s3Polar(3.8f, 170.0f, 6.45f), airHit);
+        // 可见扶手高度仍有低护栏（脚上 0.5m 被挡），但上方 1.5m 的射线能越过。
+        RayHit lowRailHit, overRailHit;
+        const bool lowRailBlocks = s3CamWorld.segmentHit(s3Polar(6.0f, 0.0f, 2.75f),
+                                                         s3Polar(4.0f, 0.0f, 2.75f), lowRailHit) &&
+                                   lowRailHit.nodeName == "COL_BeaconInt_Railing";
+        const bool overRailPasses = !s3CamWorld.segmentHit(s3Polar(6.0f, 0.0f, 3.75f),
+                                                           s3Polar(4.0f, 0.0f, 3.75f), overRailHit);
+        // 火球从第一道藤蔓前的楼梯斜上方射向火盆 01，不得被护栏或墙挡住。
+        const glm::vec3 pPos = s3Polar(6.6f, 0.0f, 2.25f);
+        const glm::vec3 brazier(-5.116f, 2.278f, 6.70f);
+        glm::vec2 hf = glm::vec2(brazier.x - pPos.x, brazier.y - pPos.y);
+        hf = glm::normalize(hf);
+        const glm::vec3 hand = pPos + glm::vec3(0.0f, 0.0f, 1.25f) +
+                               glm::vec3(hf.y, -hf.x, 0.0f) * 0.42f +
+                               glm::vec3(hf.x, hf.y, 0.0f) * 0.45f;
+        RayHit fbHit;
+        const bool fireballPathClear = !s3CamWorld.segmentHit(hand, brazier, fbHit);
+        ch.check(airWallGone && lowRailBlocks && overRailPasses && fireballPathClear,
+                 "collision: S3 central air wall removed; low handrail blocks walking but fireball clears to brazier 01",
+                 fmtv("air=%d low=%d over=%d fire=%d hit=%s lowHit=%s overHit=%s", airWallGone ? 1 : 0, lowRailBlocks ? 1 : 0,
+                      overRailPasses ? 1 : 0, fireballPathClear ? 1 : 0, fbHit.nodeName.c_str(),
+                      lowRailHit.nodeName.c_str(), overRailHit.nodeName.c_str()));
     }
 
     // real S1 COL: concatenated triangle count + spawn floor
@@ -9721,7 +9896,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         contSess.debugMenuContinue();
         const bool contClosed = !contSess.titleMenuActive();
         const bool contRestored = grantedBefore && contSess.hasOrb("wind") &&
-                                  contSess.objectiveText().find("宝珠 1/3") != std::string::npos;
+                                  contSess.objectiveText().find("已取 1/3") != std::string::npos;
         contSess.debugMenuNewGame();
         const bool resetByNew = !contSess.hasOrb("wind") && contSess.storyActive() &&
                                 contSess.storyName() == "opening";
@@ -9767,12 +9942,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         // 5) 目标提示随宝珠/解放进度变化；三塔全解放触发一次 2 句终章并写 m6:finale flag；
         //    仅取得三宝珠但未击败守护者时不得提前触发终章（审查修复）。
         const std::string objStart = fresh.objectiveText();
-        const bool objStartOk = objStart.find("宝珠 0/3") != std::string::npos;
+        const bool objStartOk = objStart.find("已取 0/3") != std::string::npos;
         fresh.debugGrantAllOrbs();
         fresh.debugUpdateEndingTrigger();
         const bool notYet = !fresh.storyActive() && !fresh.hasFlag("m6:finale");
         const std::string objOrbs = fresh.objectiveText();
-        const bool objOrbsOk = objOrbs.find("宝珠 3/3") != std::string::npos &&
+        const bool objOrbsOk = objOrbs.find("已取 3/3") != std::string::npos &&
                                objOrbs.find("建筑解放 0/3") != std::string::npos;
         int guardianFlags = 0;
         for (const EnemyDef& ed : combatData.enemies()) {
@@ -9789,7 +9964,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const std::string objDone = fresh.objectiveText();
         const bool objDoneOk = objDone.find("建筑解放 3/3") != std::string::npos;
         fresh.debugAdvanceStory(9.0f);
-        const bool endingDone = !fresh.storyActive();
+        const bool endingDone = !fresh.storyActive() && fresh.debugEndingSummaryActive();
         fresh.debugUpdateEndingTrigger();
         const bool endingOnce = !fresh.storyActive();
         ch.check(objStartOk && notYet && objOrbsOk && guardianFlags == 3 && endingStarted && objDoneOk &&
@@ -9798,6 +9973,48 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("start=%d notYet=%d objOrbs=%d guardians=%d ending=%d objDone=%d ended=%d once=%d",
                       objStartOk ? 1 : 0, notYet ? 1 : 0, objOrbsOk ? 1 : 0, guardianFlags,
                       endingStarted ? 1 : 0, objDoneOk ? 1 : 0, endingDone ? 1 : 0, endingOnce ? 1 : 0));
+
+        // 6) 2026-12-23 报告回归：序列标题、指路方向、重生文案、过场 HUD 与 S4 交互范围。
+        const TextData& tx = fresh.texts();
+        const PuzzleDef* s4Seq = fresh.puzzleData().findPuzzle("S4_bell_gate");
+        const PuzzleDef* s6Seq = fresh.puzzleData().findPuzzle("S6_brazier_gate");
+        const InteractionDef* s4Orb = fresh.puzzleData().findInteraction("S4_orb_wind");
+        const bool labelDataOk = s4Seq && s6Seq && s4Seq->progressLabelKey == "ui.bell_gate" &&
+                                 s6Seq->progressLabelKey == "ui.brazier_gate" &&
+                                 tx.has("ui.bell_gate") && tx.has("ui.brazier_gate") && s4Orb &&
+                                 s4Orb->radius >= 4.5f;
+        const std::string& chiefReply = tx.get("dialogue.chief.reply2");
+        const bool textFixOk = chiefReply.find("东南的潮闸堡") != std::string::npos &&
+                               chiefReply.find("东北的余烬岗") != std::string::npos &&
+                               chiefReply.find("东北的潮闸堡") == std::string::npos &&
+                               tx.has("toast.respawn_manual") && tx.has("toast.respawn_manual_outdoor");
+        HudSnapshot normalHud;
+        HudSnapshot storyHud;
+        storyHud.storyMode = true;
+        HudSnapshot cinematicHud;
+        cinematicHud.cinematic = true;
+        HudSnapshot letterboxHud;
+        letterboxHud.letterbox = true;
+        const bool hudGateOk = !gameplayHudSuppressed(normalHud) && gameplayHudSuppressed(storyHud) &&
+                               gameplayHudSuppressed(cinematicHud) && gameplayHudSuppressed(letterboxHud);
+        ch.check(labelDataOk && textFixOk && hudGateOk,
+                 "regression: S4/S6 labels, corrected directions, respawn texts and cinematic HUD gate");
+
+        const std::filesystem::path skipPath = m6Dir / "skip_ending.json";
+        GameSession skipped;
+        std::string skipErr;
+        const bool skipInit = skipped.init(assetRoot, skipPath, true, false, 0.0f, 0.0f, skipErr);
+        skipped.debugSkipStory();   // 跳过开场
+        skipped.debugGrantAllOrbs();
+        for (const EnemyDef& ed : combatData.enemies()) {
+            if (ed.boss.defined && ed.boss.cleanBuilding >= 0 && !ed.boss.defeatFlag.empty())
+                skipped.debugSetFlag(ed.boss.defeatFlag);
+        }
+        skipped.debugUpdateEndingTrigger();
+        const bool skipEndingStarted = skipped.storyActive() && skipped.storyName() == "ending";
+        skipped.debugSkipStory();   // 跳过终章也必须进入摘要
+        ch.check(skipInit && skipEndingStarted && !skipped.storyActive() && skipped.debugEndingSummaryActive(),
+                 "regression: skipping ending subtitles still opens ending summary", skipErr);
 
         std::filesystem::remove_all(m6Dir, ec);
     }

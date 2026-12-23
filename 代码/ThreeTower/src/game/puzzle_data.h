@@ -59,6 +59,7 @@ struct PuzzleDef {
     std::vector<PuzzleEffectDef> effects;
     std::string resetTextKey;
     std::string completeTextKey;
+    std::string progressLabelKey;   // sequence：HUD 进度标题文本 key（空 = ui.bell_gate）
 };
 
 struct InteractionDef {

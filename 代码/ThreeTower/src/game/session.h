@@ -42,6 +42,12 @@ namespace game {
 
 // Returns a camera distance strictly before a positive indoor ray hit.
 float cameraDistanceBeforeHit(float hitT);
+// 越肩偏移探测：从头部沿右向探测墙体，返回不贴墙的最大偏移（保持 margin 余量）。
+float cameraShoulderBeforeHit(const CollisionWorld& collision, const glm::vec3& head,
+                              const glm::vec3& right, float baseShoulder, float margin);
+// 相机球体扫掠：返回沿 dir 不碰墙的最大距离（origin 已重叠时返回 0）。
+float cameraSphereDistance(const CollisionWorld& collision, const glm::vec3& origin,
+                           const glm::vec3& dir, float maxDist, float radius);
 
 class GameSession {
 public:
@@ -160,6 +166,7 @@ public:
     int storyLineIndex() const { return storyLine_; }
     int storyLineCount() const { return static_cast<int>(storyLineKeys_.size()); }
     void debugAdvanceStory(float dt) { advanceStory(dt); }
+    void debugSkipStory() { skipStory(); }
     bool dialogueOpen() const { return dialogueOpen_; }
     const std::string& dialogueId() const { return dialogueId_; }
     int dialogueReplyOption() const { return dialogueReplyOption_; }
@@ -226,10 +233,13 @@ private:
     bool ensureSceneLoaded(const std::string& sceneId, std::string& error);
     bool anchorPosition(const std::string& sceneId, const std::string& anchorName, glm::vec3& out) const;
     bool applySceneSwitch(const TransitionRequest& request, bool autosave, std::string& error);
+    // S2 水车磨坊：水井已解但玩家在一层重生/读档时，把停在二层的浮台降回一层登船位，避免软锁。
+    void restoreWatermillLiftIfNeeded(const glm::vec3& spawnPos);
     void spawnActorsForScene(const SceneDef& def);
     void collectPartPivots(int group);
     void refreshPartPoses();
     void updateActiveActors(float dt);
+    void applyCameraOcclusion();
     // 构建当前场景的敌人 AI（杂兵 / 召唤预备 actor）。
     void syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>& spawns);
     // 构建当前场景 Boss / 队长运行时配置。
@@ -278,7 +288,9 @@ private:
     void resetProgressForNewGame();
     void closeTitleMenu();
     void beginStory(const std::string& name);
+    void skipStory();
     void advanceStory(float dt);
+    void enterEndingSummary();
     void updateEndingTrigger();
     // A5：情境提示（texts.json hints；once 只弹一次）。
     bool showHintOnce(const std::string& id);
@@ -404,6 +416,7 @@ private:
     int deathCount_ = 0;                 // D6：累计倒下次数
     bool endingSummary_ = false;         // D6：终章统计面板
     bool pendingEndingTitle_ = false;    // D6：点击返回标题
+    float endingSummaryTime_ = 0.0f;     // D6：键盘确认宽限，避免跳过字幕的按键误触
     bool settingsDirty_ = false;         // C7：设置变更待写盘（0.4s debounce，避免拖滑块逐帧写档）
     float settingsSaveTimer_ = 0.0f;
     bool hitStopFrozen_ = false;   // 本帧因命中停顿冻结固定步长
@@ -518,6 +531,7 @@ private:
     float camPitch_ = 0.22f;
     float camDist_ = 4.6f;   // 越肩近距离：角色与施法特效更突出
     float camEffDist_ = 6.5f;
+    float camShoulder_ = 0.65f;   // 当前越肩偏移（狭窄室内贴墙时自动收窄）
     glm::vec3 camTarget_{0.0f, 0.0f, 11.35f};
 };
 

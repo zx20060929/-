@@ -361,7 +361,8 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
             !readInt(value, "counterGoal", p.counterGoal, false, error, ctx) ||
             !readBool(value, "drivesTide", p.drivesTide, false, error, ctx) ||
             !readString(value, "resetTextKey", p.resetTextKey, false, error, ctx) ||
-            !readString(value, "completeTextKey", p.completeTextKey, false, error, ctx)) {
+            !readString(value, "completeTextKey", p.completeTextKey, false, error, ctx) ||
+            !readString(value, "progressLabelKey", p.progressLabelKey, false, error, ctx)) {
             return false;
         }
         if (const json::Value* lk = value.find("lockAfterSolvedTargets")) {
@@ -501,6 +502,10 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
             }
             if (!p.completeTextKey.empty() && !texts->has(p.completeTextKey)) {
                 error = ctx + ": completeTextKey '" + p.completeTextKey + "' not found in texts.json";
+                return false;
+            }
+            if (!p.progressLabelKey.empty() && !texts->has(p.progressLabelKey)) {
+                error = ctx + ": progressLabelKey '" + p.progressLabelKey + "' not found in texts.json";
                 return false;
             }
         }

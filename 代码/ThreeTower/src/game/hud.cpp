@@ -52,6 +52,41 @@ void drawTextCentered(ImDrawList* dl, ImFont* font, float fontSize, ImVec2 cente
     drawTextAt(dl, font, fontSize, ImVec2(center.x - size.x * 0.5f, center.y - size.y * 0.5f), color, text);
 }
 
+bool objectiveVisible(const HudSnapshot& snap)
+{
+    return !snap.objective.empty() && !snap.paused && !snap.storyMode && !snap.dialogueOpen &&
+           !snap.titleMenu && snap.fadeAlpha <= 0.02f;
+}
+
+// 顶部元素按实际可见内容纵向排布，避免目标条 / 罗盘 / Boss 条 / toast 两两覆盖。
+struct HudTopLayout {
+    float bossY = 26.0f;
+    float toastY = 84.0f;
+};
+
+HudTopLayout computeTopLayout(const HudSnapshot& snap, ImFont* font)
+{
+    HudTopLayout layout;
+    float objectiveBottom = 0.0f;
+    if (objectiveVisible(snap)) {
+        const ImVec2 os = calcTextSize(font, 15.0f, snap.objective.c_str());
+        objectiveBottom = 16.0f + os.y + 14.0f;
+    }
+    const bool compass = snap.compassVisible && !snap.compassMarkers.empty();
+    const float compassBottom = compass ? 64.0f + 38.0f + 2.0f + calcTextSize(font, 11.0f, "0").y
+                                        : 0.0f;
+    if (snap.bossBar.visible) {
+        if (objectiveBottom > 0.0f) layout.bossY = std::max(layout.bossY, objectiveBottom + 32.0f);
+        if (compass) layout.bossY = std::max(layout.bossY, compassBottom + 32.0f);
+        float bossBottom = layout.bossY + 12.0f;
+        if (!snap.bossBar.phaseText.empty())
+            bossBottom += 5.0f + calcTextSize(font, 13.0f, snap.bossBar.phaseText.c_str()).y;
+        layout.toastY = std::max(layout.toastY, bossBottom + 12.0f);
+    }
+    if (compass) layout.toastY = std::max(layout.toastY, compassBottom + 14.0f);
+    return layout;
+}
+
 // 1. 渐黑遮罩
 void drawFadeOverlay(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds)
 {
@@ -338,7 +373,7 @@ void drawInfoPanel(const HudSnapshot& snap)
 }
 
 // 8. 顶部居中 toast
-void drawToast(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+void drawToast(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font, float y)
 {
     if (snap.toast.empty()) return;
 
@@ -347,7 +382,6 @@ void drawToast(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
     const float padX = 16.0f;
     const float padY = 8.0f;
     const float x = (ds.x - textSize.x) * 0.5f;
-    const float y = 84.0f;
     const ImVec2 boxMin(x - padX, y - padY);
     const ImVec2 boxMax(x + textSize.x + padX, y + textSize.y + padY);
 
@@ -432,6 +466,8 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
 
     ImGui::Spacing();
     if (ImGui::CollapsingHeader("按键说明")) {
+        // 固定高度子区域滚动，避免长列表把暂停窗口标题顶出屏幕。
+        ImGui::BeginChild("##keyhelp", ImVec2(-1.0f, 150.0f), ImGuiChildFlags_Borders);
         ImGui::BulletText("W A S D：移动");
         ImGui::BulletText("空格：跳跃");
         ImGui::BulletText("Shift：翻滚（带无敌帧）");
@@ -441,6 +477,7 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
         ImGui::BulletText("E：调查 / 拾取 / 对话 / 关闭手记");
         ImGui::BulletText("H：开关底部操作提示");
         ImGui::BulletText("滚轮：调整镜头距离；F3：调试信息");
+        ImGui::EndChild();
     }
 
     ImGui::Spacing();
@@ -522,19 +559,21 @@ void drawEnemyBars(ImDrawList* dl, const HudSnapshot& snap, ImFont* font)
 }
 
 // 14. Boss / 队长顶部血条
-void drawBossBar(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+void drawBossBar(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font, float y)
 {
     const HudBossBar& b = snap.bossBar;
     if (!b.visible) return;
     const float w = std::min(460.0f, ds.x - 120.0f);
     const float h = 12.0f;
     const float x = (ds.x - w) * 0.5f;
-    const float y = 26.0f;
     if (!b.name.empty()) {
         constexpr float kNameSize = 17.0f;
         const ImVec2 ns = calcTextSize(font, kNameSize, b.name.c_str());
-        drawTextAt(dl, font, kNameSize, ImVec2((ds.x - ns.x) * 0.5f, y - ns.y - 4.0f),
-                   IM_COL32(245, 240, 228, 245), b.name.c_str());
+        const ImVec2 np((ds.x - ns.x) * 0.5f, y - ns.y - 4.0f);
+        dl->AddRectFilled(ImVec2(np.x - 8.0f, np.y - 3.0f),
+                          ImVec2(np.x + ns.x + 8.0f, np.y + ns.y + 3.0f),
+                          IM_COL32(6, 6, 8, 190), 4.0f);
+        drawTextAt(dl, font, kNameSize, np, IM_COL32(245, 240, 228, 245), b.name.c_str());
     }
     dl->AddRectFilled(ImVec2(x - 2.0f, y - 2.0f), ImVec2(x + w + 2.0f, y + h + 2.0f),
                       IM_COL32(6, 6, 8, 215), 5.0f);
@@ -666,9 +705,7 @@ void drawLetterbox(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* f
 // 15. M6：当前目标（左上角；故事 / 对话 / 暂停时隐藏）
 void drawObjective(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
 {
-    if (snap.objective.empty() || snap.paused || snap.storyMode || snap.dialogueOpen || snap.titleMenu ||
-        snap.fadeAlpha > 0.02f)
-        return;
+    if (!objectiveVisible(snap)) return;
     constexpr float kFontSize = 15.0f;
     const ImVec2 size = calcTextSize(font, kFontSize, snap.objective.c_str());
     const float padX = 12.0f;
@@ -1032,6 +1069,10 @@ void drawEndingSummary(HudSnapshot& snap, ImVec2 ds)
     const float bw = 220.0f;
     ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - bw) * 0.5f));
     if (ImGui::Button(label, ImVec2(bw, 42.0f))) snap.endingReturnTitle = true;
+    const char* hint = "E / 空格 / Esc 返回标题";
+    const float hw = ImGui::CalcTextSize(hint).x;
+    ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - hw) * 0.5f));
+    ImGui::TextDisabled("%s", hint);
     ImGui::End();
     ImGui::PopStyleVar(2);
 }
@@ -1094,6 +1135,11 @@ CrosshairState computeCrosshair(const HudSnapshot& snap)
     return cs;
 }
 
+bool gameplayHudSuppressed(const HudSnapshot& snap)
+{
+    return snap.storyMode || snap.cinematic || snap.letterbox;
+}
+
 void drawHud(HudSnapshot& snap)
 {
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
@@ -1120,28 +1166,34 @@ void drawHud(HudSnapshot& snap)
 
     const int currentIdx = std::clamp(static_cast<int>(snap.element), 0, 2);
     const ImU32 currentElementColor = kElementColors[currentIdx];
+    const bool gameplayHidden = gameplayHudSuppressed(snap);
+    const HudTopLayout top = computeTopLayout(snap, font);
 
     drawFadeOverlay(dl, snap, ds);                                  // 1
     drawFlashOverlay(dl, snap, ds);                                 // 1b 全屏闪光
     drawHurtOverlay(dl, snap, ds);                                  // 2
-    drawBossBar(dl, snap, ds, font);                                // 14 Boss 血条
-    drawEnemyBars(dl, snap, font);                                  // 13 敌人头顶血条
-    drawHearts(dl, snap, ds);                                       // 3
-    drawElementCluster(dl, snap, ds, font, currentIdx);             // 4 + 5
-    drawCrosshair(dl, snap, ds);                                    // A3 屏幕中心准星
-    drawCastBar(dl, snap, ds, font, currentElementColor);           // 6
+    if (!gameplayHidden) {
+        drawBossBar(dl, snap, ds, font, top.bossY);                  // 14 Boss 血条
+        drawEnemyBars(dl, snap, font);                              // 13 敌人头顶血条
+        drawHearts(dl, snap, ds);                                   // 3
+        drawElementCluster(dl, snap, ds, font, currentIdx);         // 4 + 5
+        drawCrosshair(dl, snap, ds);                                // A3 屏幕中心准星
+        drawCastBar(dl, snap, ds, font, currentElementColor);       // 6
+    }
     drawInfoPanel(snap);                                            // 7（F3 调试信息，默认隐藏）
-    drawObjective(dl, snap, ds, font);                              // 15 当前目标
-    drawCompass(dl, snap, ds, font);                                // A4 顶部罗盘
-    drawWorldMarkers(dl, snap, font);                               // A6 NPC 可见标记
-    drawSequenceProgress(dl, snap, ds, font);                       // 11b
-    drawToast(dl, snap, ds, font);                                  // 8
-    drawFloatTexts(dl, snap, font);                                 // 12 伤害/状态飘字
-    drawInteractPrompt(dl, snap, ds, font);                         // 11a
+    if (!gameplayHidden) {
+        drawObjective(dl, snap, ds, font);                          // 15 当前目标
+        drawCompass(dl, snap, ds, font);                            // A4 顶部罗盘
+        drawWorldMarkers(dl, snap, font);                           // A6 NPC 可见标记
+        drawSequenceProgress(dl, snap, ds, font);                   // 11b
+        drawToast(dl, snap, ds, font, top.toastY);                  // 8
+        drawFloatTexts(dl, snap, font);                             // 12 伤害/状态飘字
+        drawInteractPrompt(dl, snap, ds, font);                     // 11a
+    }
     drawDialogue(dl, snap, ds, font);                               // 16 村庄对话
     drawLetterbox(dl, snap, ds, font);                              // 11d
     drawDiaryPopup(dl, snap, ds, font);                             // 11c
-    drawControlsHint(dl, snap, ds, font);                           // 10
+    if (!gameplayHidden) drawControlsHint(dl, snap, ds, font);      // 10
     drawDeathOverlay(dl, snap, ds, font);                           // D5 死亡演出
     drawPauseMenu(snap, ds, font);                                  // 9 暂停菜单（可交互）
 }

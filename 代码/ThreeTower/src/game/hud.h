@@ -108,6 +108,7 @@ struct HudSnapshot {
     bool showDebugHud = false;       // F3 调试面板（正式游玩默认隐藏）
     std::string objective;           // M6: 当前目标提示（左上角）
     bool storyMode = false;          // M6: 开场 / 终章字幕模式（隐藏目标与提示）
+    bool cinematic = false;          // M3: Boss 登场等演出模式（隐藏 gameplay HUD）
     // M6 主菜单（标题画面；继续游戏需有存档）
     bool titleMenu = false;
     std::string titleText;
@@ -163,6 +164,9 @@ struct HudSnapshot {
 
 // A3：由 HudSnapshot 计算准星状态（颜色随元素、冷却比例、蓄力进度；纯函数，自检可断言）。
 CrosshairState computeCrosshair(const HudSnapshot& snap);
+
+// 叙事 / Boss 演出 / 黑边字幕期间是否隐藏全部 gameplay HUD（保留字幕、调试与模态面板）。
+bool gameplayHudSuppressed(const HudSnapshot& snap);
 
 // A4：相机 yaw 与玩家/目标 XY → 目标相对相机前方的方位角（度；0 = 正前，+ = 右，(-180,180]）。
 // 相机前向 f = (-cos yaw, -sin yaw)，屏幕右向 right = (-sin yaw, cos yaw)。
