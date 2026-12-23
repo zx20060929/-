@@ -5,6 +5,7 @@
 // - 屏幕震动 / 命中停顿 / 全屏闪光（会话读取后作用于相机与 HUD）。
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -270,7 +271,7 @@ private:
     float flashDur_ = 0.0f;
     float flashAlpha_ = 0.0f;
     glm::vec3 flashColor_{1.0f, 1.0f, 1.0f};
-    float randState_ = 0x1234567u;
+    std::uint32_t randState_ = 0x01234567u;   // xorshift32 状态：必须用 uint32 保存，float 只有 24 位有效尾数会截断状态
     bool enabled_ = true;
 };
 

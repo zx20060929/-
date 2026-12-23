@@ -518,11 +518,16 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
             if (lp.reverse) reverseParts_[lp.node] = true;
         }
     }
-    refreshPartPoses();
+    // 部件值必须先归零再重放「已解」效果：否则未解谜题或半途离开的补间会把旧位姿带进新场景
+    // （如升降台/核心门停在半途，谜题状态却是未解），造成视觉与碰撞和谜题状态不一致。
+    parts_.reset();
     overlays_.clear();
     hiddenParts_.clear();
     partTweens_.clear();
+    partPulses_.clear();
     pendingColDisable_.clear();
+    cameraHiddenSkins_.clear();   // actorSkins_ 由后续 syncCombatScene 重绑，visible 由 updateActiveActors 重算
+    refreshPartPoses();
     for (bool& shown : ashLampToastShown_) shown = false;
 
     if (indoor) {
@@ -705,6 +710,28 @@ void GameSession::debugSetSettings(float sens, float vol, float fov, bool invert
 
 void GameSession::returnToTitleFromEnding()
 {
+    // 同时服务终章摘要与暂停菜单「返回标题」：清理所有可能跨标题残留的模态/过渡状态。
+    if (cinematic_.active()) cinematic_.skip();
+    storyActive_ = false;
+    storyName_.clear();
+    storyLineKeys_.clear();
+    storyLine_ = 0;
+    storyLineTime_ = 0.0f;
+    dialogueOpen_ = false;
+    diaryOpen_ = false;
+    diaryKey_.clear();
+    wheel_.reset();
+    if (deathSequenceActive_ || hpHalf_ < 1) {
+        deathSequenceActive_ = false;
+        deathTimer_ = 0.0f;
+        hpHalf_ = maxHpHalf_;
+        combat_.debugSetHp(hpHalf_);
+    }
+    deathSequenceActive_ = false;
+    deathTimer_ = 0.0f;
+    pendingPauseAction_ = 0;
+    pendingTitleAction_ = 0;
+    promptText_.clear();
     settingsDirty_ = false;
     pendingEndingTitle_ = false;
     endingSummary_ = false;
@@ -712,6 +739,7 @@ void GameSession::returnToTitleFromEnding()
     titleMenu_ = true;
     paused_ = false;
     hasSaveFile_ = true;
+    moveGate_.lock();
     std::string werr;
     saveNow(werr);
     input_.consumeEdges();
@@ -989,30 +1017,50 @@ void GameSession::updateActiveActors(float dt)
         }
         renderer_->updateSkinned(in, paused_ ? 0.0f : dt);
     }
-    applyCameraOcclusion();
 }
 
 void GameSession::applyCameraOcclusion()
 {
-    if (!scene_ || !cameraInit_) return;
+    if (!scene_) {
+        cameraHiddenSkins_.clear();
+        return;
+    }
+    const ActorRuntime& actors = combat_.actors();
+    // 1) 先恢复上一帧由相机遮挡临时隐藏的敌人（死亡/休眠/演出 Done 的隐藏由 updateActiveActors 权威控制）。
+    for (const auto& kv : cameraHiddenSkins_) {
+        const int skinIdx = kv.first, actorIdx = kv.second;
+        if (skinIdx < 0 || skinIdx >= static_cast<int>(scene_->skins.size())) continue;
+        if (actorIdx < 0 || actorIdx >= actors.count() || !actors.alive(actorIdx) || actors.dormant(actorIdx))
+            continue;
+        const std::string& id = actors.spawn(actorIdx).id;
+        if (boss_.managesActor(id) && boss_.defeated() && boss_.guardian() &&
+            boss_.phase() == BossPhase::Done)
+            continue;
+        scene_->skins[skinIdx].visible = true;
+    }
+    cameraHiddenSkins_.clear();
+
+    // 2) 仅在跟随相机模式隐藏贴镜头敌人；演出 / 标题 / 终章摘要 / 叙事使用独立镜头，不沿用跟随相机遮挡结果。
+    if (!cameraInit_ || cinematic_.active() || titleMenu_ || storyActive_ || endingSummary_) return;
     const glm::vec3 dir(std::cos(camPitch_) * std::cos(camYaw_),
                         std::cos(camPitch_) * std::sin(camYaw_),
                         std::sin(camPitch_));
     const glm::vec3 eye = camTarget_ + camEffDist_ * dir;
-    const ActorRuntime& actors = combat_.actors();
     for (int i = 0; i < actors.count(); ++i) {
         if (!actors.alive(i) || actors.dormant(i)) continue;
         const ActorSpawn& sp = actors.spawn(i);
         auto it = actorSkins_.find(sp.id);
         if (it == actorSkins_.end()) continue;
-        // 敌人近到包住镜头时临时隐藏，避免大盾 / 躯干把整个画面糊黑。
-        // updateActiveActors 每帧会先恢复正常可见性，因此远离镜头后自动还原。
+        // 敌人近到包住镜头时临时隐藏，避免大盾 / 躯干把整个画面糊黑；离开镜头或进入演出即恢复。
         const glm::vec3 a = sp.pos;
         const glm::vec3 b = sp.pos + glm::vec3(0.0f, 0.0f, 2.0f);
         const glm::vec3 ab = b - a;
         const float t = std::clamp(glm::dot(eye - a, ab) / glm::dot(ab, ab), 0.0f, 1.0f);
         const glm::vec3 closest = a + ab * t;
-        if (glm::distance(eye, closest) < 1.2f) scene_->skins[it->second].visible = false;
+        if (glm::distance(eye, closest) < 1.2f) {
+            scene_->skins[it->second].visible = false;
+            cameraHiddenSkins_.emplace_back(it->second, i);
+        }
     }
 }
 
@@ -1883,7 +1931,7 @@ void GameSession::updateCamera(float dt)
     // 室内越肩先探测：烽火塔螺旋梯贴外墙时，右向偏移正好指向墙，
     // 必须收窄目标点偏移，否则目标点本身会先进入墙体，后续防穿墙射线就失效了。
     float targetShoulder = baseShoulder;
-    if (activeSceneGroup_ != 0 && !collision_.empty()) {
+    if (!collision_.empty()) {
         targetShoulder = cameraShoulderBeforeHit(collision_, head, right, baseShoulder,
                                                  kCameraTargetMargin);
     }
@@ -1900,8 +1948,8 @@ void GameSession::updateCamera(float dt)
         camTarget_ = goal;
     } else {
         camTarget_ = glm::mix(camTarget_, goal, 1.0f - std::exp(-dt * 12.0f));
-        // 平滑跟随可能短暂扫过墙角：从头部到目标点再夹一次，保证目标点始终在房内。
-        if (activeSceneGroup_ != 0 && !collision_.empty()) {
+        // 平滑跟随可能短暂扫过墙角：从头部到目标点再夹一次，保证目标点始终在碰撞体外（室内外同理）。
+        if (!collision_.empty()) {
             RayHit hit;
             if (collision_.segmentHit(head, camTarget_, hit)) {
                 const glm::vec3 delta = camTarget_ - head;
@@ -1930,13 +1978,11 @@ void GameSession::updateCamera(float dt)
                 break;
             }
         }
-        // 室外除地形外还要避开风车、水车、堡垒等 COL_* 建筑网格。
+        // 室外除地形外还要用球体扫掠避开风车、水车、堡垒等 COL_* 建筑网格（起点重叠时回收到最小安全距离）。
         if (!collision_.empty()) {
-            float hitT = 0.0f;
-            if (collision_.raycast(camTarget_, dir, distLimit, hitT)) {
-                const float d = cameraDistanceBeforeHit(hitT);
-                if (d < safeDist) safeDist = d;
-            }
+            const float d = cameraSphereDistance(collision_, camTarget_, dir, distLimit,
+                                                 kCameraProbeRadius);
+            if (d < safeDist) safeDist = d;
         }
     } else if (!collision_.empty()) {
         // 室内跟随相机：球体扫掠代替单射线，给 0.4m 近裁剪面留足离墙余量。
@@ -1959,6 +2005,8 @@ void GameSession::updateCamera(float dt)
         scene_->skins[charSkin_].visible =
             titleMenu_ || cinematic_.active() || camEffDist_ >= kCameraPlayerHideDist;
     }
+    // 每帧更新完相机后统一处理贴镜头敌人遮挡（覆盖标题/叙事/暂停/演出等不走 updateActiveActors 的分支）。
+    applyCameraOcclusion();
 }
 
 void GameSession::resetCombatFeedbackState()
@@ -2522,7 +2570,16 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
     if (!paused_ && !deathSequenceActive_) {
         // 非模态正常 gameplay 才推进程序化世界时钟（轮盘/叙事/对话/日记/主菜单/暂停/死亡演出均冻结）。
-        simTime_ += dt;
+        // 演出期间时间线单独推进，环境部件角度与世界时钟同样冻结。
+        if (!cinematic_.active()) {
+            simTime_ += dt;
+            if (clean_[0]) angleWindmill_ += dt * 0.65f;
+            if (clean_[1]) angleWatermill_ += dt * 0.55f;
+            angleVane_ += dt * 0.35f;
+            if (activeScene_ == "scene_watermill" &&
+                (puzzles_.isSolved("S2_tank") || save_.flags.count("boss:S2_sludge") > 0))
+                angleWatermillIndoor_ += dt * 0.8f;
+        }
         // F2 调试：获得全部宝珠（F3 切换调试信息面板，默认隐藏）。
         if (input_.pressed(Action::DebugOrbs)) {
             debugGrantAllOrbs();
@@ -2537,14 +2594,6 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         const bool hitStopNow = vfx_.hitstopActive();
         vfx_.update(dt);
         hitStopFrozen_ = hitStopNow;
-        // M3 外景建筑可动件角度（解放后持续转动）。
-        if (clean_[0]) angleWindmill_ += dt * 0.65f;
-        if (clean_[1]) angleWatermill_ += dt * 0.55f;
-        angleVane_ += dt * 0.35f;
-        // M4：S2 室内泵轮（联动水槽解开后）/ 水轮（净化后）持续转动。
-        if (activeScene_ == "scene_watermill" &&
-            (puzzles_.isSolved("S2_tank") || save_.flags.count("boss:S2_sludge") > 0))
-            angleWatermillIndoor_ += dt * 0.8f;
 
         if (saveToast_ > 0.0f) {
             saveToast_ = std::max(0.0f, saveToast_ - dt);
@@ -3434,7 +3483,8 @@ bool GameSession::saveNow(std::string& error)
     error.clear();
     save_.currentScene = activeScene_;
     save_.checkpointId = checkpointId_;
-    save_.hpHalf = hpHalf_;
+    // 死亡演出中写盘（如暂停菜单返回标题）不能把 0 血写入存档。
+    save_.hpHalf = std::clamp(hpHalf_, 1, std::max(1, maxHpHalf_));
     if (writeSaveAtomic(savePathFs_, save_, error)) {
         setSaveNotice("");
         return true;
@@ -4189,6 +4239,15 @@ void GameSession::updateContextualHints()
 
 void GameSession::resetProgressForNewGame()
 {
+    // 清理旧周目的部件位姿与补间，防止「返回标题 → 新游戏」把已升起的门/平台带进新档。
+    parts_.reset();
+    partTweens_.clear();
+    partPulses_.clear();
+    pendingColDisable_.clear();
+    hiddenParts_.clear();
+    overlays_.clear();
+    cameraHiddenSkins_.clear();
+    refreshPartPoses();
     // C7：新游戏保留用户设置（灵敏度 / 音量 / FOV / 反转 Y）。
     const float keepSens = mouseSensitivity_;
     const float keepVol = save_.masterVolume;
@@ -4396,7 +4455,7 @@ void GameSession::closeDialogue()
 bool GameSession::worldFrozenForRender() const
 {
     return titleMenu_ || storyActive_ || dialogueOpen_ || diaryOpen_ || paused_ || fade_.active() ||
-           wheel_.open();
+           wheel_.open() || cinematic_.active() || endingSummary_ || deathSequenceActive_;
 }
 
 bool GameSession::wheelCanOpen() const

@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
 
 #include "imgui.h"
 
@@ -608,7 +609,14 @@ void drawInteractPrompt(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFo
 {
     if (snap.prompt.empty() || snap.fadeAlpha > 0.02f) return;
     constexpr float kFontSize = 17.0f;
-    const ImVec2 textSize = calcTextSize(font, kFontSize, snap.prompt.c_str());
+    // 左侧已画 E 键帽：去掉文案开头重复的「按 E 」，避免显示成「[E] 按 E 取走…」，并按正文宽度排版。
+    std::string_view promptView(snap.prompt);
+    constexpr std::string_view kPromptPrefix = "按 E ";
+    constexpr std::string_view kPromptPrefixCompact = "按E ";
+    if (promptView.starts_with(kPromptPrefix)) promptView.remove_prefix(kPromptPrefix.size());
+    else if (promptView.starts_with(kPromptPrefixCompact)) promptView.remove_prefix(kPromptPrefixCompact.size());
+    const std::string promptBody(promptView);
+    const ImVec2 textSize = calcTextSize(font, kFontSize, promptBody.c_str());
     const float badge = 30.0f;
     const float padX = 14.0f;
     const float padY = 8.0f;
@@ -628,7 +636,7 @@ void drawInteractPrompt(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFo
                      IM_COL32(30, 26, 22, 255), "E");
     drawTextAt(dl, font, kFontSize,
                ImVec2(bMin.x + badge + gap, y + (boxH - textSize.y) * 0.5f), kColText,
-               snap.prompt.c_str());
+               promptBody.c_str());
 }
 
 // 11b. M3 序列进度（右上角小面板）
@@ -958,7 +966,11 @@ void drawCompass(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* fon
         std::snprintf(buf, sizeof(buf), "%s %dm", m.label.c_str(), static_cast<int>(std::lround(m.distance)));
         const ImVec2 ts = calcTextSize(font, 11.0f, buf);
         const float lx = std::clamp(c.x - ts.x * 0.5f, x, std::max(x, x + w - ts.x));
-        drawTextAt(dl, font, 11.0f, ImVec2(lx, y + h + 2.0f), withAlpha(col, m.primary ? 235 : 170), buf);
+        const float ly = y + h + 2.0f;
+        // 标签画在罗盘底板下方，补半透明深色底胶囊，避免在浅色草地上几乎看不清。
+        dl->AddRectFilled(ImVec2(lx - 4.0f, ly - 1.0f), ImVec2(lx + ts.x + 4.0f, ly + ts.y + 1.0f),
+                          IM_COL32(16, 18, 24, 180), 4.0f);
+        drawTextAt(dl, font, 11.0f, ImVec2(lx, ly), withAlpha(col, m.primary ? 235 : 185), buf);
     }
 }
 

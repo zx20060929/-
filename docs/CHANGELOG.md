@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-23 · fix: 代码审查修复（冻结资产合规恢复 / 部件跨局残留 / 相机穿墙与遮挡残留 / PRNG / 数据校验 / HUD 细节）
+
+- **冻结资产违规改动恢复（AGENTS.md §3）**：HEAD `0e40e37` 曾重导出 `资源/模型/ThreeTowers/export/scene_beacon.glb` 并修改 `资源/模型/ThreeTowers/scripts/build_scene_beacon.py`、`deliver/S3_Beacon/scripts/build_scene_beacon.py`（后者还含 Python 循环变量泄漏 `a0/a1` 导致的重复悬空护栏）。现已将三者字节级恢复为冻结版本（与 `31a964c` 完全一致）；S3 塔内壁与低护栏碰撞修正迁移到 `CollisionWorld::build`（`collision.cpp`）运行时三角覆盖：`COL_BeaconInt_Wall_Inner` 替换为 24 边形圆筒（内顶点半径 7.99m，贴合可见 r=8 塔壁，不再用外接方筒四角 11.31m 留空气墙），`COL_BeaconInt_Railing` 替换为贴合可见扶手的低护栏（坡道 r=4.82 高 ~1m、二/三层与四层平台内侧弧 r=3.3、顶部梯井护栏；去掉原 5 边形贯穿 z=-0.1..36 的全高空气墙，一层平台内侧 150..195° 不设碰撞护栏以保证楼梯处火球跨空洞命中火盆 01，同时去掉原脚本泄漏产生的额外悬空碰撞弧）。对 `GameSession` 与自检所有 `build()` 调用统一生效。
+- **P1 部件状态跨场景 / 跨周目残留**：`applySceneSwitch` 此前只清补间表但不清 `PartStates`，未解谜题的半途移动部件会把旧位置（及旧渲染/碰撞位姿）带进新场景；`resetProgressForNewGame` 也不重置 `parts_`，「返回标题 → 新游戏」后已升起的门/浮台残留旧值。现两处均在 `refreshPartPoses()` 前执行 `parts_.reset()` 并清理 `partTweens_ / partPulses_ / pendingColDisable_ / hiddenParts_ / overlays_`，再由已解谜题 `restoreScene` 重放、linkedParts 与水位同步恢复应有状态。
+- **P2 返回标题模态残留与 0 血写盘**：`returnToTitleFromEnding`（同时被暂停菜单「返回标题」调用）现统一清理 `cinematic_`（skip 不触发 endEffects）、开场/终章叙事、对话、日记、轮盘、死亡演出与待处理按钮 action，并在 `hpHalf_ < 1` 时恢复满血内存值；`saveNow` 写盘血量下限夹取为 1，死亡演出中返回标题不会再把 `hpHalf=0` 写进存档。
+- **相机越肩/防穿墙与贴镜头敌人遮挡**：室外越肩偏移同样经过肩部碰撞探测与头到目标点回缩，`COL_*` 建筑吊臂改用 `cameraSphereDistance` 球体扫掠（原单射线起点入墙后失效，TT23-13 贴墙看镜头进墙修复更彻底）；贴镜头敌人隐藏记录到 `cameraHiddenSkins_` 并在每次 `updateCamera` 末尾统一恢复/重算，演出/标题/终章摘要/叙事期间不做跟随相机遮挡隐藏——修复原先敌人被隐藏后进入 Boss 演出在演出机位里仍不可见的问题。`updateCamera` 在各早退分支均会执行，恢复覆盖全部模态路径。
+- **演出与终章世界时钟冻结**：`simTime_` 与风/水磨坊、风向轮角度在 `cinematic_.active()` 期间不再递增（原在演出分支前递增，注释声称冻结但实际仍转）；`worldFrozenForRender()` 补入 `cinematic_.active() || endingSummary_ || deathSequenceActive_`，主循环 `view.animTime` 在演出/摘要/死亡演出期间同步冻结。
+- **数据与 PRNG 修复**：`targets.json` `offset` 由 `double` 转 `float` 后补 `std::isfinite` 校验（拒绝 `1e100` 溢出为 `inf` 导致目标不可命中）；`VfxSystem::randState_` 从 `float`（只有 24 位有效尾数且原代码把状态掩码到 23 位后反复 float 截断，伴随 MSVC C4305 警告）改为 `std::uint32_t` 标准 xorshift32，取高 24 位映射 `[0,1)`，消除 MSVC C4305 警告。
+- **HUD 细节**：`drawInteractPrompt` 左侧已有 E 键帽时去掉正文开头的「按 E 」（`std::string_view` 字节安全前缀剥离），不再显示成「[E] 按 E 取走…」并按正文宽度重算框宽；罗盘下方距离标签补半透明深色底胶囊，避免浅色草地上几乎不可读。
+- **自检回归**：新增 2 条 `ch.check`（`targets.json` offset 超 float 范围拒绝；部件跨新游戏归零 + 死亡/对话模态返回标题状态清理 + 磁盘血量 ≥1），PRNG 离散度断言并入 VFX 预设测试；`--game-selftest` PASS 行 265→267。
+- **改了哪些路径**：`资源/模型/ThreeTowers/export/scene_beacon.glb`（恢复冻结版）、`资源/模型/ThreeTowers/scripts/build_scene_beacon.py`（恢复）、`资源/模型/ThreeTowers/deliver/S3_Beacon/scripts/build_scene_beacon.py`（恢复）、`代码/ThreeTower/src/game/{collision.cpp,collision.h,session.cpp,session.h,hud.cpp,vfx.h,vfx.cpp,combat_data.cpp,selftest.cpp}`、`docs/{CHANGELOG.md,项目现状.md,游戏测试问题汇总_2026-12-23.md}`。
+- **验证**：MSVC Release|x64 全量 Rebuild 零错误零警告通过；`--game-selftest` 267 PASS 行 / 0 failure(s)（MSVC 与 MinGW `build_gcc.ps1` 各自实跑二进制均通过）；`--selftest selftest_shots` 23 张截图 / 0 failure(s)，与基线 `selftest_shots_baseline` 22/23 逐像素一致（仅 `view_ui` FPS 文字差异）；实机窗口冒烟 `--game` 室外风车门前 `--spawn -45 17.6`（TT23-13 原穿墙点）角色在楼外正常渲染、S3 存档标题背景场景加载正常，stderr 均为空、退出码 0。冻结三文件与 `31a964c` 逐字节一致。
+
 ## 2026-12-23 · docs: 新增实机试玩测试问题汇总（2026-12-23）
 
 - **只读实机测试**：按用户指定从 `启动游戏_新存档.bat` 启动，实机覆盖标题/继续/新游戏/暂停设置、基础操作、NPC 对话、外景门锁、三堡垒入门、S1–S6 首检查点、S4 队长登场→取宝珠→手记→回传、S5 注水阀→水位 2→过桥→治水官登场、S6 战斗/死亡重生、终章字幕→摘要（返回标题仅 Tab+Enter 可用）、已通关存档续玩。

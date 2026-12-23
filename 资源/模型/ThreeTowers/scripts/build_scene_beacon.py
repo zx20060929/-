@@ -516,15 +516,14 @@ def build(scn):
 
     for k in range(3):
         arc_rail(k, -90.0, 150.0, 4.82, 10.0, turn_z)
-        if k != 0:
-            # landing inner arc at r 3.3 z = 6+9k（第一层平台内侧留空，供从楼梯射中火盆 01）
-            zt = 9.0 * k + 6.0
-            pts = [(3.3 * math.cos(math.radians(a)), 3.3 * math.sin(math.radians(a)), zt + 1.0) for a in np.linspace(150.0, 195.0, 7)]
-            rail_path(pts, 2)
-            # radial connectors at 150 and 195
-            for ang in (150.0, 195.0):
-                g.add_box((4.06 * math.cos(math.radians(ang)), 4.06 * math.sin(math.radians(ang)), zt + 1.0), (1.55, 0.07, 0.07),
-                          rot=Matrix.Rotation(math.radians(ang), 3, 'Z'))
+        # landing inner arc at r 3.3 z = 6+9k
+        zt = 9.0 * k + 6.0
+        pts = [(3.3 * math.cos(math.radians(a)), 3.3 * math.sin(math.radians(a)), zt + 1.0) for a in np.linspace(150.0, 195.0, 7)]
+        rail_path(pts, 2)
+        # radial connectors at 150 and 195
+        for ang in (150.0, 195.0):
+            g.add_box((4.06 * math.cos(math.radians(ang)), 4.06 * math.sin(math.radians(ang)), zt + 1.0), (1.55, 0.07, 0.07),
+                      rot=Matrix.Rotation(math.radians(ang), 3, 'Z'))
         arc_rail(k, 195.0, 270.0, 4.82, 10.0, turn_z)
     # turn 4
     arc_rail(3, -90.0, 42.0, 4.82, 10.0, turn_z)
@@ -955,42 +954,14 @@ def build_collision(cols):
         add_col_wedge(g, R_IN, R_OUT, a0, a1, z0, z1, thick=0.45)
     finish(COL_NAMES[1], g, plan=PLAN_ALL)
 
-    # Wall inner: 24-sided tube, inner apothem 7.92..8.4 (vertex radius <=8.0, matches visual wall r8)
+    # Wall inner: square tube inner apothem 8.0..8.4, z 0..36 (bounds shaft interior)
     g = Geo()
-    add_tube_ring(g, 7.92, 8.4, 0.0, 36.0, sides=24)
+    add_tube_ring(g, 8.0, 8.4, 0.0, 36.0, sides=4)
     finish(COL_NAMES[2], g, plan=PLAN_ALL)
 
-    # Railing: low barrier colliders matching visible handrails (no full-height air wall):
-    # ramp r=4.82 top=floor+1.0, landing inner arc r=3.3, radial connectors, top guard rail.
+    # Railing: 5-sided tube apothem 4.6..4.9, z -0.1..36
     g = Geo()
-    def _rail_quad(p0, p1, p2, p3):
-        g.add([p0, p1, p2, p3], [(0, 1, 2), (0, 2, 3)])
-    def _rail_arc(r, a0, a1, zfun, step=5.0):
-        n = max(1, int(math.ceil(abs(a1 - a0) / step)))
-        for i in range(n):
-            aa = a0 + (a1 - a0) * i / n
-            ab = a0 + (a1 - a0) * (i + 1) / n
-            za, zb = zfun(aa), zfun(ab)
-            _rail_quad(pol(r, aa, za - 0.15), pol(r, ab, zb - 0.15),
-                       pol(r, ab, zb + 1.05), pol(r, aa, za + 1.05))
-    def _rail_radial(ang, r0, r1, zb, zt):
-        _rail_quad(pol(r0, ang, zb), pol(r1, ang, zb), pol(r1, ang, zt), pol(r0, ang, zt))
-    for (k, a0, a1, z0, z1) in RAMP_SPANS:
-        _rail_arc(4.82, a0, a1, lambda a, kk=k: turn_z(kk, a), step=6.0)
-    for k in range(3):
-        _rail_arc(4.82, a0, a1, lambda a, kk=k: turn_z(kk, a), step=6.0)
-    for k in range(3):
-        if k == 0: continue   # 第一层平台内侧不设护栏：火球可从楼梯跨空洞命中火盆 01
-        zt = 9.0 * k + 6.0
-        _rail_arc(3.3, 150.0, 195.0, lambda a, zz=zt: zz, step=5.0)
-        _rail_radial(150.0, 3.3, 4.82, zt - 0.15, zt + 1.05)
-        _rail_radial(195.0, 3.3, 4.82, zt - 0.15, zt + 1.05)
-    _rail_arc(3.3, 42.0, 72.0, lambda a: PLAT4, step=5.0)
-    _rail_arc(3.3, 168.0, 198.0, lambda a: PLAT4, step=5.0)
-    _rail_radial(42.0, 3.3, 4.82, PLAT4 - 0.15, PLAT4 + 1.05)
-    _rail_radial(198.0, 3.3, 4.82, PLAT4 - 0.15, PLAT4 + 1.05)
-    _rail_arc(4.76, 209.0, 267.0, lambda a: 35.90, step=5.0)
-    _rail_radial(209.0, 4.69, 8.15, 35.75, 36.95)
+    add_tube_ring(g, 4.6, 4.9, -0.1, 36.0, sides=5)
     finish(COL_NAMES[3], g, plan=PLAN_ALL)
 
     # Floor top with minimal stairwell opening 209..270 (50 tris): central hexagon + 2 ring sectors (270..420, 420..569) + SW rim ledge (r8..10 @ 209..240, 240..270)

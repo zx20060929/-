@@ -136,6 +136,112 @@ void appendTriMinusRect(const glm::vec3& a, const glm::vec3& b, const glm::vec3&
     }
 }
 
+void appendQuadTris(const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2,
+                    const glm::vec3& p3, std::vector<glm::vec3>& out)
+{
+    out.push_back(p0); out.push_back(p1); out.push_back(p2);
+    out.push_back(p0); out.push_back(p2); out.push_back(p3);
+}
+
+// 资源冻结修正（S3 scene_beacon.glb 原导出的 Wall_Inner / Railing 碰撞与玩法冲突，
+// 资产本身不改动，载入碰撞时替换这两个非动态 COL 节点的三角）：
+// 1) Wall_Inner 原导出为 4 面方筒（外接角半径 11.31m，斜向墙外留 3m 空气墙），
+//    替换为 24 边形圆筒（内顶点半径 7.99m，贴合可见 r=8m 塔壁）。
+std::vector<glm::vec3> buildBeaconWallInnerTris()
+{
+    std::vector<glm::vec3> tris;
+    constexpr int sides = 24;
+    const float pi = 3.14159265358979323846f;
+    const float ri = 7.92f / std::cos(pi / sides);
+    const float ro = 8.4f / std::cos(pi / sides);
+    const float z0 = 0.0f, z1 = 36.0f;
+    for (int i = 0; i < sides; ++i) {
+        const int j = (i + 1) % sides;
+        const float ai = 2.0f * pi * static_cast<float>(i) / static_cast<float>(sides);
+        const float aj = 2.0f * pi * static_cast<float>(j) / static_cast<float>(sides);
+        const glm::vec3 in0(ri * std::cos(ai), ri * std::sin(ai), z0);
+        const glm::vec3 in1(ri * std::cos(ai), ri * std::sin(ai), z1);
+        const glm::vec3 out0(ro * std::cos(ai), ro * std::sin(ai), z0);
+        const glm::vec3 out1(ro * std::cos(ai), ro * std::sin(ai), z1);
+        const glm::vec3 in0j(ri * std::cos(aj), ri * std::sin(aj), z0);
+        const glm::vec3 in1j(ri * std::cos(aj), ri * std::sin(aj), z1);
+        const glm::vec3 out0j(ro * std::cos(aj), ro * std::sin(aj), z0);
+        const glm::vec3 out1j(ro * std::cos(aj), ro * std::sin(aj), z1);
+        appendQuadTris(in0, out0, out0j, in0j, tris);       // bottom ring
+        appendQuadTris(out0, out1, out1j, out0j, tris);     // outer wall
+        appendQuadTris(out1, in1, in1j, out1j, tris);       // top ring
+        appendQuadTris(in1, in0, in0j, in1j, tris);         // inner wall
+    }
+    return tris;
+}
+
+float beaconTurnZ(int k, float aDeg)
+{
+    if (k < 3) {
+        if (aDeg <= 150.0f) return 9.0f * static_cast<float>(k) + 6.0f * (aDeg + 90.0f) / 240.0f;
+        if (aDeg <= 195.0f) return 9.0f * static_cast<float>(k) + 6.0f;
+        return 9.0f * static_cast<float>(k) + 6.0f + 3.0f * (aDeg - 195.0f) / 75.0f;
+    }
+    if (aDeg <= 42.0f) return 27.0f + 5.8f * (aDeg + 90.0f) / 132.0f;
+    constexpr float plat4 = 32.8f;
+    if (aDeg <= 198.0f) return plat4;
+    return plat4 + 3.2f * (aDeg - 198.0f) / 72.0f;
+}
+
+// 2) Railing 原导出为 z=-0.1..36m 贯穿全塔的 5 边形圆筒，在每层平台内部形成无可见物体的
+//    全高空气墙并挡住跨空洞射向火盆 01 的火球。替换为贴合可见扶手的低护栏：
+//    螺旋坡道内侧 r=4.82（高 ~1m）、二/三层平台内侧弧 r=3.3 与径向连接件、四层平台与顶部梯井护栏；
+//    一层平台内侧（150..195°）不设碰撞护栏，使楼梯处火球可跨中央空洞命中火盆 01。
+std::vector<glm::vec3> buildBeaconRailingTris()
+{
+    std::vector<glm::vec3> tris;
+    auto pol = [](float r, float deg, float z) {
+        const float rad = glm::radians(deg);
+        return glm::vec3(r * std::cos(rad), r * std::sin(rad), z);
+    };
+    auto railArc = [&](float r, float a0, float a1, auto zfun, float step) {
+        const int n = std::max(1, static_cast<int>(std::ceil(std::fabs(a1 - a0) / step)));
+        for (int i = 0; i < n; ++i) {
+            const float aa = a0 + (a1 - a0) * static_cast<float>(i) / static_cast<float>(n);
+            const float ab = a0 + (a1 - a0) * static_cast<float>(i + 1) / static_cast<float>(n);
+            const float za = zfun(aa), zb = zfun(ab);
+            appendQuadTris(pol(r, aa, za - 0.15f), pol(r, ab, zb - 0.15f),
+                           pol(r, ab, zb + 1.05f), pol(r, aa, za + 1.05f), tris);
+        }
+    };
+    auto railRadial = [&](float ang, float r0, float r1, float zb, float zt) {
+        appendQuadTris(pol(r0, ang, zb), pol(r1, ang, zb), pol(r1, ang, zt), pol(r0, ang, zt), tris);
+    };
+
+    struct RampSpan { int k; float a0, a1; };
+    const RampSpan spans[] = {
+        {0, -90.0f, 150.0f}, {0, 195.0f, 270.0f},
+        {1, -90.0f, 150.0f}, {1, 195.0f, 270.0f},
+        {2, -90.0f, 150.0f}, {2, 195.0f, 270.0f},
+        {3, -90.0f, 42.0f},  {3, 198.0f, 270.0f},
+    };
+    for (const RampSpan& s : spans)
+        railArc(4.82f, s.a0, s.a1, [&](float a) { return beaconTurnZ(s.k, a); }, 6.0f);
+
+    for (int k = 1; k < 3; ++k) {
+        const float zt = 9.0f * static_cast<float>(k) + 6.0f;
+        railArc(3.3f, 150.0f, 195.0f, [zt](float) { return zt; }, 5.0f);
+        railRadial(150.0f, 3.3f, 4.82f, zt - 0.15f, zt + 1.05f);
+        railRadial(195.0f, 3.3f, 4.82f, zt - 0.15f, zt + 1.05f);
+    }
+
+    constexpr float plat4 = 32.8f;
+    railArc(3.3f, 42.0f, 72.0f, [](float) { return plat4; }, 5.0f);
+    railArc(3.3f, 168.0f, 198.0f, [](float) { return plat4; }, 5.0f);
+    railRadial(42.0f, 3.3f, 4.82f, plat4 - 0.15f, plat4 + 1.05f);
+    railRadial(198.0f, 3.3f, 4.82f, plat4 - 0.15f, plat4 + 1.05f);
+
+    // 顶部梯井石沿低护栏（沿 z=35.90 基准，顶约 36.95m）。
+    railArc(4.76f, 209.0f, 267.0f, [](float) { return 35.90f; }, 5.0f);
+    railRadial(209.0f, 4.69f, 8.15f, 35.75f, 36.95f);
+    return tris;
+}
+
 } // namespace
 
 bool legacyBakedColPart(const std::string& assetId, const std::string& nodeName)
@@ -191,11 +297,21 @@ void CollisionWorld::build(const std::vector<ColMesh>& meshes, int sceneGroup,
         std::vector<const ColOpening*> meshOpenings;
         for (const ColOpening& op : openings)
             if (op.colNode == mesh.nodeName) meshOpenings.push_back(&op);
-        const size_t n = mesh.tris.size() / 3;
+        // 资源冻结修正：S3 烽火塔两个静态 COL 节点在运行时替换（不修改 glb 资产本身）。
+        std::vector<glm::vec3> overrideTris;
+        const std::vector<glm::vec3>* srcTris = &mesh.tris;
+        if (!mesh.isPart && mesh.nodeName == "COL_BeaconInt_Wall_Inner") {
+            overrideTris = buildBeaconWallInnerTris();
+            srcTris = &overrideTris;
+        } else if (!mesh.isPart && mesh.nodeName == "COL_BeaconInt_Railing") {
+            overrideTris = buildBeaconRailingTris();
+            srcTris = &overrideTris;
+        }
+        const size_t n = srcTris->size() / 3;
         for (size_t i = 0; i < n; ++i) {
-            const glm::vec3& a = mesh.tris[i * 3 + 0];
-            const glm::vec3& b = mesh.tris[i * 3 + 1];
-            const glm::vec3& c = mesh.tris[i * 3 + 2];
+            const glm::vec3& a = (*srcTris)[i * 3 + 0];
+            const glm::vec3& b = (*srcTris)[i * 3 + 1];
+            const glm::vec3& c = (*srcTris)[i * 3 + 2];
             std::vector<glm::vec3> pieces;
             if (meshOpenings.empty()) {
                 pieces = {a, b, c};

@@ -632,6 +632,10 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                     return false;
                 }
                 target.offset[k] = static_cast<float>(off->array[static_cast<size_t>(k)].number);
+                if (!std::isfinite(target.offset[k])) {
+                    error = tctx + ": 'offset' entries must be finite float values";
+                    return false;
+                }
             }
         }
         if (!magic.findReaction(target.reaction)) {

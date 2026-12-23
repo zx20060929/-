@@ -24,13 +24,13 @@ glm::vec4 withAlpha(const glm::vec4& c, float a)
 
 float VfxSystem::rand01()
 {
-    // xorshift32：确定性随机（自检结果可复现）。
-    unsigned x = static_cast<unsigned>(randState_);
+    // xorshift32：确定性随机（自检结果可复现）。状态用 uint32 保存，取高 24 位转 [0,1) 均匀浮点。
+    std::uint32_t x = randState_;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
-    randState_ = static_cast<float>(x & 0x007fffffu);
-    return randState_ / static_cast<float>(0x007fffff);
+    randState_ = x;
+    return static_cast<float>((x >> 8) & 0x00FFFFFFu) * (1.0f / 16777216.0f);
 }
 
 glm::vec3 VfxSystem::randDir()

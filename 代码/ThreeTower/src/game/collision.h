@@ -40,6 +40,8 @@ struct ColPatch {
     float z = 0.0f;
 };
 
+// 资源冻结修正：scene_beacon.glb 的 COL_BeaconInt_Wall_Inner / COL_BeaconInt_Railing 在 CollisionWorld::build
+// 中运行时替换（24 边形贴合塔壁 + 贴合可见扶手的低护栏），不修改冻结 glb 与建模脚本。
 // 资源冻结修正：scene_watermill.glb 的 3 个 COL_PART_* 节点（FloatPlatform / FloatCrate / Door_Core）
 // 导出时把节点平移反向烘焙进了顶点（局部顶点 = 期望局部坐标 - 节点平移），按 glTF 标准叠加
 // 平移后会落回原点附近。载入时对这 3 个节点的平移加倍即可还原到规范 §13.4 的世界位置。

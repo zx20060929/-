@@ -240,6 +240,7 @@ private:
     void refreshPartPoses();
     void updateActiveActors(float dt);
     void applyCameraOcclusion();
+    std::vector<std::pair<int, int>> cameraHiddenSkins_;   // (skinIndex, actorIndex) 被镜头遮挡临时隐藏的敌人
     // 构建当前场景的敌人 AI（杂兵 / 召唤预备 actor）。
     void syncAiScene(const SceneDef& def, const std::vector<ActorSpawn>& spawns);
     // 构建当前场景 Boss / 队长运行时配置。

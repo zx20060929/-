@@ -523,6 +523,24 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ch.check(edited && !badTargets.load(badTargetDir, magic, btErr) && !btErr.empty(),
                  "combat data: rejects target with unknown reaction id", edited ? btErr : "edit failed");
     }
+    {
+        // 负向：offset 数值超出 float 范围（1e100 可存于 double，cast 成 float 为 inf）必须拒绝。
+        const std::filesystem::path offDir = magicTestRoot / "bad_target_offset";
+        std::error_code oec;
+        std::filesystem::create_directories(offDir, oec);
+        bool copied = !oec && std::filesystem::copy_file(dataDir / "enemies.json", offDir / "enemies.json",
+                                                         std::filesystem::copy_options::overwrite_existing, oec);
+        copied = copied && std::filesystem::copy_file(dataDir / "player.json", offDir / "player.json",
+                                                      std::filesystem::copy_options::overwrite_existing, oec);
+        copied = copied && std::filesystem::copy_file(dataDir / "targets.json", offDir / "targets.json",
+                                                      std::filesystem::copy_options::overwrite_existing, oec);
+        const bool edited = copied && replaceFileTextOnce(offDir / "targets.json", "\"part\": \"PART_Bell_01\"",
+                                                          "\"part\": \"PART_Bell_01\", \"offset\": [1e100, 0, 0]");
+        CombatData badOffset;
+        std::string boErr;
+        ch.check(edited && !badOffset.load(offDir, magic, boErr) && boErr.find("offset") != std::string::npos,
+                 "combat data: rejects target offset that overflows float to inf", edited ? boErr : "edit failed");
+    }
     std::filesystem::remove_all(magicTestRoot, magicTestEc);
 
     // ---- 3c. world element fields + targets anchor/part validation against scanned glb ----
@@ -2551,6 +2569,53 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       checkpointArmed ? 1 : 0, orbOk ? 1 : 0, memoryOk ? 1 : 0, diskOk ? 1 : 0,
                       continueOk ? 1 : 0) + gerr + lerr + reloadErr);
         std::filesystem::remove_all(dir, ec);
+    }
+
+    // ---- 回归：新游戏 / 返回标题清理部件位姿、模态状态与 0 血保护 ----
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "threetower_title_reset";
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir, ec);
+        const std::filesystem::path path = dir / "save.json";
+        GameSession s;
+        std::string gerr;
+        const bool initOk = s.init(assetRoot, path, true, false, 0.0f, 0.0f, gerr);
+        s.debugSkipStory();
+        s.debugApplyPuzzleEffect(PuzzleEffect{"partMove", "PART_Gate_Inner", 1.0f, 0.0f});
+        s.debugApplyPuzzleEffect(PuzzleEffect{"partMove", "PART_Lift", 0.7f, 0.0f});
+        const bool dirtyParts = std::fabs(s.partValue("PART_Gate_Inner") - 1.0f) < 1.0e-4f &&
+                                std::fabs(s.partValue("PART_Lift") - 0.7f) < 1.0e-4f;
+        // 1) 返回标题 → 新游戏：必须重置部件位姿为新档初值。
+        s.debugProcessEndingReturn();
+        s.debugMenuNewGame();
+        const bool cleanPartsOnNewGame = !s.titleMenuActive() &&
+                                         std::fabs(s.partValue("PART_Gate_Inner")) < 1.0e-4f &&
+                                         std::fabs(s.partValue("PART_Lift")) < 1.0e-4f;
+        s.debugSkipStory();
+        // 2) 死亡/对话模态中返回标题：清理演出与对话状态，磁盘血量不得为 0。
+        s.debugStartDeathSequence("测试倒下");
+        s.debugSetHpHalf(0);
+        s.debugProcessEndingReturn();
+        const bool cleanOnTitle = cleanPartsOnNewGame && s.titleMenuActive() &&
+                                  !s.debugDeathSequenceActive() && !s.storyActive() &&
+                                  !s.dialogueOpen() && !s.diaryOpen() && !s.cinematicActive();
+        SaveData disk;
+        std::string lerr;
+        const bool diskOk = loadSave(path, disk, lerr) == SaveLoadResult::Ok && disk.hpHalf >= 1;
+        s.debugMenuContinue();
+        s.debugOpenDialogue("village_chief");
+        const bool dlgOpened = s.dialogueOpen();
+        s.debugProcessEndingReturn();
+        const bool dlgCleared = !s.dialogueOpen() && s.titleMenuActive();
+        const bool titleFreezesRenderClock = s.worldFrozenForRender();
+        std::filesystem::remove_all(dir, ec);
+        ch.check(initOk && dirtyParts && cleanOnTitle && diskOk && dlgOpened && dlgCleared &&
+                     titleFreezesRenderClock,
+                 "regression: new game / return-to-title resets part poses, modals and never saves 0 hp",
+                 fmtv("init=%d dirty=%d clean=%d disk=%d dlg=%d clear=%d frozen=%d", initOk ? 1 : 0,
+                      dirtyParts ? 1 : 0, cleanOnTitle ? 1 : 0, diskOk ? 1 : 0, dlgOpened ? 1 : 0,
+                      dlgCleared ? 1 : 0, titleFreezesRenderClock ? 1 : 0));
     }
 
     // ---- 3n. M4a: 治水官水环 / S5 水位谜题 / 浮桥联动 / 存档水位 ----
@@ -7684,10 +7749,19 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         a.buildFrame(sa, ba);
         b.buildFrame(sb, bb);
         const bool deterministic = sa.size() == sb.size() && sa.size() > 3 && a.particleCount() == b.particleCount();
+        // PRNG 质量：粒子偏移应有真实离散度（非恒定序列），坐标有限（防止状态截断退化为近似常量）。
+        float minX = 1.0e9f, maxX = -1.0e9f, minY = 1.0e9f, maxY = -1.0e9f;
+        bool finitePos = true;
+        for (const VfxSprite& sp : sa) {
+            minX = std::min(minX, sp.pos.x); maxX = std::max(maxX, sp.pos.x);
+            minY = std::min(minY, sp.pos.y); maxY = std::max(maxY, sp.pos.y);
+            finitePos = finitePos && std::isfinite(sp.pos.x) && std::isfinite(sp.pos.y) && std::isfinite(sp.pos.z);
+        }
+        const bool prngSpread = finitePos && sa.size() >= 3 && (maxX - minX > 0.02f || maxY - minY > 0.02f);
         VfxSystem w;
         w.playerHurt(glm::vec3(0.0f, 0.0f, 1.0f), 0.0f);
         const bool hurtOk = w.particleCount() > 5 && w.shaking();
-        ch.check(a.particleCount() >= 3 && deterministic && hurtOk,
+        ch.check(a.particleCount() >= 3 && deterministic && hurtOk && prngSpread,
                  "PT-06: element presets produce visible world sprites deterministically; playerHurt adds particles + shake");
     }
     {
