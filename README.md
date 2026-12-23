@@ -25,12 +25,13 @@
 - **模型与渲染侧（队友 A）：已完成并冻结**。`export/` 共 30 个 glb（外部 9 个：地形 / 草地 / 河流 / 三座建筑 / 三座堡垒；室内场景 6 个；敌人静态 8 个；敌人蒙皮 7 个共 44 clip）+ 主角 Nexo。引擎已加载全部外部资产、Nexo、7 个敌人动画，`--selftest` 23 张截图全部 PASS。
 - **玩法侧（队友 B）：M2–M6、P1–P7、可玩性修复阶段 0–4 与程序化配乐自动化完成，待人工完整走图与实机长时试玩**。已打通风线、水线与火线玩法，包含三元素战斗、敌人 AI / Boss、谜题、交互、存档、HUD、主菜单/叙事/终章、程序化配乐（6 首代码合成曲目，按场景/战斗/Boss/终章自适应）与可玩性修复（引导/手感/奖励时序/数值平衡等）；当前 `--game-selftest` 为 **271 项**实际执行断言（`--selftest` 23 图 / 109 项）。玩法与项目状态以 [`docs/项目现状.md`](docs/项目现状.md)、[`docs/CHANGELOG.md`](docs/CHANGELOG.md) 和 [`docs/可玩性审查与修复方案.md`](docs/可玩性审查与修复方案.md) §11 为准。
 - **渲染自检**：`--selftest` 输出 23 张截图、109 项 PASS；包含后处理目标失败回退 / 重试与多实例动画数据共享回归。
+- **Agent 自动化全流程测试**：`python 代码/ThreeTower/tools/full_clear.py --out <dir>` 自动完成 标题 → 新游戏 → 风/水/火三线 → 终章 → 摘要 → 返回标题（真实输入/相机/渲染；仅用显式 `debug.teleport` 赶路与站位），输出 `report.json` 与阶段截图；协议与用法见 [`docs/Agent自动化测试说明.md`](docs/Agent自动化测试说明.md)。
 
 ## 快速开始
 
 - **构建并运行查看器**：VS 打开 `代码/ThreeTower/ThreeTower.slnx`（平台 x64，工具集 v145），F5。注意 `x64/` 被 `.gitignore` 忽略，clone 后仓库内没有 exe，必须先构建。
 - **自检**：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`（109 项 PASS、结尾 `0 failure(s)`，输出 23 张截图）。
-- **游戏模式**：`ThreeTower.exe --game`（可选 `--new` / `--save <path>` / `--spawn x y`）；`ThreeTower.exe --game-selftest` 为无窗口玩法自检（271 项实际执行断言）；`--playtrace` 同入口并输出 `[metrics]` 可玩性指标行。
+- **游戏模式**：`ThreeTower.exe --game`（可选 `--new` / `--save <path>` / `--spawn x y`）；`ThreeTower.exe --game-selftest` 为无窗口玩法自检（271 项实际执行断言）；`--playtrace` 同入口并输出 `[metrics]` 可玩性指标行；`ThreeTower.exe --agent --port <port>` 启动隐藏窗口 Agent 测试协议，配合 `代码/ThreeTower/tools/full_clear.py` 自动全流程通关。
 - **看模型**：`资源/模型/ThreeTowers/previews/` 看总览与各资产预览；单资产用 `deliver/` 下独立 `.blend` 副本。
 - **重建模型**：`资源/模型/ThreeTowers/scripts/`（Blender 5.3，`build_*.py` / `finalize_*.py`）。
 

@@ -14,6 +14,8 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 3. 游戏模式（M1c）：`ThreeTower.exe --game`（显示标题主菜单：新游戏 / 继续；若存在 `saves/save.json` 可继续恢复存档；`--new` 跳过主菜单从开场叙事开始新游戏、`--spawn` 直接出生）；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并打开正式菜单（继续 / 回到最近检查点 / 鼠标灵敏度 / 主音量（音效 + 配乐） / 退出）；H 开关底部操作提示；F3 切换调试信息面板（默认隐藏）。
 4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，271 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性 / 程序化配乐合成与选择），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
 5. 试听配乐（无窗口）：`ThreeTower.exe --bgm-export bgm_preview`，生成 6 首 WAV（`01_title.wav` … `06_ending.wav`，16-bit 单声道 22050Hz PCM）到 `bgm_preview/`，可直接用系统播放器打开；也可带目录参数指定输出位置。
+6. Agent 自动化测试（隐藏窗口 + 虚拟时间 + 本地 JSON 协议）：`ThreeTower.exe --agent --port 8765 --save <path>` 启动（默认 `saves/agent_save.json`，不覆盖玩家存档），通过 `127.0.0.1:<port>` 的 JSON Lines 发送 `observe / step / move_to / cast / interact / ui / wait / screenshot / debug / quit`。协议细节与快照字段见 `docs/Agent自动化测试说明.md`。
+7. 全流程自动通关：`python 代码\ThreeTower\tools\full_clear.py --out <dir>`（仅 Python 标准库；自动启动全新进程与临时存档，从标题一路打到终章/摘要/返回标题，输出 `report.json`、截图与日志；`--verbose` 查看逐动作过程）。客户端库为 `代码/ThreeTower/tools/agent_client.py`。
 
 ## 已实现
 
@@ -39,6 +41,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
   - `hud`：正式 HUD——生命心 / 元素宝珠 + 冷却环 / 蓄力通道条 / Boss 顶部血条与阶段提示 / 敌人头顶血条与状态点 / 伤害与状态飘字 / 全屏闪光 / 受击红边 / 操作提示（约 30s 后淡出）/ 暂停菜单（可交互，含设置）；F3 调试信息面板默认隐藏。
   - `session`：60Hz 固定步长；懒加载室内场景与 0.35s 渐黑往返；checkpoint 自动存读档、坠落回最近 checkpoint；室内 7 锚点点光与光照预设、`OverlayState`/`nodeTints` 写入 `FrameState`、按场景更新 Actor（`Idle_loop`）；越肩第三人称跟随相机（目标=头顶 1.35m 向右肩偏移，室外 1.15m / 室内 0.65m，距离 4.6m 可滚轮 3–12m，室外高度图避障 / 室内 `raycast` 避墙）；施法从角色右手前方发出并收敛到屏幕准星世界瞄准点；`GLFW_CURSOR_DISABLED` 捕获鼠标；切场景 / 重生后移动锁直到松开方向键；门 / 出口触发锁存；切场景与重获焦点时解绑窗口 IME（中文输入法不再吞键）；元素连携（水火蒸发 +0.5 心清状态 / 风助火势把灼烧蔓延到 4m 内干燥敌人）与普通敌人近战前摇收缩红环预警；Esc 暂停菜单；复用 Nexo 蒙皮（`Idle`/`Walk`/`Run` 均为循环 clip，会话中按移动切换 `Run` 或 `Idle`）。
   - `selftest`：`--game-selftest` 无窗口自检（271 项，含 M5 火线序列 / 动态 COL / AshGuard / 元素连携 / M6 菜单叙事对话 / P1 手势与近战 / P2 轮盘 / P3 环境点燃 / P4 追踪 / P5/P6 视觉与 FOV-Bloom / 程序化配乐 / PT-01/03/04/05/06 回归）。
+  - `agent`（2026-12-24）：`PlaytestAgent` 内置测试协议——`--agent --port <port>` 以隐藏 GL 窗口启动完整 `GameSession`，虚拟时间逐帧步进；`InputState::update(raw, moveAxis)` + 会话虚拟相机角替代 GLFW 轮询；支持 `observe` 完整快照、`step / look_at / move_to / cast / interact / ui / wait / screenshot` 语义动作与显式 `debug` 捷径（teleport/grant_orbs/set_flag/solve_puzzle/set_hp），全部走真实玩法与渲染管线。
 - **主角 Nexo**：GPU 蒙皮 `Idle / Walk / Run`（加载时统一标记为循环，避免移动超过 clip 时长后停在末帧）；查看器模式下 WASD 在固定 z=10 平面移动；`--game` 模式由 `PlayerController` 驱动贴地 / 跳跃 / 相机。
 - **敌人（阶段 B 多蒙皮）**：`SkinnedInstance` 每实例独立骨架 / TBO / 播放状态；`loadSkinned()` 加载全部蒙皮网格与顶点色；`play()` 按名切 clip；`updateSkinned()` 循环 `*_loop`、一次性 clip 停末帧置 `finished`；`ANCHOR_*` 每帧随骨骼重算。
 - **ImGui 面板**：机位、显隐、建筑 / 堡垒状态、水位、光照、角色、敌人动画与覆盖层开关。
@@ -96,7 +99,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 ThreeTower/
 ├── ThreeTower.slnx / ThreeTower.vcxproj(.filters)
 ├── src/
-│   ├── main.cpp        窗口 / 相机 / 光照与阴影参数 / ImGui 面板 / 预设机位 / --selftest / --game 入口
+│   ├── main.cpp        窗口 / 相机 / 光照与阴影参数 / ImGui 面板 / 预设机位 / --selftest / --game / --agent 入口
 │   ├── scene.h/.cpp    glb 加载、顶点缓冲、着色器、绘制
 │   ├── post.h/.cpp     HDR + Bloom + ACES 后处理
 │   ├── stb_impl.cpp    cgltf / stb_image / stb_image_write 实现单元
@@ -114,7 +117,11 @@ ThreeTower/
 │       ├── bgm.h/.cpp      程序化配乐（6 首代码合成循环曲目 + 场景选曲）
 │       ├── hud.h/.cpp      正式 HUD（血条 / 飘字 / 冷却环 / 暂停菜单 / F3 调试面板）
 │       ├── session.h/.cpp  游戏会话：输入、固定步长、场景切换、存档、OverlayState/tint、光照预设、越肩跟随相机、VFX/音效、Nexo 动画、HUD
+│       ├── agent.h/.cpp  --agent 测试协议：JSONL 服务 / 虚拟输入 / 快照 / 高层动作 / debug 捷径
 │       └── selftest.h/.cpp --game-selftest 无窗口自检（271 项）
+├── tools/
+│   ├── agent_client.py  AgentClient 客户端与启动/等待/日志封装（仅标准库）
+│   └── full_clear.py    全流程通关脚本（风/水/火三线 + 终章，report.json + 截图）
 ├── 资源/玩法数据/     scenes.json、parts.json（55 个室内 PART_*）、spells.json、reactions.json、
 │                      enemies.json、player.json、targets.json、puzzles.json、texts.json
 ├── 资源/特效/         20 张 CC0 VFX 贴图（256×256 PNG）+ CREDITS.md

@@ -3,6 +3,17 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · test: Agent 自动化测试协议与全流程通关脚本
+
+- **内置 Agent 协议（`--agent --port <port>`）**：新增 `代码/ThreeTower/src/game/agent.h/.cpp`，以**隐藏 GL 窗口 + 虚拟时间逐帧步进**运行完整 `GameSession` 与真实渲染；本地 TCP JSON Lines 提供 `hello / observe / step / look_at / move_to / cast / interact / ui / wait / screenshot / debug / quit`。`debug` 为显式调试捷径（teleport/grant_orbs/set_flag/solve_puzzle/set_hp），其余动作只注入玩家可产生的输入（InputState Action 边沿、相机角、世界移动方向）并走真实玩法逻辑。
+- **虚拟输入接入（最小改动）**：`InputState::update(raw, moveAxis)` 新重载（`poll` 复用）；`GameSession` 增加 `friend PlaytestAgentImpl`、虚拟输入/相机角字段（`agentInputActive_ / agentRaw_ / agentMove_ / agentLook_ / agentYaw_ / agentPitch_`）与 `lastToast` 记录；`update` 在虚拟模式下用 `input_.update` 取代 `poll` 并跳过 GLFW 光标读写（`setCursorCaptured` / `recenterCursor` 加守卫）；`main.cpp` 抽取 game 帧 lambda 供正常 `--game` 与 `--agent` 共用，`--agent` 隐藏窗口且默认存档独立为 `saves/agent_save.json`；`combat.h` 新增只读 `targets()`。
+- **结构化观察与语义动作**：`observe` 输出模式/场景/玩家/进度/锚点/门/出口/交互点/谜题/反应目标（含各元素 basic/charged action）/敌人/Boss 护盾点/可燃点；`cast` 通过旋转真实越肩相机瞄准并复刻右键手势（基础/蓄力/2.5s 通道）；`interact` 支持真实接近 + E 边沿 + 日记自动关闭；`ui` 覆盖标题新游戏/继续、跳过叙事/演出、日记、对话选择/关闭、终章摘要返回标题、暂停/恢复；`screenshot`/`step.screenshot` 在 swap 前抓帧。
+- **Python 客户端与全流程脚本（仅标准库）**：新增 `代码/ThreeTower/tools/agent_client.py`（启动/端口选择/日志/命令/`wait_for`/审计 debug 调用）与 `full_clear.py`（标题 → 开场 → 村庄 NPC 对话 → 风线 S4/S1 → 水线 S5/S2 → 火线 S6/S3 → 终章叙事 → 摘要 → 返回标题；输出 `report.json`、`summary.txt`、`commands.jsonl`、游戏日志与 19 张阶段截图）。解谜、战斗、交互、宝珠、门/渐黑、Boss、终章全部真实操作；仅用 `debug.teleport` 赶路/站位/回检查点治疗（报告可审计，实测 321 次全部为 teleport）。
+- **工程**：`ThreeTower.vcxproj` 加入 `agent.cpp/.h` 与 `ws2_32.lib`、`ThreeTower.vcxproj.filters` 登记；本地被忽略的 `x64/build_gcc.ps1` 补 `-lws2_32`（不入库）。
+- **文档**：新增 `docs/Agent自动化测试说明.md`（协议/快照/动作/debug 边界/脚本/限制/排查），登记 `docs/README.md`；更新 `代码/ThreeTower/README.md`、`README.md`、`docs/项目现状.md`。
+- **改了哪些路径**：新增 `代码/ThreeTower/src/game/agent.h`、`agent.cpp`、`代码/ThreeTower/tools/agent_client.py`、`full_clear.py`、`docs/Agent自动化测试说明.md`；修改 `代码/ThreeTower/src/game/{input.h,input.cpp,session.h,session.cpp,combat.h}`、`代码/ThreeTower/src/main.cpp`、`代码/ThreeTower/ThreeTower.vcxproj`、`ThreeTower.vcxproj.filters`、`代码/ThreeTower/README.md`、`README.md`、`docs/{README.md,项目现状.md,CHANGELOG.md}`。
+- **验证**：MSVC `Release|x64`（MSBuild）与 MinGW `build_gcc.ps1` 均构建通过；`--game-selftest` 271 项 PASS / `0 failure(s)`；`--selftest selftest_shots` 23 张截图 / 109 项 PASS / `0 failure(s)`；两套二进制分别运行 `python 代码\ThreeTower\tools\full_clear.py --out <temp>` 全部 7 阶段 PASS（wall 约 85s，虚拟 `play_time=270.9113s`、`deaths=2` 两次完全一致；`debug_count=321` 全为 `teleport`）；人工抽检标题、Boss 击败、终章摘要截图正常渲染。
+
 ## 2026-12-24 · feat: 配乐试听导出（`--bgm-export [dir]`）
 
 - **无窗口试听导出**：`代码/ThreeTower/src/main.cpp` 新增 `--bgm-export [dir]`，在创建窗口 / GLFW 前直接调用 `synthesizeBgmLibrary()`，把 6 首配乐写成 16-bit 单声道 22050Hz PCM WAV：`01_title.wav`、`02_overworld.wav`、`03_ruins.wav`、`04_combat.wav`、`05_boss.wav`、`06_ending.wav`（默认输出 `bgm_preview/`，可指定目录）；打印曲名 / 时长 / 路径，写完退出。不依赖资产 / GL / 音频设备，方便直接用系统播放器试听。
