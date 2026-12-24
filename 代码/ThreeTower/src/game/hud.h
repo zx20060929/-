@@ -78,6 +78,15 @@ struct CrosshairState {
 struct HudSnapshot {
     int hpHalf = 10;                 // 当前半心（10 = 5 心）
     int maxHpHalf = 10;
+    // G8：心之碎片槽（生命旁 4 枚菱形，满 4 自动 +1 心）、底部机制进度条、Q 锁定标记
+    int heartShards = 0;                  // 未兑换碎片数 0..3
+    int heartShardSlots = 4;              // 兑换所需碎片数
+    std::string mechanicProgress;         // 底部机制进度文字（空 = 不显示）
+    float mechanicProgressFrac = -1.0f;   // 0..1 画进度条；<0 只显示文字
+    bool lockVisible = false;             // Q 锁定标记在屏内
+    glm::vec2 lockScreen{0.0f};
+    float lockDistance = 0.0f;
+    std::string lockName;
     float hurtFlash = 0.0f;          // 受击红边剩余时间（>0 时显示红边，0.25s 满强度）
     Element element = Element::Wind; // 当前选中元素
     bool hasOrb[3] = {false, false, false};   // 风/水/火宝珠（强化解锁）
@@ -150,6 +159,11 @@ struct HudSnapshot {
     bool pauseTitle = false;         // C7：返回标题
     float fovDeg = 45.0f;            // C7：FOV 设置（30..75）
     bool invertY = false;            // C7：反转 Y 轴
+    // G8：暂停菜单开关（H 主动谜题提示 / 底部操作提示）与手柄连接状态显示
+    bool puzzleHintEnabled = true;
+    bool controlsHintEnabled = true;
+    bool gamepadConnected = false;
+    bool compassEnabled = true;      // G8：右上简易指南针开关
     // D5：死亡演出
     bool deathScreen = false;
     std::string deathTitle;

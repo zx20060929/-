@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G8 Q 锁定、手柄映射、三层提示（H 提示 / 角色提示 / 因果光线）与 HUD/反馈完善
+
+- **Q 锁定（相机跟随与魔法自动朝向）**：`lock_on.h` 纯逻辑评分选目标（`chooseLockCandidate`），会话 `lockCandidates()` 只收同场景、存活且胸口到玩家无遮挡（`collision_.segmentHit`，`hit.t + 0.25 < dist` 判遮挡）的敌人；`tickLockOn` 处理 Q 边沿切换、目标死亡 / 消散 / 超 24m 自动解除、锁定后 1.2s 相机强跟随、鼠标大幅移动立即让回；锁定期间准星与施法方向改指向目标胸口（`aimPoint = lockTargetPos_`），HUD 绘制菱形锁定标记 + 名称与距离（`drawLockMarker`）。换场景 / 重生清锁定。
+- **手柄完整映射**：`gamepad_map.h` 纯逻辑（左摇杆移动、右摇杆视角、RT 基础魔法、LT 强化魔法、A 跳跃、B 翻滚、X 交互、LB 轮盘、R3 锁定、Start 暂停、Y 提示，带死区与键位合并），`input.h/.cpp` 新增 `applyGamepadToRaw` 与 `InputState::poll(window, gameplayEnabled, pad)`，会话 `sampleGamepad` 用 `glfwJoystickIsGamepad(GLFW_JOYSTICK_1)` + `glfwGetGamepadState` 并入 `Action` 原始位；`HudSnapshot.gamepadConnected` 在暂停菜单提示手柄映射。
+- **三层提示**：
+  - 环境提示——因果光线（`vfxBeams` 低亮束 + 3 颗沿束跑光点 + 末端地面金环，受「谜题提示」开关控制）。`rebuildCausalLinks()` 对当前场景「当前可做」的谜题（未解且依赖已满足）：起点取未完成步骤目标锚点（sequence 从当前序号起，counter 取阀门目标），末端优先本谜题或下游依赖链第一处 `disableCol`（要开的门），其次 `partMove` 部件；1m–60m 之外不连线，最多 4 条。机关真正动作（`partMove` 补间启动）时 `causalRunFx_` 0.8s 沿束增亮跑光一次。
+  - 角色提示——靠近村民（≤5m）每场景每名一次，底部弹出带名字的短语音字幕（`texts.json` `hint.npc.<id>`），不打断操作。
+  - H 键主动提示——`showPuzzleHint()` 取当前场景未完成谜题在 `texts.json` 的 `puzzleHint.<id>` 一句话（6s 提示），相关机关部件（步骤目标的 `part` 与 `linkedParts`）`NodeTint.emissive` 金色脉冲 2.5s，并在首个步骤目标处放一次金色扩张环（`vfx_.ring`，2.4s），2s 冷却；暂停菜单「谜题提示（H 键）」关闭后按 H 只 toast 已关闭，情境提示同步停用。
+- **HUD 对齐 §8.2**：生命心下方新增 4 枚菱形心之碎片槽（`heartShards / heartShardSlots`）；底部居中新增机制进度条 + 文本（`mechanicProgressText`：Boss 护盾冲刷、S5 双水位 `A x/4 · 水道 B y/4` 常驻、S1 叶片 % / 木箱轨道 %、S2 淤泥 / 左槽 / 右槽、风铃与火盆序列、S3 火蔓延 %），与元素槽上下错开不重叠；暂停菜单新增「谜题提示（H 键）」「底部操作提示」「指南针（右上角）」三个复选框（原 H 键切换底部说明改为菜单开关，开场 26s 内淡出逻辑保留）。
+- **镜头聚焦与光效预算**：谜题新解开时 `triggerCameraFocus` 把镜头温和引向这一步真正推动的机关（`linkedParts` 枢轴或目标中心）：0.6s、5s 冷却、`approachAngle` 限速 0.21 rad/tick、施法中不抢瞄准、鼠标移动立即打断/解除；守护者解放 3s 净化期 `bloomIntensityScale()` 额外 ×1.55 渐退；点光候选按 `强度 / (1 + 距离)` 降序排序后取前 16 盏（`LightCand`），暗处也能优先保留近处灯笼。
+- **Agent 观测与动作**：`observe` 新增 `player.lock_active / lock_target / lock_distance / gamepad` 与 `progress.causal_links`（谜题 id + 两端世界坐标，供脚本定位截图）；`step` 动作新增 `lock_on`（Q）并入 `hello.actions`。
+- **验证**：MSVC / MinGW 双构建通过，双 `--game-selftest` 0 failure(s)（新增 `G8/input` 手柄轴 / 键合并断言与 `G8/session` 两条断言：仅存活可锁目标 / 机制进度与 H 提示随场景、因果光线 60m 上限与跑光计时、指南针开关）；查看器 `--selftest` 23 图 0 failure(s)。`--agent` 实机冒烟 PASS 并看图核查：S4 按 Q 锁定 `S4_shade_01`（HUD 菱形标记「蚀影 · 4m」）、按 H 弹出风铃提示、风车磨坊显示因果光线与 H 提示金色发光、暂停菜单三个复选框；`observe().progress.causal_links` 返回 `S1_vane (0,5,0.6) → (5.3,5.3,7.3)`。
+
 ## 2026-12-24 · feat: 全量玩法 G7 独立道具包接入村庄恢复三终态、宝箱心碎片收集与外景保存点
 
 - **村庄道具包（`GP:village_outdoor`）真正进入游戏世界**：`GameSession::bind` 在 `applySceneSwitch` 之前按 `gameplayPacksForScene(outdoor)` 追加 `loadGlb`，使 7 套房屋、6 名村民、4 个宝箱、3 块梯田、牧人商队、路牌旗帜与练习场三件套进入渲染、`COL_GP_*` 碰撞与锚点解析（查看器与 `--selftest` 不加载，23 图不变）。新增 `village_data.h/.cpp` 读取 `资源/模型/Gameplay/manifest.json` 的 `village` / `s1` 段（房屋 / NPC / 宝箱 / 梯田 / 练习场 / 室外可燃点 / 厚藤），并在 `GameSession::init` 用 `scanSceneWithGameplayPacks` 对外景 + S1 的真实节点与锚点做启动内容校验（清单里 NPC 部位按前缀匹配）；`scanStaticGlb` 新增 `meshNodes` / `nodeAssetIds`，`scanSceneWithGameplayPacks` 支持外景（`file` 为空）只扫道具包。

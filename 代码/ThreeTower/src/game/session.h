@@ -31,6 +31,7 @@
 #include "game/village_props.h"
 #include "game/input.h"
 #include "game/ignitable.h"
+#include "game/lock_on.h"
 #include "game/magic.h"
 #include "game/player.h"
 #include "game/puzzle.h"
@@ -194,6 +195,30 @@ public:
     bool hasDiary(const std::string& key) const { return save_.diaries.count(key) > 0; }
     bool hasFlag(const std::string& flag) const { return save_.flags.count(flag) > 0; }
     bool diaryOpen() const { return diaryOpen_; }
+    // ---- G8：Q 锁定与手柄 ----
+    bool lockActive() const { return !lockTargetId_.empty(); }
+    const std::string& lockTargetId() const { return lockTargetId_; }
+    glm::vec3 lockTargetPos() const { return lockTargetPos_; }
+    bool gamepadConnected() const { return padConnected_; }
+    std::string debugMechanicProgress(float& frac) const { return mechanicProgressText(frac); }
+    void debugShowPuzzleHint() { showPuzzleHint(); }
+    void debugTickPuzzleHint(float dt) { tickPuzzleHint(dt); }
+    int debugHintGlowCount() const { return static_cast<int>(hintGlowParts_.size()); }
+    void debugSetPuzzleHintEnabled(bool on) { puzzleHintEnabled_ = on; }
+    const std::string& debugLastToast() const { return saveToastText_; }
+    // 自检：按当前玩家位置与朝向选出的可锁定敌人数量 / 选中 id。
+    int debugLockCandidateCount() const;
+    bool debugLockNearest();
+    void debugClearLock() { lockTargetId_.clear(); }
+    // G8：因果光线（环境提示层）与指南针开关的自检 / Agent 钩子。
+    int debugCausalLinkCount() const { return static_cast<int>(causalLinks_.size()); }
+    float debugCausalRunFx() const { return causalRunFx_; }
+    void debugRebuildCausalLinks() { rebuildCausalLinks(); }
+    // 无头自检：注入部件枢轴（正常由 collectPartPivots 从 Scene 采集）。
+    void debugSetPartPivot(const std::string& node, const glm::vec3& pivot) { partPivots_[node] = pivot; }
+    void debugSetCompassEnabled(bool on) { compassEnabled_ = on; }
+    bool compassEnabled() const { return compassEnabled_; }
+
     // ---- G7 村庄收集 / 恢复自检与 Agent 钩子 ----
     bool villageReady() const { return villageReady_; }
     const VillageAssetData& villageData() const { return villageData_; }
@@ -266,6 +291,8 @@ public:
         applyOrbCleanState();
     }
     std::string objectiveText() const;
+    // G8：底部机制进度（护盾冲刷 / S5 双水位 / 当前场景未解 progress 谜题百分比）；frac<0 只画文字。
+    std::string mechanicProgressText(float& frac) const;
     bool controlsHintEnabled() const { return controlsHintEnabled_; }
     void debugToggleControlsHint() { controlsHintEnabled_ = !controlsHintEnabled_; }
     // A5：情境提示自检钩子（首次 true，once 提示第二次 false）。
@@ -659,6 +686,47 @@ private:
     void initBuildingAutomationForScene(const std::string& sceneId);
     OverlayState overlays_;
     std::vector<NodeTint> nodeTints_;
+
+    // ---- G8：Q 锁定（相机与魔法自动朝向）与手柄输入合并 ----
+    std::string lockTargetId_;
+    glm::vec3 lockTargetPos_{0.0f};
+    float lockCamTimer_ = 0.0f;      // 锁定后相机接管计时（玩家动鼠标即解除）
+    bool padConnected_ = false;
+    PadMappedInput padPrev_{};
+    PadMappedInput padCur_{};
+    bool sampleGamepad(PadRawState& out) const;
+    void tickLockOn(float dt);
+    // G8：H 主动谜题提示（一句话提示 + 相关机关发光 2.5s + 金色地面光圈）
+    bool puzzleHintEnabled_ = true;
+    std::unordered_set<std::string> npcHintShown_;   // G8 角色提示：每场景每名村民一次
+    std::vector<std::string> hintGlowParts_;
+    float hintGlowTimer_ = 0.0f;
+    float hintCooldown_ = 0.0f;
+    void showPuzzleHint();
+    void tickPuzzleHint(float dt);
+    // G8：机关解开后的温和镜头注视（0.6s、5s 冷却、鼠标一动即让回），以及解放净化的 Bloom 增强
+    glm::vec3 focusPoint_{0.0f};
+    float focusTimer_ = 0.0f;
+    float focusCooldown_ = 0.0f;
+    float liberateFxTimer_ = 0.0f;
+    void triggerCameraFocus(const glm::vec3& point);
+    void tickCameraFocus(float dt);
+    void clearLockOn() { lockTargetId_.clear(); lockTargetPos_ = glm::vec3(0.0f); }
+    // 当前可锁定敌人（同场景、存活、胸口到玩家有 LOS）。
+    std::vector<LockCandidate> lockCandidates() const;
+
+    // G8：因果光线（环境提示层）—— 未解谜题的机关目标点到它所推动的部件之间常显低亮连线，
+    // 沿束跑光指出因果方向；机关被触发（谜题推进 / 解开）时短暂增亮一次。
+    struct CausalLink {
+        glm::vec3 a{0.0f};       // 机关（反应目标 / 交互点）
+        glm::vec3 b{0.0f};       // 该机关推动的部件（PART 枢轴）
+        std::string puzzle;
+    };
+    std::vector<CausalLink> causalLinks_;
+    float causalRunFx_ = 0.0f;   // 触发跑光剩余时间（0.8s）
+    void rebuildCausalLinks();
+    // G8：右上角简易指南针可开关（暂停菜单，随存档设置持久化）。
+    bool compassEnabled_ = true;
 
     FadeController fade_;
     float transitionCooldown_ = 0.0f;

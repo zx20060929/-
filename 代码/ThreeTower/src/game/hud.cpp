@@ -181,6 +181,21 @@ void drawHearts(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds)
         const int heartHp = std::clamp(hp - i * 2, 0, 2); // 2 满心 / 1 半心 / 0 空心
         drawHeart(dl, ImVec2(firstX + spacing * static_cast<float>(i), centerY), halfWidth, heartHp);
     }
+
+    // G8：心之碎片进度（生命下方 4 枚菱形，攒满自动 +1 心）
+    const int slots = std::max(1, snap.heartShardSlots);
+    const int filled = std::clamp(snap.heartShards, 0, slots);
+    const float dy = centerY + halfWidth * 2.0f + 12.0f;
+    const float r = 5.4f;
+    for (int i = 0; i < slots; ++i) {
+        const ImVec2 c(firstX + 18.0f * static_cast<float>(i), dy);
+        const bool on = i < filled;
+        const ImVec2 dia[4] = {ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r),
+                               ImVec2(c.x - r, c.y)};
+        dl->AddConvexPolyFilled(dia, 4, on ? IM_COL32(255, 214, 96, 235) : IM_COL32(40, 36, 30, 190));
+        dl->AddPolyline(dia, 4, on ? IM_COL32(255, 246, 200, 230) : IM_COL32(210, 200, 180, 110),
+                        ImDrawFlags_Closed, 1.1f);
+    }
 }
 
 // 4/5. 元素与宝珠 + 冷却环
@@ -463,6 +478,11 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
     ImGui::SetNextItemWidth(210.0f);
     ImGui::SliderFloat("视野 FOV", &snap.fovDeg, 30.0f, 75.0f, "%.0f");
     ImGui::Checkbox("反转 Y 轴", &snap.invertY);
+    // G8：H 主动谜题提示与底部按键说明改到暂停菜单开关（H 键本身改为主动提示）
+    ImGui::Checkbox("谜题提示（H 键）", &snap.puzzleHintEnabled);
+    ImGui::Checkbox("底部操作提示", &snap.controlsHintEnabled);
+    ImGui::Checkbox("指南针（右上角）", &snap.compassEnabled);
+    if (snap.gamepadConnected) ImGui::TextDisabled("手柄：已连接（左摇杆移动 / 右摇杆视角 / RT 基础 / LT 强化 / R3 锁定）");
 
     ImGui::Spacing();
     if (ImGui::CollapsingHeader("按键说明")) {
@@ -636,6 +656,45 @@ void drawInteractPrompt(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFo
     drawTextAt(dl, font, kFontSize,
                ImVec2(bMin.x + badge + gap, y + (boxH - textSize.y) * 0.5f), kColText,
                promptBody.c_str());
+}
+
+// 11e. G8 底部机制进度条 + 文字（风铃/火盆序列以外的连续机制：叶片、木箱、淤泥、水位、火蔓延、护盾）
+void drawMechanicProgress(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* font)
+{
+    if (snap.mechanicProgress.empty() || snap.fadeAlpha > 0.02f) return;
+    constexpr float kFontSize = 15.0f;
+    const ImVec2 size = calcTextSize(font, kFontSize, snap.mechanicProgress.c_str());
+    const float barW = std::max(size.x + 28.0f, 260.0f);
+    const float barH = 8.0f;
+    const float cx = ds.x * 0.5f;
+    const float y = ds.y - 118.0f;
+    const float x0 = cx - barW * 0.5f;
+    dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + barW, y + barH), IM_COL32(0, 0, 0, 150), 4.0f);
+    if (snap.mechanicProgressFrac >= 0.0f) {
+        const float f = std::clamp(snap.mechanicProgressFrac, 0.0f, 1.0f);
+        dl->AddRectFilled(ImVec2(x0 + 1.5f, y + 1.5f), ImVec2(x0 + 1.5f + (barW - 3.0f) * f, y + barH - 1.5f),
+                          IM_COL32(236, 186, 88, 235), 3.0f);
+    }
+    dl->AddRect(ImVec2(x0, y), ImVec2(x0 + barW, y + barH), IM_COL32(255, 255, 255, 46), 4.0f, 0, 1.0f);
+    drawTextCentered(dl, font, kFontSize, ImVec2(cx, y - 12.0f), kColText,
+                     snap.mechanicProgress.c_str());
+}
+
+// 11f. G8 Q 锁定标记（菱形环 + 名称与距离）
+void drawLockMarker(ImDrawList* dl, const HudSnapshot& snap, ImFont* font)
+{
+    if (!snap.lockVisible) return;
+    constexpr float kFontSize = 13.0f;
+    const ImVec2 c(snap.lockScreen.x, snap.lockScreen.y);
+    const float r = 16.0f;
+    const ImVec2 pts[4] = {ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r),
+                           ImVec2(c.x - r, c.y)};
+    dl->AddPolyline(pts, 4, IM_COL32(255, 232, 150, 235), ImDrawFlags_Closed, 1.8f);
+    dl->AddCircleFilled(c, 2.2f, IM_COL32(255, 240, 200, 210));
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "%s · %.0fm", snap.lockName.empty() ? "锁定" : snap.lockName.c_str(),
+                  static_cast<double>(snap.lockDistance));
+    drawTextCentered(dl, font, kFontSize, ImVec2(c.x, c.y - r - 16.0f), IM_COL32(255, 236, 170, 240), buf);
 }
 
 // 11b. M3 序列进度（右上角小面板）
@@ -1197,6 +1256,8 @@ void drawHud(HudSnapshot& snap)
         drawCompass(dl, snap, ds, font);                            // A4 顶部罗盘
         drawWorldMarkers(dl, snap, font);                           // A6 NPC 可见标记
         drawSequenceProgress(dl, snap, ds, font);                   // 11b
+        drawMechanicProgress(dl, snap, ds, font);                   // 11e G8 机制进度
+        drawLockMarker(dl, snap, font);                             // 11f G8 Q 锁定标记
         drawToast(dl, snap, ds, font, top.toastY);                  // 8
         drawFloatTexts(dl, snap, font);                             // 12 伤害/状态飘字
         drawInteractPrompt(dl, snap, ds, font);                     // 11a

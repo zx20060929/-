@@ -854,6 +854,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
         sceneInteractions_.push_back(ActiveInteraction{&in, ipos});
     }
     promptText_.clear();
+    clearLockOn();   // G8：切场景（含进出堡垒 / 重生传送）解除锁定
     diaryOpen_ = false;
     diaryKey_.clear();
     dialogueOpen_ = false;
@@ -1452,6 +1453,7 @@ void GameSession::applyBossEvents()
                 if (bd.cleanBuilding >= 0 && bd.cleanBuilding < kBuildings) {
                     clean_[bd.cleanBuilding] = true;          // D4：守护者击败才启动建筑解放态
                     sealBroken_[bd.cleanBuilding] = true;
+                    liberateFxTimer_ = 3.0f;   // G8：解放净化 3s Bloom 增强（配合演出镜头拉远）
                     visualChanged = true;
                 }
                 if (bd.fortressIndex >= 0 && bd.fortressIndex < kFortresses) {
@@ -2073,6 +2075,8 @@ void GameSession::syncGameplayScene(const SceneDef& def)
         if (f.rfind("fog:", 0) == 0) corruptFog_.setDispelledInstant(f.substr(4));
 
     practiceYard_ = PracticeYard();
+    npcHintShown_.clear();   // G8：角色提示按场景重新计一次
+    clearLockOn();           // G8：换场景解除 Q 锁定
     const auto hasFlag = [this](const char* k) { return save_.flags.find(k) != save_.flags.end(); };
     practiceYard_.restoreLearned(hasFlag("practice:fire"), hasFlag("practice:wind"),
                                  hasFlag("practice:water"));
@@ -2421,6 +2425,14 @@ void GameSession::tickVillage(float dt)
         for (VillageNpcActor& a : npcs_)
             if (a.dialogueId == dialogueId_) a.triggerTalk(0.4f);
     }
+    // G8 三层提示之「角色提示」：靠近村民 ≤5m 时每场景一次弹出带名字的短字幕（不打断操作）。
+    for (const VillageNpcActor& a : npcs_) {
+        if (!a.active || npcHintShown_.count(a.id) > 0) continue;
+        if (glm::length(horizontal2(player_.state().pos, a.currentFoot)) > 5.0f) continue;
+        npcHintShown_.insert(a.id);
+        const std::string key = "hint.npc." + a.id;
+        if (texts_.has(key)) showToast(texts_.get(key), 4.5f, 1);
+    }
     // 练习靶燃烧：清单给的静态节点没有独立焦黑变体，用整件着色表现「烧焦 → 复原」。
     const std::string& fireNode = villageData_.practice.fireNode;
     if (!fireNode.empty()) {
@@ -2575,9 +2587,213 @@ glm::vec3 GameSession::villageNpcFoot(const std::string& id) const
     return glm::vec3(0.0f);
 }
 
+void GameSession::triggerCameraFocus(const glm::vec3& point)
+{
+    // 施法 / 通道中不抢玩家瞄准；5s 冷却避免连续触发时镜头乱晃。
+    if (focusCooldown_ > 0.0f) return;
+    if (combat_.snapshot().player.castPhase != CastPhase::Idle) return;
+    focusPoint_ = point;
+    focusTimer_ = 0.6f;
+    focusCooldown_ = 5.0f;
+}
+
+void GameSession::tickCameraFocus(float dt)
+{
+    if (focusCooldown_ > 0.0f) focusCooldown_ = std::max(0.0f, focusCooldown_ - dt);
+    if (liberateFxTimer_ > 0.0f) liberateFxTimer_ = std::max(0.0f, liberateFxTimer_ - dt);
+    if (focusTimer_ <= 0.0f) return;
+    focusTimer_ = std::max(0.0f, focusTimer_ - dt);
+    float wantYaw = camYaw_;
+    float wantPitch = camPitch_;
+    lockCameraAngles(player_.state().pos, focusPoint_, wantYaw, wantPitch);
+    const float k = std::min(1.0f, dt * 2.4f);
+    camYaw_ = approachAngle(camYaw_, wantYaw, 0.21f * k);   // 最多约 12°，不夺玩家控制权
+    camPitch_ = glm::mix(camPitch_, std::clamp(wantPitch, -0.75f, 1.15f), k * 0.35f);
+}
+
 bool GameSession::debugOpenChest(const std::string& id)
 {
     return openChest(id);
+}
+
+// ---------------------------------------------------------------------------
+// G8：Q 锁定（相机与魔法自动朝向）与手柄输入合并
+// ---------------------------------------------------------------------------
+
+bool GameSession::sampleGamepad(PadRawState& out) const
+{
+    GLFWgamepadstate st;
+    if (!glfwJoystickIsGamepad(GLFW_JOYSTICK_1)) return false;
+    if (glfwGetGamepadState(GLFW_JOYSTICK_1, &st) != GLFW_TRUE) return false;
+    out = PadRawState::fromStandardGlfw(st.axes, 6, st.buttons, 15);
+    return true;
+}
+
+std::vector<LockCandidate> GameSession::lockCandidates() const
+{
+    std::vector<LockCandidate> out;
+    const ActorRuntime& actors = combat_.actors();
+    const glm::vec3 chest = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.15f);
+    out.reserve(static_cast<size_t>(actors.count()));
+    for (int i = 0; i < actors.count(); ++i) {
+        const ActorSpawn& sp = actors.spawn(i);
+        if (!actors.alive(i) || actors.dormant(i)) continue;
+        LockCandidate c;
+        c.id = sp.id;
+        c.pos = sp.pos + glm::vec3(0.0f, 0.0f, 0.95f);
+        c.alive = true;
+        c.visible = true;
+        // 墙体遮挡不可锁（起点贴身的碰撞面不算遮挡，避免贴墙时全部失效）。
+        RayHit hit;
+        const float dist = glm::length(c.pos - chest);
+        if (!collision_.empty() && dist > 0.5f && collision_.segmentHit(chest, c.pos, hit) &&
+            hit.t + 0.25f < dist)
+            c.visible = false;
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+bool GameSession::debugLockNearest()
+{
+    const std::vector<LockCandidate> cands = lockCandidates();
+    const int idx = chooseLockCandidate(cands, player_.state().pos, player_.state().yaw, 20.0f);
+    if (idx < 0) {
+        lockTargetId_.clear();
+        return false;
+    }
+    lockTargetId_ = cands[static_cast<size_t>(idx)].id;
+    lockTargetPos_ = cands[static_cast<size_t>(idx)].pos;
+    lockCamTimer_ = 0.0f;
+    audio_.play(Sfx::UiMove, 0.4f, 1.4f);
+    return true;
+}
+
+int GameSession::debugLockCandidateCount() const
+{
+    return static_cast<int>(lockCandidates().size());
+}
+
+void GameSession::showPuzzleHint()
+{
+    if (!puzzleHintEnabled_) {
+        const char* key = "toast.puzzle_hint_off";
+        showToast(texts_.has(key) ? texts_.get(key) : std::string("谜题提示已在暂停菜单中关闭"), 2.0f, 1);
+        return;
+    }
+    if (hintCooldown_ > 0.0f) return;
+    hintCooldown_ = 2.0f;
+
+    // 当前步骤：优先未解的连续 / 计数 / 序列谜题，其次任意未解谜题（含 interact 门控步骤）。
+    const PuzzleDef* pick = nullptr;
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_ || puzzles_.isSolved(p.id)) continue;
+        if (p.type == "sequence" || p.type == "progress" || p.type == "counter") { pick = &p; break; }
+    }
+    if (!pick) {
+        for (const PuzzleDef& p : puzzleData_.puzzles()) {
+            if (p.scene != activeScene_ || puzzles_.isSolved(p.id)) continue;
+            pick = &p;
+            break;
+        }
+    }
+    std::string text;
+    if (pick) {
+        const std::string key = "puzzleHint." + pick->id;
+        text = texts_.has(key) ? texts_.get(key) : texts_.get("puzzleHint.generic");
+    } else {
+        text = texts_.get("puzzleHint.none");
+    }
+    showToast(text, 6.0f, 1);
+    audio_.play(Sfx::Chime, 0.4f, 0.8f);
+
+    // 相关机关高亮：谜题步骤目标部件 + linkedParts 节点
+    for (const std::string& part : hintGlowParts_) clearNodeStyle(part);
+    hintGlowParts_.clear();
+    if (!pick) return;
+    const auto addGlow = [&](const std::string& node) {
+        if (node.empty()) return;
+        if (std::find(hintGlowParts_.begin(), hintGlowParts_.end(), node) == hintGlowParts_.end())
+            hintGlowParts_.push_back(node);
+    };
+    glm::vec3 ringPos(0.0f);
+    bool hasRing = false;
+    for (const std::string& tid : pick->steps) {
+        const TargetDef* td = findTargetDef(tid);
+        if (td) addGlow(td->part);
+        if (!hasRing) {
+            for (const ReactionTarget& rt : combat_.targets()) {
+                if (rt.id != tid) continue;
+                ringPos = rt.center;
+                hasRing = true;
+                break;
+            }
+        }
+    }
+    for (const LinkedPartDef& lp : pick->linkedParts) addGlow(lp.node);
+    if (hasRing) {
+        vfx_.ring(ringPos - glm::vec3(0.0f, 0.0f, 0.9f), 0.5f, 2.2f, 2.4f,
+                  glm::vec4(1.5f, 1.15f, 0.42f, 0.62f));
+    }
+    hintGlowTimer_ = 2.5f;
+}
+
+void GameSession::tickPuzzleHint(float dt)
+{
+    if (hintCooldown_ > 0.0f) hintCooldown_ = std::max(0.0f, hintCooldown_ - dt);
+    if (causalRunFx_ > 0.0f) causalRunFx_ = std::max(0.0f, causalRunFx_ - dt);
+    if (hintGlowTimer_ <= 0.0f) return;
+    hintGlowTimer_ = std::max(0.0f, hintGlowTimer_ - dt);
+    const float pulse = 0.55f + 0.45f * std::sin(simTime_ * 5.2f);
+    for (const std::string& part : hintGlowParts_) {
+        setNodeStyle(part, glm::vec3(1.0f, 0.93f, 0.66f),
+                     glm::vec3(1.15f * pulse, 0.80f * pulse, 0.24f * pulse));
+    }
+    if (hintGlowTimer_ <= 0.0f) {
+        for (const std::string& part : hintGlowParts_) clearNodeStyle(part);
+        hintGlowParts_.clear();
+        // 发光结束后按当前谜题状态复原火盆 / 灯座等既有染色，避免覆盖其它表现。
+        syncSceneVisualState();
+    }
+}
+
+void GameSession::tickLockOn(float dt)
+{
+    if (input_.pressed(Action::LockOn)) {
+        if (lockActive()) {
+            clearLockOn();
+            audio_.play(Sfx::UiCancel, 0.35f, 1.0f);
+        } else {
+            debugLockNearest();
+        }
+    }
+    if (!lockActive()) return;
+
+    // 目标失效（死亡 / 消失 / 过远）立即解除；位置每帧跟随真实敌人。
+    const ActorRuntime& actors = combat_.actors();
+    int idx = -1;
+    for (int i = 0; i < actors.count(); ++i) {
+        if (actors.spawn(i).id == lockTargetId_) { idx = i; break; }
+    }
+    if (idx < 0 || !actors.alive(idx) || actors.dormant(idx)) {
+        clearLockOn();
+        return;
+    }
+    const glm::vec3 feet = player_.state().pos;
+    lockTargetPos_ = actors.spawn(idx).pos + glm::vec3(0.0f, 0.0f, 0.95f);
+    if (glm::length(lockTargetPos_ - feet) > 24.0f) {
+        clearLockOn();
+        return;
+    }
+    // 相机接管：锁定初期强跟随，1.2s 后仅微调，避免与玩家视角争夺。
+    lockCamTimer_ += dt;
+    const float strength = lockCamTimer_ < 1.2f ? 1.0f : 0.35f;
+    float wantYaw = camYaw_;
+    float wantPitch = camPitch_;
+    lockCameraAngles(feet, lockTargetPos_, wantYaw, wantPitch);
+    camYaw_ = approachAngle(camYaw_, wantYaw, 4.2f * dt * strength);
+    camPitch_ = glm::mix(camPitch_, std::clamp(wantPitch, -0.75f, 1.15f),
+                         std::min(1.0f, dt * 6.0f * strength));
 }
 
 void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir)
@@ -3467,7 +3683,9 @@ float GameSession::effectiveFovDeg() const
 
 float GameSession::bloomIntensityScale() const
 {
-    return 1.0f + kBloomPunchScale * reactionPunchEnvelope();
+    // G8：守护者解放净化期间（3s）额外提亮，配合演出镜头拉远强调「光重新亮起来」。
+    const float lib = liberateFxTimer_ > 0.0f ? 0.55f * (liberateFxTimer_ / 3.0f) : 0.0f;
+    return 1.0f + kBloomPunchScale * reactionPunchEnvelope() + lib;
 }
 
 void GameSession::triggerReactionPunch(float strength)
@@ -3766,8 +3984,32 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     if (agentInputActive_) {
         input_.update(agentRaw_, agentMove_);
         agentRaw_.fill(false);   // 按住语义：调用方每帧重新写入；边沿在本帧消费
+        padConnected_ = false;
     } else {
-        input_.poll(window, true);
+        // G8：手柄（GLFW 标准映射）与键盘鼠标合并，键盘优先；无手柄时完全走原路径。
+        PadRawState padRaw;
+        PadMappedInput* padArg = nullptr;
+        if (sampleGamepad(padRaw)) {
+            padConnected_ = true;
+            padCur_ = withGamepadEdges(mapGamepadInput(padRaw, dt), padPrev_);
+            padPrev_ = padCur_;
+            padArg = &padCur_;
+        } else {
+            padConnected_ = false;
+            padPrev_ = PadMappedInput{};
+            padCur_ = PadMappedInput{};
+        }
+        input_.poll(window, true, padArg);
+        if (padArg && !paused_ && !dialogueOpen_ && !diaryOpen_ && !storyActive_) {
+            if (padArg->cycleRightPressed) cycleElement(1);
+            else if (padArg->cycleLeftPressed) cycleElement(-1);
+        }
+    }
+    // G8：Q 锁定推进（切换 / 失效解除 / 相机跟随）——模态与暂停期间不接管相机。
+    if (!titleMenu_ && !endingSummary_ && !storyActive_ && !dialogueOpen_ && !diaryOpen_ && !paused_) {
+        tickLockOn(dt);
+        tickPuzzleHint(dt);
+        tickCameraFocus(dt);
     }
     // C7：设置变更 debounce 写盘（暂停菜单拖动滑块时 0.4s 内合并）。
     if (settingsDirty_) {
@@ -4026,6 +4268,9 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             } else {
                 const float dx = static_cast<float>(mx - cx);
                 const float dy = static_cast<float>(my - cy);
+                // G8：玩家主动大幅移动鼠标即交还相机（解除锁定跟随，但保留锁定标记）。
+                if (lockActive() && (std::fabs(dx) + std::fabs(dy) > 8.0f)) clearLockOn();
+                if ((std::fabs(dx) + std::fabs(dy) > 8.0f) && focusTimer_ > 0.0f) focusTimer_ = 0.0f;
                 camYaw_ -= dx * 0.0022f * mouseSensitivity_;
                 camPitch_ += (invertY_ ? -1.0f : 1.0f) * dy * 0.0022f * mouseSensitivity_;
                 camPitch_ = std::clamp(camPitch_, -0.75f, 1.15f);   // A7：向上放宽到 ~43°（含右手前移 0.45m 后 3m 内可瞄准风铃）
@@ -4034,6 +4279,16 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
 
             const float wheel = ImGui::GetIO().MouseWheel;
             if (wheel != 0.0f) camDist_ = std::clamp(camDist_ * std::exp(-wheel * 0.12f), 3.0f, 12.0f);
+        }
+        // G8：手柄右摇杆视角（与鼠标同一灵敏度换算，lookDelta 已是「等效像素位移」）
+        if (!agentInputActive_) {
+            const glm::vec2 padLook = input_.lookDelta();
+            if (padLook.x != 0.0f || padLook.y != 0.0f) {
+                if (lockActive() && glm::length(padLook) > 6.0f) clearLockOn();
+                camYaw_ -= padLook.x * 0.0022f * mouseSensitivity_;
+                camPitch_ += (invertY_ ? -1.0f : 1.0f) * padLook.y * 0.0022f * mouseSensitivity_;
+                camPitch_ = std::clamp(camPitch_, -0.75f, 1.15f);
+            }
         }
 
         // ---- fade / scene switch -------------------------------------------------
@@ -4090,6 +4345,11 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                                                                           cpAim * std::sin(camYaw_),
                                                                           std::sin(camPitch_));
             glm::vec3 aimPoint = channelEndPoint(camEye, aimDir, 40.0f);
+            // G8：Q 锁定时魔法自动朝向锁定目标胸口（射程内才接管，超距仍按准星）。
+            if (lockActive()) {
+                const float lockDist = glm::length(lockTargetPos_ - handOrigin);
+                if (lockDist > 0.6f && lockDist <= 24.0f) aimPoint = lockTargetPos_;
+            }
             // 贴脸瞄准时 aimPoint 可能落在手后：至少沿前向 1.5m，避免弹道反转。
             if (glm::dot(aimPoint - handOrigin, aimDir) < 1.5f) aimPoint = handOrigin + aimDir * 1.5f;
             const glm::vec3 castDir = glm::length(aimPoint - handOrigin) > 0.3f
@@ -4124,7 +4384,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
             int steps = 0;
             while (accumulator_ >= kStep && steps < 6) {
                 advanceReactionModulation(kStep);
-                if (input_.pressed(Action::Help)) controlsHintEnabled_ = !controlsHintEnabled_;
+                // G8：H 改为「主动谜题提示」（原底部操作提示开关移到暂停菜单）
+                if (input_.pressed(Action::Help)) showPuzzleHint();
                 CombatTickInput cin;
                 cin.playerPos = player_.state().pos;
                 cin.playerYaw = player_.state().yaw;
@@ -4448,6 +4709,38 @@ void GameSession::applyFrameState(FrameState& st) const
         return static_cast<float>(x & 0xffffu) / 65535.0f;
     };
 
+    // G8：因果光线（环境提示层，受暂停菜单「谜题提示」开关控制）——
+    // 机关到它推动的部件之间常显一条低亮束，3 个亮点沿束跑向部件；谜题触发时整体增亮。
+    if (puzzleHintEnabled_ && !causalLinks_.empty()) {
+        const float breathe = 0.5f + 0.5f * std::sin(tNow * 2.1f);
+        const float run = std::clamp(causalRunFx_ / 0.8f, 0.0f, 1.0f);
+        for (const CausalLink& cl : causalLinks_) {
+            const glm::vec3 d = cl.b - cl.a;
+            const float len = glm::length(d);
+            if (len < 0.5f) continue;
+            const glm::vec3 dir = d / len;
+            st.vfxBeams.push_back(VfxBeam{
+                cl.a, cl.b, 0.14f + 0.07f * breathe + 0.20f * run, 0.07f,
+                glm::vec4(0.30f, 1.00f, 0.86f, 0.20f + 0.10f * breathe + 0.50f * run),
+                static_cast<unsigned char>(VfxTex::Streak), true});
+            for (int k = 0; k < 3; ++k) {
+                float along = std::fmod(tNow * 0.5f + static_cast<float>(k) * 0.3334f, 1.0f);
+                if (run > 0.0f) along = std::fmod(along + (1.0f - run) * 0.5f, 1.0f);
+                const glm::vec3 p = cl.a + dir * (len * along);
+                const float fade = 1.0f - std::abs(along - 0.5f) * 1.2f;
+                st.vfxSprites.push_back(VfxSprite{
+                    p, glm::vec2(0.46f, 0.46f), 0.0f,
+                    glm::vec4(0.45f, 1.10f, 0.95f, (0.34f + 0.22f * breathe + 0.5f * run) * fade),
+                    static_cast<unsigned char>(VfxTex::Glow), true, false});
+            }
+            st.vfxSprites.push_back(VfxSprite{glm::vec3(cl.b.x, cl.b.y, cl.b.z - 0.30f),
+                                              glm::vec2(1.05f + 0.22f * breathe, 1.05f + 0.22f * breathe),
+                                              tNow * 0.9f,
+                                              glm::vec4(1.0f, 0.80f, 0.34f, 0.18f + 0.30f * run),
+                                              static_cast<unsigned char>(VfxTex::RingSoft), true, true});
+        }
+    }
+
     // 基础弹体：三系可辨识的发光核心（加法混合 + Bloom 泛光），不再是几乎看不见的小光点。
     for (const Projectile& p : cs.projectiles) {
         const float spin = p.traveled * 6.0f;
@@ -4709,13 +5002,19 @@ void GameSession::applyFrameState(FrameState& st) const
         }
     }
 
+    // G8：点光先收集再按「亮度权重 / 距相机远近」排序取前 16 盏——远处堡垒的火光不再
+    // 靠先到先得挤掉村口灯笼与室内锚点灯。
+    struct LightCand {
+        glm::vec3 pos;
+        glm::vec3 col;
+        float radius;
+        float glow;
+        float dist;
+    };
+    std::vector<LightCand> lightCands;
+    const glm::vec3 lightEye = camTarget_;
     auto addPointLight = [&](const glm::vec3& pos, const glm::vec3& col, float radius, float glow) {
-        if (st.lightCount >= kMaxPointLights) return;
-        const int i = st.lightCount++;
-        st.lightPos[i] = pos;
-        st.lightColor[i] = col;
-        st.lightRadius[i] = radius;
-        st.lightGlowSize[i] = glow;
+        lightCands.push_back(LightCand{pos, col, radius, glow, glm::length(pos - lightEye)});
     };
     // M5：烽火塔外景解放态（clean[2]）火焰点光（#D9742B 线性色，存档/重载由 clean_[2] 恢复）。
     if (activeSceneGroup_ == 0 && clean_[2] && scene_) {
@@ -4739,12 +5038,9 @@ void GameSession::applyFrameState(FrameState& st) const
             for (const Anchor& a : scene_->anchors) {
                 if (a.sceneGroup != activeSceneGroup_) continue;
                 if (a.name.rfind("ANCHOR_light_", 0) != 0 || !a.hasColor) continue;
-                if (st.lightCount >= kMaxPointLights) break;
-                const int i = st.lightCount++;
-                st.lightPos[i] = a.world;
-                st.lightColor[i] = a.extrasColor * a.extrasIntensity;
-                st.lightRadius[i] = a.extrasRadius > 0.0f ? a.extrasRadius : 10.0f;
-                st.lightGlowSize[i] = 0.0f;
+                // G8：锚点灯也进候选池，统一按亮度 / 距离排序取前 16 盏。
+                addPointLight(a.world, a.extrasColor * a.extrasIntensity,
+                              a.extrasRadius > 0.0f ? a.extrasRadius : 10.0f, 0.0f);
             }
         }
         // M5：室内火盆 / 灯座点光与发光（S3 谜题 / AshGuard 灯座；节点与锚点来自 targets.json）。
@@ -4814,6 +5110,22 @@ void GameSession::applyFrameState(FrameState& st) const
             addPointLight(igDef->position + glm::vec3(0.0f, 0.0f, 0.55f), linearFireColor() * 3.2f, 7.0f,
                           1.2f);
         }
+    }
+
+    // G8：按「亮度 / 距离」评分排序后写入前 kMaxPointLights 盏。
+    std::sort(lightCands.begin(), lightCands.end(), [](const LightCand& a, const LightCand& b) {
+        const float wa = a.col.r + a.col.g + a.col.b;
+        const float wb = b.col.r + b.col.g + b.col.b;
+        return wa / (1.0f + a.dist) > wb / (1.0f + b.dist);
+    });
+    st.lightCount = 0;
+    for (const LightCand& c : lightCands) {
+        if (st.lightCount >= kMaxPointLights) break;
+        const int i = st.lightCount++;
+        st.lightPos[i] = c.pos;
+        st.lightColor[i] = c.col;
+        st.lightRadius[i] = c.radius;
+        st.lightGlowSize[i] = c.glow;
     }
 }
 
@@ -4950,15 +5262,169 @@ void GameSession::applyPuzzleEffects(bool restore)
     // 先落「已解」再应用效果：效果里可能含 grantOrb / diary / flag（各自写档），
     // 反序会在中途崩溃时留下「宝珠已发但谜题未记」的存档。
     bool newlySolved = false;
+    glm::vec3 solvedFocus(0.0f);
+    bool hasSolvedFocus = false;
     for (const std::string& id : puzzles_.drainSolved()) {
         // restore 时补解的 chain（如异常存档缺 chain id）也记入 solvedPuzzles（不立即写盘）。
-        if (save_.solvedPuzzles.insert(id).second && !restore) newlySolved = true;
+        if (save_.solvedPuzzles.insert(id).second && !restore) {
+            newlySolved = true;
+            // G8：把镜头温和引向这一步真正推动的机关（linkedParts 部件枢轴 / 目标中心）。
+            if (!hasSolvedFocus) {
+                const PuzzleDef* pd = puzzleData_.findPuzzle(id);
+                if (pd) {
+                    for (const LinkedPartDef& lp : pd->linkedParts) {
+                        auto pit = partPivots_.find(lp.node);
+                        if (pit != partPivots_.end()) {
+                            solvedFocus = pit->second + glm::vec3(0.0f, 0.0f, 1.2f);
+                            hasSolvedFocus = true;
+                            break;
+                        }
+                    }
+                    if (!hasSolvedFocus) {
+                        for (const std::string& tid : pd->steps) {
+                            const TargetDef* td = findTargetDef(tid);
+                            if (!td) continue;
+                            for (const ReactionTarget& rt : combat_.targets()) {
+                                if (rt.id != tid) continue;
+                                solvedFocus = rt.center;
+                                hasSolvedFocus = true;
+                                break;
+                            }
+                            if (hasSolvedFocus) break;
+                        }
+                    }
+                }
+            }
+        }
     }
     if (newlySolved) {
         std::string werr;
         saveNow(werr);
     }
     for (const PuzzleEffect& e : puzzles_.drainEffects()) applyPuzzleEffect(e, restore);
+    if (hasSolvedFocus && !restore) triggerCameraFocus(solvedFocus);
+    // G8：因果光线按当前场景 / 已解集合重建（谜题推进后目标部件可能已变化）。
+    rebuildCausalLinks();
+}
+
+// G8：环境提示层——为当前场景「当前可做」的谜题建立「机关 → 它最终打开的门」因果连线（最多 4 条）。
+// 起点取当前未完成步骤的目标锚点（sequence 从当前序号起；counter 取阀门目标），
+// 末端优先取本谜题或下游依赖链上第一条 disableCol（开门），其次 partMove 部件；
+// 两端无法解析（部件不在本场景）或距离 <1m / >60m 就跳过，避免画出穿墙穿地的长线。
+void GameSession::rebuildCausalLinks()
+{
+    causalLinks_.clear();
+    const std::vector<PuzzleDef>& all = puzzleData_.puzzles();
+    if (all.empty()) return;
+    constexpr size_t kMaxLinks = 4;
+    const auto solved = [this](const std::string& id) {
+        return save_.solvedPuzzles.find(id) != save_.solvedPuzzles.end();
+    };
+    const auto pivotOf = [this](const std::string& node, glm::vec3& out) {
+        if (node.empty()) return false;
+        const auto it = partPivots_.find(node);
+        if (it == partPivots_.end()) return false;
+        out = it->second;
+        return true;
+    };
+    // 沿 requiresPuzzles 向下游广度优先，逐层找第一条 disableCol，其次 partMove。
+    const auto downstreamGoal = [&](const PuzzleDef& root, glm::vec3& out) {
+        std::vector<const PuzzleDef*> frontier{&root};
+        std::vector<const PuzzleDef*> visited{&root};
+        for (int depth = 0; depth < 8 && !frontier.empty(); ++depth) {
+            std::vector<const PuzzleDef*> next;
+            for (const PuzzleDef* p : frontier) {
+                for (const PuzzleDef& q : all) {
+                    if (q.scene != root.scene) continue;
+                    bool depends = false;
+                    for (const std::string& r : q.requiresPuzzles) {
+                        if (r == p->id) {
+                            depends = true;
+                            break;
+                        }
+                    }
+                    if (!depends) continue;
+                    bool seen = false;
+                    for (const PuzzleDef* v : visited) {
+                        if (v == &q) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (seen) continue;
+                    visited.push_back(&q);
+                    next.push_back(&q);
+                }
+            }
+            for (const PuzzleDef* q : next) {
+                for (const PuzzleEffectDef& e : q->effects) {
+                    if (e.op == "disableCol" && pivotOf(e.target, out)) return true;
+                }
+            }
+            for (const PuzzleDef* q : next) {
+                for (const PuzzleEffectDef& e : q->effects) {
+                    if (e.op == "partMove" && pivotOf(e.target, out)) return true;
+                }
+            }
+            frontier = std::move(next);
+        }
+        return false;
+    };
+
+    for (const PuzzleDef& pd : all) {
+        if (pd.scene != activeScene_ || solved(pd.id)) continue;
+        bool ready = true;
+        for (const std::string& r : pd.requiresPuzzles) {
+            if (puzzleData_.findPuzzle(r) && !solved(r)) {
+                ready = false;
+                break;
+            }
+        }
+        if (!ready) continue;
+        glm::vec3 end(0.0f);
+        bool hasEnd = false;
+        // 自身效果里的开门（disableCol）优先级最高，其次下游链上的门，最后才是本谜题驱动的部件。
+        for (const PuzzleEffectDef& e : pd.effects) {
+            if (e.op == "disableCol" && pivotOf(e.target, end)) {
+                hasEnd = true;
+                break;
+            }
+        }
+        if (!hasEnd) hasEnd = downstreamGoal(pd, end);
+        if (!hasEnd) {
+            for (const PuzzleEffectDef& e : pd.effects) {
+                if (e.op == "partMove" && pivotOf(e.target, end)) {
+                    hasEnd = true;
+                    break;
+                }
+            }
+        }
+        if (!hasEnd) continue;
+
+        std::vector<std::string> sources;
+        if (!pd.steps.empty()) {
+            int start = 0;
+            if (pd.type == "sequence") start = puzzles_.sequenceIndex(pd.id);
+            for (size_t i = static_cast<size_t>(std::max(0, start)); i < pd.steps.size(); ++i)
+                sources.push_back(pd.steps[i]);
+        }
+        if (sources.empty() && !pd.counterTarget.empty()) sources.push_back(pd.counterTarget);
+        for (const CounterStepDef& cs : pd.counterSteps) sources.push_back(cs.target);
+
+        for (const std::string& tid : sources) {
+            const TargetDef* td = findTargetDef(tid);
+            if (!td) continue;
+            glm::vec3 p(0.0f);
+            if (!anchorPosition(activeScene_, td->anchor, p)) continue;
+            p += td->offset;
+            const glm::vec3 a = p + glm::vec3(0.0f, 0.0f, 0.55f);
+            const glm::vec3 b = end + glm::vec3(0.0f, 0.0f, 0.35f);
+            const float dist = glm::length(b - a);
+            if (dist < 1.0f || dist > 60.0f) continue;
+            causalLinks_.push_back(CausalLink{a, b, pd.id});
+            if (causalLinks_.size() >= kMaxLinks) return;
+        }
+    }
 }
 
 void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
@@ -4978,6 +5444,7 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
             tw.duration = e.duration;
             partTweens_[e.target] = tw;
             partPulses_.erase(e.target);
+            causalRunFx_ = 0.8f;   // G8：机关真的在动 → 因果光线沿束跑光一次
         }
     } else if (e.op == "hideOverlay") {
         overlays_.setHidden(e.target, true);
@@ -5017,6 +5484,7 @@ void GameSession::applyPuzzleEffect(const PuzzleEffect& e, bool restore)
             if (bd.cleanBuilding >= 0 && bd.cleanBuilding < kBuildings && bd.defeatFlag == e.target) {
                 clean_[bd.cleanBuilding] = true;
                 sealBroken_[bd.cleanBuilding] = true;
+                liberateFxTimer_ = 3.0f;   // G8：解放净化 Bloom 增强（flag 路径）
             }
             if (bd.fortressIndex >= 0 && bd.fortressIndex < kFortresses && bd.defeatFlag == e.target) {
                 corrupt_[bd.fortressIndex] = false;
@@ -5597,6 +6065,39 @@ void GameSession::updateInteractionPrompt()
     }
 }
 
+std::string GameSession::mechanicProgressText(float& frac) const
+{
+    frac = -1.0f;
+    // 1) 守护者护盾冲刷（Boss 战最需要即时反馈）
+    if (boss_.configured() && boss_.guardian() && boss_.shieldWashing()) {
+        const int total = std::max(1, boss_.shieldCount());
+        const int lit = std::clamp(boss_.litShieldCount(), 0, total);
+        frac = static_cast<float>(lit) / static_cast<float>(total);
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "%s %d / %d", texts_.get("ui.mechanic.shield").c_str(), lit, total);
+        return buf;
+    }
+    // 2) 潮闸堡双水位（自由调水，读数常驻）
+    if (activeScene_ == "scene_tide_fort") {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), texts_.get("ui.mechanic.tide").c_str(), tideLevel_, sideTideLevel_);
+        frac = std::clamp(static_cast<float>(tideLevel_) / 4.0f, 0.0f, 1.0f);
+        return buf;
+    }
+    // 3) 当前场景第一个未解的连续进度谜题（叶片 / 木箱轨道 / 淤泥 / 水槽 / 火蔓延）
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
+        if (p.scene != activeScene_ || p.type != "progress" || p.progressLabelKey.empty()) continue;
+        if (puzzles_.isSolved(p.id)) continue;
+        const float v = std::clamp(puzzles_.progressOf(p.id), 0.0f, 1.0f);
+        frac = v;
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "%s %d%%", texts_.get(p.progressLabelKey).c_str(),
+                      static_cast<int>(std::lround(v * 100.0f)));
+        return buf;
+    }
+    return {};
+}
+
 std::string GameSession::objectiveText() const
 {
     const int orbCount = (hasOrb("wind") ? 1 : 0) + (hasOrb("water") ? 1 : 0) + (hasOrb("fire") ? 1 : 0);
@@ -5803,6 +6304,7 @@ void GameSession::resetProgressForNewGame()
     for (int i = 0; i < kBuildings; ++i) villageCleanPrev_[i] = false;
     maxHpHalf_ = combatData_.player().maxHpHalf;
     syncVillageProgress(true);
+    causalLinks_.clear();   // G8：旧周目的因果连线立即失效
     controlsHintEnabled_ = true;
     storyActive_ = false;
     storyName_.clear();
@@ -6182,6 +6684,10 @@ void GameSession::drawHud()
     HudSnapshot snap;
     snap.hpHalf = pcs.hpHalf;
     snap.maxHpHalf = pcs.maxHpHalf;
+    // G8：心之碎片槽与底部机制进度
+    snap.heartShards = shards_.shards;
+    snap.heartShardSlots = 4;
+    snap.mechanicProgress = mechanicProgressText(snap.mechanicProgressFrac);
     snap.hurtFlash = pcs.hurtFlash;
     snap.element = pcs.element;
     snap.hasOrb[0] = hasOrb("wind");
@@ -6271,7 +6777,7 @@ void GameSession::drawHud()
     if (hudWorldOk) {
         const glm::vec3 pp = player_.state().pos;
         if (activeSceneGroup_ == 0) {
-            snap.compassVisible = true;
+            snap.compassVisible = compassEnabled_;   // G8：右上指南针可在暂停菜单关闭
             if (const SceneDef* outDef = world_.outdoor()) {
                 for (const DoorDef& door : outDef->doors) {
                     const Anchor* a = scene_->findAnchor(0, door.anchor);
@@ -6361,6 +6867,10 @@ void GameSession::drawHud()
     snap.flashAlpha = vfx_.flashStrength();
     snap.flashColor = vfx_.flashColor();
     snap.showControlsHint = controlsHintEnabled_;
+    snap.puzzleHintEnabled = puzzleHintEnabled_;
+    snap.controlsHintEnabled = controlsHintEnabled_;
+    snap.compassEnabled = compassEnabled_;
+    snap.gamepadConnected = padConnected_;
     snap.controlsHintAlpha = playTime_ < 26.0f ? 1.0f : std::clamp((34.0f - playTime_) / 8.0f, 0.0f, 1.0f);
     snap.mouseSensitivity = mouseSensitivity_;
     snap.masterVolume = audio_.masterVolume();
@@ -6399,6 +6909,18 @@ void GameSession::drawHud()
             ft.scale = t.scale * (0.9f + 0.35f * k);
             ft.big = t.big;
             snap.floatTexts.push_back(std::move(ft));
+        }
+
+        // G8：Q 锁定目标屏幕标记
+        if (lockActive()) {
+            glm::vec2 lsp;
+            if (project(lockTargetPos_, lsp)) {
+                snap.lockVisible = true;
+                snap.lockScreen = lsp;
+                snap.lockDistance = glm::length(lockTargetPos_ - (player_.state().pos + glm::vec3(0.0f, 0.0f, 1.15f)));
+                const SceneActorDef* sad = world_.findActor(lockTargetId_);
+                snap.lockName = sad && !sad->display.empty() ? sad->display : texts_.get("ui.lock.target");
+            }
         }
 
         // 敌人头顶血条（跳过 Boss —— 由顶部 Boss 血条统一显示）
@@ -6491,6 +7013,19 @@ void GameSession::drawHud()
     const float fov = std::clamp(snap.fovDeg, 30.0f, 75.0f);
     if (std::fabs(fov - fovDeg_) > 1.0e-3f) { fovDeg_ = fov; settingsChanged = true; }
     if (snap.invertY != invertY_) { invertY_ = snap.invertY; settingsChanged = true; }
+    // G8：暂停菜单的两个提示开关（H 主动谜题提示 / 底部操作提示）
+    if (snap.puzzleHintEnabled != puzzleHintEnabled_) {
+        puzzleHintEnabled_ = snap.puzzleHintEnabled;
+        const char* key = puzzleHintEnabled_ ? "toast.puzzle_hint_on" : "toast.puzzle_hint_off";
+        showToast(texts_.has(key) ? texts_.get(key)
+                                  : std::string(puzzleHintEnabled_ ? "谜题提示（H）已开启" : "谜题提示（H）已关闭"),
+                  2.0f, 1);
+    }
+    if (snap.controlsHintEnabled != controlsHintEnabled_) controlsHintEnabled_ = snap.controlsHintEnabled;
+    if (snap.compassEnabled != compassEnabled_) {
+        compassEnabled_ = snap.compassEnabled;
+        showToast(compassEnabled_ ? std::string("指南针已显示") : std::string("指南针已隐藏"), 1.6f, 1);
+    }
     if (settingsChanged) {
         save_.sensitivity = mouseSensitivity_;
         save_.masterVolume = vol;

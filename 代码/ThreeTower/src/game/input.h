@@ -6,6 +6,8 @@
 
 #include <glm/glm.hpp>
 
+#include "game/gamepad_map.h"
+
 struct GLFWwindow;
 
 namespace game {
@@ -43,6 +45,7 @@ enum class Action : unsigned char {
     BasicMagic,    // Mouse left button：基础魔法（按下/按住连发，受冷却限制）
     ChargedMagic,  // Mouse right button：按住蓄力 1.2s 后持续强化喷射，松开结束并进入冷却
     Wheel,         // Tab（P2：按住打开元素轮盘）
+    LockOn,        // Q / 手柄右摇杆按下：锁定最近敌人，相机与魔法自动朝向
     WheelSlot1,    // 1
     WheelSlot2,    // 2
     WheelSlot3,    // 3
@@ -56,6 +59,20 @@ enum class Action : unsigned char {
 
 inline constexpr std::size_t kActionCount = static_cast<std::size_t>(Action::Count);
 
+// 把手柄映射结果并入键盘鼠标的原始按下数组（LB/RB 切元素由会话按边沿单独处理）。
+// 抽成纯函数便于无硬件自检。
+inline void applyGamepadToRaw(std::array<bool, kActionCount>& raw, const PadMappedInput& pad)
+{
+    raw[static_cast<std::size_t>(Action::Jump)] = raw[static_cast<std::size_t>(Action::Jump)] || pad.jumpHeld;
+    raw[static_cast<std::size_t>(Action::Roll)] = raw[static_cast<std::size_t>(Action::Roll)] || pad.rollHeld;
+    raw[static_cast<std::size_t>(Action::Interact)] = raw[static_cast<std::size_t>(Action::Interact)] || pad.interactHeld;
+    raw[static_cast<std::size_t>(Action::Help)] = raw[static_cast<std::size_t>(Action::Help)] || pad.helpHeld;
+    raw[static_cast<std::size_t>(Action::BasicMagic)] = raw[static_cast<std::size_t>(Action::BasicMagic)] || pad.basicMagicHeld;
+    raw[static_cast<std::size_t>(Action::ChargedMagic)] = raw[static_cast<std::size_t>(Action::ChargedMagic)] || pad.chargedMagicHeld;
+    raw[static_cast<std::size_t>(Action::LockOn)] = raw[static_cast<std::size_t>(Action::LockOn)] || pad.lockHeld;
+    raw[static_cast<std::size_t>(Action::Pause)] = raw[static_cast<std::size_t>(Action::Pause)] || pad.pauseHeld;
+}
+
 struct Button {
     bool held = false;
     bool pressed = false;    // 边沿：从松开到按下，直到 consumeEdges() 才清除
@@ -68,7 +85,8 @@ class InputState {
 public:
     // 读 GLFW 实际按键状态。gameplayEnabled=false（暂停/渐黑/UI 捕获）时清空 held 与边沿，
     // 并把内部 prev 同步为当前实际状态，避免恢复游戏时误触发边沿。
-    void poll(GLFWwindow* window, bool gameplayEnabled);
+    // pad 非空时把已映射的手柄输入并入同一帧（键盘优先，手柄补充；右摇杆作为等效鼠标位移）。
+    void poll(GLFWwindow* window, bool gameplayEnabled, const PadMappedInput* pad = nullptr);
 
     // 供 --game-selftest 与 poll 共用的纯逻辑入口：raw[i] 为各 Action 当前是否按下。
     // 不接触 GLFW，可 headless 测试。
@@ -86,11 +104,14 @@ public:
 
     // 相机相对移动轴：x = D - A（右），y = W - S（前）。未归一化。
     glm::vec2 moveAxis() const { return move_; }
+    // 手柄右摇杆等效的「鼠标像素位移」（键盘鼠标路径始终为 0）。
+    glm::vec2 lookDelta() const { return lookDelta_; }
 
 private:
     std::array<Button, kActionCount> buttons_{};
     std::array<bool, kActionCount> prev_{};
     glm::vec2 move_{0.0f};
+    glm::vec2 lookDelta_{0.0f};
 };
 
 } // namespace game

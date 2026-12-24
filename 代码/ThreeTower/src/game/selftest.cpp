@@ -11037,6 +11037,101 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         std::filesystem::remove_all(g7Dir, ec);
     }
 
+    // =====================================================================
+    // G8：手柄映射合并 / Q 锁定 / H 主动谜题提示 / 底部机制进度读数
+    // =====================================================================
+    {
+        // 1) 纯映射：LT 强化、RT 基础、R3 锁定、A 跳、LB 逆切元素、摇杆死区
+        PadRawState raw;
+        raw.axes[1] = -0.9f;   // 左摇杆前推 → moveY 正
+        raw.axes[3] = 0.6f;    // 右摇杆纵向
+        raw.axes[4] = 0.9f;    // LT
+        raw.axes[5] = 0.8f;    // RT
+        raw.buttons[0] = 1;    // A
+        raw.buttons[4] = 1;    // LB
+        raw.buttons[10] = 1;   // R3
+        const PadMappedInput m1 = mapGamepadInput(raw, 1.0f / 60.0f);
+        const PadMappedInput m0 = mapGamepadInput(PadRawState{}, 1.0f / 60.0f);
+        const PadMappedInput e1 = withGamepadEdges(m1, m0);
+        std::array<bool, kActionCount> kraw{};
+        applyGamepadToRaw(kraw, e1);
+        const bool padMap = m1.chargedMagicHeld && m1.basicMagicHeld && m1.lockHeld && m1.jumpHeld &&
+                            e1.lockPressed && e1.cycleLeftPressed &&
+                            std::fabs(m1.moveY - 0.9f) < 0.06f && std::fabs(m1.lookDeltaY) > 1.0e-4f &&
+                            !m0.basicMagicHeld && std::fabs(m0.moveX) < 1.0e-4f;
+        const bool padActions = kraw[static_cast<size_t>(Action::ChargedMagic)] &&
+                                kraw[static_cast<size_t>(Action::BasicMagic)] &&
+                                kraw[static_cast<size_t>(Action::LockOn)] &&
+                                kraw[static_cast<size_t>(Action::Jump)] &&
+                                !kraw[static_cast<size_t>(Action::Interact)] &&
+                                !kraw[static_cast<size_t>(Action::Roll)];
+        ch.check(padMap && padActions,
+                 "G8/input: gamepad axes/buttons merge into Action raw (LT/RT/R3/A/LB + deadzone)",
+                 fmtv("map=%d actions=%d moveY=%.2f", padMap ? 1 : 0, padActions ? 1 : 0,
+                      static_cast<double>(m1.moveY)));
+
+        // 2) 会话：无敌人时不可锁定；机制进度与 H 提示按当前场景给出
+        std::error_code ec;
+        const std::filesystem::path g8Dir =
+            std::filesystem::temp_directory_path() / "threetower_g8_selftest";
+        std::filesystem::remove_all(g8Dir, ec);
+        std::filesystem::create_directories(g8Dir, ec);
+        const std::unique_ptr<GameSession> g8Session = std::make_unique<GameSession>();
+        GameSession& g8 = *g8Session;
+        std::string g8err;
+        const bool g8Init = g8.init(assetRoot, g8Dir / "g8.json", true, false, 0.0f, 0.0f, g8err);
+        const bool noLockYet = g8Init && !g8.lockActive() && g8.debugLockCandidateCount() == 0 &&
+                               !g8.debugLockNearest() && !g8.lockActive();
+        g8.debugSetActiveScene("scene_windmill");
+        float frac = -5.0f;
+        const std::string mech = g8.debugMechanicProgress(frac);
+        const bool mechOk = mech.find("风轮叶片") != std::string::npos && std::fabs(frac) < 1.0e-4f;
+        g8.debugShowPuzzleHint();
+        const std::string hint1 = g8.debugLastToast();
+        const bool hintOk = hint1.find("风轮") != std::string::npos && g8.debugHintGlowCount() > 0;
+        g8.debugTickPuzzleHint(0.2f);
+        g8.debugShowPuzzleHint();   // 2s 冷却内重复按 H 不再弹新提示
+        const bool hintCooldown = g8.debugLastToast() == hint1;
+        g8.debugSetPuzzleHintEnabled(false);
+        g8.debugShowPuzzleHint();
+        const bool hintOff = g8.debugLastToast().find("关闭") != std::string::npos;
+        g8.debugSetPuzzleHintEnabled(true);
+        g8.debugSetActiveScene("scene_tide_fort");
+        const std::string tide = g8.debugMechanicProgress(frac);
+        const bool tideOk = tide.find("水位 A 0/4") != std::string::npos &&
+                            tide.find("水道 B 0/4") != std::string::npos &&
+                            std::fabs(frac) < 1.0e-4f;
+        g8.debugRestoreActiveScene();
+        ch.check(noLockYet && mechOk && hintOk && hintCooldown && hintOff && tideOk,
+                 "G8/session: lock needs live targets, mechanic progress and H puzzle hint follow current scene",
+                 fmtv("free=%d mech=%d hint=%d cd=%d off=%d tide=%d glow=%d",
+                      noLockYet ? 1 : 0, mechOk ? 1 : 0, hintOk ? 1 : 0, hintCooldown ? 1 : 0,
+                      hintOff ? 1 : 0, tideOk ? 1 : 0, g8.debugHintGlowCount()));
+
+        // 3) 因果光线（环境提示层）：当前机关锚点 → 下游链最终打开的门，超过 60m 不连线；指南针可开关
+        g8.debugSetActiveScene("scene_windmill");
+        g8.debugSetAnchorOverride("scene_windmill", "ANCHOR_trigger_vane", glm::vec3(3.0f, 2.0f, 1.2f));
+        g8.debugSetPartPivot("PART_Door_Core", glm::vec3(8.0f, 2.0f, 3.0f));
+        g8.debugRebuildCausalLinks();
+        const int causalNear = g8.debugCausalLinkCount();
+        g8.debugSetPartPivot("PART_Door_Core", glm::vec3(140.0f, 2.0f, 3.0f));
+        g8.debugRebuildCausalLinks();
+        const int causalFar = g8.debugCausalLinkCount();
+        g8.debugTickPuzzleHint(1.0f);   // 跑光计时衰减，不残留常亮
+        const bool compassDefaultOn = g8.compassEnabled();
+        g8.debugSetCompassEnabled(false);
+        const bool compassOff = !g8.compassEnabled();
+        g8.debugSetCompassEnabled(true);
+        ch.check(causalNear >= 1 && causalFar == 0 && g8.debugCausalRunFx() <= 0.0f && compassDefaultOn &&
+                     compassOff,
+                 "G8/session: causal ray links mechanism anchor to driven part (60m cap) and compass toggles",
+                 fmtv("near=%d far=%d run=%.2f compass=%d toggle=%d", causalNear, causalFar,
+                      static_cast<double>(g8.debugCausalRunFx()), compassDefaultOn ? 1 : 0,
+                      compassOff ? 1 : 0));
+        g8.debugRestoreActiveScene();
+        std::filesystem::remove_all(g8Dir, ec);
+    }
+
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
     return ch.failures;
 }

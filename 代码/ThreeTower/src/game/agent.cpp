@@ -337,6 +337,7 @@ bool actionFromName(std::string name, Action& out)
         {"wheel_slot_1", Action::WheelSlot1}, {"wheel_slot_2", Action::WheelSlot2},
         {"wheel_slot_3", Action::WheelSlot3}, {"wheel_slot_4", Action::WheelSlot4},
         {"pause", Action::Pause},     {"debug_hud", Action::DebugHud}, {"help", Action::Help},
+        {"lock_on", Action::LockOn},  {"lockon", Action::LockOn},
     };
     for (const auto& kv : kMap) {
         if (name == kv.first) {
@@ -678,6 +679,14 @@ struct PlaytestAgentImpl {
         w.writeKeyBool("grounded", ps.grounded);
         w.writeKeyInt("hp_half", s.hpHalf_);
         w.writeKeyInt("max_hp_half", s.maxHpHalf_);
+        // G8：Q 锁定与手柄状态（自动化脚本据此核对锁定生效）
+        w.writeKeyBool("lock_active", s.lockActive());
+        w.writeKeyString("lock_target", s.lockTargetId());
+        w.writeKeyNumber("lock_distance", s.lockActive()
+                                                ? glm::length(s.lockTargetPos() -
+                                                              (ps.pos + glm::vec3(0.0f, 0.0f, 1.15f)))
+                                                : 0.0f);
+        w.writeKeyBool("gamepad", s.gamepadConnected());
         w.writeKeyBool("dead", pcs.dead);
         w.writeKeyBool("move_locked", s.moveGate_.locked);
         w.writeKeyString("element", elementStr(pcs.element));
@@ -735,6 +744,19 @@ struct PlaytestAgentImpl {
         writeBools("clean", s.clean_, kBuildings);
         writeBools("seal_broken", s.sealBroken_, kBuildings);
         writeBools("corrupt", s.corrupt_, kFortresses);
+        // G8：因果光线（环境提示层）当前连线，供自动化脚本定位并截图核对。
+        w.name("causal_links");
+        w.beginArray();
+        for (const GameSession::CausalLink& cl : s.causalLinks_) {
+            w.beginObject();
+            w.writeKeyString("puzzle", cl.puzzle);
+            w.name("from");
+            writeVec3(w, cl.a);
+            w.name("to");
+            writeVec3(w, cl.b);
+            w.endObject();
+        }
+        w.endArray();
         w.endObject();
 
         w.writeKeyString("objective", s.objectiveText());
@@ -1546,7 +1568,8 @@ struct PlaytestAgentImpl {
         w.name("actions");
         w.beginArray();
         for (const char* a : {"jump", "roll", "interact", "basic_magic", "charged_magic", "wheel", "wheel_slot_1",
-                              "wheel_slot_2", "wheel_slot_3", "wheel_slot_4", "pause", "debug_hud", "help"})
+                              "wheel_slot_2", "wheel_slot_3", "wheel_slot_4", "pause", "debug_hud", "help",
+                              "lock_on"})
             w.valueString(a);
         w.endArray();
         w.name("commands");
