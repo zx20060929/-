@@ -154,3 +154,21 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 - 启动失败：`report.json` 同目录 `game_stdout.log` / `game_stderr.log`；确认 exe 已构建且从仓库目录树运行能向上找到 `资源/模型/ThreeTowers/export`。
 - 某个动作失败：`commands.jsonl` 最后一条的 `error` 与 wall time；失败快照打印在控制台 `[failure snapshot]`，`shots/failure.png` 为画面证据。
 - 协议调参：可直接用 `AgentClient` 的 `observe/step/cast/...` 方法在 Python 中编写新场景，所有方法返回最新快照（含 `result`）。
+
+## 9. G1–G10 增量（2026-12-24）
+
+> 本节只追加说明；前 8 节的协议结构不变。
+
+- **动作名**：`step.actions` 现支持 `jump / roll / interact / basic_magic / charged_magic / wheel / wheel_slot_1..4 / pause / debug_hud / help / lock_on`（`magic` 作为 `charged_magic` 别名保留；玩家近战已移除，`melee` 不再存在）。`basic_magic`＝左键基础魔法，`charged_magic`＝右键按住满 1.2s 后持续喷射（松手结束进 3s 冷却）。
+- **`observe` 新增字段**：
+  - `player.lock_active / lock_target / lock_distance / gamepad`（Q 锁定状态、锁定目标 id 与距离、手柄是否连接）。
+  - `progress.chests / heart_shards`（已开宝箱集合与心之碎片累计）、`progress.causal_links`（当前因果光线：`{puzzle, from[3], to[3]}` 世界坐标）。
+  - `progress.hours / weather / night / pollution / heat_points`（G9：时刻 0..24、天气「晴/雨/雾」、夜晚系数 0..1、污染色阶 0..1、本帧热扭曲热源数）。
+- **`debug` 新增 op**：`set_hours {hours}`（立即设定时刻并刷新调色板）、`set_weather {weather: clear|rain|fog, lock}`（手动锁定/解除天气）。原有 `teleport / grant_orbs / set_flag / solve_puzzle / set_hp` 不变。
+- **`interact`（无 id）**：玩家贴近宝箱时优先走宝箱路径（靠近 + 真实按 E），回报 `kind:"chest"` 与 `opened / shard_gained / max_hp_up`。
+- **非 Agent 入口**：
+  - `--shot <out.png> [--scene <id>] [--pos x,y,z] [--cam x,y,z --cam-target x,y,z] [--frames N]`：渲染完整游戏帧后存图退出（独立 `saves/shot_save.json`、跳过开场叙事；非法参数非 0 退出）。
+  - `--puzzle-check <id|all>`：无窗口用真实反应事件序列检查 `S4_bell_gate / S1_vane / S2_trough / S5_tide_valve / S6_brazier_gate`，逐条 PASS/FAIL，未知 id 退出码 1。
+- **调试热键（`--game`，物理键盘）**：F1 无敌、F2 全宝珠、F3 传送菜单（ImGui，32 条场景入口/保存点，点击或数字 1–9，Esc 关闭）、F4 碰撞/触发/感知可视化、F5 事务式重载数据与着色器、F6 截图到 `screenshots/`、F12 ImGui 调试面板（状态摘要 + 时刻/天气/无敌/移速/生命实时调整）。
+- **`full_clear.py` 现状**：仍使用 `debug.teleport` 赶路/站位（真实施法/战斗/交互/门触发/终章），报告 `debug_count` 可审计。**尚未提供**完全禁用 `debug.teleport / grant_orbs / solve_puzzle / set_flag` 的严格通关脚本；如需严格模式，应基于 `full_clear.py` 的站位表改写为 `move_to` 航点路线，并在新增地图元素后同步维护航点。
+- **场景数据**：`scenes.json` 外景补 6 个保存点（三堡垒门口 + 三建筑门）；`puzzles.json` 新增 `G7_npc_shepherd / G7_npc_merchant1` 等；`texts.json` 新增 `puzzleHint.*` / `hint.npc.*` / `toast.chest` 等提示文本。

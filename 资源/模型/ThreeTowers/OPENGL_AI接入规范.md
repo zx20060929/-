@@ -1656,3 +1656,17 @@ vec3  albedo = mix(base, vec3(0.82, 0.93, 0.96), foam * 0.85);
 3. `PART_*` 在 `_anim.glb` 中已改为骨骼驱动（见 26.2），阶段 A 的程序驱动代码对蒙皮版本应禁用或忽略（骨骼已带动它们）；`OVERLAY_*` 可见性开关仍按节点名。
 4. 无水平根位移；`Death`/`Liberate` 的倒地/缩小已包含在骨骼/root 位移与缩放中，玩法在 clip 结束后再切换状态/替换模型即可。
 5. 阶段 A `deliver/Enemy_*` 查看副本（静态）与 `export/<ID>.glb` 均保持有效，可继续用于对比/回退。
+
+
+### 26.6 补充说明：独立玩法道具包（外挂资产接口，非冻结资产；G5–G7 落地）
+
+> 以下为玩法侧在冻结资产之外新增的「独立玩法道具包」接入约定，**不修改、不重新导出** `export/` 下任何既有 glb，也不改动本规范既有 § 编号。
+
+1. **位置与文件**：`资源/模型/Gameplay/` 下 4 个原创 glb（`village_outdoor.glb`、`extra_s1_props.glb`、`extra_s4_wind.glb`、`extra_s5_water.glb`）与 `manifest.json`（精确枢轴/锚点/交互点清单）、`CREDITS.md`、可复现生成脚本 `scripts/build_gameplay_assets.py`。
+2. **节点命名沿用本规范**：`PART_*`（可动件）/ `OVERLAY_*` / `COL_*`（碰撞）/ `ANCHOR_*`（锚点）；道具包专属节点统一加 `GP_` 前缀（如 `PART_GP_S5_SideBridge`、`COL_GP_House_01`、`ANCHOR_GP_Terrace_01`、`GP_Smile_NPC_Chief_`），不与冻结资产重名。
+3. **坐标约定**：manifest 中坐标已是**引擎 Z-up 世界坐标**；道具包顶点烘焙在世界坐标、节点平移为单位阵，因此引擎侧的 `ItemVisual::place` 等价于世界偏移量（用于按地形抬升），`PartPose.delta` 为世界左乘矩阵。
+4. **场景归属**：`world.h` 的 `gameplayPacks()` 声明 `{assetId, file, scene, sceneGroup}`，`gameplayPacksForScene(sceneId)` 返回该场景的包；`GameSession` 加载场景时追加 `loadGlb` 进同一 `Scene` 的对应 `sceneGroup`，渲染 `assetId` 形如 `"GP:village_outdoor"`（**不是场景 id**，显隐/位姿下发须用节点真实 `assetId`，见 `nodeAssetId_`）。
+5. **碰撞与锚点**：`COL_GP_*` 在加载后并入 `CollisionWorld`；`ANCHOR_GP_*` 与原生锚点同样参与 `anchorPosition` 解析；`scanSceneWithGameplayPacks` 把原生 GLB 与该场景全部道具包的 anchors/partNodes/overlayNodes/meshNodes/colMeshes 合并扫描，供谜题/目标/清单校验共用。
+6. **清单数据**：`GameSession` 通过 `village_data.h/.cpp` 读取 `manifest.json` 的 `village` / `s1` 段（房屋、NPC 五部件与笑脸节点、宝箱与铰链、梯田水/干/绿/底节点、练习场三件套与火靶、室外可燃点、厚藤节点、`interactRadius`），并在 `init` 用合并扫描做启动内容校验（失败只关闭村庄恢复/收集，不阻断启动）。
+7. **坡地抬升**：清单 z 与高度图在坡地最多相差约 1m，运行时按 `terrain.heightAt` 计算整体抬升组（`villageLifts_`）经 `ItemVisual::usePlace` 下发，铰链与交互点同步抬升。
+8. **存档兼容**：道具包进程写入存档 v3（新增 `heartShards` 与 `progress.chests`），旧 v1/v2 存档按默认值迁移读取。

@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · docs: 全量玩法 G10（下）最终文档同步（README 键位 / Agent 说明 / 接入规范 26.6）
+
+- `README.md`：当前状态更新为 G0–G10 上完成（`--game-selftest` 292 项 / 查看器 23 图 109 项）；快速开始补 `--shot` 与 `--puzzle-check`；新增「操作与调试热键」一节（移动/魔法/锁定/提示/手柄 + F1–F6/F12 调试键位）。
+- `docs/Agent自动化测试说明.md`：追加 §9「G1–G10 增量」——动作名（`basic_magic` / `charged_magic` / `lock_on` / `help`，无 `melee`）、`observe` 新增字段（`player.lock_* / gamepad`、`progress.chests / heart_shards / causal_links / hours / weather / night / pollution / heat_points`）、`debug` 新增 `set_hours / set_weather`、`interact` 宝箱路径、`--shot` / `--puzzle-check` 用法、游戏内调试热键，并明确记录「尚无完全禁用 debug.teleport 的严格通关脚本」。
+- `资源/模型/ThreeTowers/OPENGL_AI接入规范.md`：在 §26 末尾追加 26.6「独立玩法道具包（外挂资产接口）」——4 个道具包 glb 与 manifest 位置、`GP_` 前缀命名与 `GP:` 渲染 assetId、引擎 Z-up 坐标与 `ItemVisual::place` 偏移语义、`gameplayPacks` 场景归属、`COL_GP_*` / `ANCHOR_GP_*` 与合并扫描、`village_data` 清单校验、坡地抬升与存档 v3；不改既有 § 编号与冻结资产。
+- 未完成项（如实记录）：无 debug 捷径（禁用 `teleport / grant_orbs / solve_puzzle / set_flag`）的严格全流程通关脚本；`full_clear.py` 仍仅用 `debug.teleport` 赶路与站位。
+
 ## 2026-12-24 · feat: 全量玩法 G10（上）F1–F6/F12 调试工具、`--shot` 自动截图与 `--puzzle-check` 谜题检查
 
 - **调试热键**（`main.cpp` 游戏帧内按物理键盘边沿检测，Agent / `--shot` 步进不响应）：**F1** 无敌开关（`CombatRuntime::setInvincible` 在 `damagePlayer` 统一拦截全部玩家伤害，HUD 右下角「无敌 ON」小字 + toast）；**F2** 全宝珠（保留）；**F3** 传送菜单（ImGui 窗口列出村庄出生点 + 6 个场景入口 + 全部保存点共 32 条，鼠标点击或数字键 1–9 直接传送，Esc 关闭；`debugTeleportTo` 走真实 `applySceneSwitch`）；**F4** 碰撞/触发器/感知可视化（`debugViz_` 开启时 `applyFrameState` 用 `vfxBeams` 画敌人 `detectRadius` 蓝圈 / `leashRadius` 橙圈 / 攻击扇形红边与弧、反应目标 AABB 绿框、燃烧火格橙框、水面青框与场地状态区圈）；**F5** 事务式重载（`reloadDataTransaction` 先读临时 `EnvironmentData` / `TextData` 校验成功再替换并重配风场/昼夜/天气/污染，失败保留现状并 toast 报错，谜题/宝珠/生命/存档进度不受影响；`SceneRenderer::reloadShaders` 抽出 `buildProgramSet`，全部新 program 编译链接成功才删除旧 program，失败保留旧 program）；**F6** 截图到 `screenshots/shot_XXXX.png`（`.gitignore` 新增 `screenshots/`）；**F12** ImGui 调试面板（场景/时刻/天气/污染/生命/宝珠/解放/Boss/未解谜题摘要、时刻滑块、晴/雨/雾/自动按钮、无敌复选、玩家移速与当前生命滑块实时生效）。
