@@ -721,6 +721,9 @@ struct PlaytestAgentImpl {
         writeSet("orbs", s.save_.orbs);
         writeSet("defeated_captains", s.save_.defeatedCaptains);
         writeSet("diaries", s.save_.diaries);
+        // G7：村庄收集进度（已开宝箱与心之碎片累计数）纳入观测，供自动化通关脚本核对。
+        writeSet("chests", s.save_.chests);
+        w.writeKeyInt("heart_shards", s.heartShardTotal());
         w.writeKeyInt("tide_level", s.tideLevel_);
         w.writeKeyString("checkpoint", s.checkpointId_);
         auto writeBools = [&](const char* key, const bool* arr, int n) {
@@ -1882,7 +1885,44 @@ struct PlaytestAgentImpl {
         const bool approach = boolField(p, "approach", true);
         const bool closeDiary = boolField(p, "close_diary", true);
         const auto* chosen = static_cast<const GameSession::ActiveInteraction*>(nullptr);
+        // G7：村庄宝箱刻意不进 interactions.json（冻结白名单）。玩家已站在宝箱旁时按 E 就是开箱，
+        // 该分支走「靠近 + 真实按 E」的输入路径，与玩家实际操作完全一致。
+        const auto chestFallback = [&](std::string chestId) -> CmdOutcome {
+            std::string cerr;
+            const VillageChestDef* cd = s.villageData_.findChest(chestId);
+            if (!cd) return fail("NOT_FOUND", "chest missing from asset manifest: " + chestId);
+            const glm::vec3 cpos = cd->interactPos;
+            if (horizontalDist(s.player_.state().pos, cpos) > 1.6f) {
+                Resolved pt;
+                pt.ok = true;
+                pt.kind = "point";
+                pt.id = "chest_point";
+                pt.pos = cpos;
+                std::vector<Resolved> wps{pt};
+                doMoveTo(pt, wps, 1.1f, 12.0f, false, std::string());
+                s.updateChestProximity();
+                if (s.nearChestId_ != chestId)
+                    return fail("OUT_OF_RANGE", "could not approach chest " + chestId);
+            }
+            const int shardsBefore = s.heartShardTotal();
+            const int maxHpBefore = s.maxHpHalf_;
+            if (!pressEdge(Action::Interact, kDefaultDt, cerr)) return fail("INTERNAL", cerr);
+            if (!stepEmpty(14, kDefaultDt, std::string(), cerr)) return fail("INTERNAL", cerr);
+            JsonWriter cw;
+            cw.beginObject();
+            cw.writeKeyString("interaction_id", chestId);
+            cw.writeKeyString("kind", "chest");
+            cw.writeKeyBool("opened", s.isChestOpened(chestId));
+            cw.writeKeyInt("heart_shards", s.heartShardTotal());
+            cw.writeKeyBool("shard_gained", s.heartShardTotal() > shardsBefore);
+            cw.writeKeyBool("max_hp_up", s.maxHpHalf_ > maxHpBefore);
+            cw.endObject();
+            if (!s.isChestOpened(chestId)) return fail("INTERNAL", "chest not opened: " + chestId);
+            return okResult(cw.out);
+        };
         if (id.empty()) {
+            s.updateChestProximity();
+            if (!s.nearChestId_.empty()) return chestFallback(s.nearChestId_);
             float best = 1.0e9f;
             for (const auto& ai : s.sceneInteractions_) {
                 if (!s.interactionAvailable(*ai.def)) continue;

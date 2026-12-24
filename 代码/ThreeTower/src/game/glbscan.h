@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -28,6 +29,12 @@ struct GlbStaticInfo {
     std::vector<ColMesh> colMeshes;
     std::vector<std::string> partNodes;
     std::vector<std::string> overlayNodes;
+    // G7：全部可渲染网格节点名（含 PART_ / OVERLAY_ / 普通装饰节点，排除 COL_ 与 ANCHOR_）。
+    // 供道具清单（manifest.json）的显隐类引用（面包组、秧苗、商队、宝箱盖等）做存在性校验。
+    std::vector<std::string> meshNodes;
+    // G7：网格节点名 → 所属 glb 的 assetId。同一 sceneGroup 里场景原生 glb 与独立道具包 glb 的
+    // 节点混排，ItemVisual 显隐必须按真实 assetId 下发，无头自检也据此校验引用归属。
+    std::vector<std::pair<std::string, std::string>> nodeAssetIds;
     int blendNodes = 0;         // mesh nodes with an alphaMode=BLEND primitive
     int blendOverlayNodes = 0;  // OVERLAY_* mesh nodes with alphaMode=BLEND (M1c transparent pass)
 };

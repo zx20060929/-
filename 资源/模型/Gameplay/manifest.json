@@ -440,10 +440,12 @@
       "shepherd",
       "merchant1"
     ],
+    "interactRadius": 2.2,
     "practice": {
       "fireAnchor": "ANCHOR_GP_Practice_Fire",
       "windAnchor": "ANCHOR_GP_Practice_Wind",
       "waterAnchor": "ANCHOR_GP_Practice_Water",
+      "fireNode": "GP_PracticeFire_Target",
       "bladesNode": "PART_GP_PracticeMill_Blades",
       "bladesHubAnchor": "ANCHOR_GP_PracticeWind_Hub",
       "bladesAxis": [
@@ -452,9 +454,19 @@
         0.0
       ],
       "waterSurfaceNode": "PART_GP_PracticeWater_Surface",
-      "waterRiseMeters": 0.0
+      "waterRiseMeters": 0.8
     },
     "terraces": {
+      "baseNodes": [
+        "GP_Terrace_Base_01",
+        "GP_Terrace_Base_02",
+        "GP_Terrace_Base_03"
+      ],
+      "anchorNodes": [
+        "ANCHOR_GP_Terrace_01",
+        "ANCHOR_GP_Terrace_02",
+        "ANCHOR_GP_Terrace_03"
+      ],
       "waterNodes": [
         "PART_GP_Terrace_Water_01",
         "PART_GP_Terrace_Water_02",

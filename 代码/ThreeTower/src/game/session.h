@@ -38,6 +38,7 @@
 #include "game/save.h"
 #include "game/terrain.h"
 #include "game/texts.h"
+#include "game/village_data.h"
 #include "game/vfx.h"
 #include "game/world.h"
 #include "game/wheel.h"
@@ -193,6 +194,36 @@ public:
     bool hasDiary(const std::string& key) const { return save_.diaries.count(key) > 0; }
     bool hasFlag(const std::string& flag) const { return save_.flags.count(flag) > 0; }
     bool diaryOpen() const { return diaryOpen_; }
+    // ---- G7 村庄收集 / 恢复自检与 Agent 钩子 ----
+    bool villageReady() const { return villageReady_; }
+    const VillageAssetData& villageData() const { return villageData_; }
+    int chestCount() const { return static_cast<int>(chests_.all().size()); }
+    bool isChestOpened(const std::string& id) const { return chests_.isOpened(id); }
+    float chestLidAngleDeg(const std::string& id) const { return chests_.lidAngleDeg(id); }
+    // 自检 / Agent：直接开启指定宝箱（含发放心之碎片与写档）；返回是否本次新开启。
+    bool debugOpenChest(const std::string& id);
+    int heartShardTotal() const { return shards_.total(); }
+    int heartShardRemain() const { return shards_.shards; }
+    int bonusHearts() const { return shards_.bonusHearts; }
+    // 当前玩家身边的宝箱 id（无则空）；E 开箱判定与提示共用。
+    const std::string& nearbyChestId() const { return nearChestId_; }
+    float terraceRise() const { return terraceRise_; }
+    float debugChestLift(const std::string& id) const { return chestLift(id); }
+    bool nodeVisible(const std::string& node) const { return hiddenParts_.count(node) == 0; }
+    // 节点归属的渲染 assetId（独立道具包节点为 "GP:..."，场景原生节点为场景 id）。
+    std::string assetIdForNode(const std::string& node) const;
+    int villageNpcCount() const { return static_cast<int>(npcs_.size()); }
+    bool villageNpcActive(const std::string& id) const;
+    bool villageNpcSmiling(const std::string& id) const;
+    bool villageNpcMoving(const std::string& id) const;
+    glm::vec3 villageNpcFoot(const std::string& id) const;
+    void debugTickVillage(float dt) { tickVillage(dt); }
+    // 自检：某节点本帧是否下发了部件位姿（宝箱盖 / 梯田水面 / 村民关节）。
+    bool debugHasPartPose(const std::string& node) const {
+        for (const PartPose& p : partPoses_)
+            if (p.node == node) return true;
+        return false;
+    }
     // ---- M3 建筑解放 debug / selftest hooks ----
     bool buildingClean(int index) const {
         return index >= 0 && index < kBuildings ? clean_[index] : false;
@@ -256,6 +287,10 @@ public:
     bool debugTriggerCheckpoint(const std::string& cp) { return applyCheckpoint(cp); }
     void debugSetAnchorOverride(const std::string& sceneId, const std::string& anchor, const glm::vec3& world) {
         debugAnchors_[sceneId + "/" + anchor] = world;
+    }
+    // G7：无头也可解析锚点（清单校验时按 glb 扫描预置），供自检与自动化脚本核对道具高度。
+    bool debugAnchorWorld(const std::string& sceneId, const std::string& anchor, glm::vec3& out) const {
+        return anchorPosition(sceneId, anchor, out);
     }
     // C7：设置写入 + 持久化自检；D5/D6：死亡演出与终章摘要自检入口。
     void debugSetSettings(float sens, float vol, float fov, bool invert);
@@ -562,6 +597,48 @@ private:
     float vineToastCooldown_ = 0.0f;
     std::unordered_set<std::string> burnedVines_;                  // 当前已烧毁的藤蔓 targetId 缓存
     std::vector<glm::vec3> fireLightPositions_;                    // 当前燃烧簇点光（上限 3）
+
+    // G7：独立卡通道具包（清单 village / s1 段）驱动的村庄恢复终态、宝箱收集与村民 NPC。
+    VillageAssetData villageData_;
+    bool villageReady_ = false;
+    ChestCollection chests_;
+    HeartShardWallet shards_;
+    std::vector<VillageNpcActor> npcs_;
+    std::unordered_map<std::string, NpcPosePivots> npcPivots_;
+    // 节点名 → 渲染 assetId：同一 sceneGroup 内场景原生 glb 与独立道具包 glb 的节点混在一起，
+    // ItemVisual 显隐必须按真实 assetId 下发（GP 包节点用 "GP:xxx"），否则隐藏无效。
+    std::unordered_map<std::string, std::string> nodeAssetId_;
+    std::string nearChestId_;
+    // 清单宝箱 z 与高度图采样存在最多约 1m 偏差（山坡处），按地形逐只抬升，避免半埋进地里。
+    std::unordered_map<std::string, float> chestLift_;
+    // 同一组道具节点（台地底座 / 水面 / 秧苗）整体世界偏移：道具包顶点烘焙在世界坐标，
+    // 坡地清单高度偏低时靠 ItemVisual::place 抬到当前地形面上。
+    struct VillageLiftGroup {
+        std::vector<std::string> nodes;
+        glm::vec3 offset{0.0f};
+    };
+    std::vector<VillageLiftGroup> villageLifts_;
+    float terraceRise_ = 0.0f;          // 梯田水面 0（旱）..1（满），随水车磨坊解放平滑上升
+    float villageSmokeTimer_ = 0.0f;    // 堡垒污染烟柱 / 结局远烟的节奏计时
+    float practiceWaterRiseMeters_ = 0.86f;  // 练习水桶水面可上升高度（清单未给时的实测默认）
+    glm::vec3 practiceHubPos_{0.0f};    // 练习风车轮毂世界坐标（叶片绕此旋转）
+    bool practiceHubOk_ = false;
+    bool villageCleanPrev_[kBuildings] = {false, false, false};
+    void loadVillageData();
+    void syncVillageProgress(bool restore);
+    void applyVillageRestorationState();
+    void tickVillage(float dt);
+    void applyVillagePoses();
+    void updateChestProximity();
+    float chestLift(const std::string& id) const {
+        const auto it = chestLift_.find(id);
+        return it != chestLift_.end() ? it->second : 0.0f;
+    }
+    void spawnVillageAmbientSmoke(float dt);
+    glm::vec3 keeperTowerGoal() const;
+    bool openChest(const std::string& id);
+    void applyMaxHpBonus();
+    void setNodeHidden(const std::string& node, bool hidden);
 
     void initGameplayEnvironment();
     void syncGameplayScene(const SceneDef& def);

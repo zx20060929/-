@@ -190,6 +190,7 @@
     <ClCompile Include="src\game\fire_grid.cpp" />
     <ClCompile Include="src\game\corrupt_fog.cpp" />
     <ClCompile Include="src\game\village_props.cpp" />
+    <ClCompile Include="src\game\village_data.cpp" />
     <ClCompile Include="src\game\selftest_full.cpp" />
     <ClCompile Include="src\game\reaction_world.cpp" />
     <ClCompile Include="third_party\glad\src\gl.c" />
@@ -207,6 +208,7 @@
     <ClInclude Include="src\game\corrupt_fog.h" />
     <ClInclude Include="src\game\prop_anim.h" />
     <ClInclude Include="src\game\village_props.h" />
+    <ClInclude Include="src\game\village_data.h" />
     <ClInclude Include="src\game\ring_wave.h" />
     <ClInclude Include="src\game\wind_duct.h" />
     <ClInclude Include="src\game\lock_on.h" />

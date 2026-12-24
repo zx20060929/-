@@ -40,8 +40,11 @@ bool scanSceneWithGameplayPacks(const std::filesystem::path& exportDir, const Sc
                                 GlbStaticInfo& out, std::string& error)
 {
     GlbStaticInfo base;
-    if (!scanStaticGlb(exportDir / def.file, def.id, def.sceneGroup, glm::vec3(0.0f), base, error))
+    // 外景（outdoor）没有对应的原生 glb（file 为空），全部静态几何来自 terrain + 独立玩法道具包。
+    if (!def.file.empty() &&
+        !scanStaticGlb(exportDir / def.file, def.id, def.sceneGroup, glm::vec3(0.0f), base, error))
         return false;
+    error.clear();
     for (const GameplayPackDef& gp : gameplayPacksForScene(def.id)) {
         GlbStaticInfo extra;
         const std::filesystem::path gpPath = gameplayModelDir(exportDir) / gp.file;
@@ -55,6 +58,9 @@ bool scanSceneWithGameplayPacks(const std::filesystem::path& exportDir, const Sc
         base.colMeshes.insert(base.colMeshes.end(), extra.colMeshes.begin(), extra.colMeshes.end());
         base.partNodes.insert(base.partNodes.end(), extra.partNodes.begin(), extra.partNodes.end());
         base.overlayNodes.insert(base.overlayNodes.end(), extra.overlayNodes.begin(), extra.overlayNodes.end());
+        base.meshNodes.insert(base.meshNodes.end(), extra.meshNodes.begin(), extra.meshNodes.end());
+        base.nodeAssetIds.insert(base.nodeAssetIds.end(), extra.nodeAssetIds.begin(),
+                                 extra.nodeAssetIds.end());
         base.blendNodes += extra.blendNodes;
         base.blendOverlayNodes += extra.blendOverlayNodes;
     }

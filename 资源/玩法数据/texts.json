@@ -16,6 +16,12 @@
     "toast.practice_wind_done": "学会了基础风：左键吹转了村口的风车模型",
     "toast.practice_water_done": "学会了基础水：左键用水灌满了练习水桶",
     "toast.practice_all_done": "三种基础元素都已掌握！前往三座塔前的据点吧",
+    "prompt.chest": "按 E 开启宝箱",
+    "toast.heart_shard": "宝箱里有一枚心之碎片！",
+    "toast.heart_shard_full": "四枚心之碎片合成一颗心，生命上限提升！",
+    "hint.village_flour": "风车重新转起来了——磨坊主把新磨的面粉和面包摆上了村口的摊台",
+    "hint.village_terrace": "水渠通了，梯田里的水一寸寸涨上来，秧苗正在转绿",
+    "hint.village_beacon": "烽火重新点亮——牧人赶着商队回到村口，守塔人回了塔下，村民都笑了",
     "toast.brazier_water_synced": "火盆被水浇灭，风铃/火盆点亮序列已回退到该处",
     "toast.bell_wrong": "顺序不对，风铃复位了",
     "toast.bell_gate_open": "风铃之门开启",
@@ -182,7 +188,19 @@
     "dialogue.keeper.opt1": "传信火盆怎么点？",
     "dialogue.keeper.reply1": "壁画上画着四团火，由近到远依次点火。点错了整圈都会灭，得从最近的重新来。",
     "dialogue.keeper.opt2": "灰烬守卫怎么打？",
-    "dialogue.keeper.reply2": "先用强化火把塔顶四座灯座按顺序点亮，破开它的护盾；它还会吹灭灯座，记得重新点亮。"
+    "dialogue.keeper.reply2": "先用强化火把塔顶四座灯座按顺序点亮，破开它的护盾；它还会吹灭灯座，记得重新点亮。",
+    "dialogue.shepherd.name": "牧人",
+    "dialogue.shepherd.text": "火峰重新亮起来了！我在山道上听见风声不对，就带着羊群先撤进村里。",
+    "dialogue.shepherd.opt1": "外面现在安全了吗？",
+    "dialogue.shepherd.reply1": "塔下的路能走了，但空甲还在山上转。别一个人往风语哨垒那侧的山脊去。",
+    "dialogue.shepherd.opt2": "你的羊群怎么办？",
+    "dialogue.shepherd.reply2": "就歇在村口东侧的草场。等三座塔都重新转起来，我再把商队送去下游。",
+    "dialogue.merchant1.name": "商队首领",
+    "dialogue.merchant1.text": "烽火一灭，商队就绕着走。如今塔上的火重新亮了，我们才敢把车赶进麦溪村。",
+    "dialogue.merchant1.opt1": "你们带什么来？",
+    "dialogue.merchant1.reply1": "面粉、麻绳、还有下游铁匠铺的钉。三座塔的匠人要重新开工，缺的就是这些。",
+    "dialogue.merchant1.opt2": "路上有什么要当心的？",
+    "dialogue.merchant1.reply2": "河湾那片水洼里的东西最凶——水一涨它就撞过来，看见地面泛光就往旁边跳。"
   },
   "hints": [
     {"id": "magic_basic", "textKey": "hint.magic_basic", "once": true},
@@ -191,7 +209,10 @@
     {"id": "orb_charged", "textKey": "hint.orb_charged", "once": true},
     {"id": "indoor_magic", "textKey": "hint.indoor_magic", "once": true},
     {"id": "guardian_shield", "textKey": "hint.guardian_shield", "once": true},
-    {"id": "interact", "textKey": "hint.interact", "once": true}
+    {"id": "interact", "textKey": "hint.interact", "once": true},
+    {"id": "village_flour", "textKey": "hint.village_flour", "once": true},
+    {"id": "village_terrace", "textKey": "hint.village_terrace", "once": true},
+    {"id": "village_beacon", "textKey": "hint.village_beacon", "once": true}
   ],
   "dialogues": [
     {"id": "village_chief", "speakerKey": "dialogue.chief.name", "textKey": "dialogue.chief.text", "options": [
@@ -209,6 +230,14 @@
     {"id": "village_keeper", "speakerKey": "dialogue.keeper.name", "textKey": "dialogue.keeper.text", "options": [
       {"textKey": "dialogue.keeper.opt1", "replyKey": "dialogue.keeper.reply1"},
       {"textKey": "dialogue.keeper.opt2", "replyKey": "dialogue.keeper.reply2"}
+    ]},
+    {"id": "village_shepherd", "speakerKey": "dialogue.shepherd.name", "textKey": "dialogue.shepherd.text", "options": [
+      {"textKey": "dialogue.shepherd.opt1", "replyKey": "dialogue.shepherd.reply1"},
+      {"textKey": "dialogue.shepherd.opt2", "replyKey": "dialogue.shepherd.reply2"}
+    ]},
+    {"id": "village_merchant1", "speakerKey": "dialogue.merchant1.name", "textKey": "dialogue.merchant1.text", "options": [
+      {"textKey": "dialogue.merchant1.opt1", "replyKey": "dialogue.merchant1.reply1"},
+      {"textKey": "dialogue.merchant1.opt2", "replyKey": "dialogue.merchant1.reply2"}
     ]}
   ],
   "narratives": {

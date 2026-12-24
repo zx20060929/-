@@ -40,6 +40,14 @@ public:
 
     // 加 1 枚碎片；若凑满 4 枚自动兑换 +1 颗心并返回 true（用于提示“生命上限提升！”）。
     bool addShard();
+    // G7 读档：按「累计获得总数」重建未兑换碎片与额外心数（存档只持久化累计值，避免两处记账不一致）。
+    void restoreTotal(int total)
+    {
+        const int t = total < 0 ? 0 : total;
+        bonusHearts = t / 4;
+        shards = t % 4;
+    }
+    int total() const { return bonusHearts * 4 + shards; }
     int maxHpHalf(int baseMaxHalf) const { return baseMaxHalf + bonusHearts * 2; }
 
 private:

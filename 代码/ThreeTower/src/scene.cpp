@@ -879,8 +879,10 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
                 glm::rotate(glm::mat4(1.0f), yawOverride, glm::vec3(0, 0, 1)) *
                 glm::translate(glm::mat4(1.0f), -basePos) * model;
     }
-    // indoor PART_* pose delta (data-driven via parts.json; collision syncs separately)
-    if (it.isPart && it.sceneGroup > 0) {
+    // PART_* pose delta (data-driven via parts.json; collision syncs separately).
+    // G7：外景（group 0）也需要部件位姿——独立玩法道具包的宝箱盖 / 村民关节 / 梯田水面都在外景。
+    // 查看器默认不下发任何 partPoses，因此 23 张 --selftest 截图不受影响。
+    if (it.isPart) {
         for (const PartPose& pose : st.partPoses) {
             if (pose.node == it.nodeName) {
                 model = pose.delta * model;

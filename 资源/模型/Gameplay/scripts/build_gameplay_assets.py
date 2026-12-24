@@ -763,17 +763,24 @@ def build_village_outdoor():
         "flourBreadNodes": ["GP_FlourBread_Group"],
         "beaconReliefNodes": ["GP_Caravan_Cart", "GP_Sheep_01", "GP_Sheep_02", "GP_Sheep_03"],
         "beaconReliefNpcs": ["shepherd", "merchant1"],
+        # 外景近距交互半径（宝箱 / 无 E 白名单交互走独立数据路径，见 代码/ThreeTower/src/game/session.cpp）。
+        "interactRadius": 2.2,
         "practice": {
             "fireAnchor": "ANCHOR_GP_Practice_Fire",
             "windAnchor": "ANCHOR_GP_Practice_Wind",
             "waterAnchor": "ANCHOR_GP_Practice_Water",
+            "fireNode": "GP_PracticeFire_Target",
             "bladesNode": "PART_GP_PracticeMill_Blades",
             "bladesHubAnchor": "ANCHOR_GP_PracticeWind_Hub",
             "bladesAxis": [0.0, 1.0, 0.0],
             "waterSurfaceNode": "PART_GP_PracticeWater_Surface",
-            "waterRiseMeters": 0.0,
+            # 水面节点按满水位建模；空桶时整体下沉该高度（= 桶内壁高 0.95 - 沿口余量）。
+            "waterRiseMeters": 0.8,
         },
         "terraces": {
+            # 台地锚点：引擎侧据此按当前地形高度整体抬升台地（坡地采样差）。
+            "anchorNodes": [f"ANCHOR_GP_Terrace_{i + 1:02d}" for i in range(len(terrace_water_nodes))],
+            "baseNodes": [f"GP_Terrace_Base_{i + 1:02d}" for i in range(len(terrace_water_nodes))],
             "waterNodes": terrace_water_nodes,
             "waterLowOffsets": terrace_water_low_offsets,
             "dryNodes": terrace_dry_nodes,

@@ -1239,9 +1239,22 @@ void CombatRuntime::debugSetHp(int hpHalf)
     syncSnapshot();
 }
 
+void CombatRuntime::setMaxHpHalf(int half)
+{
+    if (half < 2) half = 2;
+    const int raised = (half % 2) ? half + 1 : half;
+    if (raised <= player_.maxHpHalf) return;
+    // 上限提升即视为一次奖励：把新增的半心一并回满，避免「多一颗心但是空的」的观感。
+    player_.maxHpHalf = raised;
+    player_.hpHalf = raised;
+    if (player_.hpHalf > 0) player_.dead = false;
+    syncSnapshot();
+}
+
 void CombatRuntime::debugCastBasic(Element element, const glm::vec3& origin, const glm::vec3& dir)
 {
     debugCastBasicWithQuery(element, origin, dir, CombatQuery{});
+    syncSnapshot();
 }
 
 void CombatRuntime::debugCastBasicWithQuery(Element element, const glm::vec3& origin,

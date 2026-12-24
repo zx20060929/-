@@ -28,6 +28,10 @@ constexpr float kYawNorth = kPi;   // PlayerState yaw: 0 = facing -Y (south), pi
 constexpr float kYawSouth = 0.0f;
 constexpr float kKillPlaneZ = -25.0f;
 constexpr float kCheckpointRadius = 1.5f;
+// G7：外景保存点（三座建筑门 / 三座堡垒门口）判定半径 —— 大于门触发半径，
+// 因此玩家走向门口时先落保存点，死亡 / 落水后回到该入口而不是被送回村庄。
+constexpr float kOutdoorCheckpointRadius = 6.0f;
+constexpr float kOutdoorCheckpointZ = 6.0f;
 constexpr float kFovPunchDeg = 3.0f;              // P6：元素反应 FOV 基准峰值 +3°
 constexpr float kBloomPunchScale = 0.5f;          // P6：Bloom 峰值 = 用户当前基准 × 1.5
 constexpr float kReactionPunchDuration = 0.45f;   // 峰值后平滑回落到用户设置的时长
@@ -131,6 +135,8 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     if (!puzzleData_.load(dataDir, exportDir_, world_, combatData_, magicData_, &texts_, error)) return false;
     maxHpHalf_ = combatData_.player().maxHpHalf;
     parts_.init(world_);
+    // G7：读独立道具包清单并按真实 glb 扫描校验节点 / 锚点引用（失败只关闭村庄恢复与收集，不阻断启动）。
+    loadVillageData();
     save_ = defaultSave();
     saveNotice_.clear();
     saveToast_ = 0.0f;
@@ -164,7 +170,11 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
             } else if (sd->isOutdoor()) {
                 save_ = loaded;
                 save_.currentScene = sd->id;
-                save_.checkpointId.clear();
+                // G7：外景保存点需 bind 阶段按真实锚点解析（init 无 Scene），这里只保留合法 id。
+                bool outCpOk = false;
+                for (const std::string& c : sd->checkpoints)
+                    if (c == save_.checkpointId) { outCpOk = true; break; }
+                if (!outCpOk) save_.checkpointId.clear();
                 initialScene_ = sd->id;
                 initialSpawn_ = village;
                 initialIndoor_ = false;
@@ -214,6 +224,9 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     }
 
     hpHalf_ = save_.hpHalf;
+    // G7：心之碎片进度决定生命上限（4 枚 = 1 颗心），先按存档重建钱包再夹紧当前血量。
+    shards_.restoreTotal(save_.heartShards);
+    maxHpHalf_ = shards_.maxHpHalf(combatData_.player().maxHpHalf);
     if (hpHalf_ < 1) hpHalf_ = maxHpHalf_;
     if (hpHalf_ > maxHpHalf_) hpHalf_ = maxHpHalf_;
     // C7：读取用户设置（旧档缺省用默认值）。
@@ -245,6 +258,8 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
         if (!writeSaveAtomic(savePathFs_, save_, werr)) setSaveNotice("存档写入失败：" + werr);
     }
     applyOrbCleanState();
+    // G7：无头自检不经 bind() / applySceneSwitch()，这里就按存档把村庄运行时（宝箱 / 村民 / 显隐）建好。
+    syncVillageProgress(true);
     // M6：主菜单（无 --new/--spawn 时先显示标题菜单）；--new 直接进入开场叙事。
     hasSaveFile_ = validSave;
     titleMenu_ = (!startNew && !hasSpawn);
@@ -281,6 +296,21 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
     actorSkins_.clear();
     partPivots_.clear();
     partPoses_.clear();
+    nodeAssetId_.clear();
+
+    // G7：外景独立玩法道具包（GP:village_outdoor — 房屋 / 村民 / 宝箱 / 梯田 / 商队与练习场）。
+    // 只在 --game 侧加载：查看器与 --selftest 的 23 张截图与断言完全不受影响。
+    // 必须在 applySceneSwitch 之前追加，否则 group 0 的 COL_GP_* 不会进入碰撞世界。
+    for (const GameplayPackDef& gp : gameplayPacksForScene(world_.outdoorSceneId())) {
+        const std::filesystem::path gpGlb = gameplayModelDir(exportDir_) / gp.file;
+        std::string gpErr;
+        if (!renderer_->loadGlb(*scene_, gp.assetId, gp.display, narrowPathAcp(gpGlb), glm::vec3(0.0f),
+                                glm::vec3(0.0f), gp.sceneGroup, gpErr)) {
+            error = "load gameplay pack " + std::string(gp.file) + " failed: " + gpErr;
+            return false;
+        }
+    }
+    collectPartPivots(0);
 
     TransitionRequest request;
     if (initialIndoor_) {
@@ -305,6 +335,15 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
         request.spawn = initialSpawn_;
         request.yaw = initialYaw_;
         request.indoor = false;
+        // G7：上次存档停在外景保存点（堡垒 / 建筑入口）时，直接从该入口续玩。
+        if (!save_.checkpointId.empty()) {
+            glm::vec3 ap(0.0f);
+            if (anchorPosition(world_.outdoorSceneId(), save_.checkpointId, ap)) {
+                request.spawn = ap;
+                request.anchorName = save_.checkpointId;
+                initialSpawn_ = ap;
+            }
+        }
     }
 
     std::string serr;
@@ -347,8 +386,10 @@ void GameSession::collectPartPivots(int group)
 {
     if (!scene_) return;
     for (const DrawItem& it : scene_->items) {
-        if (it.isPart && it.sceneGroup == group && !it.nodeName.empty())
-            partPivots_[it.nodeName] = it.pivot;
+        if (it.sceneGroup != group || it.nodeName.empty()) continue;
+        // G7：记录节点归属的 assetId —— 独立道具包与场景原生 glb 同组渲染，显隐必须按真实 assetId 下发。
+        nodeAssetId_[it.nodeName] = it.assetId;
+        if (it.isPart) partPivots_[it.nodeName] = it.pivot;
     }
 }
 
@@ -474,7 +515,12 @@ void GameSession::refreshPartPoses()
 {
     partPoses_.clear();
     const SceneDef* def = world_.findScene(activeScene_);
-    if (!def || def->isOutdoor()) return;
+    if (!def) return;
+    // G7：外景没有 parts.json 部件，但独立道具包有宝箱盖 / 梯田水面 / 村民部位等运行时位姿。
+    if (def->isOutdoor()) {
+        applyVillagePoses();
+        return;
+    }
     const bool tideScene = (activeScene_ == "scene_tide_fort");
     for (const PartDef* pd : world_.partsForScene(activeScene_)) {
         float v = parts_.value(pd->node);
@@ -709,9 +755,10 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
         const float y = request.spawn.y;
         const float z = terrain_.heightAt(x, y);
         player_.resetAt(glm::vec3(x, y, z), z, request.yaw);
-        checkpointId_.clear();
         save_.currentScene = activeScene_;
-        save_.checkpointId.clear();
+        // G7：读档回到外景保存点时保留该 id；从室内走回外景（不带 anchorName）仍按原逻辑清空。
+        checkpointId_ = request.anchorName;
+        save_.checkpointId = request.anchorName;
         // PT-04：若返回点恰好仍在某扇门的触发半径内（或很近），必须先离开该门才能再次进入，
         // 避免按住同一个键在外景/室内之间往返循环。
         for (const DoorDef& door : def->doors) {
@@ -970,7 +1017,20 @@ void GameSession::triggerRespawn(const std::string& toastText)
         glm::vec3 spawn(0.0f, 0.0f, terrain_.heightAt(0.0f, 0.0f));
         if (const Landmark* lm = terrain_.findLandmark("village"))
             spawn = glm::vec3(lm->x, lm->y, terrain_.heightAt(lm->x, lm->y));
-        beginTransition(world_.outdoorSceneId(), std::string(), spawn, kYawSouth, false);
+        // G7：外景有有效保存点时回到该入口（建筑门 / 堡垒门口），否则回村庄出生点。
+        std::string anchor;
+        if (def) {
+            for (const std::string& cp : def->checkpoints) {
+                if (cp != checkpointId_) continue;
+                glm::vec3 ap(0.0f);
+                if (anchorPosition(activeScene_, cp, ap)) {
+                    spawn = ap;
+                    anchor = cp;
+                }
+                break;
+            }
+        }
+        beginTransition(world_.outdoorSceneId(), anchor, spawn, kYawSouth, false);
     }
     saveToastText_.clear();
     showToast(toastText.empty() ? std::string("倒下了 · 回到最近检查点") : toastText, 2.5f, 2);
@@ -1001,6 +1061,16 @@ void GameSession::handleWorldTriggers()
     if (transitionCooldown_ > 0.0f || fade_.active() || cinematic_.active()) return;
 
     if (def->isOutdoor()) {
+        // G7：外景保存点（走过即存）——先于门触发处理，进门前的最后一次写档就是该入口。
+        for (const std::string& cp : def->checkpoints) {
+            const Anchor* a = scene_->findAnchor(def->sceneGroup, cp);
+            if (!a) continue;
+            const float dist = glm::length(horizontal2(pos, a->world));
+            if (dist > kOutdoorCheckpointRadius || std::fabs(pos.z - a->world.z) > kOutdoorCheckpointZ)
+                continue;
+            applyCheckpoint(cp);
+            break;
+        }
         // A1：统一走纯逻辑门触发解析（含宝珠门控 / disarm 锁存 / 提示节流）。
         const DoorTriggerHit hit = resolveOutdoorDoorTrigger(
             *def, pos, disarmDoorId_, hasOrb("wind"), hasOrb("water"), hasOrb("fire"),
@@ -1734,7 +1804,8 @@ void GameSession::syncCombatScene(const SceneDef& def)
             glm::vec3 center(village.x + ps.offset.x, village.y + ps.offset.y,
                              terrain_.heightAt(village.x + ps.offset.x, village.y + ps.offset.y) + 1.0f);
             glm::vec3 anchored(0.0f);
-            if (anchorPosition(def.id, ps.anchor, anchored)) center = anchored + glm::vec3(0.0f, 0.0f, 0.8f);
+            // G7：清单锚点即练习件的世界中心（靶体 / 轮毂 / 桶口），不再额外抬高 0.8m。
+            if (anchorPosition(def.id, ps.anchor, anchored)) center = anchored;
             rt.center = center;
             rt.halfExtents = glm::vec3(0.85f, 0.85f, 1.0f);
             rt.continuous = ps.cont;
@@ -2051,6 +2122,462 @@ void GameSession::syncGameplayScene(const SceneDef& def)
         reactionWorld_.mutableState("S1_thick_vine").thickBurnedLatch = true;
     }
     initBuildingAutomationForScene(def.id);
+    syncVillageProgress(true);
+}
+
+// ---------------------------------------------------------------------------
+// G7：独立道具包清单接入（村庄恢复三终态 / 宝箱与心之碎片 / 村民 NPC / 污染烟柱）
+// ---------------------------------------------------------------------------
+
+void GameSession::loadVillageData()
+{
+    villageReady_ = false;
+    std::string verr;
+    const std::filesystem::path manifest = gameplayModelDir(exportDir_) / "manifest.json";
+    if (!villageData_.load(manifest, verr)) {
+        std::printf("[village] manifest load failed: %s\n", verr.c_str());
+        std::fflush(stdout);
+        return;
+    }
+    // 启动内容校验：清单引用的节点 / 锚点必须真实存在于对应 glb。清单同时含外景（村庄包）与
+    // S1（extra_s1_props 厚藤）两段，因此把两个场景的合并扫描结果并成一套引用集合。
+    std::unordered_set<std::string> nodes;
+    std::unordered_set<std::string> anchors;
+    const auto absorb = [&](const std::string& sceneId) {
+        const SceneDef* sd = world_.findScene(sceneId);
+        GlbStaticInfo scan;
+        std::string serr;
+        if (!sd || !scanSceneWithGameplayPacks(exportDir_, *sd, scan, serr)) {
+            std::printf("[village] scan %s failed: %s\n", sceneId.c_str(), serr.c_str());
+            return false;
+        }
+        nodes.insert(scan.meshNodes.begin(), scan.meshNodes.end());
+        nodes.insert(scan.overlayNodes.begin(), scan.overlayNodes.end());
+        for (const GlbAnchorInfo& a : scan.anchors) {
+            anchors.insert(a.name);
+            // 无头路径（自检 / Agent 数据核对）没有 Scene，按扫描结果预置锚点坐标。
+            debugAnchors_.emplace(sceneId + "/" + a.name, a.world);
+        }
+        // 无头自检 / 存档校验也需要「节点属于哪个 glb」，正式 bind 后用真实 DrawItem 覆盖。
+        for (const auto& na : scan.nodeAssetIds) nodeAssetId_.emplace(na.first, na.second);
+        return true;
+    };
+    if (!absorb(world_.outdoorSceneId()) || !absorb("scene_windmill")) {
+        std::fflush(stdout);
+        return;
+    }
+    // NPC 部位在清单里是前缀（PART_GP_NPC_Chief_ / GP_Smile_NPC_Chief_）：按前缀匹配实际节点名
+    // （笑脸节点名本身即以 "_" 结尾且无后缀，故允许等长命中）。
+    const auto nodeExists = [&nodes](const std::string& name) {
+        if (name.empty()) return false;
+        if (name.back() == '_') {
+            for (const std::string& n : nodes)
+                if (n.size() >= name.size() && n.compare(0, name.size(), name) == 0) return true;
+            return false;
+        }
+        return nodes.count(name) > 0;
+    };
+    if (!villageData_.validate(nodeExists,
+                              [&anchors](const std::string& a) { return anchors.count(a) > 0; },
+                              verr)) {
+        std::printf("[village] manifest validate failed: %s\n", verr.c_str());
+        std::fflush(stdout);
+        return;
+    }
+    practiceWaterRiseMeters_ = villageData_.practice.waterRiseMeters > 0.0f
+                                  ? villageData_.practice.waterRiseMeters
+                                  : 0.86f;
+    villageReady_ = true;
+    std::printf("[village] packs ok: %zu houses, %zu npcs, %zu chests, %zu terraces, %zu ignitables\n",
+                villageData_.houses.size(), villageData_.npcs.size(), villageData_.chests.size(),
+                villageData_.terraces.size(), villageData_.ignitables.size());
+    std::fflush(stdout);
+}
+
+void GameSession::setNodeHidden(const std::string& node, bool hidden)
+{
+    if (node.empty()) return;
+    if (hidden) hiddenParts_.insert(node);
+    else hiddenParts_.erase(node);
+}
+
+std::string GameSession::assetIdForNode(const std::string& node) const
+{
+    const auto it = nodeAssetId_.find(node);
+    return it != nodeAssetId_.end() ? it->second : activeScene_;
+}
+
+glm::vec3 GameSession::keeperTowerGoal() const
+{
+    // 守塔人回烽火塔下：塔地标南侧 6m 的空地（避免站在塔基碰撞里），脚底贴地形。
+    glm::vec3 goal(20.0f, 109.0f, 0.0f);
+    if (const Landmark* lm = terrain_.findLandmark("beacon")) {
+        goal.x = lm->x;
+        goal.y = lm->y - 6.0f;
+    }
+    goal.z = terrain_.heightAt(goal.x, goal.y);
+    return goal;
+}
+
+void GameSession::syncVillageProgress(bool restore)
+{
+    if (!villageReady_) return;
+
+    // 宝箱：按清单重建运行时；已开启状态取自存档（读档回到外景时盖子视为已完全打开）。
+    chests_ = ChestCollection();
+    chestLift_.clear();
+    for (const VillageChestDef& c : villageData_.chests) {
+        // 清单 axis 为铰链右手正向，实测正向会压下盖，因此开角取负值（盖前缘上抬）。
+        chests_.addChest(c.id, -glm::degrees(c.openAngleRad));
+        if (save_.chests.count(c.id) > 0) chests_.restoreOpened(c.id);
+        // 抬升到当前地形面（山坡处清单 z 偏低最多 1m 左右）；限幅避免异常值把宝箱抛空。
+        const float lift = std::clamp(terrain_.heightAt(c.base.x, c.base.y) - c.base.z, -1.5f, 2.5f);
+        chestLift_[c.id] = std::fabs(lift) > 0.02f ? lift : 0.0f;
+    }
+    shards_.restoreTotal(save_.heartShards);
+    applyMaxHpBonus();
+
+    // 整体抬升组：清单 z 与当前高度图有采样差（坡地最多约 1m），按地形把道具抬到地面上。
+    villageLifts_.clear();
+    for (const VillageChestDef& c : villageData_.chests) {
+        const float lift = chestLift(c.id);
+        if (std::fabs(lift) < 1.0e-3f) continue;
+        VillageLiftGroup g;
+        g.nodes = {c.baseNode, c.lidNode, c.shardNode};
+        g.offset = glm::vec3(0.0f, 0.0f, lift);
+        villageLifts_.push_back(std::move(g));
+    }
+    for (const VillageTerraceDef& t : villageData_.terraces) {
+        if (t.anchor.empty()) continue;
+        glm::vec3 ap(0.0f);
+        if (!anchorPosition(world_.outdoorSceneId(), t.anchor, ap)) continue;
+        const float lift = std::clamp(terrain_.heightAt(ap.x, ap.y) - ap.z, -1.5f, 2.5f);
+        if (std::fabs(lift) < 0.02f) continue;
+        VillageLiftGroup g;
+        g.nodes = {t.baseNode, t.waterNode, t.dryNode, t.greenNode};
+        g.offset = glm::vec3(0.0f, 0.0f, lift);
+        villageLifts_.push_back(std::move(g));
+    }
+
+    // 村民：只在首次（或清单变更）建实例，保留迁移途中位置；重建时按当前进度落位。
+    if (npcs_.size() != villageData_.npcs.size()) {
+        npcs_.clear();
+        npcPivots_.clear();
+        for (const VillageNpcDef& nd : villageData_.npcs) {
+            VillageNpcActor a;
+            a.id = nd.id;
+            a.partPrefix = nd.partPrefix;
+            a.nameKey = nd.nameKey;
+            a.dialogueId = "village_" + nd.id;
+            a.configureHome(nd.foot, nd.yaw);
+            NpcPosePivots p;
+            p.neckPivotWorld = nd.neck;
+            p.shoulderLWorld = nd.shoulderL;
+            p.shoulderRWorld = nd.shoulderR;
+            npcPivots_[nd.id] = p;
+            npcs_.push_back(std::move(a));
+        }
+    }
+    practiceHubOk_ = anchorPosition(world_.outdoorSceneId(), villageData_.practice.bladesHubAnchor,
+                                   practiceHubPos_);
+    for (const std::string& f : villageData_.flourBreadNodes) nodeAssetId_.emplace(f, "GP:village_outdoor");
+    applyVillageRestorationState();
+    if (restore) {
+        for (VillageNpcActor& a : npcs_) a.snapToGoal();
+        terraceRise_ = clean_[1] ? 1.0f : 0.0f;
+    }
+    for (int i = 0; i < kBuildings; ++i) villageCleanPrev_[i] = clean_[i];
+    updateChestProximity();
+}
+
+void GameSession::applyVillageRestorationState()
+{
+    if (!villageReady_) return;
+    const bool beaconFreed = clean_[2];
+
+    // 1) 风车解放 → 磨坊主的面粉与面包摆上村口摊台。
+    for (const std::string& n : villageData_.flourBreadNodes) setNodeHidden(n, !clean_[0]);
+    // 2) 水车解放 → 梯田注水（applyVillagePoses 驱动水面）+ 秧苗转绿。
+    const bool green = terraceRise_ >= 0.6f;
+    for (const VillageTerraceDef& t : villageData_.terraces) {
+        setNodeHidden(t.dryNode, green);
+        setNodeHidden(t.greenNode, !green);
+    }
+    // 3) 烽火解放 → 牧人商队与羊群进庄，守塔人回塔下，全体村民笑脸。
+    for (const std::string& n : villageData_.beaconReliefNodes) setNodeHidden(n, !beaconFreed);
+    const bool smiling = clean_[0] || clean_[1] || clean_[2];
+    const glm::vec3 tower = keeperTowerGoal();
+    for (VillageNpcActor& a : npcs_) {
+        const VillageNpcDef* nd = villageData_.findNpc(a.id);
+        if (!nd) continue;
+        const bool relief = std::find(villageData_.beaconReliefNpcIds.begin(),
+                                     villageData_.beaconReliefNpcIds.end(),
+                                     a.id) != villageData_.beaconReliefNpcIds.end();
+        a.smiling = smiling;
+        a.active = !relief || beaconFreed;
+        glm::vec3 goal = nd->foot;
+        if (a.id == "keeper" && beaconFreed) goal = tower;
+        const float dx = goal.x - a.goalFoot.x;
+        const float dy = goal.y - a.goalFoot.y;
+        if (std::sqrt(dx * dx + dy * dy) > 0.2f || !a.relocateRequested) a.requestMoveTo(goal);
+        // 未激活（商队未到）的村民整体隐藏：部位 + 笑脸。
+        const char* suffixes[5] = {"Body", "Head", "Hat", "ArmL", "ArmR"};
+        for (const char* s : suffixes) setNodeHidden(nd->partPrefix + s, !a.active);
+        setNodeHidden(nd->smileNode, !a.active || !smiling);
+    }
+    // 宝箱碎片：已拾取（或读档视为已开）即隐藏碎片模型。
+    for (const ChestRuntime& rt : chests_.all()) {
+        const VillageChestDef* cd = villageData_.findChest(rt.id);
+        if (cd) setNodeHidden(cd->shardNode, rt.openProgress > 0.45f);
+    }
+}
+
+void GameSession::applyMaxHpBonus()
+{
+    const int target = shards_.maxHpHalf(combatData_.player().maxHpHalf);
+    if (target > maxHpHalf_) maxHpHalf_ = target;
+    // 上限只升不降（读档 / 新档 / 开箱共用同一条路径；combat_ 内部对非提升直接返回）。
+    combat_.setMaxHpHalf(maxHpHalf_);
+    if (hpHalf_ < maxHpHalf_) {
+        hpHalf_ = maxHpHalf_;
+        combat_.debugSetHp(hpHalf_);
+    }
+}
+
+bool GameSession::openChest(const std::string& id)
+{
+    const VillageChestDef* cd = villageData_.findChest(id);
+    if (!cd || !chests_.open(id)) return false;
+    save_.chests.insert(id);
+    const bool leveled = shards_.addShard();
+    save_.heartShards = shards_.total();
+    std::string werr;
+    saveNow(werr);
+    applyMaxHpBonus();
+
+    const glm::vec3 top = cd->shardBase + glm::vec3(0.0f, 0.0f, chestLift(id));
+    vfx_.burst(top, glm::vec4(1.55f, 1.15f, 0.42f, 0.95f), 14, 2.4f, 0.5f, VfxTex::Sparkle, 0.7f, -1.2f,
+               0.8f, 1.4f);
+    vfx_.ring(glm::vec3(top.x, top.y, cd->base.z + chestLift(id) + 0.06f), 0.3f, 2.1f, 0.5f,
+              glm::vec4(1.5f, 1.1f, 0.4f, 0.72f));
+    audio_.play(Sfx::Chime, 0.75f, 1.0f);
+    if (leveled) {
+        audio_.play(Sfx::Orb, 0.8f, 1.15f);
+        vfx_.burst(glm::vec3(top.x, top.y, top.z + 0.4f), glm::vec4(1.7f, 0.55f, 0.7f, 0.95f), 18, 3.1f,
+                   0.62f, VfxTex::StarSparkle, 0.9f, -0.9f, 0.9f, 1.6f);
+    }
+    const char* key = leveled ? "toast.heart_shard_full" : "toast.heart_shard";
+    showToast(texts_.has(key) ? texts_.get(key)
+                              : (leveled ? std::string("四枚心之碎片合成一颗心，生命上限提升！")
+                                         : std::string("找到心之碎片！")),
+              3.2f, 2);
+    nearChestId_.clear();
+    applyVillageRestorationState();
+    return true;
+}
+
+void GameSession::updateChestProximity()
+{
+    nearChestId_.clear();
+    if (!villageReady_ || activeScene_ != world_.outdoorSceneId()) return;
+    const glm::vec3& pp = player_.state().pos;
+    float best = 1.0e9f;
+    for (const VillageChestDef& c : villageData_.chests) {
+        if (chests_.isOpened(c.id)) continue;
+        const glm::vec3 ip = c.interactPos + glm::vec3(0.0f, 0.0f, chestLift(c.id));
+        const float d = glm::length(horizontal2(pp, ip));
+        if (d > villageData_.interactRadius || std::fabs(pp.z - ip.z) > 2.6f) continue;
+        if (d < best) {
+            best = d;
+            nearChestId_ = c.id;
+        }
+    }
+}
+
+void GameSession::tickVillage(float dt)
+{
+    if (!villageReady_ || !(dt > 0.0f)) return;
+    chests_.tick(dt);
+
+    // 三终态边沿：建筑解放的瞬间弹一次村庄反馈（首次进入 / 战斗胜利回到外景都算）。
+    static const char* kVillageHintIds[kBuildings] = {"village_flour", "village_terrace",
+                                                      "village_beacon"};
+    for (int i = 0; i < kBuildings; ++i) {
+        if (clean_[i] && !villageCleanPrev_[i]) showHint(kVillageHintIds[i], 5.0f);
+        villageCleanPrev_[i] = clean_[i];
+    }
+
+    // 梯田注水平滑上升（水车磨坊解放驱动）。
+    const float target = clean_[1] ? 1.0f : 0.0f;
+    if (terraceRise_ < target) terraceRise_ = std::min(target, terraceRise_ + dt / 2.6f);
+    else if (terraceRise_ > target) terraceRise_ = std::max(target, terraceRise_ - dt / 2.6f);
+
+    for (VillageNpcActor& a : npcs_) {
+        if (!a.active) continue;
+        a.tick(dt, player_.state().pos, 5.0f);
+    }
+    // 对话进行中：对应村民做点头 + 挥手（离开对话后自动回到待机）。
+    if (dialogueOpen_) {
+        for (VillageNpcActor& a : npcs_)
+            if (a.dialogueId == dialogueId_) a.triggerTalk(0.4f);
+    }
+    // 练习靶燃烧：清单给的静态节点没有独立焦黑变体，用整件着色表现「烧焦 → 复原」。
+    const std::string& fireNode = villageData_.practice.fireNode;
+    if (!fireNode.empty()) {
+        const float charred = std::clamp(practiceYard_.fireCharIntensity(), 0.0f, 1.0f);
+        if (charred > 0.01f) {
+            const bool burning = practiceYard_.fireBurning();
+            setNodeStyle(fireNode,
+                         glm::vec3(1.0f - 0.62f * charred, 1.0f - 0.72f * charred, 1.0f - 0.80f * charred),
+                         burning ? glm::vec3(0.9f * charred, 0.26f * charred, 0.05f * charred)
+                                 : glm::vec3(0.0f));
+        } else {
+            clearNodeStyle(fireNode);
+        }
+    }
+
+    applyVillageRestorationState();
+    updateChestProximity();
+    spawnVillageAmbientSmoke(dt);
+    // 宝箱盖 / 梯田水面 / 村民关节都是逐帧动画，必须每 tick 重下发一次部件位姿。
+    refreshPartPoses();
+}
+
+void GameSession::spawnVillageAmbientSmoke(float dt)
+{
+    villageSmokeTimer_ -= dt;
+    if (villageSmokeTimer_ > 0.0f) return;
+    villageSmokeTimer_ = 0.45f;
+
+    // 污染烟柱：三座堡垒在队长被击败（corrupt_[i]=false）前持续冒暗紫烟，村庄里即可看到方向感。
+    static const char* kFortressLandmarks[kFortresses] = {"windwatch", "tidegate", "emberhold"};
+    const bool allFree = liberatedBuildingCount() >= kBuildings;
+    for (int i = 0; i < kFortresses; ++i) {
+        if (!corrupt_[i]) continue;
+        const Landmark* lm = terrain_.findLandmark(kFortressLandmarks[i]);
+        if (!lm) continue;
+        VfxSystem::ParticleDesc sm;
+        sm.pos = glm::vec3(lm->x + 0.6f * std::sin(simTime_ * 0.7f + i), lm->y, lm->z + 5.0f);
+        sm.vel = glm::vec3(0.35f, 0.2f, 1.5f);
+        sm.size0 = glm::vec2(1.4f, 1.4f);
+        sm.size1 = glm::vec2(4.6f, 4.6f);
+        sm.rot = simTime_ * 0.4f + static_cast<float>(i);
+        sm.rotVel = 0.25f;
+        sm.color0 = glm::vec4(0.20f, 0.13f, 0.26f, 0.30f);
+        sm.color1 = glm::vec4(0.16f, 0.10f, 0.20f, 0.0f);
+        sm.tex = VfxTex::SmokeWisp;
+        sm.additive = false;
+        sm.drag = 0.35f;
+        sm.life = 3.2f;
+        vfx_.spawn(sm);
+    }
+    if (!allFree) return;
+    // 结局暗示：三塔全部解放后，远方地平线升起一缕白日炊烟（牧人商队仍在路上）。
+    const float farX = 20.0f;
+    const float farY = 146.0f;
+    VfxSystem::ParticleDesc sm;
+    sm.pos = glm::vec3(farX, farY, terrain_.heightAt(farX, farY) + 1.2f);
+    sm.vel = glm::vec3(0.2f, -0.3f, 1.1f);
+    sm.size0 = glm::vec2(1.0f, 1.0f);
+    sm.size1 = glm::vec2(3.4f, 3.4f);
+    sm.rot = simTime_ * 0.3f;
+    sm.color0 = glm::vec4(0.72f, 0.68f, 0.62f, 0.24f);
+    sm.color1 = glm::vec4(0.8f, 0.78f, 0.74f, 0.0f);
+    sm.tex = VfxTex::SmokeWisp;
+    sm.additive = false;
+    sm.drag = 0.4f;
+    sm.life = 3.6f;
+    vfx_.spawn(sm);
+}
+
+void GameSession::applyVillagePoses()
+{
+    if (!villageReady_ || activeScene_ != world_.outdoorSceneId()) return;
+
+    // 宝箱盖：绕清单铰链点与铰链轴旋转（角度由 ChestCollection 平滑推进）。
+    for (const VillageChestDef& c : villageData_.chests) {
+        const float deg = chests_.lidAngleDeg(c.id);
+        if (std::fabs(deg) < 1.0e-4f) continue;
+        const glm::vec3 axis = glm::length(c.axis) > 1.0e-4f ? glm::normalize(c.axis)
+                                                             : glm::vec3(1.0f, 0.0f, 0.0f);
+        // 铰链随宝箱一起按地形抬升（ItemVisual place 偏移先应用，位姿再左乘）。
+        const glm::vec3 hinge = c.hinge + glm::vec3(0.0f, 0.0f, chestLift(c.id));
+        const glm::mat4 piv = glm::translate(glm::mat4(1.0f), hinge);
+        partPoses_.push_back(PartPose{
+            c.lidNode,
+            piv * glm::rotate(glm::mat4(1.0f), glm::radians(deg), axis) *
+                glm::translate(glm::mat4(1.0f), -hinge)});
+    }
+    // 梯田水面：节点按满水位建模，旱时整体下沉 waterLowOffsets。
+    for (const VillageTerraceDef& t : villageData_.terraces) {
+        const float dz = t.waterLowOffset * (1.0f - terraceRise_);
+        if (std::fabs(dz) < 1.0e-4f) continue;
+        partPoses_.push_back(
+            PartPose{t.waterNode, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, dz))});
+    }
+    // 序章练习场：叶片按进度累计转角旋转，水面随灌水进度上升（节点同样按满水位建模）。
+    if (!villageData_.practice.bladesNode.empty() && practiceHubOk_) {
+        const float ang = practiceYard_.windSpinAngleRad();
+        if (std::fabs(ang) > 1.0e-4f) {
+            const glm::vec3 axis = glm::length(villageData_.practice.bladesAxis) > 1.0e-4f
+                                       ? glm::normalize(villageData_.practice.bladesAxis)
+                                       : glm::vec3(0.0f, 1.0f, 0.0f);
+            const glm::mat4 piv = glm::translate(glm::mat4(1.0f), practiceHubPos_);
+            partPoses_.push_back(PartPose{
+                villageData_.practice.bladesNode,
+                piv * glm::rotate(glm::mat4(1.0f), ang, axis) *
+                    glm::translate(glm::mat4(1.0f), -practiceHubPos_)});
+        }
+    }
+    if (!villageData_.practice.waterSurfaceNode.empty()) {
+        const float dz = -practiceWaterRiseMeters_ * (1.0f - practiceYard_.waterDisplayLevel());
+        if (std::fabs(dz) > 1.0e-4f) {
+            partPoses_.push_back(
+                PartPose{villageData_.practice.waterSurfaceNode,
+                         glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, dz))});
+        }
+    }
+    // 村民：root 位移/转向 + 颈、帽、双臂关节旋转（清单给的是 home 姿态下的世界枢轴）。
+    for (const VillageNpcActor& a : npcs_) {
+        if (!a.active) continue;
+        const auto pit = npcPivots_.find(a.id);
+        if (pit == npcPivots_.end()) continue;
+        for (const NpcPartDelta& d : a.computeDeltas(pit->second, simTime_))
+            partPoses_.push_back(PartPose{a.partPrefix + d.suffix, d.delta});
+    }
+}
+
+bool GameSession::villageNpcActive(const std::string& id) const
+{
+    for (const VillageNpcActor& a : npcs_)
+        if (a.id == id) return a.active;
+    return false;
+}
+
+bool GameSession::villageNpcSmiling(const std::string& id) const
+{
+    for (const VillageNpcActor& a : npcs_)
+        if (a.id == id) return a.smiling;
+    return false;
+}
+
+bool GameSession::villageNpcMoving(const std::string& id) const
+{
+    for (const VillageNpcActor& a : npcs_)
+        if (a.id == id) return a.moving();
+    return false;
+}
+
+glm::vec3 GameSession::villageNpcFoot(const std::string& id) const
+{
+    for (const VillageNpcActor& a : npcs_)
+        if (a.id == id) return a.currentFoot;
+    return glm::vec3(0.0f);
+}
+
+bool GameSession::debugOpenChest(const std::string& id)
+{
+    return openChest(id);
 }
 
 void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir)
@@ -2178,6 +2705,8 @@ void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin,
     }
 
     practiceYard_.tick(dt);
+    // G7：村庄恢复 / 宝箱动画 / 村民行走与挥手 / 污染烟柱（须在 practiceYard_.tick 之后取到最新进度）。
+    tickVillage(dt);
 }
 
 void GameSession::handlePracticeReaction(const ReactionEvent& e)
@@ -3712,6 +4241,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                         }
                     }
                     if (best) runInteraction(*best);
+                    // G7：村庄宝箱走独立数据 / 代码路径（不进 interactions.json 冻结白名单）。
+                    else if (!nearChestId_.empty()) openChest(nearChestId_);
                 }
                 input_.consumeEdges();   // 边沿只被第一个固定 tick 消费
                 accumulator_ -= kStep;
@@ -4092,13 +4623,29 @@ void GameSession::applyFrameState(FrameState& st) const
     // M5：hidePart 效果（烧毁的藤蔓 / 干草绳等）通过 ItemVisual 隐藏对应渲染节点（与碰撞禁用同步）。
     for (const std::string& node : hiddenParts_) {
         ItemVisual iv;
-        iv.assetId = activeScene_;
+        iv.assetId = assetIdForNode(node);
         iv.nodeName = node;
         iv.visible = false;
         st.itemVisuals.push_back(std::move(iv));
     }
-    const ActorRuntime& shadeActors = combat_.actors();
-    for (const ShadeVisual& sv : shadeVisuals_) {
+    // G7：村庄道具整体按地形抬升（宝箱 / 梯田）。道具包节点 baseModel 平移为单位阵，
+    // 因此 ItemVisual::place 直接就是世界偏移量；被隐藏的节点交给 hiddenParts_ 处理。
+    if (activeSceneGroup_ == 0) {
+        for (const VillageLiftGroup& g : villageLifts_) {
+            if (std::fabs(g.offset.z) < 1.0e-3f) continue;
+            for (const std::string& node : g.nodes) {
+                if (node.empty() || hiddenParts_.count(node)) continue;
+                ItemVisual iv;
+                iv.assetId = assetIdForNode(node);
+                iv.nodeName = node;
+                iv.visible = true;
+                iv.usePlace = true;
+                iv.place = g.offset;
+                st.itemVisuals.push_back(std::move(iv));
+            }
+        }
+    }
+    const ActorRuntime& shadeActors = combat_.actors();    for (const ShadeVisual& sv : shadeVisuals_) {
         bool dead = false;
         auto mit = actorAnimMode_.find(sv.actorId);
         if (mit != actorAnimMode_.end() && mit->second == 2) dead = true;
@@ -5030,6 +5577,7 @@ void GameSession::updateInteractionPrompt()
 {
     promptText_.clear();
     if (diaryOpen_) return;
+    updateChestProximity();   // G7：宝箱近距判定与 E 执行共用同一份缓存
     const glm::vec3& pp = player_.state().pos;
     const InteractionDef* best = nullptr;
     float bestD = 1.0e9f;
@@ -5043,6 +5591,10 @@ void GameSession::updateInteractionPrompt()
         }
     }
     if (best) promptText_ = texts_.get(best->promptKey);
+    else if (!nearChestId_.empty()) {
+        const char* key = "prompt.chest";
+        promptText_ = texts_.has(key) ? texts_.get(key) : std::string("按 E 开启宝箱");
+    }
 }
 
 std::string GameSession::objectiveText() const
@@ -5241,6 +5793,16 @@ void GameSession::resetProgressForNewGame()
         sealBroken_[i] = false;
     }
     for (int i = 0; i < kFortresses; ++i) corrupt_[i] = true;
+    // G7：新一周目清空收集与村庄恢复态，并把生命上限退回基础值后重新下发显隐 / NPC 落位。
+    shards_ = HeartShardWallet();
+    chests_ = ChestCollection();
+    nearChestId_.clear();
+    terraceRise_ = 0.0f;
+    npcs_.clear();
+    npcPivots_.clear();
+    for (int i = 0; i < kBuildings; ++i) villageCleanPrev_[i] = false;
+    maxHpHalf_ = combatData_.player().maxHpHalf;
+    syncVillageProgress(true);
     controlsHintEnabled_ = true;
     storyActive_ = false;
     storyName_.clear();

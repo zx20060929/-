@@ -158,6 +158,10 @@ bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId
                 ++out.blendNodes;
                 if (startsWith(name, "OVERLAY_")) ++out.blendOverlayNodes;
             }
+            if (!startsWith(name, "COL_")) {
+                out.meshNodes.push_back(name);
+                out.nodeAssetIds.emplace_back(name, assetId);
+            }
         }
         if (startsWith(name, "ANCHOR_")) {
             float gm[16];

@@ -59,6 +59,15 @@ void writeStringArray(std::ostringstream& os, const std::set<std::string>& items
     os << "]";
 }
 
+// 当前存档格式版本：写入端输出该版本，读取端把 v1/v2/v3 一律归一为该版本。
+constexpr int kSaveVersion = 3;
+
+// JSON 里的数字统一按 double 解析，旧档可能写成 "version": 2.0，故用容差比较而非 ==。
+bool isNearInt(double value, int expected)
+{
+    return std::isfinite(value) && std::abs(value - static_cast<double>(expected)) <= 1.0e-6;
+}
+
 bool readStringArray(const json::Value& parent, const char* key, std::set<std::string>& out,
                      std::string& error)
 {
@@ -121,12 +130,13 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
         return SaveLoadResult::Invalid;
     }
     // 先做有限性与范围判断，再转换整数，避免 1e300 等有限大数转 int 的未定义行为。
-    if (!std::isfinite(ver->number) || (std::abs(ver->number - 1.0) > 1.0e-6 &&
-                                        std::abs(ver->number - 2.0) > 1.0e-6)) {
+    // 接受 1 / 2 / 3 三档：v1 走 hp -> hpHalf 迁移，v2 走新增字段缺省迁移，统一升级为 v3。
+    if (!std::isfinite(ver->number) || (!isNearInt(ver->number, 1) && !isNearInt(ver->number, 2) &&
+                                        !isNearInt(ver->number, kSaveVersion))) {
         error = "unsupported save version: " + std::to_string(ver->number);
         return SaveLoadResult::Invalid;
     }
-    const bool v1 = std::abs(ver->number - 1.0) <= 1.0e-6;
+    const bool v1 = isNearInt(ver->number, 1);
     const json::Value* scene = root.find("currentScene");
     if (!scene || !scene->isString() || scene->string.empty()) {
         error = "save missing currentScene";
@@ -140,7 +150,7 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
 
     SaveData data;
     if (v1) {
-        // v1 -> v2 迁移：hp 为整颗心，转为半心（1..10）。
+        // v1 -> v3 迁移：hp 为整颗心，转为半心（1..10）。
         const json::Value* hp = root.find("hp");
         if (!hp || !hp->isNumber()) {
             error = "save missing hp";
@@ -173,9 +183,19 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
         }
         data.hpHalf = halfValue;
     }
-    data.version = 2;
+    // 读到的可能是 v1/v2/v3，一律归一为当前版本 3：新增字段缺失时保持默认值即完成迁移。
+    data.version = kSaveVersion;
     data.currentScene = scene->string;
     data.checkpointId = checkpoint->string;
+    // v3 新增：累计获得的心之碎片（可选，v1/v2 存档缺失时按 0 处理）。
+    if (const json::Value* shards = root.find("heartShards")) {
+        if (!shards->isNumber() || !std::isfinite(shards->number) || shards->number < 0.0 ||
+            shards->number > 99.0 || std::floor(shards->number) != shards->number) {
+            error = "save heartShards out of range";
+            return SaveLoadResult::Invalid;
+        }
+        data.heartShards = static_cast<int>(shards->number);
+    }
     if (const json::Value* tide = root.find("tideLevel")) {
         if (!tide->isNumber() || !std::isfinite(tide->number) || tide->number < 0.0 || tide->number > 4.0 ||
             std::floor(tide->number) != tide->number) {
@@ -231,7 +251,9 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
             !readStringArray(*progress, "orbs", data.orbs, error) ||
             !readStringArray(*progress, "diaries", data.diaries, error) ||
             !readStringArray(*progress, "defeatedCaptains", data.defeatedCaptains, error) ||
-            !readStringArray(*progress, "flags", data.flags, error)) {
+            !readStringArray(*progress, "flags", data.flags, error) ||
+            // v3 新增：已开启宝箱；v1/v2 存档没有该键时保持空集（即全部未开启）。
+            !readStringArray(*progress, "chests", data.chests, error)) {
             return SaveLoadResult::Invalid;
         }
     }
@@ -254,10 +276,13 @@ bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, st
 
     std::ostringstream os;
     os << "{\n";
-    os << "  \"version\": " << data.version << ",\n";
+    // 正常写出即当前格式版本 3（与 SaveData::version 默认值、loadSave 归一结果一致）；
+    // 取 max 是为了让调用方显式指定的更高版本原样落盘，自检才能构造「不受支持的版本」并验证拒绝路径。
+    os << "  \"version\": " << std::max(data.version, kSaveVersion) << ",\n";
     os << "  \"currentScene\": \"" << escapeJson(data.currentScene) << "\",\n";
     os << "  \"checkpointId\": \"" << escapeJson(data.checkpointId) << "\",\n";
     os << "  \"hpHalf\": " << data.hpHalf << ",\n";
+    os << "  \"heartShards\": " << std::min(std::max(data.heartShards, 0), 99) << ",\n";
     os << "  \"tideLevel\": " << std::min(std::max(data.tideLevel, 0), 4) << ",\n";
     os << "  \"tideLevelB\": " << std::min(std::max(data.tideLevelB, 0), 4) << ",\n";
     os << "  \"settings\": {\"sensitivity\": " << data.sensitivity
@@ -268,7 +293,8 @@ bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, st
     os << "    \"orbs\": "; writeStringArray(os, data.orbs); os << ",\n";
     os << "    \"diaries\": "; writeStringArray(os, data.diaries); os << ",\n";
     os << "    \"defeatedCaptains\": "; writeStringArray(os, data.defeatedCaptains); os << ",\n";
-    os << "    \"flags\": "; writeStringArray(os, data.flags); os << "\n";
+    os << "    \"flags\": "; writeStringArray(os, data.flags); os << ",\n";
+    os << "    \"chests\": "; writeStringArray(os, data.chests); os << "\n";
     os << "  }\n";
     os << "}\n";
 

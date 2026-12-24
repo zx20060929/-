@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <queue>
 #include <set>
@@ -4661,7 +4662,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("data=%d once=%d", allHints ? 1 : 0, onceOk ? 1 : 0));
     }
 
-    // ---- A6: 4 个 NPC 可见标记数据 + 世界→屏幕投影 ----
+    // ---- A6: 6 个 NPC 可见标记数据 + 世界→屏幕投影（G7 增加牧人 / 商队首领）----
     {
         TextData tA6;
         std::string eA6;
@@ -4690,8 +4691,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                               std::fabs(scr.x - 640.0f) < 1.0f && std::fabs(scr.y - 360.0f) < 1.0f && dep > 0.0f;
         const bool behindOk = !projectWorldToScreen(proj * view, glm::vec3(0.0f, 0.0f, 10.0f),
                                                     glm::vec2(1280.0f, 720.0f), scr, dep);
-        ch.check(tA6Ok && npcDataOk && npcCount == 4 && centerOk && behindOk,
-                 "A6: 4 NPC interactions have position/dialogue/speaker for visible markers; world->screen projection",
+        ch.check(tA6Ok && npcDataOk && npcCount == 6 && centerOk && behindOk,
+                 "A6: 6 NPC interactions (含 G7 牧人 / 商队) have position/dialogue/speaker for visible markers; world->screen projection",
                  fmtv("npc=%d data=%d proj=%d behind=%d", npcCount, npcDataOk ? 1 : 0,
                       centerOk ? 1 : 0, behindOk ? 1 : 0));
     }
@@ -5150,7 +5151,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                              std::fabs(sd->boss.rootExposureNeeded - 3.0f) < 1.0e-5f &&
                              std::fabs(ad->boss.rootExposureNeeded - 0.3f) < 1.0e-5f &&
                              std::fabs(md->boss.windowDamageCap - 10.0f) < 1.0e-5f &&
-                             std::fabs(ad->boss.windowDamageCap - 10.0f) < 1.0e-5f;
+                             std::fabs(ad->boss.windowDamageCap - 10.0f) < 1.0e-5f &&
                              std::fabs(sd->boss.windowDamageCap - 10.0f) < 1.0e-5f;
         // 真实击杀时间（CombatRuntime 基础弹连发）：队长（无盾）与 Knight（背向避开正面盾）。
         auto killTime = [&](const char* kind, float yaw, Element el) -> float {
@@ -7828,6 +7829,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         sd.diaries.insert("S4_diary_01");
         sd.defeatedCaptains.insert("CaptainMessenger");
         sd.flags.insert("intro_seen");
+        // G7：v3 新增字段（心之碎片累计数与已开启宝箱集合）一并参与往返校验。
+        sd.heartShards = 4;
+        sd.chests.insert("chest_1");
+        sd.chests.insert("chest_3");
         const bool wrote = writeSaveAtomic(savePath, sd, serr);
         std::filesystem::path tmpPath = savePath;
         tmpPath += L".tmp";
@@ -7839,10 +7844,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const SaveLoadResult lres = loadSave(savePath, loadedData, lerr);
         const bool roundTrip = lres == SaveLoadResult::Ok && loadedData.currentScene == sd.currentScene &&
                                loadedData.checkpointId == sd.checkpointId && loadedData.hpHalf == sd.hpHalf &&
-                               loadedData.version == 2 && loadedData.solvedPuzzles == sd.solvedPuzzles &&
+                               loadedData.version == 3 && loadedData.solvedPuzzles == sd.solvedPuzzles &&
                                loadedData.orbs == sd.orbs && loadedData.diaries == sd.diaries &&
                                loadedData.defeatedCaptains == sd.defeatedCaptains &&
-                               loadedData.flags == sd.flags;
+                               loadedData.flags == sd.flags && loadedData.heartShards == sd.heartShards &&
+                               loadedData.chests == sd.chests;
         ch.check(roundTrip, "save: versioned JSON round-trip preserves scene/checkpoint/hpHalf/progress", lerr);
 
         SaveData replacement = sd;
@@ -7888,7 +7894,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  "save: malformed JSON falls back to default new game", berr);
 
         SaveData wrong = sd;
-        wrong.version = 3;
+        wrong.version = 4;   // G7：当前只支持 v1/v2/v3，v4 必须被拒绝（v3 已含心之碎片与宝箱集合）。
         writeSaveAtomic(tmpDir / "wrong.json", wrong, serr);
         SaveData wOut;
         std::string werr2;
@@ -7897,7 +7903,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  werr2);
 
         {
-            // v1 -> v2 迁移：整数心 hp 转为半心 hpHalf
+            // v1 -> v3 迁移：整数心 hp 转为半心 hpHalf，v3 新字段取默认值
             std::ofstream v1(tmpDir / "v1_save.json", std::ios::binary | std::ios::trunc);
             v1 << "{\"version\": 1, \"currentScene\": \"scene_wind_outpost\", "
                   "\"checkpointId\": \"ANCHOR_entry_WindOutpost\", \"hp\": 3, "
@@ -7907,9 +7913,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             SaveData v1Out;
             std::string v1Err;
             const SaveLoadResult v1Res = loadSave(tmpDir / "v1_save.json", v1Out, v1Err);
-            ch.check(v1Res == SaveLoadResult::Ok && v1Out.version == 2 && v1Out.hpHalf == 6 &&
-                         v1Out.orbs.count("wind") == 1 && v1Out.currentScene == "scene_wind_outpost",
-                     "save: migrates v1 hp to v2 hpHalf (3 hearts -> 6 half-hearts)", v1Err);
+            ch.check(v1Res == SaveLoadResult::Ok && v1Out.version == 3 && v1Out.hpHalf == 6 &&
+                         v1Out.orbs.count("wind") == 1 && v1Out.currentScene == "scene_wind_outpost" &&
+                         v1Out.heartShards == 0 && v1Out.chests.empty(),
+                     "save: migrates v1 hp to v3 hpHalf (3 hearts -> 6 half-hearts)", v1Err);
         }
         {
             SaveData odd = defaultSave();
@@ -7918,7 +7925,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             SaveData oddOut;
             std::string oddErr;
             const SaveLoadResult oddRes = loadSave(tmpDir / "v2_odd.json", oddOut, oddErr);
-            ch.check(oddRes == SaveLoadResult::Ok && oddOut.hpHalf == 7 && oddOut.version == 2,
+            ch.check(oddRes == SaveLoadResult::Ok && oddOut.hpHalf == 7 && oddOut.version == 3,
                      "save: v2 preserves odd half-heart values (3.5 hearts)", oddErr);
         }
 
@@ -10556,14 +10563,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         std::filesystem::remove_all(m6Dir, ec);
         std::filesystem::create_directories(m6Dir, ec);
 
-        // 1) 数据：对话 4 个（1..2 选项）、开场 3 句 / 终章 2 句、村庄 4 个交互、场景日记覆盖 11 条。
+        // 1) 数据：对话 6 个（1..2 选项）、开场 3 句 / 终章 2 句、村庄 6 个 NPC 交互、场景日记覆盖 11 条。
+        //    G7 追加牧人与商队首领（烽火解放后 requiresFlag 生效），因此对话与村庄交互同为 6。
         TextData m6Texts;
         PuzzleData m6Puzzles;
         std::string m6Err;
         const bool m6TextsOk = m6Texts.load(dataDir, m6Err);
         const bool m6PuzzlesOk = m6TextsOk && m6Puzzles.load(dataDir, exportDir, world, combatData, magic,
                                                               &m6Texts, m6Err);
-        bool dialoguesOk = m6TextsOk && m6Texts.dialogues().size() == 4;
+        bool dialoguesOk = m6TextsOk && m6Texts.dialogues().size() == 6;
         for (const DialogueDef& d : m6Texts.dialogues()) {
             dialoguesOk = dialoguesOk && !d.options.empty() && d.options.size() <= 2 &&
                           m6Texts.has(d.speakerKey) && m6Texts.has(d.textKey);
@@ -10599,7 +10607,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                                              &m6Texts, m6BadErr) &&
                                           m6BadErr.find("anchor") != std::string::npos;
         // G6：S5 治水官日记同时挂在书桌与宝珠交互上（宝珠附队长日记，key 去重）→ 引用 18 处、唯一 17 篇。
-        ch.check(m6PuzzlesOk && dialoguesOk && narrativeOk && npcOutdoor == 4 &&
+        ch.check(m6PuzzlesOk && dialoguesOk && narrativeOk && npcOutdoor == 6 &&
                      diaryInteractions == 18 && diaryKeys.size() == 17 && rejectsOutdoorAnchor,
                  "M6: dialogues/narratives/village interactions and 17 diaries (11 original + 6 outdoor) present and validated",
                  fmtv("dlg=%d npc=%d diaries=%d unique=%d rejectAnchor=%d",
@@ -10849,6 +10857,184 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             thickFieldParsed = (nonThick != nullptr && !nonThick->thick);
         }
         ch.check(thickFieldParsed, "G2/data: TargetDef thick flag defaults to false for normal roots/barriers");
+    }
+
+    // =====================================================================
+    // G7：独立道具包清单接入 / 宝箱与心之碎片（存档 v3）/ 村庄恢复三终态 / 外景保存点
+    // =====================================================================
+    {
+        std::error_code ec;
+        const std::filesystem::path g7Dir =
+            std::filesystem::temp_directory_path() / "threetower_g7_selftest";
+        std::filesystem::remove_all(g7Dir, ec);
+        std::filesystem::create_directories(g7Dir, ec);
+
+        // 1) 外景保存点必须覆盖三座建筑门 + 三座堡垒门口，且全部是已有门锚点（bind 时按锚点校验）。
+        const SceneDef* g7Outdoor = world.findScene(world.outdoorSceneId());
+        bool outdoorCpOk = g7Outdoor && g7Outdoor->checkpoints.size() == 6;
+        if (g7Outdoor) {
+            for (const std::string& cp : g7Outdoor->checkpoints) {
+                bool known = false;
+                for (const DoorDef& d : g7Outdoor->doors)
+                    if (d.anchor == cp) { known = true; break; }
+                if (!known) outdoorCpOk = false;
+            }
+        }
+        ch.check(outdoorCpOk, "G7/data: outdoor save points cover 3 building doors + 3 fortress gates",
+                 fmtv("outdoor=%d cps=%d", g7Outdoor ? 1 : 0,
+                      g7Outdoor ? static_cast<int>(g7Outdoor->checkpoints.size()) : 0));
+
+        // 2) 无头会话：清单校验通过（数量）+ 节点归属真实 glb 的 assetId。
+        //    GameSession / Terrain 体积大（VfxSystem 粒子池 + 高度图），一律放堆上，
+        //    否则 runSelfTest 的栈帧会超过 1MB 触发栈探测崩溃。
+        const std::unique_ptr<GameSession> g7Session = std::make_unique<GameSession>();
+        GameSession& g7 = *g7Session;
+        std::string g7err;
+        const bool g7Init = g7.init(assetRoot, g7Dir / "g7_save.json", true, false, 0.0f, 0.0f, g7err);
+        const VillageAssetData& vd = g7.villageData();
+        const bool g7Packs = g7Init && g7.villageReady() && g7.chestCount() == 4 &&
+                             g7.villageNpcCount() == 6 && vd.houses.size() == 7 &&
+                             vd.terraces.size() == 3 && vd.ignitables.size() == 5 &&
+                             vd.interactRadius > 2.0f && vd.s1.thickVineNode == "PART_GP_ThickVine_S1" &&
+                             !vd.practice.fireNode.empty() && vd.practice.waterRiseMeters > 0.0f;
+        const bool g7Asset = g7.assetIdForNode("GP_FlourBread_Group") == "GP:village_outdoor" &&
+                             g7.assetIdForNode("PART_GP_Chest_01_Lid") == "GP:village_outdoor" &&
+                             g7.assetIdForNode("PART_GP_ThickVine_S1") == "GP:extra_s1_props";
+
+        // 2b) 清单里的道具高度必须与高度图一致（±0.6m），否则会浮空或陷进地形。
+        const std::unique_ptr<Terrain> g7Heightmap = std::make_unique<Terrain>();
+        Terrain& g7Terrain = *g7Heightmap;
+        std::string g7TerrErr;
+        bool propsGrounded = g7Terrain.load(assetRoot / L"资源" / L"模型" / L"ThreeTowers" / L"terrain" /
+                                                L"terrain_meta.json", g7TerrErr);
+        std::string groundBad = g7TerrErr;
+        const auto checkGround = [&](const std::string& label, float x, float y, float z, float tol) {
+            const float h = g7Terrain.heightAt(x, y);
+            if (std::fabs(h - z) <= tol) return;
+            propsGrounded = false;
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "%s dz=%.2f(%.2f/%.2f) ", label.c_str(),
+                          static_cast<double>(z - h), static_cast<double>(z), static_cast<double>(h));
+            groundBad += buf;
+        };
+        if (propsGrounded) {
+            for (const VillageChestDef& c : vd.chests) {
+                // 清单 z 允许最多 1.6m 采样差（坡地），但运行时必须按地形抬升到地面。
+                checkGround("chest " + c.id, c.base.x, c.base.y, c.base.z, 1.6f);
+                const float h = g7Terrain.heightAt(c.base.x, c.base.y);
+                if (std::fabs(g7.debugChestLift(c.id) - (h - c.base.z)) > 0.06f) {
+                    propsGrounded = false;
+                    groundBad += " chest " + c.id + " lift-mismatch";
+                }
+            }
+            for (const VillageNpcDef& n : vd.npcs) checkGround("npc " + n.id, n.foot.x, n.foot.y, n.foot.z, 0.6f);
+            for (const VillageIgnitableDef& ig : vd.ignitables)
+                checkGround("ign " + ig.id, ig.position.x, ig.position.y, ig.position.z, 0.6f);
+            // 梯田与练习场只给锚点名：锚点是道具世界中心（可高于地面），按 [地面-0.35, 地面+2.6] 判。
+            const char* groundAnchors[] = {"ANCHOR_GP_Terrace_01", "ANCHOR_GP_Terrace_02",
+                                           "ANCHOR_GP_Terrace_03", "ANCHOR_GP_Practice_Fire",
+                                           "ANCHOR_GP_Practice_Wind", "ANCHOR_GP_Practice_Water"};
+            for (const char* an : groundAnchors) {
+                glm::vec3 ap(0.0f);
+                if (!g7.debugAnchorWorld(world.outdoorSceneId(), an, ap)) {
+                    propsGrounded = false;
+                    groundBad += std::string(" missing anchor ") + an;
+                    continue;
+                }
+                const float up = ap.z - g7Terrain.heightAt(ap.x, ap.y);
+                if (up >= -0.35f && up <= 2.6f) continue;
+                propsGrounded = false;
+                groundBad += std::string(" anchor ") + an + " aboveGround=" + std::to_string(int(up * 100)) + "c";
+            }
+        }
+        ch.check(propsGrounded,
+                 "G7/asset: manifest chest / npc / ignitable heights match the terrain height map",
+                 groundBad);
+
+        // 3) 新档：未开箱、5 心上限，面粉 / 商队 / 绿苗 / 笑脸全部隐藏，干苗可见。
+        const std::string flour = vd.flourBreadNodes.empty() ? std::string() : vd.flourBreadNodes[0];
+        const std::string caravan = vd.beaconReliefNodes.empty() ? std::string() : vd.beaconReliefNodes[0];
+        const std::string dryNode = vd.terraces.empty() ? std::string() : vd.terraces[0].dryNode;
+        const std::string greenNode = vd.terraces.empty() ? std::string() : vd.terraces[0].greenNode;
+        const std::string smileNode = vd.npcs.empty() ? std::string() : vd.npcs[0].smileNode;
+        const bool g7Fresh = g7.heartShardTotal() == 0 && g7.bonusHearts() == 0 &&
+                             g7.maxHpHalf() == 10 && !g7.isChestOpened("chest_1") &&
+                             !g7.nodeVisible(flour) && !g7.nodeVisible(caravan) &&
+                             g7.nodeVisible(dryNode) && !g7.nodeVisible(greenNode) &&
+                             !g7.nodeVisible(smileNode);
+        const bool g7NpcGate = !g7.villageNpcActive("shepherd") && !g7.villageNpcActive("merchant1") &&
+                               g7.villageNpcActive("chief") && !g7.villageNpcSmiling("chief");
+
+        // 4) E 开箱：近距命中 → 首次开启发碎片并写档，重复开启无效；盖角动画到清单开角。
+        const VillageChestDef* c1 = vd.findChest("chest_1");
+        bool nearOk = false, openOnce = false, lidAnim = false, shardOne = false, lidPose = false;
+        if (c1) {
+            g7.debugPlacePlayerAt(glm::vec3(c1->interactPos.x + 1.0f, c1->interactPos.y,
+                                           c1->interactPos.z));
+            g7.debugTickVillage(0.05f);
+            nearOk = g7.nearbyChestId() == "chest_1";
+            openOnce = g7.debugOpenChest("chest_1") && !g7.debugOpenChest("chest_1");
+            g7.debugTickVillage(0.7f);
+            lidAnim = std::fabs(g7.chestLidAngleDeg("chest_1") + glm::degrees(c1->openAngleRad)) < 1.0e-3f;
+            lidPose = g7.debugHasPartPose(c1->lidNode);
+            shardOne = g7.heartShardTotal() == 1 && g7.heartShardRemain() == 1 && g7.maxHpHalf() == 10 &&
+                       !g7.nodeVisible(c1->shardNode);
+        }
+
+        // 5) 集齐 4 枚 → 自动兑换 +1 心（上限 12 半心并回满），存档 v3 落盘并可读回。
+        for (const VillageChestDef& c : vd.chests)
+            if (c.id != "chest_1") g7.debugOpenChest(c.id);
+        g7.debugTickVillage(0.05f);
+        const bool leveled = g7.heartShardTotal() == 4 && g7.heartShardRemain() == 0 &&
+                             g7.bonusHearts() == 1 && g7.maxHpHalf() == 12 && g7.hpHalf() == 12;
+        SaveData g7Save;
+        std::string g7SaveErr;
+        const SaveLoadResult g7Res = loadSave(g7Dir / "g7_save.json", g7Save, g7SaveErr);
+        const bool g7SaveOk = g7Res == SaveLoadResult::Ok && g7Save.version == 3 &&
+                              g7Save.heartShards == 4 && g7Save.chests.size() == 4;
+        // 读档重建：新会话按存档恢复 4 个已开宝箱（盖已全开、碎片不再重复发放）。
+        const std::unique_ptr<GameSession> g7ReloadSession = std::make_unique<GameSession>();
+        GameSession& g7Reload = *g7ReloadSession;
+        std::string g7Rerr;
+        const bool reloadOk = g7Reload.init(assetRoot, g7Dir / "g7_save.json", false, false, 0.0f, 0.0f,
+                                           g7Rerr) &&
+                              g7Reload.isChestOpened("chest_1") && g7Reload.isChestOpened("chest_4") &&
+                              g7Reload.heartShardTotal() == 4 && g7Reload.maxHpHalf() == 12 &&
+                              g7Reload.hpHalf() == 12 && !g7Reload.debugOpenChest("chest_1");
+
+        // 6) 三终态：风车→面粉上摊；水车→梯田水满 + 秧苗转绿；烽火→商队进庄 + 守塔人离村 + 村民笑脸。
+        g7.setBuildingClean(0, true);
+        g7.debugTickVillage(0.05f);
+        const bool flourShown = g7.nodeVisible(flour);
+        g7.setBuildingClean(1, true);
+        for (int i = 0; i < 90; ++i) g7.debugTickVillage(0.05f);
+        const bool terraceDone = std::fabs(g7.terraceRise() - 1.0f) < 1.0e-4f &&
+                                 g7.nodeVisible(greenNode) && !g7.nodeVisible(dryNode);
+        g7.setBuildingClean(2, true);
+        g7.debugTickVillage(0.05f);
+        const bool beaconShown = g7.nodeVisible(caravan) && g7.villageNpcActive("shepherd") &&
+                                 g7.villageNpcActive("merchant1") && g7.villageNpcSmiling("chief") &&
+                                 g7.nodeVisible(smileNode);
+        g7.debugTickVillage(0.6f);
+        const bool keeperLeaving = g7.villageNpcMoving("keeper") &&
+                                   g7.villageNpcFoot("keeper").y > vd.npcs[3].foot.y;
+        // 村民关节位姿必须逐帧下发（Body / ArmR 在 partPoses_ 中），否则模型不会走动与挥手。
+        const bool npcPose = g7.debugHasPartPose(vd.npcs[3].partPrefix + "Body") &&
+                             g7.debugHasPartPose(vd.npcs[3].partPrefix + "ArmR");
+        // 厚藤已烧时（读档 / 场景重载）道具包节点必须真能被隐藏：assetId 归属正确即可下发。
+        const bool vineHidden = g7.assetIdForNode("PART_GP_ThickVine_S1") == "GP:extra_s1_props";
+
+        ch.check(g7Packs && g7Asset && g7Fresh && g7NpcGate && nearOk && openOnce && lidAnim && lidPose &&
+                     shardOne && leveled && g7SaveOk && reloadOk && flourShown && terraceDone &&
+                     beaconShown && keeperLeaving && npcPose && vineHidden,
+                 "G7: chests + heart shards to +1 heart (save v3), 3 village restoration states, NPC gate and keeper migration",
+                 fmtv("packs=%d asset=%d fresh=%d gate=%d near=%d open=%d lid=%d lidPose=%d shard=%d lvl=%d save=%d "
+                      "reload=%d flour=%d terr=%d beacon=%d keeper=%d npcPose=%d",
+                      g7Packs ? 1 : 0, g7Asset ? 1 : 0, g7Fresh ? 1 : 0, g7NpcGate ? 1 : 0, nearOk ? 1 : 0,
+                      openOnce ? 1 : 0, lidAnim ? 1 : 0, lidPose ? 1 : 0, shardOne ? 1 : 0, leveled ? 1 : 0,
+                      g7SaveOk ? 1 : 0, reloadOk ? 1 : 0, flourShown ? 1 : 0, terraceDone ? 1 : 0,
+                      beaconShown ? 1 : 0, keeperLeaving ? 1 : 0, npcPose ? 1 : 0));
+        std::filesystem::remove_all(g7Dir, ec);
     }
 
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);

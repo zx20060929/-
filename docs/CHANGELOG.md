@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G7 独立道具包接入村庄恢复三终态、宝箱心碎片收集与外景保存点
+
+- **村庄道具包（`GP:village_outdoor`）真正进入游戏世界**：`GameSession::bind` 在 `applySceneSwitch` 之前按 `gameplayPacksForScene(outdoor)` 追加 `loadGlb`，使 7 套房屋、6 名村民、4 个宝箱、3 块梯田、牧人商队、路牌旗帜与练习场三件套进入渲染、`COL_GP_*` 碰撞与锚点解析（查看器与 `--selftest` 不加载，23 图不变）。新增 `village_data.h/.cpp` 读取 `资源/模型/Gameplay/manifest.json` 的 `village` / `s1` 段（房屋 / NPC / 宝箱 / 梯田 / 练习场 / 室外可燃点 / 厚藤），并在 `GameSession::init` 用 `scanSceneWithGameplayPacks` 对外景 + S1 的真实节点与锚点做启动内容校验（清单里 NPC 部位按前缀匹配）；`scanStaticGlb` 新增 `meshNodes` / `nodeAssetIds`，`scanSceneWithGameplayPacks` 支持外景（`file` 为空）只扫道具包。
+- **修复道具包节点显隐与外景部件位姿两处硬伤**：`hiddenParts_` 之前固定按 `activeScene_` 下发 `ItemVisual`，而道具包节点的 `assetId` 是 `GP:xxx`，导致 G2/G3 的 S1 厚藤烧毁隐藏实际无效——现按 `nodeAssetId_`（`collectPartPivots` 从真实 `DrawItem` 采集）下发；`scene.cpp` 的 PART 位姿分支原为 `it.isPart && it.sceneGroup > 0`，外景（group 0）永远拿不到 `partPoses`，现放开到 `it.isPart`（查看器默认不下发 partPoses，截图逐像素不变）。
+- **村庄恢复三终态**（数据全来自清单，无魔数）：风车解放 → `GP_FlourBread_Group` 面粉面包上摊；水车解放 → 三块梯田水面由 `waterLowOffsets` 平滑升到满槽（0.26s⁻¹，约 2.6s）并在 60% 处把 `GP_Seedling_Dry_0x` 换成 `GP_Seedling_Green_0x`；烽火解放 → 商队货车与 3 只羊出现、牧人与商队首领激活、守塔人沿地形步行迁回烽火塔下（读档 / 重进外景直接落位），任一建筑解放后全体村民显示笑脸节点。三终态各配一条 `once` 情境提示（`texts.json` `village_flour` / `village_terrace` / `village_beacon`）。
+- **村民关节动画**：`VillageNpcActor::computeDeltas` 输出的 Body/Head/Hat/ArmL/ArmR 世界左乘矩阵逐 tick 写入 `partPoses_`（`tickVillage` 末尾 `refreshPartPoses`），实现待机呼吸、走路摆臂、靠近转身、对话点头与右手挥动；练习场叶片绕 `ANCHOR_GP_PracticeWind_Hub` 转动、水面按灌水进度上升、木靶燃烧期间按 `fireCharIntensity` 整件着色烧焦。
+- **4 宝箱 + 心之碎片收集**：新增 `ChestCollection` / `HeartShardWallet` 会话实例，宝箱盖绕清单铰链点与铰链轴开合（开角取负值使盖前缘上抬，0.6s 平滑），开启后碎片节点隐藏。E 交互**不进 `interactions.json` 冻结白名单**，走独立数据 / 代码路径（`updateChestProximity` + `openChest`），与场景交互点共用同一提示优先级（`prompt.chest`）。4 枚碎片自动兑换 +1 颗心：`CombatRuntime::setMaxHpHalf` 抬高上限并回满新增半心，HUD 心形与 `max_hp_half` 自动跟随。
+- **存档升级 v3**：`SaveData` 新增 `heartShards`（累计获得 0..99）与 `progress.chests`（已开启集合），`writeSaveAtomic` 落盘；`loadSave` 接受 v1/v2/v3，v1/v2 缺字段自动取默认（v1 仍先做整心 → 半心迁移），v4 及越界值拒绝。`resetProgressForNewGame` 一并清空收集进度并把生命上限退回基础值后重下发显隐。
+- **坡地道具按地形抬升**：清单 z 与高度图在坡地有最多约 1m 采样差（自检实测 chest_3 偏 1.07m、台地偏 0.3m），`syncVillageProgress` 按 `terrain_.heightAt` 计算抬升组（宝箱 base/lid/shard、台地 base/water/dry/green），经 `ItemVisual::usePlace` 整体抬升，铰链与交互点同步抬升；清单 `terraces` 段补 `anchorNodes` / `baseNodes`、`practice` 段补 `fireNode` 与实测 `waterRiseMeters: 0.8`（`manifest.json` 与 `scripts/build_gameplay_assets.py` 同步）。
+- **外景保存点补齐**：`scenes.json` 外景新增 6 个 `checkpoints`（三座堡垒门口 + 三座建筑门），`handleWorldTriggers` 外景分支按 6m 半径先落保存点再判门触发；`triggerRespawn` 外景分支与 `init` / `bind` 读档路径改为回到最近的外景保存点（无有效保存点仍回村庄出生点），从室内走回外景仍清空。
+- **配套**：`agent.cpp` 观测新增 `progress.chests` / `heart_shards`，`interact`（无 id）在玩家贴近宝箱时改走「靠近 + 真实按 E」的宝箱路径并回报 `opened` / `shard_gained` / `max_hp_up`；`texts.json` 新增牧人、商队首领两组对话与收集文案；`puzzles.json` 村庄 NPC 交互坐标对齐清单落位并新增 `G7_npc_shepherd` / `G7_npc_merchant1`（`requiresFlag: boss:S3_ashguard`）；顺带修正 G6 自检里 `sd->boss.windowDamageCap` 断言因误写分号而未生效的问题。
+- **验证**：MSVC/MinGW 双构建通过、双 `--game-selftest` 0 failure(s)（新增 G7 断言：外景保存点覆盖、清单数量与节点归属、道具高度与高度图一致且运行时抬升匹配、新档隐藏、真实 E 开箱、盖角动画与位姿下发、4 枚兑换 +1 心、存档 v3 往返与读档重建、三终态显隐与守塔人迁移），查看器 `--selftest` 23 图 0 failure(s)。实机 `--agent` 冒烟已看图核查：宝箱开启前后与坡地 chest_3 抬升、村庄房屋 / 旗帜 / 路牌、梯田台地、商队货车与羊群、村民标记与笑脸、`E 开启宝箱` 提示、潮闸堡门口检查点写档、练习场三件套真实施法得到 `practice:fire/wind/water/all`。
+
 ## 2026-12-24 · feat: 全量玩法 G6 三队长与三守护者机制数值全量还原（扩散环波 / 场地表面区 / 任意序护盾点）
 
 - **数值按设计 §6 全量还原**：三队长与三守护者 HP 统一 20 点（`enemies.json`），50% 进二阶段；队长伤害统一 1 心（近战/技能 `damageHalf=2` 半心，接触沿用 0.5 心）；守护者输出窗口 10 秒、窗口伤害上限 8 → **10 点**（`windowDamageCap` / `roots.damageCap`）。破盾节奏：老磨盘 3 根须**依次**每团 2.0s、泥沼怪 3 发光点**任意序**每点 3.0s、灰烬守卫 4 灯座**任意序**点亮。

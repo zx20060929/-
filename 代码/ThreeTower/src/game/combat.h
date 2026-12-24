@@ -191,6 +191,8 @@ public:
     void debugGrantOrbs(unsigned mask);     // 设置 orbMask（测试用；会话正常走 tick 输入 orbMask）
     // 绕过无敌直接设置血量（夹紧 0..max，<=0 标记 dead；不会解除已有的 dead）。
     void debugSetHp(int hpHalf);            // 直接设置血量（夹紧 0..max，<=0 标记 dead）
+    // G7：心之碎片兑换提升生命上限（half 为正偶数；抬高 maxHpHalf 并把当前血量按新上限补齐）。
+    void setMaxHpHalf(int half);
     // P2：轮盘提交选择元素（仅存活且 CastPhase::Idle 时生效）。
     bool selectElement(Element element);
     // 测试用：手动请求一次基础施法 / 开始蓄力 / 释放蓄力（等价于输入边沿；供 headless 测试）。

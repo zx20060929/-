@@ -423,7 +423,7 @@
     {
       "id": "M6_npc_chief",
       "scene": "outdoor",
-      "position": [4.5, 3.0, 10.0],
+      "position": [0.0, 4.6, 10.0],
       "radius": 2.6,
       "promptKey": "prompt.talk",
       "dialogueKey": "village_chief"
@@ -431,7 +431,7 @@
     {
       "id": "M6_npc_miller",
       "scene": "outdoor",
-      "position": [-4.5, 2.5, 10.0],
+      "position": [-3.8, 5.2, 10.0],
       "radius": 2.6,
       "promptKey": "prompt.talk",
       "dialogueKey": "village_miller"
@@ -439,7 +439,7 @@
     {
       "id": "M6_npc_wheelwright",
       "scene": "outdoor",
-      "position": [4.5, -4.0, 10.0],
+      "position": [4.4, 4.2, 10.0],
       "radius": 2.6,
       "promptKey": "prompt.talk",
       "dialogueKey": "village_wheelwright"
@@ -447,10 +447,28 @@
     {
       "id": "M6_npc_keeper",
       "scene": "outdoor",
-      "position": [-4.5, -3.5, 10.0],
+      "position": [-2.2, -4.8, 10.0],
       "radius": 2.6,
       "promptKey": "prompt.talk",
       "dialogueKey": "village_keeper"
+    },
+    {
+      "id": "G7_npc_shepherd",
+      "scene": "outdoor",
+      "position": [-9.5, 8.5, 10.0],
+      "radius": 2.6,
+      "promptKey": "prompt.talk",
+      "dialogueKey": "village_shepherd",
+      "requiresFlag": "boss:S3_ashguard"
+    },
+    {
+      "id": "G7_npc_merchant1",
+      "scene": "outdoor",
+      "position": [10.5, 7.5, 10.0],
+      "radius": 2.6,
+      "promptKey": "prompt.talk",
+      "dialogueKey": "village_merchant1",
+      "requiresFlag": "boss:S3_ashguard"
     },
     {
       "id": "OUT_diary_01",
