@@ -735,6 +735,12 @@ struct PlaytestAgentImpl {
         w.writeKeyInt("heart_shards", s.heartShardTotal());
         w.writeKeyInt("tide_level", s.tideLevel_);
         w.writeKeyString("checkpoint", s.checkpointId_);
+        // G9：昼夜 / 天气 / 污染色阶 / 热扭曲热源数，供自动化脚本核对
+        w.writeKeyNumber("hours", s.dayNight_.hours());
+        w.writeKeyString("weather", s.weather_.kindName());
+        w.writeKeyNumber("night", s.dayNight_.nightFactor());
+        w.writeKeyNumber("pollution", s.pollutionGrade_);
+        w.writeKeyInt("heat_points", s.heatPointCount_);
         auto writeBools = [&](const char* key, const bool* arr, int n) {
             w.name(key);
             w.beginArray();
@@ -2227,6 +2233,22 @@ struct PlaytestAgentImpl {
             s.debugSetHpHalf(half);
             if (!stepEmpty(1, kDefaultDt, std::string(), err)) return fail("INTERNAL", err);
             w.writeKeyInt("half", half);
+        } else if (op == "set_hours") {
+            // G9：立即设定时刻（0..24 循环），用于核对昼夜光照与夜景
+            const float hours = static_cast<float>(numberField(p, "hours", 12.0));
+            s.debugSetHours(hours);
+            s.debugSyncWeatherNow();
+            if (!stepEmpty(2, kDefaultDt, std::string(), err)) return fail("INTERNAL", err);
+            w.writeKeyNumber("hours", s.debugHours());
+        } else if (op == "set_weather") {
+            // G9：手动锁定天气（clear / rain / fog），lock=false 时恢复自动轮换
+            const std::string name = stringField(p, "weather");
+            bool okName = false;
+            WeatherState::kindFromName(name, &okName);
+            if (!okName) return fail("BAD_REQUEST", "unknown weather: " + name);
+            s.debugSetWeather(name, boolField(p, "lock", true));
+            if (!stepEmpty(2, kDefaultDt, std::string(), err)) return fail("INTERNAL", err);
+            w.writeKeyString("weather", s.debugWeatherName());
         } else {
             return fail("BAD_REQUEST", "unknown debug op: " + op);
         }

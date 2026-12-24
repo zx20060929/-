@@ -11129,6 +11129,55 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       static_cast<double>(g8.debugCausalRunFx()), compassDefaultOn ? 1 : 0,
                       compassOff ? 1 : 0));
         g8.debugRestoreActiveScene();
+
+        // 4) G9：昼夜（正午 vs 深夜光照）、天气（雨天雾浓 + 雨丝光束、雾天最浓）、污染色阶补间
+        g8.debugSetActiveScene("outdoor");
+        g8.debugSetWeather("clear");
+        g8.debugSetHours(12.0f);
+        g8.debugSyncWeatherNow();
+        FrameState fsNoon;
+        g8.applyFrameState(fsNoon);
+        const float noonSun = fsNoon.sunColor.r;
+        g8.debugSetHours(22.0f);
+        g8.debugSyncWeatherNow();
+        FrameState fsNight;
+        g8.applyFrameState(fsNight);
+        const bool nightOk = g8.debugNightFactor() > 0.7f && fsNight.sunColor.r < noonSun * 0.35f &&
+                             fsNight.sunColor.b > fsNight.sunColor.r;   // 夜晚偏冷蓝月光
+        g8.debugSetHours(12.0f);
+        g8.debugSetWeather("rain");
+        g8.debugSyncWeatherNow();
+        FrameState fsRain;
+        g8.applyFrameState(fsRain);
+        const int rainBeams = static_cast<int>(fsRain.vfxBeams.size());
+        const bool rainOk = g8.debugRaining() && fsRain.fogDensity > fsNight.fogDensity &&
+                            fsRain.vfxBeams.size() <= 256 && rainBeams >= 100;
+        g8.debugSetWeather("fog");
+        g8.debugSyncWeatherNow();
+        FrameState fsFog;
+        g8.applyFrameState(fsFog);
+        const bool fogOk = fsFog.fogDensity > fsRain.fogDensity;
+        g8.debugSetWeather("clear");
+        g8.debugSyncWeatherNow();
+        FrameState fsPol;
+        g8.applyFrameState(fsPol);
+        const float polBefore = fsPol.pollutionGrade;
+        g8.setBuildingClean(0, true);   // 只置 clean_，让 tick 启动 3s 污染补间
+        g8.debugTickEnvironment(1.0f);
+        const float polMid = g8.debugPollutionLevel(0);
+        g8.debugTickEnvironment(3.0f);
+        const float polDone = g8.debugPollutionLevel(0);
+        const bool polOk = polBefore > 0.9f && polMid > 0.05f && polMid < 0.95f && polDone <= 1.0e-4f;
+        ch.check(nightOk && rainOk && fogOk && polOk,
+                 "G9/session: day-night palette, rain fog+streaks (<=256), fog density, pollution tween",
+                 fmtv("night=%d rain=%d fog=%d pol=%d noon=%.2f nightSun=%.2f beams=%d fogR=%.4f fogF=%.4f "
+                      "p0=%.2f mid=%.2f done=%.2f",
+                      nightOk ? 1 : 0, rainOk ? 1 : 0, fogOk ? 1 : 0, polOk ? 1 : 0,
+                      static_cast<double>(noonSun), static_cast<double>(fsNight.sunColor.r), rainBeams,
+                      static_cast<double>(fsRain.fogDensity), static_cast<double>(fsFog.fogDensity),
+                      static_cast<double>(polBefore), static_cast<double>(polMid),
+                      static_cast<double>(polDone)));
+        g8.debugRestoreActiveScene();
         std::filesystem::remove_all(g8Dir, ec);
     }
 

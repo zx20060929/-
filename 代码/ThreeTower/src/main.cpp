@@ -490,10 +490,31 @@ static bool ensurePostTargets(PostFX& post, int fbW, int fbH)
     return false;
 }
 
+// G9：把 FrameState 里的污染色阶与热源世界坐标转成 PostFX 参数（污染 = 0 且无热源时 PostFX 行为与原版一致）。
+static void applyPostGameplayEffects(PostFX& post, const FrameState& st)
+{
+    post.pollutionGrade = std::clamp(st.pollutionGrade, 0.0f, 1.0f);
+    post.heatTime = st.time;
+    post.heatSources.clear();
+    for (const glm::vec4& hp : st.heatPoints) {
+        if (static_cast<int>(post.heatSources.size()) >= PostFX::kMaxHeatSources) break;
+        const glm::vec4 clip = st.viewProj * glm::vec4(hp.x, hp.y, hp.z, 1.0f);
+        if (clip.w <= 0.1f) continue;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        const float u = ndc.x * 0.5f + 0.5f;
+        const float v = ndc.y * 0.5f + 0.5f;
+        if (u < -0.1f || u > 1.1f || v < -0.1f || v > 1.1f) continue;
+        const float dist = glm::length(glm::vec3(hp.x, hp.y, hp.z) - st.camPos);
+        const float radius = std::clamp(1.1f / std::max(1.2f, dist), 0.035f, 0.30f);
+        post.heatSources.push_back(glm::vec4(u, v, radius, hp.w));
+    }
+}
+
 static void drawSceneFrame(SceneRenderer& renderer, Scene& scene, PostFX& post, const FrameState& st,
                            bool postReady, int fbW, int fbH)
 {
     if (postReady) {
+        applyPostGameplayEffects(post, st);
         post.beginScene();
         renderer.draw(scene, st);
         post.endScene();

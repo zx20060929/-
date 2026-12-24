@@ -3,6 +3,16 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G9 昼夜循环与夜景光照、晴/雨/雾天气与雨丝、污染色阶后处理与火焰热扭曲
+
+- **昼夜循环接入会话**（纯逻辑 `DayNightClock` 在 G1 已落地，本次真正驱动画面）：`initGameplayEnvironment` 按 `environment.json` 的 `dayNight` 配置昼夜时钟（600s 一圈、8:00 起始、烽火解放后拨到 22:00 保持 120s）；`applyFrameState` 取 `dayNight_.palette()` 并以**正午调色板为基准归一**（正午光照与查看器默认白昼值逐项一致，其余时段按比例变化），输出 `sunDir/sunColor/skyColor/groundColor/fogColor/skyTop/skyHorizon/fogDensity`；夜晚为冷蓝低强度月光（22:00 日照 2.60 → 0.54），点光颜色随 `nightFactor` 最高 ×1.6 让灯火在夜里更突出。室内场景预设（`sunScale/skyScale/fogDensity` 等）仍在昼夜之后叠加。
+- **晴 / 雨 / 雾天气**：`WeatherState` 按 `environment.json` 的 `weather` 配置自动轮换（晴 110s → 雨 42s → 晴 → 雾 50s），并支持手动锁定/恢复自动；`FrameState.fogDensity` 取昼夜基准与 `fogDensityBoost` 的较大值（雨 0.0035、雾 0.016；室内按 0.55 折减叠加）。雨天压暗日照（×0.42）、天空与雾转冷灰；雾天减弱日照（×0.62）、地平线抬亮发白。**雨天露天火网格阻燃并浇灭**：`outdoorFireGrid_.tick(dt, windField_, weather_.rainWet())` 与 `surfaceZones_.tick(dt, rainWet, rainGroundDouseSeconds)`（剧情烽火网格 `beaconFireGrid_` 与室内火盆保持 `false` 豁免）。
+- **雨丝与水花视觉**：室外雨天在 `applyFrameState` 中以 `vfxBeams` 池化生成玩家周围 40×40 的 220 根细雨丝（含风向斜角，上限 ≤256）与 14 个贴地扩张淡出的水花小环（`terrain_.heightAt` 贴地，0.6s 换位）。
+- **污染色阶后处理**：`FrameState` 新增 `pollutionGrade`（外景取三座建筑平均、建筑/堡垒室内取对应通道、其余 0）与 `heatPoints`（世界坐标 + 强度）；`GameSession::tickDayNightWeather` 每 tick 对齐 `clean_/corrupt_`，守护者击败/队长击败首次置位时启动 `PollutionState` 的 3s 解放补间（读档已净化直接 0），污染同时给 `fogColor` 叠紫雾。`post.h/.cpp` 新增 `pollutionGrade / pollutionTint / heatSources / heatTime`，合成 shader 增加 `uPollution / uPollutionTint / uHeatCount / uHeatSources[12] / uAspect / uTime`：**仅当污染 > 0.0001 或热源非空时**才走额外分支（去饱和 0.35、紫黑暗调与暗角），否则执行与原来逐字相同的采样与 ACES/vignette 公式（查看器 `--selftest` 23 图 0 failure）。
+- **火焰热扭曲**：火弹（`combat_.projectiles()` 中火元素）、燃烧火盆/灯座/烽火/燃烧火格簇/燃烧可燃点作为热源（`LightCand.heat`，与点光共用候选池，最多 12 个写入 `FrameState.heatPoints`）；`main.cpp` 新增 `applyPostGameplayEffects` 把世界热源经 `st.viewProj` 投到屏幕 uv（带距离半径与剔除）写入 `PostFX::heatSources`，shader 按径向衰减做正弦扰动采样（`drawSceneFrame` 内统一处理，查看器与 `--shot` 路径同样生效）。
+- **Agent 观测与调试**：`observe.progress` 新增 `hours / weather / night / pollution / heat_points`；`debug` 新增 `set_hours`（0..24 立即设时刻）与 `set_weather`（clear/rain/fog，可锁手动）。
+- **验证**：MSVC / MinGW 双构建通过，双 `--game-selftest` 0 failure(s)（新增 `G9/session` 断言：正午 vs 深夜光照与冷蓝月光、雨天雾浓 + 雨丝 ≤256、雾天最浓、污染色阶补间 1.0 → 0.74 → 0.0）；查看器 `--selftest` 23 图 0 failure(s)。`--agent` 实机冒烟 PASS 并看图核查：初始外景 `pollution=1.00` 的紫灰污染色、22:00 夜景冷蓝月光 + 暖黄灯火、正午雨天雨丝与地面水花、雾天远景发白、余烬岗 4 火盆 `heat_points=4`。
+
 ## 2026-12-24 · feat: 全量玩法 G8 Q 锁定、手柄映射、三层提示（H 提示 / 角色提示 / 因果光线）与 HUD/反馈完善
 
 - **Q 锁定（相机跟随与魔法自动朝向）**：`lock_on.h` 纯逻辑评分选目标（`chooseLockCandidate`），会话 `lockCandidates()` 只收同场景、存活且胸口到玩家无遮挡（`collision_.segmentHit`，`hit.t + 0.25 < dist` 判遮挡）的敌人；`tickLockOn` 处理 Q 边沿切换、目标死亡 / 消散 / 超 24m 自动解除、锁定后 1.2s 相机强跟随、鼠标大幅移动立即让回；锁定期间准星与施法方向改指向目标胸口（`aimPoint = lockTargetPos_`），HUD 绘制菱形锁定标记 + 名称与距离（`drawLockMarker`）。换场景 / 重生清锁定。

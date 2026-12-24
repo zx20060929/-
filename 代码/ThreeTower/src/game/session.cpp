@@ -2044,6 +2044,14 @@ void GameSession::initGameplayEnvironment()
     rcfg.thickBurnSeconds = envData_.thickBurnSeconds;
     rcfg.crateRespawnSeconds = envData_.crateRespawnSeconds;
     reactionWorld_.configure(rcfg);
+    // G9：昼夜时钟 / 天气轮换 / 区域污染补间（数值全部来自 environment.json）。
+    dayNight_.configure(envData_.dayNightCycleSeconds, envData_.startHours,
+                        envData_.beaconLiberationHours, envData_.beaconNightHoldSeconds);
+    weather_.configure(envData_.clearWeatherSeconds, envData_.rainWeatherSeconds,
+                       envData_.fogWeatherSeconds, envData_.rainFogDensity, envData_.fogFogDensity,
+                       envData_.rainGroundDouseSeconds);
+    pollution_.configure(envData_.cleanTweenSeconds);
+    skyPalette_ = dayNight_.palette();
 }
 
 void GameSession::syncGameplayScene(const SceneDef& def)
@@ -2796,9 +2804,71 @@ void GameSession::tickLockOn(float dt)
                          std::min(1.0f, dt * 6.0f * strength));
 }
 
+// G9：推进昼夜时钟 / 天气轮换 / 污染补间，并把 clean_/corrupt_ 的首次解放接到污染补间上
+// （烽火解放同时把时钟拨到夜晚并保持一段时间，突出山顶火光）。dt<=0 时只做状态对齐（调试切换）。
+void GameSession::tickDayNightWeather(float dt)
+{
+    if (dt > 0.0f) {
+        dayNight_.tick(dt);
+        weather_.tick(dt);
+    }
+    for (int i = 0; i < kBuildings; ++i) {
+        if (clean_[i] && !pollution_.liberated(i)) {
+            pollution_.startLiberationTween(i);
+            if (i == 2)
+                dayNight_.holdAtHours(envData_.beaconLiberationHours, envData_.beaconNightHoldSeconds);
+        }
+    }
+    for (int i = 0; i < kFortresses; ++i) {
+        if (!corrupt_[i] && !pollution_.liberated(3 + i)) pollution_.setLiberatedInstant(3 + i);
+    }
+    if (dt > 0.0f) pollution_.tick(dt);
+    pollutionGrade_ = computePollutionGrade();
+    skyPalette_ = dayNight_.palette();
+}
+
+// 读档 / 重置时把污染通道直接对齐到 clean_/corrupt_（已解放 = 0，不播补间）。
+void GameSession::syncPollutionInstant()
+{
+    for (int i = 0; i < kBuildings; ++i) {
+        if (clean_[i]) pollution_.setLiberatedInstant(i);
+        else pollution_.resetPolluted(i);
+    }
+    for (int i = 0; i < kFortresses; ++i) {
+        if (!corrupt_[i]) pollution_.setLiberatedInstant(3 + i);
+        else pollution_.resetPolluted(3 + i);
+    }
+    pollutionGrade_ = computePollutionGrade();
+    skyPalette_ = dayNight_.palette();
+}
+
+// 当前场景的污染色阶：外景取三座建筑平均值（村庄被三塔污染笼罩），
+// 建筑室内取对应建筑 0..2，堡垒室内取对应堡垒 3..5，其余为 0。
+float GameSession::computePollutionGrade() const
+{
+    if (activeScene_ == world_.outdoorSceneId()) {
+        float sum = 0.0f;
+        for (int i = 0; i < kBuildings; ++i) sum += pollution_.level(i);
+        return std::clamp(sum / static_cast<float>(kBuildings), 0.0f, 1.0f);
+    }
+    struct ScenePollution {
+        const char* scene;
+        int index;
+    };
+    static const ScenePollution kMap[] = {
+        {"scene_windmill", 0},   {"scene_watermill", 1},   {"scene_beacon", 2},
+        {"scene_wind_outpost", 3}, {"scene_tide_fort", 4}, {"scene_cinder_ridge", 5},
+    };
+    for (const ScenePollution& e : kMap)
+        if (activeScene_ == e.scene) return std::clamp(pollution_.level(e.index), 0.0f, 1.0f);
+    return 0.0f;
+}
+
 void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir)
 {
     if (!(dt > 0.0f)) return;
+    tickDayNightWeather(dt);
+    const bool rainWet = weather_.rainWet();
     windField_.tick(dt);
 
     // 木箱烧毁到期重生：若轨道机关尚未解开，复位木箱位移与轨道进度（防死局）。
@@ -2821,7 +2891,7 @@ void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin,
 
     // 场地状态区：减速倍率、火区持续半心扣血、燃烧地面火星。
     tickBossRingWaves(dt);
-    surfaceZones_.tick(dt, false, envData_.rainGroundDouseSeconds);
+    surfaceZones_.tick(dt, rainWet, envData_.rainGroundDouseSeconds);
     surfaceZones_.accumulatePlayerFireDamage(dt, player_.state().pos);
     const int surfaceHalfDmg = surfaceZones_.consumePendingHalfHeartDamage();
     if (surfaceHalfDmg > 0 && !combat_.snapshot().player.dead) combat_.debugDamagePlayerHalf(surfaceHalfDmg);
@@ -3117,8 +3187,8 @@ void GameSession::tickFireSpread(float dt, const glm::vec3& castOrigin, const gl
         syncBeaconPuzzleVisuals();
     }
 
-    // 室外草地网格火推进：草地随天气露天淋雨（天气系统在 G9 接入 WeatherState 前传 false）。
-    outdoorFireGrid_.tick(dt, windField_, false);
+    // 室外草地网格火推进：草地随天气露天淋雨（雨天阻燃并快速浇灭；剧情烽火与室内火盆豁免）。
+    outdoorFireGrid_.tick(dt, windField_, weather_.rainWet());
     if (outdoorFireGrid_.hasBurning()) {
         outdoorFireEverBurned_ = true;
         outdoorFireOutTimer_ = 0.0f;
@@ -4741,6 +4811,37 @@ void GameSession::applyFrameState(FrameState& st) const
         }
     }
 
+    // G9：雨天视觉——玩家周围 40×40m 雨丝（池化细光束，上限 220 根）+ 地面水花小环（仅室外）。
+    if (activeSceneGroup_ == 0 && weather_.rainWet()) {
+        const glm::vec3 pc = player_.state().pos;
+        const unsigned rtick = static_cast<unsigned>(tNow * 24.0f);
+        constexpr int kRainDrops = 220;
+        for (int k = 0; k < kRainDrops; ++k) {
+            const float hx = hash01(rtick * 131u + static_cast<unsigned>(k) * 977u);
+            const float hy = hash01(rtick * 197u + static_cast<unsigned>(k) * 613u);
+            const float hz = hash01(rtick * 257u + static_cast<unsigned>(k) * 389u);
+            const glm::vec3 top(pc.x + (hx - 0.5f) * 40.0f, pc.y + (hy - 0.5f) * 40.0f,
+                                pc.z + 1.5f + hz * 12.0f);
+            const glm::vec3 bot = top + glm::vec3(0.45f, 0.16f, -1.45f);
+            st.vfxBeams.push_back(VfxBeam{top, bot, 0.030f, 0.022f,
+                                          glm::vec4(0.62f, 0.74f, 0.94f, 0.38f),
+                                          static_cast<unsigned char>(VfxTex::Streak), true});
+        }
+        // 地面水花：固定 14 个位置每 0.6s 换一批，圆环扩张淡出（贴地 XY 环）。
+        const unsigned slot = static_cast<unsigned>(tNow / 0.6f);
+        const float ph = std::fmod(tNow / 0.6f, 1.0f);
+        for (int k = 0; k < 14; ++k) {
+            const float px = pc.x + (hash01(slot * 733u + static_cast<unsigned>(k) * 149u) - 0.5f) * 22.0f;
+            const float py = pc.y + (hash01(slot * 811u + static_cast<unsigned>(k) * 269u) - 0.5f) * 22.0f;
+            if (std::fabs(px - pc.x) > 11.0f || std::fabs(py - pc.y) > 11.0f) continue;
+            const float pz = terrain_.heightAt(px, py) + 0.04f;
+            const float sz = 0.25f + 0.85f * ph;
+            st.vfxSprites.push_back(VfxSprite{glm::vec3(px, py, pz), glm::vec2(sz, sz), 0.0f,
+                                              glm::vec4(0.62f, 0.74f, 0.94f, 0.42f * (1.0f - ph)),
+                                              static_cast<unsigned char>(VfxTex::RingSoft), true, true});
+        }
+    }
+
     // 基础弹体：三系可辨识的发光核心（加法混合 + Bloom 泛光），不再是几乎看不见的小光点。
     for (const Projectile& p : cs.projectiles) {
         const float spin = p.traveled * 6.0f;
@@ -5002,6 +5103,49 @@ void GameSession::applyFrameState(FrameState& st) const
         }
     }
 
+    // ---- G9：昼夜调色板 + 晴雨雾天气 → 环境光照（以正午调色板归一，保持与查看器默认白昼观感一致）----
+    skyPalette_ = dayNight_.palette();
+    pollutionGrade_ = computePollutionGrade();
+    {
+        const SkyPalette noon = DayNightClock::paletteAtHours(12.0f);
+        const SkyPalette& pal = skyPalette_;
+        const auto rel = [](float v, float n) { return n > 1.0e-4f ? v / n : 1.0f; };
+        const auto scaled = [&](const glm::vec3& v, const glm::vec3& n, float r, float g, float b) {
+            return glm::vec3(r * rel(v.r, n.r), g * rel(v.g, n.g), b * rel(v.b, n.b));
+        };
+        st.sunDir = pal.sunDir;
+        st.sunColor = scaled(pal.sunColor, noon.sunColor, 2.6f, 2.3f, 1.9f);
+        st.skyColor = scaled(pal.skyColor, noon.skyColor, 0.34f, 0.42f, 0.55f);
+        st.groundColor = scaled(pal.groundColor, noon.groundColor, 0.16f, 0.15f, 0.14f);
+        st.fogColor = scaled(pal.fogColor, noon.fogColor, 0.58f, 0.62f, 0.68f);
+        st.skyTop = scaled(pal.skyTop, noon.skyTop, 0.20f, 0.36f, 0.62f);
+        st.skyHorizon = scaled(pal.skyHorizon, noon.skyHorizon, 0.72f, 0.80f, 0.88f);
+        st.fogDensity = 0.00048f * rel(pal.fogDensity, noon.fogDensity);
+        const float weatherFog = weather_.fogDensityBoost(envData_.rainFogDensity, envData_.fogFogDensity);
+        if (weather_.kind() == WeatherKind::Rain) {
+            // 雨天：压暗偏灰，天空与雾转冷灰
+            st.sunColor *= 0.42f;
+            st.skyColor *= 0.72f;
+            st.groundColor *= 0.78f;
+            st.skyTop = glm::mix(st.skyTop, glm::vec3(0.30f, 0.33f, 0.38f), 0.55f);
+            st.skyHorizon = glm::mix(st.skyHorizon, glm::vec3(0.52f, 0.55f, 0.60f), 0.55f);
+            st.fogColor = glm::mix(st.fogColor, glm::vec3(0.55f, 0.60f, 0.66f), 0.50f);
+        } else if (weather_.kind() == WeatherKind::Fog) {
+            // 雾天：日照减弱、地平线抬亮发白
+            st.sunColor *= 0.62f;
+            st.skyColor *= 0.90f;
+            st.skyTop = glm::mix(st.skyTop, glm::vec3(0.56f, 0.62f, 0.68f), 0.45f);
+            st.skyHorizon = glm::mix(st.skyHorizon, glm::vec3(0.80f, 0.83f, 0.86f), 0.50f);
+            st.fogColor = glm::mix(st.fogColor, glm::vec3(0.76f, 0.80f, 0.84f), 0.50f);
+        }
+        if (weatherFog > st.fogDensity) st.fogDensity = weatherFog;
+        // 污染区叠紫雾（与污染色阶同源）
+        if (pollutionGrade_ > 0.001f) {
+            st.fogColor = glm::mix(st.fogColor, glm::vec3(0.30f, 0.20f, 0.36f), 0.35f * pollutionGrade_);
+        }
+    }
+    st.pollutionGrade = pollutionGrade_;   // G9：污染色阶交给 PostFX（0 = 洁净，合成走原版分支）
+
     // G8：点光先收集再按「亮度权重 / 距相机远近」排序取前 16 盏——远处堡垒的火光不再
     // 靠先到先得挤掉村口灯笼与室内锚点灯。
     struct LightCand {
@@ -5010,17 +5154,19 @@ void GameSession::applyFrameState(FrameState& st) const
         float radius;
         float glow;
         float dist;
+        bool heat;   // G9：是否作为热扭曲热源（火弹 / 燃烧火盆与灯座 / 燃烧火格 / 燃烧可燃点）
     };
     std::vector<LightCand> lightCands;
     const glm::vec3 lightEye = camTarget_;
-    auto addPointLight = [&](const glm::vec3& pos, const glm::vec3& col, float radius, float glow) {
-        lightCands.push_back(LightCand{pos, col, radius, glow, glm::length(pos - lightEye)});
+    auto addPointLight = [&](const glm::vec3& pos, const glm::vec3& col, float radius, float glow,
+                             bool heat = false) {
+        lightCands.push_back(LightCand{pos, col, radius, glow, glm::length(pos - lightEye), heat});
     };
     // M5：烽火塔外景解放态（clean[2]）火焰点光（#D9742B 线性色，存档/重载由 clean_[2] 恢复）。
     if (activeSceneGroup_ == 0 && clean_[2] && scene_) {
         glm::vec3 flamePos(0.0f);
         if (anchorPosition(activeScene_, "ANCHOR_flame", flamePos)) {
-            addPointLight(flamePos, linearFireColor() * 4.5f, 34.0f, 6.5f);
+            addPointLight(flamePos, linearFireColor() * 4.5f, 34.0f, 6.5f, true);
         }
     }
     const SceneDef* def = world_.findScene(activeScene_);
@@ -5033,6 +5179,12 @@ void GameSession::applyFrameState(FrameState& st) const
         st.groundColor *= env.groundScale;
         st.fogColor *= env.fogScale;
         st.fogDensity = env.fogDensity;
+        // G9：雾 / 雨天室内也加一层薄雾（按室内预设系数收窄，避免糊成一片）。
+        {
+            const float weatherFogIndoor =
+                weather_.fogDensityBoost(envData_.rainFogDensity, envData_.fogFogDensity) * 0.55f;
+            if (weatherFogIndoor > st.fogDensity) st.fogDensity = weatherFogIndoor;
+        }
         st.shadowsEnabled = env.shadows;
         if (scene_) {
             for (const Anchor& a : scene_->anchors) {
@@ -5056,7 +5208,7 @@ void GameSession::applyFrameState(FrameState& st) const
                         const TargetDef* t = findTargetDef(pdef->steps[static_cast<size_t>(i)]);
                         if (t && !t->flameAnchor.empty() &&
                             anchorPosition(activeScene_, t->flameAnchor, p))
-                            addPointLight(p, linearFireColor() * 4.0f, 10.0f, 1.6f);
+                            addPointLight(p, linearFireColor() * 4.0f, 10.0f, 1.6f, true);
                     }
                 }
             } else if (activeScene_ == "scene_beacon") {
@@ -5070,14 +5222,14 @@ void GameSession::applyFrameState(FrameState& st) const
                         const TargetDef* t = findTargetDef(pdef.steps[0]);
                         if (t && !t->flameAnchor.empty() &&
                             anchorPosition(activeScene_, t->flameAnchor, p))
-                            addPointLight(p, linearFireColor() * 3.8f, 8.0f, 1.4f);
+                            addPointLight(p, linearFireColor() * 3.8f, 8.0f, 1.4f, true);
                     }
                     const PuzzleDef* spread = findSceneProgressPuzzleByAction("ignite_downwind");
                     if (spread && puzzles_.isSolved(spread->id) && !spread->steps.empty()) {
                         const TargetDef* hay = findTargetDef(spread->steps[0]);
                         if (hay && !hay->flameAnchor.empty() &&
                             anchorPosition(activeScene_, hay->flameAnchor, p))
-                            addPointLight(p, linearFireColor() * 3.8f, 9.0f, 1.6f);
+                            addPointLight(p, linearFireColor() * 3.8f, 9.0f, 1.6f, true);
                     }
                 }
                 if (boss_.configured() && boss_.def().templateType == "ashguard") {
@@ -5085,12 +5237,12 @@ void GameSession::applyFrameState(FrameState& st) const
                         const TargetDef* lamp = findShieldTarget(i);
                         if (boss_.rootHidden(i) && lamp &&
                             anchorPosition(activeScene_, lamp->anchor, p)) {
-                            addPointLight(p, warmLampColor() * 3.0f, 10.0f, 1.5f);
+                            addPointLight(p, warmLampColor() * 3.0f, 10.0f, 1.5f, true);
                         }
                     }
                     if (boss_.defeated() &&
                         anchorPosition(activeScene_, "ANCHOR_enemy_guardian_Beacon_01", p)) {
-                        addPointLight(p + glm::vec3(0.0f, 0.0f, 1.2f), warmLampColor() * 3.2f, 12.0f, 2.0f);
+                        addPointLight(p + glm::vec3(0.0f, 0.0f, 1.2f), warmLampColor() * 3.2f, 12.0f, 2.0f, true);
                     }
                 }
             }
@@ -5098,7 +5250,7 @@ void GameSession::applyFrameState(FrameState& st) const
     }
     // G3：网格火燃烧簇点光（使用剩余预算，最多 3 簇）。
     for (const glm::vec3& flp : fireLightPositions_)
-        addPointLight(flp, linearFireColor() * 3.6f, 9.0f, 1.35f);
+        addPointLight(flp, linearFireColor() * 3.6f, 9.0f, 1.35f, true);
 
     // P3：燃烧中的环境可燃点点光 —— 仅占剩余槽位（锚点灯 / 火盆优先；满 16 盏时粒子仍显示）。
     {
@@ -5108,7 +5260,7 @@ void GameSession::applyFrameState(FrameState& st) const
             const IgnitableDef* igDef = ig.def(i);
             if (!igDef) continue;
             addPointLight(igDef->position + glm::vec3(0.0f, 0.0f, 0.55f), linearFireColor() * 3.2f, 7.0f,
-                          1.2f);
+                          1.2f, true);
         }
     }
 
@@ -5119,14 +5271,25 @@ void GameSession::applyFrameState(FrameState& st) const
         return wa / (1.0f + a.dist) > wb / (1.0f + b.dist);
     });
     st.lightCount = 0;
+    st.heatPoints.clear();
+    const float nightBoost = 1.0f + 0.6f * dayNight_.nightFactor();   // G9：夜晚火光更突出
     for (const LightCand& c : lightCands) {
-        if (st.lightCount >= kMaxPointLights) break;
+        if (c.heat && static_cast<int>(st.heatPoints.size()) < 12)
+            st.heatPoints.push_back(glm::vec4(c.pos, 1.0f));
+        if (st.lightCount >= kMaxPointLights) continue;
         const int i = st.lightCount++;
         st.lightPos[i] = c.pos;
-        st.lightColor[i] = c.col;
+        st.lightColor[i] = c.col * nightBoost;
         st.lightRadius[i] = c.radius;
         st.lightGlowSize[i] = c.glow;
     }
+    // G9：飞行中的火弹也是热源（上限 12 个，与燃烧点光共用）。
+    for (const Projectile& p : combat_.projectiles()) {
+        if (p.element != Element::Fire) continue;
+        if (st.heatPoints.size() >= 12) break;
+        st.heatPoints.push_back(glm::vec4(p.pos, 0.85f));
+    }
+    heatPointCount_ = static_cast<int>(st.heatPoints.size());
 }
 
 void GameSession::setNodeStyle(const std::string& key, glm::vec3 tint, glm::vec3 emissive)
@@ -5200,6 +5363,8 @@ void GameSession::applyOrbCleanState()
             if (capDefeated) corrupt_[bd.fortressIndex] = false;
         }
     }
+    // G9：污染通道与 clean_/corrupt_ 对齐（读档已净化直接 0）。
+    syncPollutionInstant();
 }
 
 bool GameSession::hasOrb(const std::string& orb) const

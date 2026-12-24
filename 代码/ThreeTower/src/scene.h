@@ -391,6 +391,10 @@ struct FrameState {
     int grassCharCount = 0;
     glm::vec4 grassCharSpots[kMaxGrassCharSpots]{}; // xy 世界坐标，z 半径，w 类型（1 焦土/湿暗，2 燃烧余烬）          // 0..4, bridge rises at level == 2
 
+    // G9：污染色阶（0 = 洁净）与热扭曲热源（世界坐标 xyz + 强度；默认取 0 / 空，查看器与旧自检逐像素不变）。
+    float pollutionGrade = 0.0f;
+    std::vector<glm::vec4> heatPoints;
+
     float angleWindmill = 0.0f; // radians, PART_Blades around world Y (Blender)
     float angleWatermill = 0.0f;// radians, PART_Wheel around world X
     float angleVane = 0.0f;     // radians, PART_Vane around world Z

@@ -53,6 +53,13 @@ uniform float uExposure;
 uniform float uBloomIntensity;
 uniform float uVignette;
 uniform int uUseBloom;
+// G9：污染色阶与热扭曲（默认 pollution=0 且 heatCount=0 → 走与原版完全相同的分支）
+uniform float uPollution;
+uniform vec3 uPollutionTint;
+uniform int uHeatCount;
+uniform vec4 uHeatSources[12];
+uniform vec2 uAspect;
+uniform float uTime;
 
 vec3 aces(vec3 x)
 {
@@ -61,9 +68,34 @@ vec3 aces(vec3 x)
 
 void main()
 {
-    vec3 hdr = texture(uScene, vUV).rgb;
+    vec2 uv = vUV;
+    if (uPollution > 0.0001 || uHeatCount > 0)
+    {
+        // 热扭曲：以热源屏幕位置为圆心径向衰减的正弦扰动采样（火焰晃动感）
+        if (uHeatCount > 0)
+        {
+            vec2 disp = vec2(0.0);
+            for (int i = 0; i < uHeatCount; ++i)
+            {
+                vec4 hs = uHeatSources[i];
+                vec2 d = (uv - hs.xy) * uAspect;
+                float r = max(hs.z, 0.001);
+                float dist = length(d);
+                if (dist < r)
+                {
+                    float w = 1.0 - dist / r;
+                    w *= w;
+                    vec2 dir = dist > 1.0e-4 ? d / dist : vec2(0.0);
+                    float osc = sin(uTime * 9.0 + dist * 34.0 + float(i) * 1.7);
+                    disp += dir * osc * w * hs.w * 0.010;
+                }
+            }
+            uv += disp / uAspect;
+        }
+    }
+    vec3 hdr = texture(uScene, uv).rgb;
     if (uUseBloom == 1)
-        hdr += texture(uBloom, vUV).rgb * uBloomIntensity;
+        hdr += texture(uBloom, uv).rgb * uBloomIntensity;
 
     vec3 c = aces(hdr * uExposure);
     c = pow(c, vec3(1.0 / 2.2));
@@ -72,6 +104,15 @@ void main()
     vec2 q = vUV - 0.5;
     float vig = smoothstep(0.12, 0.72, dot(q, q));
     c *= 1.0 - uVignette * vig;
+
+    if (uPollution > 0.0001)
+    {
+        float g = dot(c, vec3(0.299, 0.587, 0.114));
+        c = mix(c, vec3(g), 0.35 * uPollution);                                   // 轻微去饱和
+        c = mix(c, c * (1.0 - 0.22 * uPollution) + uPollutionTint * 0.30, 0.55 * uPollution); // 紫黑暗调
+        float pv = smoothstep(0.04, 0.55, dot(q, q));
+        c = mix(c, uPollutionTint * 0.55, pv * 0.50 * uPollution);                // 紫黑暗角
+    }
 
     fragColor = vec4(c, 1.0);
 }
@@ -143,6 +184,12 @@ bool PostFX::init(std::string& err)
     uCompBloomIntensity_ = glGetUniformLocation(progComposite_, "uBloomIntensity");
     uCompVignette_ = glGetUniformLocation(progComposite_, "uVignette");
     uCompUseBloom_ = glGetUniformLocation(progComposite_, "uUseBloom");
+    uCompPollution_ = glGetUniformLocation(progComposite_, "uPollution");
+    uCompPollutionTint_ = glGetUniformLocation(progComposite_, "uPollutionTint");
+    uCompHeatCount_ = glGetUniformLocation(progComposite_, "uHeatCount");
+    uCompHeatSources_ = glGetUniformLocation(progComposite_, "uHeatSources");
+    uCompAspect_ = glGetUniformLocation(progComposite_, "uAspect");
+    uCompTime_ = glGetUniformLocation(progComposite_, "uTime");
     glProgramUniform1i(progBright_, uBrightScene_, 0);
     glProgramUniform1i(progBlur_, uBlurTex_, 0);
     glProgramUniform1i(progComposite_, uCompScene_, 0);
@@ -343,6 +390,23 @@ void PostFX::endScene()
     glUniform1f(uCompBloomIntensity_, bloomIntensity);
     glUniform1f(uCompVignette_, vignette);
     glUniform1i(uCompUseBloom_, bloomEnabled ? 1 : 0);
+    // G9：污染色阶与热扭曲（默认 0 / 空，行为与原版一致）
+    float heatData[PostFX::kMaxHeatSources * 4] = {0.0f};
+    int heatCount = 0;
+    for (const glm::vec4& h : heatSources) {
+        if (heatCount >= PostFX::kMaxHeatSources) break;
+        for (int k = 0; k < 4; ++k) heatData[heatCount * 4 + k] = (&h.x)[k];
+        ++heatCount;
+    }
+    const float aspect = targets_.height > 0
+                             ? static_cast<float>(targets_.width) / static_cast<float>(targets_.height)
+                             : 1.0f;
+    glUniform1f(uCompPollution_, pollutionGrade);
+    glUniform3f(uCompPollutionTint_, pollutionTint.r, pollutionTint.g, pollutionTint.b);
+    glUniform1i(uCompHeatCount_, heatCount);
+    if (heatCount > 0) glUniform4fv(uCompHeatSources_, PostFX::kMaxHeatSources, heatData);
+    glUniform2f(uCompAspect_, aspect, 1.0f);
+    glUniform1f(uCompTime_, heatTime);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     glActiveTexture(GL_TEXTURE1);

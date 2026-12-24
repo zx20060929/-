@@ -3,6 +3,9 @@
 
 #include <glad/gl.h>
 #include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
 
 class PostFX {
 public:
@@ -30,6 +33,14 @@ public:
     float vignette = 0.45f;
     bool bloomEnabled = true;
 
+    // G9：污染色阶（0..1，默认 0 → 合成 shader 走与原版逐字相同的分支）与热扭曲热源。
+    // heatSources 每项 xyzw = 屏幕 uv.x, uv.y, 屏幕半径（uv 高度单位）, 强度；默认空。
+    float pollutionGrade = 0.0f;
+    glm::vec3 pollutionTint{0.16f, 0.07f, 0.22f};
+    std::vector<glm::vec4> heatSources;
+    float heatTime = 0.0f;   // 热扭曲相位时间（秒；由 main 每帧写入）
+    static constexpr int kMaxHeatSources = 12;
+
 private:
     struct Targets {
         GLuint hdrFbo = 0, hdrColor = 0, hdrDepthRbo = 0;
@@ -46,5 +57,7 @@ private:
     GLint uBlurTex_ = -1, uBlurDir_ = -1;
     GLint uCompScene_ = -1, uCompBloom_ = -1, uCompExposure_ = -1, uCompBloomIntensity_ = -1,
           uCompVignette_ = -1, uCompUseBloom_ = -1;
+    GLint uCompPollution_ = -1, uCompPollutionTint_ = -1, uCompHeatCount_ = -1, uCompHeatSources_ = -1,
+          uCompAspect_ = -1, uCompTime_ = -1;
     Targets targets_;
 };

@@ -219,6 +219,23 @@ public:
     void debugSetCompassEnabled(bool on) { compassEnabled_ = on; }
     bool compassEnabled() const { return compassEnabled_; }
 
+    // ---- G9 昼夜 / 天气 / 污染色阶 / 热扭曲 自检与 Agent 钩子 ----
+    void debugSetHours(float hours) { dayNight_.setHours(hours); }
+    float debugHours() const { return dayNight_.hours(); }
+    float debugNightFactor() const { return dayNight_.nightFactor(); }
+    void debugSetWeather(const std::string& name, bool lockManual = true) {
+        bool ok = false;
+        const WeatherKind k = WeatherState::kindFromName(name, &ok);
+        if (ok) weather_.setKind(k, -1.0f, lockManual);
+    }
+    void debugWeatherAuto() { weather_.setAutoMode(); }
+    bool debugRaining() const { return weather_.rainWet(); }
+    std::string debugWeatherName() const { return weather_.kindName(); }
+    float debugPollutionLevel(int index) const { return pollution_.level(index); }
+    float debugPollutionGrade() const { return pollutionGrade_; }
+    int debugHeatPointCount() const { return heatPointCount_; }
+    void debugSyncWeatherNow() { tickDayNightWeather(0.0f); }
+
     // ---- G7 村庄收集 / 恢复自检与 Agent 钩子 ----
     bool villageReady() const { return villageReady_; }
     const VillageAssetData& villageData() const { return villageData_; }
@@ -727,6 +744,17 @@ private:
     void rebuildCausalLinks();
     // G8：右上角简易指南针可开关（暂停菜单，随存档设置持久化）。
     bool compassEnabled_ = true;
+
+    // ---- G9：昼夜循环 / 晴雨雾天气 / 污染色阶 / 热扭曲 ----
+    DayNightClock dayNight_;
+    WeatherState weather_;
+    PollutionState pollution_;
+    mutable SkyPalette skyPalette_;       // 本帧昼夜调色板（applyFrameState 写入）
+    mutable float pollutionGrade_ = 0.0f; // 本帧污染色阶（0 洁净 → 1 重污染）
+    mutable int heatPointCount_ = 0;      // 本帧热扭曲热源数（自检 / Agent 观测）
+    void tickDayNightWeather(float dt);
+    void syncPollutionInstant();
+    float computePollutionGrade() const;
 
     FadeController fade_;
     float transitionCooldown_ = 0.0f;
