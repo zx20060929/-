@@ -292,10 +292,13 @@ class AgentClient:
         mode: str = "basic",
         wait: float = 4.0,
         screenshot: Optional[str] = None,
+        hold_s: Optional[float] = None,
     ) -> dict:
         p: dict[str, Any] = {"target": target, "mode": mode, "wait": wait}
         if element:
             p["element"] = element
+        if hold_s is not None:
+            p["hold_s"] = hold_s
         if screenshot is not None:
             p["screenshot"] = screenshot
         return self._cmd("cast", p)

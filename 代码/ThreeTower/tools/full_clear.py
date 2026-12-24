@@ -145,6 +145,27 @@ class FullClearRunner:
             self.c.step(frames=2)
         return self.c.observe()
 
+    def safe_point_near(self, cx: float, cy: float, cz: float, radius: float) -> dict:
+        """在 (cx, cy) 周围找有地面支撑的站位：传送后步进 3 帧，要求 grounded 且未明显下坠。"""
+        for ang in (90, 60, 120, 45, 135, 0, 180, 30, 150, 270, 225, 315):
+            for rad in (radius, radius - 1.5, radius + 1.5):
+                if rad <= 0.5:
+                    continue
+                a = math.radians(ang)
+                x, y = cx + rad * math.cos(a), cy + rad * math.sin(a)
+                try:
+                    self.tp_point(x, y, cz)
+                except AgentError:
+                    continue
+                o = self.c.step(frames=3)
+                if o["mode"] != "playing" or o["player"]["dead"]:
+                    self.ensure_playing()
+                    continue
+                pp = o["player"]["pos"]
+                if o["player"].get("grounded", True) and abs(pp[2] - cz) <= 0.25:
+                    return o
+        return self.c.observe()
+
     # ------------------------------------------------------------------ 战斗
     def kill_minions(self, targets: list[tuple[str, str]], tag: str) -> None:
         """击杀普通杂兵。targets: [(enemy_id, element)]。自动寻找可站立且不被水淹的传送点。"""
@@ -303,7 +324,15 @@ class FullClearRunner:
                 else:
                     self.tp_point(pt["pos"][0], pt["pos"][1] - 5.5, floor_z)
                 try:
-                    r = self.c.cast("target:" + pid, element=element, mode="charged", wait=5.0)
+                    # G6 守护者：磨盘 / 泥沼怪 need 2.0s / 3.0s 的持续通道（decay 1.5/s），一次按住必须盖满；
+                    # 灰烬守卫灯座只需 0.3s，沿用默认 1.2s 喷射即可。
+                    r = self.c.cast(
+                        "target:" + pid,
+                        element=element,
+                        mode="charged",
+                        wait=5.0,
+                        hold_s=(3.4 if tag in ("S1", "S2") else None),
+                    )
                 except AgentError as ex:
                     if ex.code in ("WRONG_MODE", "DEAD"):
                         self.ensure_playing(preserve_ending=preserve_ending)
@@ -322,7 +351,8 @@ class FullClearRunner:
                     continue
                 be = next((x for x in o["enemies"] if x["is_boss"]), be)
                 bx, by, bz = be["pos"]
-                self.tp_point(bx, by - 7.0, bz)
+                # 站位必须落在有地面支撑的场地内：Boss 会移动，固定方向偏移可能踩空坠落（坠亡即重置战斗）。
+                self.safe_point_near(bx, by, bz, 5.5)
                 try:
                     self.c.cast("actor:boss", element=element, mode="basic", wait=3.0)
                 except AgentError as ex:
@@ -333,6 +363,21 @@ class FullClearRunner:
                 if self.verbose and it % 4 == 0:
                     b2 = self.c.observe()["boss"]
                     self.log(f"  [window] {tag} it={it} phase={b2['phase']} gate={b2['damage_gate_remaining']:.1f}")
+            elif b.get("enraged") or b["damage_gate_remaining"] < 0.0:
+                # 狂怒阶段（二轮窗口超时）：伤害门已移除，正常基础施法输出兜底。
+                o = self.heal_at_arena()
+                if o["mode"] != "playing":
+                    continue
+                be = next((x for x in o["enemies"] if x["is_boss"]), be)
+                bx, by, bz = be["pos"]
+                self.safe_point_near(bx, by, bz, 5.5)
+                try:
+                    self.c.cast("actor:boss", element=element, mode="basic", wait=3.0)
+                except AgentError as ex:
+                    if ex.code in ("WRONG_MODE", "DEAD"):
+                        self.ensure_playing(preserve_ending=preserve_ending)
+                        continue
+                    raise
             else:
                 self.c.step(frames=6)
         else:
