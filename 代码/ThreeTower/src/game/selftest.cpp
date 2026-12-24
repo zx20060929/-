@@ -15,6 +15,7 @@
 #include "game/puzzle.h"
 #include "game/puzzle_data.h"
 #include "game/save.h"
+#include "game/selftest_full.h"
 #include "game/session.h"
 #include "game/terrain.h"
 #include "game/texts.h"
@@ -198,9 +199,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     const float walked = std::sqrt((afterWalk.x - startPos.x) * (afterWalk.x - startPos.x) +
                                    (afterWalk.y - startPos.y) * (afterWalk.y - startPos.y));
     const float walkGroundErr = std::fabs(afterWalk.z - terrain.heightAt(afterWalk.x, afterWalk.y));
-    ch.check(walked > 6.8f && walked < 7.6f, "player: walks ~7 m in 1 s at 7.5 m/s (C6)",
-             fmt("moved %.2f m", static_cast<double>(walked)));
-    ch.check(pc.state().grounded && walkGroundErr < 0.01f && afterWalk.y > startPos.y + 5.5f,
+    ch.check(walked > 5.4f && walked < 5.9f, "player: walks ~5.7 m in 1 s at default 6.0 m/s (G1)",
+             fmt("moved %.3f m", static_cast<double>(walked)));
+    ch.check(pc.state().grounded && walkGroundErr < 0.01f && afterWalk.y > startPos.y + 5.2f,
              "player: stays glued to terrain while walking north",
              fmt("z=%.3f ground=%.3f", static_cast<double>(afterWalk.z),
                  static_cast<double>(terrain.heightAt(afterWalk.x, afterWalk.y))));
@@ -371,8 +372,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
 
     const char* elementIds[] = {"wind", "water", "fire"};
-    const float expectedCooldown[] = {0.5f, 0.6f, 0.7f};
-    const float expectedDamage[] = {0.8f, 1.0f, 1.0f};
+    const float expectedCooldown[] = {0.5f, 0.6f, 0.8f};
+    const float expectedDamage[] = {0.5f, 1.0f, 1.0f};
     const float expectedRange[] = {12.0f, 14.0f, 14.0f};
     bool spellValuesOk = magic.spells().size() == 3;
     for (int i = 0; i < 3; ++i) {
@@ -382,16 +383,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             continue;
         }
         spellValuesOk = spellValuesOk && spell->basic.hasDamage &&
+                        spell->basic.trigger == "LMB_press" &&
+                        spell->charged.trigger == "RMB_hold_stream" &&
                         std::fabs(spell->basic.cooldown - expectedCooldown[i]) < 1.0e-5f &&
                         std::fabs(spell->basic.damage - expectedDamage[i]) < 1.0e-5f &&
                         std::fabs(spell->basic.range - expectedRange[i]) < 1.0e-5f &&
                         !spell->charged.hasDamage && spell->charged.requiresOrb == spell->orb &&
                         std::fabs(spell->charged.chargeTime - 1.2f) < 1.0e-5f &&
-                        std::fabs(spell->charged.activeDuration - 2.5f) < 1.0e-5f &&
+                        std::fabs(spell->charged.activeDuration - 8.0f) < 1.0e-5f &&
                         std::fabs(spell->charged.tickInterval - 0.1f) < 1.0e-5f &&
                         std::fabs(spell->charged.cooldown - 3.0f) < 1.0e-5f;
     }
-    ch.check(spellValuesOk, "magic: three spell values, orb gates, and charged timing match M2 parameters");
+    ch.check(spellValuesOk, "magic: G1 basic LMB/charged RMB triggers, damage/cooldown/range and 8s stream cap match parameters");
 
     const ElementStatusDef* windStagger = magic.findStatus("wind_stagger");
     const ElementStatusDef* wet = magic.findStatus("wet");
@@ -423,7 +426,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     const bool copiedMagicData = copyMagicDataFiles(dataDir, badDamageDir) &&
                                  copyMagicDataFiles(dataDir, badElementDir);
     const bool badDamageEdited = copiedMagicData && replaceFileTextOnce(
-        badDamageDir / "spells.json", "\"damage\": 0.8", "\"damage\": null");
+        badDamageDir / "spells.json", "\"damage\": 0.5", "\"damage\": null");
     MagicData badBasicDamage;
     std::string badDamageError;
     const bool rejectsNullBasicDamage = badDamageEdited && !badBasicDamage.load(badDamageDir, badDamageError) &&
@@ -634,18 +637,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     {
         InputState in;
         std::array<bool, kActionCount> raw{};
-        raw[static_cast<std::size_t>(Action::Melee)] = true;
+        raw[static_cast<std::size_t>(Action::BasicMagic)] = true;
         in.update(raw);
-        const bool pressed = in.pressed(Action::Melee) && in.held(Action::Melee);
+        const bool pressed = in.pressed(Action::BasicMagic) && in.held(Action::BasicMagic);
         in.update(raw);   // 同状态再次更新：边沿锁存不丢（高刷新率下本帧未跑 tick 也不丢点击）
-        const bool latched = in.pressed(Action::Melee);
+        const bool latched = in.pressed(Action::BasicMagic);
         in.consumeEdges();
-        const bool consumed = !in.pressed(Action::Melee) && in.held(Action::Melee);
-        raw[static_cast<std::size_t>(Action::Melee)] = false;
+        const bool consumed = !in.pressed(Action::BasicMagic) && in.held(Action::BasicMagic);
+        raw[static_cast<std::size_t>(Action::BasicMagic)] = false;
         in.update(raw);
-        const bool released = in.released(Action::Melee) && !in.held(Action::Melee);
+        const bool released = in.released(Action::BasicMagic) && !in.held(Action::BasicMagic);
         in.consumeEdges();
-        const bool releasedConsumed = !in.released(Action::Melee);
+        const bool releasedConsumed = !in.released(Action::BasicMagic);
         ch.check(pressed && latched && consumed && released && releasedConsumed,
                  "input: pressed latches across updates until consumed, released on key-up");
     }
@@ -967,7 +970,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                          fmt("targets=%.0f", static_cast<double>(spreadTargets)));
             }
             {
-                // 场景 C：强化通道（风）——宝珠门控 / 蓄力 1.2s / 25 tick / 3s 冷却 / 早松取消 / 目标去重
+                    // 场景 C：强化持续喷射（风，headless debug）——宝珠门控 / 满 1.2s 自动进 Channeling /
+                // 保持按住持续 2.5s（25 tick）/ 松开后冷却 3s / 早松取消 / 非连续目标单次去重
                 std::vector<ActorSpawn> spawns;
                 spawns.push_back(ActorSpawn{"ch_captain", "CaptainMessenger", "", glm::vec3(0.0f, 12.0f, 0.0f), 0.0f});
                 std::vector<ReactionTarget> targets;
@@ -988,36 +992,67 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 chan.debugGrantOrbs(1u);   // wind
                 chan.debugBeginCharge(Element::Wind);
                 const bool charging = chan.snapshot().player.castPhase == CastPhase::Charging;
-                for (int i = 0; i < 72; ++i) chan.tick(kStep, cin, query);   // 1.2s 蓄力
-                const bool charged = chan.snapshot().player.castPhase == CastPhase::Charging &&
-                                     chan.snapshot().player.chargeTime >= 1.19f;
-                chan.debugReleaseCharge();
+                for (int i = 0; i < 72; ++i) chan.tick(kStep, cin, query);   // 1.2s 蓄力满自动转 Channeling
+                const bool charged = chan.snapshot().player.castPhase == CastPhase::Channeling &&
+                                     chan.snapshot().player.chargeTime < 1.0e-4f;
                 const bool channeling = chan.snapshot().player.castPhase == CastPhase::Channeling;
                 int chargedHits = 0;
+                float channelTimeBeforeRelease = 0.0f;
                 std::vector<ReactionEvent> cevents;
+                int stagEvCount = 0;
                 for (int i = 0; i < 150; ++i) {
                     chan.tick(kStep, cin, query);
-                    for (const EnemyHitEvent& e : chan.drainEnemyHitEvents())
+                    for (const EnemyHitEvent& e : chan.drainEnemyHitEvents()) {
                         if (e.tier == CastTier::Charged) ++chargedHits;
+                        if (e.staggered) ++stagEvCount;
+                    }
                     for (const ReactionEvent& e : chan.drainReactionEvents()) cevents.push_back(e);
                 }
+                channelTimeBeforeRelease = chan.snapshot().player.channelTime;
+                const bool streamingBeforeRelease =
+                    chan.snapshot().player.castPhase == CastPhase::Channeling &&
+                    channelTimeBeforeRelease > 2.4f && chan.snapshot().player.cooldown <= 1.0e-4f;
+                chan.debugReleaseCharge();   // 松开右键：结束喷射并立即进入 3s 冷却
                 const float chHp = chan.actors().hp(0);
-                const bool channelDone =
-                    chargedHits >= 24 && chargedHits <= 25 &&
-                    std::fabs(chHp - (20.0f - chargedHits * 0.2f)) < 0.01f && chan.actors().staggered(0) &&
+                const bool cooldownOnRelease =
                     chan.snapshot().player.castPhase == CastPhase::Idle &&
-                    std::fabs(chan.snapshot().player.cooldownTotal - 3.0f) < 1.0e-4f &&
-                    chan.snapshot().player.cooldown <= 0.01f && cevents.size() == 1 &&
-                    cevents[0].action == "ring" && cevents[0].tier == CastTier::Charged;
+                    chan.snapshot().player.channelTime == 0.0f &&
+                    std::fabs(chan.snapshot().player.cooldown - 3.0f) < 1.0e-4f &&
+                    std::fabs(chan.snapshot().player.cooldownTotal - 3.0f) < 1.0e-4f;
                 for (int i = 0; i < 180; ++i) chan.tick(kStep, cin, query);   // 等 3s 冷却结束
+                const bool cooledDown = chan.snapshot().player.cooldown <= 0.01f;
+                const float exactCdBeforeDebugBegin = chan.snapshot().player.cooldown;
+                const bool staggerAppliedDuringStream = stagEvCount >= 15; // 循环硬直期间至少 15/25 tick 带硬直
+                const float stagAtRelease = stagEvCount > 0 ? 1.0f : 0.0f;
+                const bool streamHitsOk =
+                    chargedHits >= 24 && chargedHits <= 25 &&
+                    std::fabs(chHp - (20.0f - chargedHits * 0.2f)) < 0.01f && staggerAppliedDuringStream &&
+                    cevents.size() == 1 && cevents[0].action == "ring" &&
+                    cevents[0].tier == CastTier::Charged;
                 chan.debugBeginCharge(Element::Wind);
-                for (int i = 0; i < 30; ++i) chan.tick(kStep, cin, query);    // 0.5s 早松
+                const int phaseAfterDebugBegin = static_cast<int>(chan.snapshot().player.castPhase);
+                for (int i = 0; i < 30; ++i) chan.tick(kStep, cin, query);    // 0.5s 早松（未满 1.2s）
+                const bool stillChargingBeforeEarlyRelease =
+                    chan.snapshot().player.castPhase == CastPhase::Charging;
                 chan.debugReleaseCharge();
-                const bool earlyCancel = chan.snapshot().player.castPhase == CastPhase::Idle &&
+                const bool earlyCancel = stillChargingBeforeEarlyRelease &&
+                                         chan.snapshot().player.castPhase == CastPhase::Idle &&
                                          chan.snapshot().player.cooldown <= 0.001f;
-                ch.check(gated && charging && charged && channeling && channelDone && earlyCancel,
-                         "combat: charged channel needs orb, charges 1.2s, 25 ticks, cooldown from charge start (0 by channel end); early release cancels",
-                         fmt("hits=%.0f hp=%.3f", static_cast<double>(chargedHits), static_cast<double>(chHp)));
+                ch.check(gated && charging && charged && channeling && streamingBeforeRelease &&
+                             cooldownOnRelease && cooledDown && streamHitsOk && earlyCancel,
+                         "combat: G1 wind stream needs orb, auto-channels at 1.2s, ticks every 0.1s while held, release starts 3s cooldown; early release cancels",
+                         std::string("hits=") + std::to_string(chargedHits) +
+                             " hp=" + std::to_string(chHp) +
+                             " ct=" + std::to_string(channelTimeBeforeRelease) +
+                             " stagRel=" + std::to_string(stagAtRelease) +
+                             " stagEv=" + std::to_string(stagEvCount) +
+                             " cev=" + std::to_string(cevents.size()) +
+                             " early=" + std::to_string(earlyCancel ? 1 : 0) +
+                             " stillC=" + std::to_string(stillChargingBeforeEarlyRelease ? 1 : 0) +
+                             " cd=" + std::to_string(cooledDown ? 1 : 0) +
+                             " cdExact=" + std::to_string(exactCdBeforeDebugBegin) +
+                             " phAfterBegin=" + std::to_string(phaseAfterDebugBegin) +
+                             " dead=" + std::to_string(chan.snapshot().player.dead ? 1 : 0));
             }
             {
                 struct ChannelOutcome {
@@ -1047,7 +1082,6 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     combat.debugGrantOrbs(1u);
                     combat.debugBeginCharge(Element::Wind);
                     for (int i = 0; i < 72; ++i) combat.tick(kStep, input, losQuery);
-                    combat.debugReleaseCharge();
 
                     ChannelOutcome outcome;
                     for (int i = 0; i < 7; ++i) {
@@ -1057,6 +1091,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         for (const ReactionEvent& event : combat.drainReactionEvents())
                             if (event.tier == CastTier::Charged) ++outcome.targetHits;
                     }
+                    combat.debugReleaseCharge();
                     return outcome;
                 };
                 auto buildOccluder = [](CollisionWorld& collision, bool dynamic) {
@@ -1112,7 +1147,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 const bool rolling = p0.rolling && std::fabs(p0.rollTime - 0.4f) < 0.03f &&
                                      std::fabs(p0.rollDir.x - 1.0f) < 1.0e-3f &&
                                      std::fabs(p0.rollSpeed - 10.0f) < 1.0e-3f &&
-                                     std::fabs(p0.rollCooldown - 0.6f) < 0.03f;
+                                     std::fabs(p0.rollCooldown - 0.8f) < 0.03f;
                 solo.debugDamagePlayerHalf(2);   // 翻滚无敌：忽略
                 const bool dodge = solo.snapshot().player.hpHalf == 10;
                 raw[static_cast<std::size_t>(Action::Roll)] = false;
@@ -1389,12 +1424,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 ev.clear();
                 fireOne(c, Element::Wind, south, dirUp, ev);
                 const bool windBreaks = ev.size() == 1 && !ev[0].blocked && c.actors().staggered(0) &&
-                                        std::fabs(c.actors().hp(0) - 2.2f) < 1.0e-3f;
-                // 破盾（硬直）期间正面水弹不再被挡
+                                        std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f;
+                // 破盾（硬直）期间正面水弹不再被挡（水基础弹伤害 1.0：2.5 - 1.0 = 1.5）
                 ev.clear();
                 fireOne(c, Element::Water, south, dirUp, ev);
                 const bool openAfterBreak = ev.size() == 1 && !ev[0].blocked &&
-                                            std::fabs(c.actors().hp(0) - 1.2f) < 1.0e-3f && c.actors().wet(0);
+                                            std::fabs(c.actors().hp(0) - 1.5f) < 1.0e-3f && c.actors().wet(0);
                 ch.check(blockedWater && blockedFire && windBreaks && openAfterBreak,
                          "combat: Knight shield blocks front water/fire, wind breaks shield + staggers, then unblocked");
             }
@@ -2134,7 +2169,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 c.debugGrantOrbs(1u);
                 c.debugBeginCharge(Element::Wind);
                 for (int i = 0; i < 72; ++i) c.tick(kStep, cin, cq);
-                c.debugReleaseCharge();
+                const bool autoChanneling = c.snapshot().player.castPhase == CastPhase::Channeling;
                 int contEvents = 0, onceEvents = 0;
                 for (int i = 0; i < 150; ++i) {
                     c.tick(kStep, cin, cq);
@@ -2143,7 +2178,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         if (e.targetId == "t_once") ++onceEvents;
                     }
                 }
-                ch.check(contEvents >= 24 && contEvents <= 25 && onceEvents == 1,
+                const bool stillChanneling = c.snapshot().player.castPhase == CastPhase::Channeling;
+                c.debugReleaseCharge();
+                ch.check(autoChanneling && stillChanneling && contEvents >= 24 && contEvents <= 25 && onceEvents == 1,
                          "combat: continuous targets emit every 0.1s channel tick; normal targets fire once",
                          fmt("cont=%.0f once=%.0f", static_cast<double>(contEvents),
                              static_cast<double>(onceEvents)));
@@ -2343,7 +2380,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                     std::fabs(c.damageGateRemaining()) < 1.0e-4f;
                 c.setDamageGate(-1.0f);
                 fire(e4);
-                const bool gateOffOk = std::fabs(c.actors().hp(0) - 1.2f) < 1.0e-3f;
+                const bool gateOffOk = std::fabs(c.actors().hp(0) - 1.5f) < 1.0e-3f;   // G1 风基础弹伤害 0.5
                 ch.check(gateOk && gateOffOk,
                          "combat: damage gate caps HP damage (1.0 hearts) then blocks hits until disabled");
             }
@@ -3746,7 +3783,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 CombatQuery q;
                 chan.debugBeginCharge(Element::Fire);
                 for (int i = 0; i < 80; ++i) chan.tick(ks, cin2, q);
-                chan.debugReleaseCharge();
+                const bool ashStreaming = chan.snapshot().player.castPhase == CastPhase::Channeling;
                 int lightEv = 0;
                 bool wrongTier = false, wrongAction = false;
                 for (int i = 0; i < 160; ++i) {
@@ -3758,7 +3795,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         else ++lightEv;
                     }
                 }
-                ch.check(lightEv >= 20 && !wrongTier && !wrongAction,
+                chan.debugReleaseCharge();
+                ch.check(ashStreaming && lightEv >= 20 && !wrongTier && !wrongAction,
                          "combat: charged fire channel emits continuous sealed-lamp light reactions (Charged)",
                          fmt("events=%.0f wrong=%.0f", static_cast<double>(lightEv),
                              (wrongTier || wrongAction) ? 1.0 : 0.0));
@@ -4793,7 +4831,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("orb=%d cap=%d guard=%d", orbOk ? 1 : 0, capOk ? 1 : 0, guardOk ? 1 : 0));
     }
 
-    // ---- B6: 元素数值平衡（基础 DPS 差异 < 25%）与数值校验 ----
+    // ---- B6: G1 元素数值表（风基础低 DPS 强控制 / 水稳定单体 / 火爆发+DoT）与数值校验 ----
     {
         const SpellDef* sw = magic.findSpell("wind");
         const SpellDef* swa = magic.findSpell("water");
@@ -4803,11 +4841,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const float waterDps = swa ? swa->basic.damage / swa->basic.cooldown : 0.0f;
         const float fireDps = sf ? sf->basic.damage / sf->basic.cooldown + (bDef ? bDef->damagePerSecond : 0.0f)
                                  : 0.0f;
-        const float mn = std::min({windDps, waterDps, fireDps});
-        const float mx = std::max({windDps, waterDps, fireDps});
-        const bool dpsOk = mn > 0.0f && (mx - mn) / mn <= 0.25f;
-        const bool valuesOk = sw && swa && sf && std::fabs(sw->basic.damage - 0.8f) < 1.0e-5f &&
-                              std::fabs(sf->basic.cooldown - 0.7f) < 1.0e-5f &&
+        // G1 有意拉开基础弹纯伤害 DPS（风 1.0 < 水 1.67 < 火含灼烧），风靠 1.5s 硬直提供控制价值。
+        const bool dpsOk = windDps > 0.0f && windDps < waterDps && windDps < fireDps;
+        const bool valuesOk = sw && swa && sf && std::fabs(sw->basic.damage - 0.5f) < 1.0e-5f &&
+                              std::fabs(sw->basic.cooldown - 0.5f) < 1.0e-5f &&
+                              std::fabs(swa->basic.damage - 1.0f) < 1.0e-5f &&
+                              std::fabs(swa->basic.cooldown - 0.6f) < 1.0e-5f &&
+                              std::fabs(sf->basic.damage - 1.0f) < 1.0e-5f &&
+                              std::fabs(sf->basic.cooldown - 0.8f) < 1.0e-5f &&
+                              std::fabs(sw->charged.activeDuration - 8.0f) < 1.0e-5f &&
                               std::fabs(sw->charged.damagePerTick - 0.2f) < 1.0e-5f &&
                               std::fabs(swa->charged.damagePerTick - 0.25f) < 1.0e-5f &&
                               std::fabs(sf->charged.damagePerTick - 0.2f) < 1.0e-5f;
@@ -4819,7 +4861,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool enemyOk = kd && md && sd && ad && kd->hp == 3.0f &&
                              std::fabs(kd->ai.attackWindup - 0.7f) < 1.0e-5f &&
                              std::fabs(kd->ai.detectRadius - 12.0f) < 1.0e-5f &&
-                             std::fabs(pd.rollCooldown - 0.6f) < 1.0e-5f &&
+                             std::fabs(pd.rollCooldown - 0.8f) < 1.0e-5f &&
+                             std::fabs(pd.moveSpeed - 6.0f) < 1.0e-5f &&
                              md->hp == 16.0f && sd->hp == 16.0f && ad->hp == 16.0f &&
                              std::fabs(md->boss.rootExposureNeeded - 1.2f) < 1.0e-5f &&
                              std::fabs(sd->boss.rootExposureNeeded - 1.2f) < 1.0e-5f &&
@@ -4855,14 +4898,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const float kniW = killTime("Knight", 3.14159265f, Element::Wind);
         const float kniWa = killTime("Knight", 3.14159265f, Element::Water);
         const float kniF = killTime("Knight", 3.14159265f, Element::Fire);
-        auto spreadOk = [](float a, float b, float c) {
-            const float mn = std::min({a, b, c});
-            const float mx = std::max({a, b, c});
-            return mn > 0.0f && mn < 39.0f && (mx - mn) / mn <= 0.25f;
-        };
-        const bool actualOk = spreadOk(capW, capWa, capF) && spreadOk(kniW, kniWa, kniF);
+        auto ttkSane = [](float t) { return t > 0.2f && t < 35.0f; };
+        const bool actualOk = ttkSane(capW) && ttkSane(capWa) && ttkSane(capF) &&
+                              ttkSane(kniW) && ttkSane(kniWa) && ttkSane(kniF) &&
+                              capW > capWa && kniW > kniWa;
         ch.check(dpsOk && valuesOk && enemyOk && actualOk,
-                 "B6: basic DPS spread <=25% and actual kill time spread <=25% (Captain + back-facing Knight); balance data applied",
+                 "B6: G1 basic values (wind 0.5/0.5, water 1/0.6, fire 1/0.8), roll cd 0.8, all TTK <35s and wind pure-damage TTK > water",
                  fmtv("dps=%.2f/%.2f/%.2f cap=%.2f/%.2f/%.2f kni=%.2f/%.2f/%.2f ok=%d",
                       static_cast<double>(windDps), static_cast<double>(waterDps), static_cast<double>(fireDps),
                       static_cast<double>(capW), static_cast<double>(capWa), static_cast<double>(capF),
@@ -4930,7 +4971,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 chIn.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
                 chIn.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
                 for (int i = 0; i < 72; ++i) cc.tick(1.0f / 60.0f, chIn, cq);
-                cc.debugReleaseCharge();
+                const bool autoChanneling = cc.snapshot().player.castPhase == CastPhase::Channeling;
                 for (int i = 0; i < 150; ++i) {
                     const int ri = boss2.rootIndex();
                     const glm::vec3 tp = (ri == 1) ? r1.center : r0.center;
@@ -4947,8 +4988,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     boss2.tick(1.0f / 60.0f, cc, chIn.playerPos, true, aq);
                     boss2.drainEvents();
                 }
-                channelTwoOk = boss2.rootIndex() == 2 && boss2.rootHidden(0) && boss2.rootHidden(1) &&
-                               !boss2.rootHidden(2);
+                const bool streamedHeld = cc.snapshot().player.castPhase == CastPhase::Channeling;
+                cc.debugReleaseCharge();
+                channelTwoOk = autoChanneling && streamedHeld && boss2.rootIndex() == 2 &&
+                               boss2.rootHidden(0) && boss2.rootHidden(1) && !boss2.rootHidden(2);
                 // 破第三点 → 打开窗口；玩家贴近 boss2（0,12）站 4.5s 应吃到一次低频砸地并看到 RingBurst
                 for (int i = 0; i < 12; ++i) {
                     boss2.onRootReaction(boss2.rootIndex(), 0.1f);
@@ -5008,11 +5051,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("data=%d lock=%d", dataOk ? 1 : 0, lockOk ? 1 : 0));
     }
 
-    // ---- B8: 近战伤害上调（0.6）且对硬直目标 ×2 ----
+    // ---- B8: G1 基础魔法（左键按住自动连发、无近战硬直×2、风基础 0.5 伤害击杀 3 HP 背身 Knight） ----
     {
         std::vector<ActorSpawn> sp;
-        sp.push_back(ActorSpawn{"b8_cap", "CaptainMessenger", "wind", glm::vec3(0.0f, -1.5f, 0.0f),
-                                3.14159265f});
+        sp.push_back(ActorSpawn{"b8_cap", "CaptainMessenger", "wind", glm::vec3(0.0f, 6.0f, 0.0f), 0.0f});
         CombatRuntime c;
         c.loadScene({}, sp, combatData, magic);
         CombatQuery noQuery;
@@ -5023,54 +5065,82 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         base.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
         InputState in;
         std::array<bool, kActionCount> raw{};
-        raw[static_cast<std::size_t>(Action::Melee)] = true;
+        raw[static_cast<std::size_t>(Action::BasicMagic)] = true;
         in.update(raw);
         CombatTickInput ci = base;
         ci.input = &in;
         c.tick(1.0f / 60.0f, ci, noQuery);
+        raw[static_cast<std::size_t>(Action::BasicMagic)] = false;
+        in.update(raw);
         in.consumeEdges();
-        c.drainEnemyHitEvents();
+        bool hitOnce = false;
+        for (int i = 0; i < 60 && !hitOnce; ++i) {
+            c.tick(1.0f / 60.0f, ci, noQuery);
+            for (const EnemyHitEvent& e : c.drainEnemyHitEvents())
+                if (e.actorIndex == 0 && e.tier == CastTier::Basic) hitOnce = true;
+        }
         const float normalDmg = 20.0f - c.actors().hp(0);
-        // 硬直目标：×2
+        // 硬直目标：基础魔法不再有近战×2倍率，仍造成 0.5 伤害。
         CombatRuntime c2;
         c2.loadScene({}, sp, combatData, magic);
         if (const ElementStatusDef* st = magic.findStatus("wind_stagger")) c2.actors().applyStatus(0, *st);
         InputState in2;
         std::array<bool, kActionCount> raw2{};
-        raw2[static_cast<std::size_t>(Action::Melee)] = true;
+        raw2[static_cast<std::size_t>(Action::BasicMagic)] = true;
         in2.update(raw2);
         CombatTickInput ci2 = base;
         ci2.input = &in2;
         c2.tick(1.0f / 60.0f, ci2, noQuery);
+        raw2[static_cast<std::size_t>(Action::BasicMagic)] = false;
+        in2.update(raw2);
         in2.consumeEdges();
-        c2.drainEnemyHitEvents();
+        for (int i = 0; i < 60; ++i) {
+            c2.tick(1.0f / 60.0f, ci2, noQuery);
+            c2.drainEnemyHitEvents();
+            if (c2.actors().hp(0) < 20.0f) break;
+        }
         const float staggerDmg = 20.0f - c2.actors().hp(0);
-        // Knight 背身（yaw=0 面向 -Y，玩家在其北侧）三段连招：1.2 + 1.2 + 1.92 = 4.32 >= 3 HP 击杀。
+        // Knight 背身（yaw=pi 面向 +Y 背离玩家）：左键全程按住，每 0.5s 冷却结束自动补下一发，0.5×6=3 HP 击杀。
         std::vector<ActorSpawn> ksp;
-        ksp.push_back(ActorSpawn{"b8_knight", "Knight", "wind", glm::vec3(0.0f, -1.5f, 0.0f), 0.0f});
+        ksp.push_back(ActorSpawn{"b8_knight", "Knight", "wind", glm::vec3(0.0f, 6.0f, 0.0f),
+                                 3.14159265f});
         CombatRuntime ck;
         ck.loadScene({}, ksp, combatData, magic);
         InputState ink;
         std::array<bool, kActionCount> rawk{};
+        rawk[static_cast<std::size_t>(Action::BasicMagic)] = true;
         CombatTickInput cik = base;
         cik.input = &ink;
-        for (int i = 0; i < 3; ++i) {
-            rawk[static_cast<std::size_t>(Action::Melee)] = true;
+        int shots = 0;
+        int minShotGapTicks = 9999;
+        int lastShotTick = -1;
+        int killTick = -1;
+        for (int i = 0; i < 240; ++i) {
+            const float cdBefore = ck.snapshot().player.cooldown;
             ink.update(rawk);
             ck.tick(1.0f / 60.0f, cik, noQuery);
             ink.consumeEdges();
-            rawk[static_cast<std::size_t>(Action::Melee)] = false;
-            ink.update(rawk);
-            ck.tick(1.0f / 60.0f, cik, noQuery);
-            ink.consumeEdges();
+            const float cdAfter = ck.snapshot().player.cooldown;
+            if (cdAfter > cdBefore - (1.0f / 60.0f) + 0.05f) {
+                ++shots;
+                if (lastShotTick >= 0) minShotGapTicks = std::min(minShotGapTicks, i - lastShotTick);
+                lastShotTick = i;
+            }
             ck.drainEnemyHitEvents();
+            ck.drainProjectileImpactEvents();
+            if (!ck.actors().alive(0)) {
+                killTick = i;
+                break;
+            }
         }
-        const bool comboKills = !ck.actors().alive(0);
-        const bool ok = std::fabs(normalDmg - 0.6f) < 1.0e-3f &&
-                        std::fabs(staggerDmg - 1.2f) < 1.0e-3f && comboKills;
-        ch.check(ok, "B8: melee scale 0.6, x2 on staggered/back target, and 3-hit back combo kills Knight (3 HP)",
-                 fmtv("normal=%.2f stagger=%.2f comboKill=%d", static_cast<double>(normalDmg),
-                      static_cast<double>(staggerDmg), comboKills ? 1 : 0));
+        const bool comboKills = killTick >= 0 && !ck.actors().alive(0);
+        const bool spacingOk = shots >= 6 && shots <= 10 && minShotGapTicks >= 28;
+        const bool ok = std::fabs(normalDmg - 0.5f) < 1.0e-3f &&
+                        std::fabs(staggerDmg - 0.5f) < 1.0e-3f && comboKills && spacingOk;
+        ch.check(ok, "B8: G1 LMB wind basic 0.5 dmg (no stagger x2), hold-to-auto-cast on 0.5s cooldown kills back Knight",
+                 fmtv("normal=%.2f stagger=%.2f shots=%d minGap=%d killTick=%d",
+                      static_cast<double>(normalDmg), static_cast<double>(staggerDmg),
+                      shots, minShotGapTicks, killTick));
     }
 
     // ---- B10: Boss 动作 windup 与 glb clip 前摇对齐（差 <=0.15s；磨盘 roll 1.2/0.8） ----
@@ -5112,6 +5182,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
 
     // ---- B11: 强化通道目标吸附（+10°）与反应目标半径判定 ----
     {
+        bool b11AllChanneling = true;
         auto channelHits = [&](Element el, float angleDeg, float dist, float halfExtent, unsigned orbMask) -> int {
             std::vector<ReactionTarget> tg;
             ReactionTarget rt;
@@ -5132,13 +5203,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             ci.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
             CombatQuery cq;
             for (int i = 0; i < 72; ++i) c.tick(1.0f / 60.0f, ci, cq);
-            c.debugReleaseCharge();
+            b11AllChanneling = b11AllChanneling && (c.snapshot().player.castPhase == CastPhase::Channeling);
             int events = 0;
             for (int i = 0; i < 150; ++i) {
                 c.tick(1.0f / 60.0f, ci, cq);
                 for (const ReactionEvent& ev : c.drainReactionEvents())
                     if (ev.targetId == "b11_bell") ++events;
             }
+            b11AllChanneling = b11AllChanneling && (c.snapshot().player.castPhase == CastPhase::Channeling);
+            c.debugReleaseCharge();
             return events;
         };
         // 风锥半角 17.5°：22° 目标靠 +10° 吸附命中；35° 不吸附。
@@ -5151,8 +5224,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const int edgeHit = channelHits(Element::Water, 26.0f, 4.0f, 1.0f, 2u);
         // 有限锥末端反例：水射程 14m，目标 15.5m/22°（吸附锥内）/半径 1m，球未接触端盖 → 不命中。
         const int endMiss = channelHits(Element::Water, 22.0f, 15.5f, 1.0f, 2u);
-        const bool ok = assistHit > 0 && assistMiss == 0 && radiusHit > 0 && radiusMiss == 0 && edgeHit > 0 &&
-                        endMiss == 0;
+        const bool ok = b11AllChanneling && assistHit > 0 && assistMiss == 0 && radiusHit > 0 &&
+                        radiusMiss == 0 && edgeHit > 0 && endMiss == 0;
         ch.check(ok, "B11: charged channel aim-assists +10deg, half-extent cone-edge intersection, finite cone end cap respected",
                  fmtv("assist=%d/%d radius=%d/%d edge=%d endMiss=%d", assistHit, assistMiss, radiusHit,
                       radiusMiss, edgeHit, endMiss));
@@ -5180,13 +5253,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       blockedHeld ? 1 : 0, autoReleased ? 1 : 0));
     }
 
-    // ---- C6: 玩家默认移速 7.5 m/s ----
+    // ---- C6: 玩家默认移速 6.0 m/s（G1） ----
     {
         PlayerController pc;
         std::string perr;
         const glm::vec3 sp(0.0f, 0.0f, terrain.heightAt(0.0f, 0.0f));
         const bool initOk = pc.init(terrain, sp, perr);
-        const bool speedCfgOk = initOk && std::fabs(pc.config().moveSpeed - 7.5f) < 1.0e-5f;
+        const bool speedCfgOk = initOk && std::fabs(pc.config().moveSpeed - 6.0f) < 1.0e-5f;
         const glm::vec3 startPos = pc.state().pos;
         for (int i = 0; i < 60 && initOk; ++i) {
             PlayerInput in;
@@ -5196,8 +5269,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const glm::vec3 after = pc.state().pos;
         const float walked = std::sqrt((after.x - startPos.x) * (after.x - startPos.x) +
                                        (after.y - startPos.y) * (after.y - startPos.y));
-        ch.check(speedCfgOk && walked > 6.8f && walked < 7.6f,
-                 "C6: default player move speed 7.5 m/s (walks ~6.9m in 1s with acceleration)",
+        ch.check(speedCfgOk && walked > 5.4f && walked < 5.9f,
+                 "C6: G1 default player move speed 6.0 m/s (walks ~5.7m in 1s with acceleration)",
                  fmtv("cfg=%.2f walked=%.2f", static_cast<double>(pc.config().moveSpeed),
                       static_cast<double>(walked)));
     }
@@ -6071,8 +6144,6 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     CombatQuery cq;
                     InputState in;
                     std::array<bool, kActionCount> raw{};
-                    bool magicHeld = false;
-                    int pressTicks = 0;
                     int aiHits = 0;
                     for (int step = 0; step < 60 * 60 && ok; ++step) {
                         if (c.actors().aliveCount() == 0 || c.snapshot().player.dead) break;
@@ -6105,11 +6176,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 moveDir = -glm::vec2(ppos.x, ppos.y) / pl;
                             }
                         }
-                        const bool canCast = nearest >= 0 && c.snapshot().player.castPhase == CastPhase::Idle &&
-                                             c.snapshot().player.cooldown <= 0.0f;
-                        if (magicHeld && pressTicks == 1) { magicHeld = false; pressTicks = 0; }
-                        else if (!magicHeld && canCast) { magicHeld = true; pressTicks = 1; }
-                        raw[static_cast<size_t>(Action::Magic)] = magicHeld;
+                        // G1 左键基础风弹按住自动按冷却连发：风系 Shade 1 发、无盾背/正面 Knight 吃 0.5 伤害 + 硬直。
+                        raw[static_cast<size_t>(Action::BasicMagic)] = nearest >= 0 && !c.snapshot().player.dead;
                         in.update(raw);
                         PlayerInput pin;
                         pin.move = moveDir;
@@ -6134,7 +6202,6 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         c.drainReactionEvents();
                         c.drainEnemyHitEvents();
                         c.drainProjectileImpactEvents();
-                        c.drainMeleeSwingEvents();
                         minionTime += kDt;
                     }
                     f2 = ok && c.actors().aliveCount() == 0 && !c.snapshot().player.dead;
@@ -6191,12 +6258,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             c.tick(kDt, ci, cq);
                             c.drainReactionEvents();
                         }
-                        raw[static_cast<size_t>(Action::Magic)] = true;
+                        raw[static_cast<size_t>(Action::BasicMagic)] = true;
                         in.update(raw);
                         ci.input = &in;
                         c.tick(kDt, ci, cq);
                         in.consumeEdges();
-                        raw[static_cast<size_t>(Action::Magic)] = false;
+                        raw[static_cast<size_t>(Action::BasicMagic)] = false;
                         in.update(raw);
                         ci.input = &in;
                         bool got = false;
@@ -6221,7 +6288,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                        bellGot, bellProj, pr.sequenceIndex("S4_bell_gate"), flowPuzzleOk ? 1 : 0);
                 }
 
-                // 4) S4 队长信使长：真实 InputState 风弹 + BossRuntime → Defeat → 取宝珠。
+                // 4) S4 队长信使长：真实 InputState 左键基础水弹（1.0 伤害 / 0.6s 冷却）+ BossRuntime → Defeat → 取宝珠。
                 if (f3) {
                     const EnemyDef* capDef = combatData.findEnemy("CaptainMessenger");
                     if (capDef && capDef->boss.defined) {
@@ -6274,8 +6341,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         CombatQuery cq;
                         InputState in;
                         std::array<bool, kActionCount> raw{};
-                        bool magicHeld = false;
-                        int pressTicks = 0;
+                        bool elementPicked = false;
                         bool defeated = false;
                         for (int step = 0; step < 60 * 90 && ok; ++step) {
                             if (c.snapshot().player.dead || boss.defeated()) break;
@@ -6307,11 +6373,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 glm::vec2 to = desired - pxy;
                                 if (glm::length(to) > 0.05f) moveDir = to / glm::length(to);
                             }
-                            const bool canCast = target >= 0 && c.snapshot().player.castPhase == CastPhase::Idle &&
-                                                 c.snapshot().player.cooldown <= 0.0f;
-                            if (magicHeld && pressTicks == 1) { magicHeld = false; pressTicks = 0; }
-                            else if (!magicHeld && canCast) { magicHeld = true; pressTicks = 1; }
-                            raw[static_cast<size_t>(Action::Magic)] = magicHeld;
+                            if (!elementPicked && c.snapshot().player.castPhase == CastPhase::Idle) {
+                                elementPicked = c.selectElement(Element::Water);
+                            }
+                            raw[static_cast<size_t>(Action::BasicMagic)] =
+                                target >= 0 && !c.snapshot().player.dead;
                             in.update(raw);
                             PlayerInput pin;
                             pin.move = moveDir;
@@ -6333,7 +6399,6 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             c.drainReactionEvents();
                             c.drainEnemyHitEvents();
                             c.drainProjectileImpactEvents();
-                            c.drainMeleeSwingEvents();
                             captainTime += kDt;
                         }
                         if (c.snapshot().player.dead) ++deaths;
@@ -6400,12 +6465,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 c.tick(kDt, ci, cq);
                                 c.drainReactionEvents();
                             }
-                            raw[static_cast<size_t>(Action::Magic)] = true;
+                            raw[static_cast<size_t>(Action::BasicMagic)] = true;
                             in.update(raw);
                             ci.input = &in;
                             c.tick(kDt, ci, cq);
                             in.consumeEdges();
-                            raw[static_cast<size_t>(Action::Magic)] = false;
+                            raw[static_cast<size_t>(Action::BasicMagic)] = false;
                             in.update(raw);
                             ci.input = &in;
                             for (int t = 0; t < 90; ++t) {
@@ -6432,7 +6497,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                        doorOk ? 1 : 0, chainOk ? 1 : 0);
                 }
 
-                // 6) S1 老磨盘：真实强化风通道（InputState 长按蓄力）破根须 → 窗口输出 → 击败 flag。
+                // 6) S1 老磨盘：右键 ChargedMagic 长按蓄力 1.2s 自动转持续风喷射破根须 → 松开右键结束后窗口期左键水基础弹输出 → 击败 flag。
                 if (f5) {
                     const EnemyDef* millDef = combatData.findEnemy("Millstone");
                     if (millDef && millDef->boss.defined) {
@@ -6513,8 +6578,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         CombatQuery cq;
                         InputState in;
                         std::array<bool, kActionCount> raw{};
-                        int holdTicks = 0;
-                        bool holding = false;
+                        bool holding = false;   // 右键是否按住（ChargedMagic）
+                        bool sawChanneling = false;
                         bool defeat = false;
                         bool firstWindow = false;
                         for (int step = 0; step < 60 * 240 && ok; ++step) {
@@ -6545,14 +6610,23 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             glm::vec3 aimDir = targetPos - origin;
                             const float dl = glm::length(aimDir);
                             if (dl > 1.0e-4f) aimDir /= dl;
-                            const bool canStartCharge = c.snapshot().player.castPhase == CastPhase::Idle &&
-                                                        c.snapshot().player.cooldown <= 0.0f;
-                            if (!holding && canStartCharge) { holding = true; holdTicks = 0; }
+                            const CastPhase phaseNow = c.snapshot().player.castPhase;
+                            if (phaseNow == CastPhase::Channeling) sawChanneling = true;
+                            // G1 右键持续按住：护盾期按住右键经历 Charging → Channeling 一直喷射；
+                            // 根须破完进入窗口（或 8s 安全上限自动收束回 Idle）即松开右键结束喷射。
                             if (holding) {
-                                ++holdTicks;
-                                if (holdTicks >= 74) holding = false;   // 松开 → Channeling（1.2s + 1 tick）
+                                if (!boss.shieldWashing() || phaseNow == CastPhase::Idle) holding = false;
+                            } else if (boss.shieldWashing() && phaseNow == CastPhase::Idle &&
+                                       c.snapshot().player.cooldown <= 0.0f) {
+                                c.selectElement(Element::Wind);
+                                holding = true;
                             }
-                            raw[static_cast<size_t>(Action::Magic)] = holding;
+                            if (!holding && !boss.shieldWashing() && phaseNow == CastPhase::Idle)
+                                c.selectElement(Element::Water);
+                            raw[static_cast<size_t>(Action::ChargedMagic)] = holding;
+                            raw[static_cast<size_t>(Action::BasicMagic)] =
+                                !holding && !boss.shieldWashing() &&
+                                phaseNow == CastPhase::Idle && !c.snapshot().player.dead;
                             in.update(raw);
                             PlayerInput pin;
                             pin.move = moveDir;
@@ -6583,7 +6657,6 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             }
                             c.drainEnemyHitEvents();
                             c.drainProjectileImpactEvents();
-                            c.drainMeleeSwingEvents();
                             millstoneTime += kDt;
                         }
                         // Outro：endCinematic 已清空 → Liberate 4.5s 后 Done。
@@ -6603,7 +6676,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                             flowSess.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S1_millstone", 1.0f, 0.0f});
                         }
                         const bool cleanOk = flagOk && flowSess.buildingClean(0);
-                        f5 = f5 && flagOk && cleanOk && firstWindow;
+                        f5 = f5 && flagOk && cleanOk && firstWindow && sawChanneling;
                         flowDetail += fmtv("millstone=%d(defeat=%d,win=%d,clean=%d,t=%.1fs) ",
                                            (flagOk && cleanOk) ? 1 : 0, defeat ? 1 : 0, firstWindow ? 1 : 0,
                                            cleanOk ? 1 : 0, static_cast<double>(millstoneTime));
@@ -7978,57 +8051,53 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     }
 
     // =====================================================================
-    // P1：输入重映射、右键手势、左键三段物理近战与击退
+    // P1：G1 基础魔法（左键 BasicMagic 连发）与强化魔法（右键 ChargedMagic 蓄力→持续喷射）
     // =====================================================================
     {
-        const float kPiF = 3.14159265359f;
-        const MeleeDef& md = combatData.player().melee;
-        const bool meleeDefaultsOk =
-            std::fabs(md.range - 2.2f) < 1.0e-4f && std::fabs(md.arcAngleDeg - 120.0f) < 1.0e-3f &&
-            std::fabs(md.comboWindow - 0.45f) < 1.0e-5f &&
-            std::fabs(md.baseDamageScaleVsFireBasic - 0.6f) < 1.0e-5f &&
-            std::fabs(md.finisherMultiplier - 1.6f) < 1.0e-5f &&
-            std::fabs(md.finisherKnockbackMultiplier - 1.5f) < 1.0e-5f &&
-            std::fabs(md.hitStopSeconds[0] - 0.06f) < 1.0e-5f &&
-            std::fabs(md.hitStopSeconds[1] - 0.06f) < 1.0e-5f &&
-            std::fabs(md.hitStopSeconds[2] - 0.09f) < 1.0e-5f;
-        // 负向数据校验：melee 非法取值 / hitStopSeconds 长度错误必须拒绝。
+        const PlayerDef& pd = combatData.player();
+        const bool playerValuesOk =
+            std::fabs(pd.moveSpeed - 6.0f) < 1.0e-5f && std::fabs(pd.rollCooldown - 0.8f) < 1.0e-5f &&
+            pd.maxHpHalf == 10 && std::fabs(pd.hurtInvulnerable - 1.0f) < 1.0e-5f &&
+            std::fabs(pd.rollDistance - 4.0f) < 1.0e-5f && std::fabs(pd.rollDuration - 0.4f) < 1.0e-5f &&
+            std::fabs(pd.rollInvulnerable - 0.4f) < 1.0e-5f;
+        std::ifstream playerRawIn(dataDir / "player.json");
+        std::ostringstream playerRawSs;
+        playerRawSs << playerRawIn.rdbuf();
+        const std::string playerRaw = playerRawSs.str();
+        const bool meleeRemovedFromJson =
+            !playerRaw.empty() && playerRaw.find("\"melee\"") == std::string::npos;
+
+        // 负向数据校验：moveSpeed <= 0 / roll.cooldown <= 0 / maxHpHalf 奇数 / 缺失 moveSpeed 必须拒绝。
         const std::filesystem::path p1Dir = std::filesystem::temp_directory_path() /
                                             "threetower_p1_selftest";
         std::error_code p1ec;
         std::filesystem::remove_all(p1Dir, p1ec);
         std::filesystem::create_directories(p1Dir, p1ec);
-        bool badMeleeRejected = false;
-        bool badHitStopRejected = false;
-        {
-            std::filesystem::copy_file(dataDir / "enemies.json", p1Dir / "enemies.json",
-                                       std::filesystem::copy_options::overwrite_existing, p1ec);
-            std::filesystem::copy_file(dataDir / "targets.json", p1Dir / "targets.json",
-                                       std::filesystem::copy_options::overwrite_existing, p1ec);
+        std::filesystem::copy_file(dataDir / "enemies.json", p1Dir / "enemies.json",
+                                   std::filesystem::copy_options::overwrite_existing, p1ec);
+        std::filesystem::copy_file(dataDir / "targets.json", p1Dir / "targets.json",
+                                   std::filesystem::copy_options::overwrite_existing, p1ec);
+        auto badPlayerJson = [&](const char* from, const char* to) -> bool {
+            p1ec.clear();
             std::filesystem::copy_file(dataDir / "player.json", p1Dir / "player.json",
                                        std::filesystem::copy_options::overwrite_existing, p1ec);
-            const bool m1 = replaceFileTextOnce(p1Dir / "player.json", "\"arcAngleDeg\": 120.0",
-                                                "\"arcAngleDeg\": -5.0");
+            if (p1ec) return false;
+            if (!replaceFileTextOnce(p1Dir / "player.json", from, to)) return false;
             CombatData bad;
             std::string berr;
-            badMeleeRejected = m1 && !bad.load(p1Dir, magic, berr) && !berr.empty();
-            std::filesystem::copy_file(dataDir / "player.json", p1Dir / "player.json",
-                                       std::filesystem::copy_options::overwrite_existing, p1ec);
-            const bool m2 = replaceFileTextOnce(p1Dir / "player.json",
-                                                "\"hitStopSeconds\": [0.06, 0.06, 0.09]",
-                                                "\"hitStopSeconds\": [0.06, 0.06]");
-            CombatData bad2;
-            std::string berr2;
-            badHitStopRejected = m2 && !bad2.load(p1Dir, magic, berr2) && !berr2.empty();
-            std::filesystem::remove_all(p1Dir, p1ec);
-        }
-        ch.check(meleeDefaultsOk && badMeleeRejected && badHitStopRejected,
-                 "P1: player.json melee values validated and invalid melee/hitStopSeconds rejected",
-                 fmtv("defaults=%d badArc=%d badStops=%d", meleeDefaultsOk ? 1 : 0, badMeleeRejected ? 1 : 0,
-                      badHitStopRejected ? 1 : 0));
-
-        const float kFireBasicDamage = 1.0f;
-        const float kMeleeDmg = kFireBasicDamage * md.baseDamageScaleVsFireBasic;
+            return !bad.load(p1Dir, magic, berr) && !berr.empty();
+        };
+        const bool badMoveSpeedRejected = badPlayerJson("\"moveSpeed\": 6.0", "\"moveSpeed\": 0.0");
+        const bool badRollCdRejected = badPlayerJson("\"cooldown\": 0.8", "\"cooldown\": -0.5");
+        const bool badHalfHpRejected = badPlayerJson("\"maxHpHalf\": 10", "\"maxHpHalf\": 9");
+        const bool missingMoveSpeedRejected = badPlayerJson("\"moveSpeed\": 6.0,", "");
+        std::filesystem::remove_all(p1Dir, p1ec);
+        ch.check(playerValuesOk && meleeRemovedFromJson && badMoveSpeedRejected && badRollCdRejected &&
+                     badHalfHpRejected && missingMoveSpeedRejected,
+                 "P1/G1: player.json removes melee and validates moveSpeed=6, rollCooldown=0.8, maxHpHalf=10 and bad values",
+                 fmtv("vals=%d noMelee=%d ms=%d rcd=%d half=%d miss=%d", playerValuesOk ? 1 : 0,
+                      meleeRemovedFromJson ? 1 : 0, badMoveSpeedRejected ? 1 : 0, badRollCdRejected ? 1 : 0,
+                      badHalfHpRejected ? 1 : 0, missingMoveSpeedRejected ? 1 : 0));
 
         auto makeBase = []() {
             CombatTickInput b;
@@ -8040,8 +8109,37 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             return b;
         };
         CombatQuery noQuery;
+        // 总发射基础弹数 = 已终结弹体事件数 + 当前存活弹体数（与目标/射程无关的守恒恒等式）。
+        auto totalBasics = [](CombatRuntime& c, int& impactCounter) -> int {
+            impactCounter += static_cast<int>(c.drainProjectileImpactEvents().size());
+            return impactCounter + static_cast<int>(c.snapshot().projectiles.size());
+        };
+        // 用真实 InputState 左键点射一发，并继续跑到本次基础冷却结束（65 tick > 最大 0.8s），返回本次敌人受击事件。
+        auto fireBasicOnce = [&](CombatRuntime& c, Element el,
+                                 const CombatQuery* query = nullptr) -> std::vector<EnemyHitEvent> {
+            c.selectElement(el);
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::BasicMagic)] = true;
+            in.update(raw);
+            CombatTickInput ci = makeBase();
+            ci.input = &in;
+            const CombatQuery& cq = query ? *query : noQuery;
+            std::vector<EnemyHitEvent> out;
+            c.tick(kStep, ci, cq);
+            in.consumeEdges();
+            for (const EnemyHitEvent& e : c.drainEnemyHitEvents()) out.push_back(e);
+            raw[static_cast<std::size_t>(Action::BasicMagic)] = false;
+            in.update(raw);
+            for (int i = 0; i < 64; ++i) {
+                c.tick(kStep, ci, cq);
+                in.consumeEdges();
+                for (const EnemyHitEvent& e : c.drainEnemyHitEvents()) out.push_back(e);
+            }
+            return out;
+        };
 
-        // 1) C3 按下即发：按下 1 帧内生成基础弹体；按住不补发；释放只结束手势。
+        // 1) G1 左键按下即发基础弹：1 帧内出 1 颗弹体并进入 0.5s 冷却；0.35s 内按住不补发；松开不额外发弹。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
@@ -8052,218 +8150,277 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 raw[static_cast<std::size_t>(a)] = down;
                 in.update(raw);
             };
-            setKey(Action::Magic, true);
+            int impacts = 0;
+            setKey(Action::BasicMagic, true);
             CombatTickInput ci = base;
             ci.input = &in;
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool firedOnPress = c.snapshot().projectiles.size() == 1 && c.magicGesturePending() &&
+            const bool firedOnPress = c.snapshot().projectiles.size() == 1 &&
+                                      c.snapshot().projectiles[0].element == Element::Wind &&
                                       c.snapshot().player.castPhase == CastPhase::Idle &&
-                                      c.snapshot().player.cooldown > 0.0f;
-            for (int i = 0; i < 30; ++i) {
+                                      !c.magicGesturePending() &&
+                                      std::fabs(c.snapshot().player.cooldown - 0.5f) < 1.0e-4f &&
+                                      std::fabs(c.snapshot().player.cooldownTotal - 0.5f) < 1.0e-4f;
+            for (int i = 0; i < 20; ++i) {   // 累计 21 tick = 0.35s < 0.5s 冷却
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
             }
-            const bool heldNoExtra = c.magicGesturePending() && c.snapshot().projectiles.size() <= 1 &&
-                                     c.snapshot().player.castPhase == CastPhase::Idle;
-            setKey(Action::Magic, false);
-            ci.input = &in;
+            const bool heldNoExtra = totalBasics(c, impacts) == 1 &&
+                                     c.snapshot().player.castPhase == CastPhase::Idle &&
+                                     c.snapshot().player.cooldown > 0.05f;
+            setKey(Action::BasicMagic, false);
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool releasedOne = c.snapshot().projectiles.size() <= 1 && !c.magicGesturePending() &&
+            const bool releasedOne = totalBasics(c, impacts) == 1 &&
                                      c.snapshot().player.castPhase == CastPhase::Idle;
             ch.check(firedOnPress && heldNoExtra && releasedOne,
-                     "C3: RMB press fires one basic projectile within 1 tick (no release delay); release fires nothing extra",
-                     fmtv("press=%d held=%d release=%d", firedOnPress ? 1 : 0, heldNoExtra ? 1 : 0,
-                          releasedOne ? 1 : 0));
+                     "G1/C3: LMB press fires 1 wind basic within 1 tick into 0.5s cooldown; holding <0.5s or releasing fires no extra",
+                     fmtv("press=%d held=%d release=%d emitted=%d cd=%.3f", firedOnPress ? 1 : 0,
+                          heldNoExtra ? 1 : 0, releasedOne ? 1 : 0, totalBasics(c, impacts),
+                          static_cast<double>(c.snapshot().player.cooldown)));
         }
 
-        // 2) 长按蓄力门槛：有宝珠按住 >=0.25s 进入 Charging；未蓄满松开取消（不补发基础弹）。
+        // 2) 右键按住立即进入 Charging（不再等 0.25s、按下不发基础弹）；按住 0.6s 提前松开取消且无冷却、零弹体。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
-            c.debugGrantOrbs(1u);   // 风之宝珠
             CombatTickInput base = makeBase();
+            base.orbMask = 1u;   // 风之宝珠
             InputState in;
             std::array<bool, kActionCount> raw{};
-            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = true;
             in.update(raw);
             CombatTickInput ci = base;
             ci.input = &in;
-            c.tick(kStep, ci, noQuery);   // press
+            int impacts = 0;
+            c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            int heldTicks = 1;
-            while (c.snapshot().player.castPhase == CastPhase::Idle && heldTicks < 90) {
+            const bool enteredImmediate = c.snapshot().player.castPhase == CastPhase::Charging &&
+                                          c.magicGesturePending() &&
+                                          std::fabs(c.snapshot().player.chargeTime) < 1.0e-4f &&
+                                          totalBasics(c, impacts) == 0;
+            for (int i = 0; i < 35; ++i) {   // 累计 36 tick = 0.6s 墙钟，已累加 35 tick 蓄力时间
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
-                ++heldTicks;
             }
-            const bool enteredCharge = c.snapshot().player.castPhase == CastPhase::Charging;
-            const bool chargeStartTimely = heldTicks >= 14 && heldTicks <= 18;   // 0.25s ≈ 15 ticks
-            // 未蓄满松开：取消回 Idle，不进入 Channeling，不额外补发弹体。
-            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            const float ct = c.snapshot().player.chargeTime;
+            const bool stillCharging06 = c.snapshot().player.castPhase == CastPhase::Charging &&
+                                         ct > 0.45f && ct < 0.7f && totalBasics(c, impacts) == 0;
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = false;
             in.update(raw);
-            ci.input = &in;
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
             const bool earlyCancel = c.snapshot().player.castPhase == CastPhase::Idle &&
-                                     !c.magicGesturePending() && c.snapshot().projectiles.size() <= 1;
-            ch.check(enteredCharge && chargeStartTimely && earlyCancel,
-                     "C3: RMB hold with orb enters Charging at 0.25s; releasing before full charge cancels without extra basic",
-                     fmtv("ticks=%d charge=%d cancel=%d", heldTicks, enteredCharge ? 1 : 0,
-                          earlyCancel ? 1 : 0));
+                                     c.snapshot().player.chargeTime == 0.0f &&
+                                     c.snapshot().player.channelTime == 0.0f &&
+                                     c.snapshot().player.cooldown == 0.0f &&
+                                     totalBasics(c, impacts) == 0;
+            ch.check(enteredImmediate && stillCharging06 && earlyCancel,
+                     "G1: RMB with orb enters Charging on press tick (no 0.25s/basic); release at 0.6s cancels with 0 cd and 0 projectiles",
+                     fmtv("enter=%d ct=%.3f cancel=%d cd=%.3f", enteredImmediate ? 1 : 0,
+                          static_cast<double>(ct), earlyCancel ? 1 : 0,
+                          static_cast<double>(c.snapshot().player.cooldown)));
         }
 
-        // 3) 蓄满释放：按住到 chargeTime 满 → 松开进入 Channeling，全程只发过按下时的 1 发基础弹。
-        {
-            CombatRuntime c;
-            c.loadScene({}, {}, combatData, magic);
-            c.debugGrantOrbs(1u);
-            CombatTickInput base = makeBase();
-            InputState in;
-            std::array<bool, kActionCount> raw{};
-            raw[static_cast<std::size_t>(Action::Magic)] = true;
-            in.update(raw);
-            CombatTickInput ci = base;
-            ci.input = &in;
-            c.tick(kStep, ci, noQuery);
-            in.consumeEdges();
-            bool sawCharging = false;
-            int maxProj = static_cast<int>(c.snapshot().projectiles.size());
-            for (int i = 0; i < 120; ++i) {
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-                maxProj = std::max(maxProj, static_cast<int>(c.snapshot().projectiles.size()));
-                sawCharging = sawCharging || c.snapshot().player.castPhase == CastPhase::Charging;
-                if (c.snapshot().player.castPhase == CastPhase::Charging &&
-                    c.snapshot().player.chargeTime >= 1.2f - 1.0e-4f) {
-                    break;
-                }
-            }
-            const bool fullCharge = sawCharging && c.snapshot().player.castPhase == CastPhase::Charging &&
-                                    c.snapshot().player.chargeTime >= 1.2f - 1.0e-4f;
-            raw[static_cast<std::size_t>(Action::Magic)] = false;
-            in.update(raw);
-            ci.input = &in;
-            c.tick(kStep, ci, noQuery);
-            in.consumeEdges();
-            const bool channeling = c.snapshot().player.castPhase == CastPhase::Channeling;
-            for (int i = 0; i < 160; ++i) {
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-            }
-            const bool ended = c.snapshot().player.castPhase == CastPhase::Idle &&
-                               std::fabs(c.snapshot().player.cooldownTotal - 3.0f) < 1.0e-4f &&
-                               c.snapshot().player.cooldown <= 0.01f;   // B7：冷却从蓄力开始计时，通道结束时已归零
-            ch.check(fullCharge && maxProj == 1 && channeling && ended,
-                     "C3: RMB hold with orb reaches full charge then Channeling on release (only the press basic, no extra projectile)",
-                     fmtv("full=%d maxProj=%d channel=%d ended=%d", fullCharge ? 1 : 0, maxProj,
-                          channeling ? 1 : 0, ended ? 1 : 0));
-        }
-
-        // 4) 无宝珠长按：按下只发 1 发基础弹，永不进入 Charging/Channeling，释放不补发。
+        // 3) 右键蓄满自动进入 Channeling（不等松开）：channelTime 递增、喷射期冷却为 0；松开结束并立即进入 3s 冷却。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
             CombatTickInput base = makeBase();
+            base.orbMask = 1u;
             InputState in;
             std::array<bool, kActionCount> raw{};
-            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = true;
             in.update(raw);
             CombatTickInput ci = base;
             ci.input = &in;
-            c.tick(kStep, ci, noQuery);
-            in.consumeEdges();
-            const int afterPress = static_cast<int>(c.snapshot().projectiles.size());
-            bool everCharging = false;
-            int maxProj = afterPress;
-            for (int i = 0; i < 90; ++i) {
+            int impacts = 0;
+            for (int i = 0; i < 66; ++i) {   // 1.1s 墙钟（含按下帧）：仍在 Charging
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
-                maxProj = std::max(maxProj, static_cast<int>(c.snapshot().projectiles.size()));
-                everCharging = everCharging || c.snapshot().player.castPhase != CastPhase::Idle;
             }
-            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            const bool chargingAt11 = c.snapshot().player.castPhase == CastPhase::Charging &&
+                                      c.snapshot().player.chargeTime > 1.0f;
+            for (int i = 0; i < 9; ++i) {    // 到 75 tick（1.25s 墙钟）：已满 1.2s 自动转 Channeling
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const bool channelAt125 = c.snapshot().player.castPhase == CastPhase::Channeling &&
+                                      c.snapshot().player.chargeTime == 0.0f &&
+                                      c.snapshot().player.cooldown <= 1.0e-4f;
+            const float ct0 = c.snapshot().player.channelTime;
+            for (int i = 0; i < 60; ++i) {   // 继续按住喷射 1.0s
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const float ct1 = c.snapshot().player.channelTime;
+            const bool growingStream = c.snapshot().player.castPhase == CastPhase::Channeling &&
+                                       ct1 > ct0 + 0.8f && ct1 > 0.5f &&
+                                       c.snapshot().player.cooldown <= 1.0e-4f &&
+                                       totalBasics(c, impacts) == 0;
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = false;
             in.update(raw);
-            ci.input = &in;
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool noExtra = c.snapshot().projectiles.empty() &&
-                                 c.snapshot().player.castPhase == CastPhase::Idle;
-            ch.check(!everCharging && afterPress == 1 && maxProj <= 1 && noExtra,
-                     "C3: RMB hold without orb fires one basic on press, never enters Charging, no extra on release",
-                     fmtv("press=%d neverCharge=%d noExtra=%d", afterPress, !everCharging ? 1 : 0,
-                          noExtra ? 1 : 0));
+            const bool cdOnRelease = c.snapshot().player.castPhase == CastPhase::Idle &&
+                                     c.snapshot().player.channelTime == 0.0f &&
+                                     std::fabs(c.snapshot().player.cooldown - 3.0f) < 1.0e-4f &&
+                                     std::fabs(c.snapshot().player.cooldownTotal - 3.0f) < 1.0e-4f;
+            for (int i = 0; i < 60; ++i) {   // 结束后再过 1s：冷却从 3.0 递减到约 2.0
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const float cdAfter1s = c.snapshot().player.cooldown;
+            const bool cdDecays = cdAfter1s > 1.8f && cdAfter1s < 2.2f && totalBasics(c, impacts) == 0;
+            ch.check(chargingAt11 && channelAt125 && growingStream && cdOnRelease && cdDecays,
+                     "G1: RMB auto-channels at full 1.2s without release, channelTime grows with 0 cd, release starts 3s cooldown",
+                     fmtv("at11=%d at125=%d ct=%.2f→%.2f onRel=%d cdAfter1s=%.2f", chargingAt11 ? 1 : 0,
+                          channelAt125 ? 1 : 0, static_cast<double>(ct0), static_cast<double>(ct1),
+                          cdOnRelease ? 1 : 0, static_cast<double>(cdAfter1s)));
         }
 
-        // 5) 取消语义：暂停 / 死亡 / 切场景清掉 pending gesture 且不补发额外弹体。
+        // 4) 无宝珠 / 非对应元素宝珠按右键：永不进入 Charging，也不发基础弹，冷却恒为 0。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
             CombatTickInput base = makeBase();
+            base.orbMask = 0;
             InputState in;
             std::array<bool, kActionCount> raw{};
-            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = true;
             in.update(raw);
             CombatTickInput ci = base;
             ci.input = &in;
-            c.tick(kStep, ci, noQuery);   // 按下即发 1 发
-            in.consumeEdges();
-            const int pressProj = static_cast<int>(c.snapshot().projectiles.size());
-            // 模拟暂停：松开边沿被暂停分支 consumeEdges 吃掉，恢复时 held=false。
-            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            int impacts = 0;
+            bool neverLeftIdle = true;
+            bool cdAlwaysZero = true;
+            for (int i = 0; i < 90; ++i) {   // 1.5s 远超 1.2s
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+                neverLeftIdle = neverLeftIdle && c.snapshot().player.castPhase == CastPhase::Idle;
+                cdAlwaysZero = cdAlwaysZero && c.snapshot().player.cooldown <= 1.0e-5f;
+            }
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = false;
             in.update(raw);
-            in.consumeEdges();
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const bool pauseCancel = !c.magicGesturePending() &&
-                                     static_cast<int>(c.snapshot().projectiles.size()) <= pressProj;
-            // 死亡取消
-            CombatRuntime cd;
-            cd.loadScene({}, {}, combatData, magic);
-            InputState ind;
-            std::array<bool, kActionCount> rawd{};
-            rawd[static_cast<std::size_t>(Action::Magic)] = true;
-            ind.update(rawd);
-            CombatTickInput cid = base;
-            cid.input = &ind;
-            cd.tick(kStep, cid, noQuery);
-            ind.consumeEdges();
-            const bool pendingBeforeDeath = cd.magicGesturePending();
-            cd.debugSetHp(0);
-            rawd[static_cast<std::size_t>(Action::Magic)] = false;
-            ind.update(rawd);
-            ind.consumeEdges();
-            cd.tick(kStep, cid, noQuery);
-            ind.consumeEdges();
-            const bool deathCancel = pendingBeforeDeath && !cd.magicGesturePending() &&
-                                     cd.snapshot().projectiles.size() <= 1;
-            // 切场景取消
+            const bool noOrbClean = neverLeftIdle && cdAlwaysZero && totalBasics(c, impacts) == 0 &&
+                                    c.snapshot().projectiles.empty();
+
             CombatRuntime c2;
             c2.loadScene({}, {}, combatData, magic);
+            c2.selectElement(Element::Fire);
+            CombatTickInput ci2 = base;
+            ci2.orbMask = 1u;   // 只有风宝珠，却选了火元素
             InputState in2;
             std::array<bool, kActionCount> raw2{};
-            raw2[static_cast<std::size_t>(Action::Magic)] = true;
-            in2.update(raw2);
-            CombatTickInput ci2 = base;
-            ci2.input = &in2;
-            c2.tick(kStep, ci2, noQuery);
-            in2.consumeEdges();
-            c2.loadScene({}, {}, combatData, magic);
-            const bool sceneCancel = !c2.magicGesturePending();
-            raw2[static_cast<std::size_t>(Action::Magic)] = false;
+            raw2[static_cast<std::size_t>(Action::ChargedMagic)] = true;
             in2.update(raw2);
             ci2.input = &in2;
-            c2.tick(kStep, ci2, noQuery);
-            in2.consumeEdges();
-            const bool noFollowUp = c2.snapshot().projectiles.empty();
-            ch.check(pauseCancel && deathCancel && sceneCancel && noFollowUp,
-                     "P1/C3: pause/death/scene-change cancel pending RMB gesture without firing extra projectiles",
-                     fmtv("pause=%d death=%d scene=%d noFollow=%d", pauseCancel ? 1 : 0,
-                          deathCancel ? 1 : 0, sceneCancel ? 1 : 0, noFollowUp ? 1 : 0));
+            bool fireWrongOrbIdle = true;
+            for (int i = 0; i < 60; ++i) {
+                c2.tick(kStep, ci2, noQuery);
+                in2.consumeEdges();
+                fireWrongOrbIdle = fireWrongOrbIdle && c2.snapshot().player.castPhase == CastPhase::Idle &&
+                                   c2.snapshot().player.cooldown <= 1.0e-5f;
+            }
+            const bool wrongOrbClean = fireWrongOrbIdle && c2.snapshot().projectiles.empty() &&
+                                       c2.drainProjectileImpactEvents().empty();
+            ch.check(noOrbClean && wrongOrbClean,
+                     "G1: RMB without orb (or with only another element's orb) never charges and never fires a basic projectile",
+                     fmtv("noOrb=%d wrongOrb=%d", noOrbClean ? 1 : 0, wrongOrbClean ? 1 : 0));
         }
 
-        // 6) 左键近战：单击一段、按住不连打、连续点击 1→2→3、第四下重置、超时重置。
+        // 5) 取消语义：cancelPendingGesture（暂停）/ 死亡 / 切场景中断 Charging 或 Channeling，左键在死亡时也不发弹。
+        {
+            CombatRuntime c;
+            c.loadScene({}, {}, combatData, magic);
+            CombatTickInput base = makeBase();
+            base.orbMask = 1u;
+            InputState in;
+            std::array<bool, kActionCount> raw{};
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = true;
+            in.update(raw);
+            CombatTickInput ci = base;
+            ci.input = &in;
+            for (int i = 0; i < 15; ++i) {
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const bool chargingBeforeCancel = c.snapshot().player.castPhase == CastPhase::Charging;
+            c.cancelPendingGesture();
+            const bool pauseCancel = chargingBeforeCancel && !c.magicGesturePending() &&
+                                     c.snapshot().player.castPhase == CastPhase::Idle &&
+                                     c.snapshot().player.cooldown <= 1.0e-5f;
+            int impacts = 0;
+            for (int i = 0; i < 60; ++i) {   // 恢复后仍按住右键：pressed 边沿已消费，不会重新蓄力
+                c.tick(kStep, ci, noQuery);
+                in.consumeEdges();
+            }
+            const bool noResumeFire = totalBasics(c, impacts) == 0 &&
+                                      c.snapshot().player.castPhase == CastPhase::Idle;
+
+            // 死亡取消 Channeling，且死亡期间按住左键不发基础弹。
+            CombatRuntime cd;
+            cd.loadScene({}, {}, combatData, magic);
+            CombatTickInput cid = base;
+            InputState ind;
+            std::array<bool, kActionCount> rawd{};
+            rawd[static_cast<std::size_t>(Action::ChargedMagic)] = true;
+            ind.update(rawd);
+            cid.input = &ind;
+            for (int i = 0; i < 75; ++i) {
+                cd.tick(kStep, cid, noQuery);
+                ind.consumeEdges();
+            }
+            const bool channelingBeforeDeath = cd.snapshot().player.castPhase == CastPhase::Channeling;
+            cd.debugSetHp(0);
+            rawd[static_cast<std::size_t>(Action::BasicMagic)] = true;
+            ind.update(rawd);
+            int deathImpacts = 0;
+            for (int i = 0; i < 20; ++i) {
+                cd.tick(kStep, cid, noQuery);
+                ind.consumeEdges();
+            }
+            const bool deathCancel = channelingBeforeDeath && cd.snapshot().player.dead &&
+                                     cd.snapshot().player.castPhase == CastPhase::Idle &&
+                                     cd.snapshot().player.channelTime == 0.0f &&
+                                     totalBasics(cd, deathImpacts) == 0;
+
+            // 切场景取消 Channeling。
+            CombatRuntime c2;
+            c2.loadScene({}, {}, combatData, magic);
+            CombatTickInput ci2 = base;
+            InputState in2;
+            std::array<bool, kActionCount> raw2{};
+            raw2[static_cast<std::size_t>(Action::ChargedMagic)] = true;
+            in2.update(raw2);
+            ci2.input = &in2;
+            for (int i = 0; i < 75; ++i) {
+                c2.tick(kStep, ci2, noQuery);
+                in2.consumeEdges();
+            }
+            const bool channelingBeforeScene = c2.snapshot().player.castPhase == CastPhase::Channeling;
+            c2.loadScene({}, {}, combatData, magic);
+            const bool sceneCancel = channelingBeforeScene && !c2.magicGesturePending() &&
+                                     c2.snapshot().player.castPhase == CastPhase::Idle &&
+                                     c2.snapshot().player.channelTime == 0.0f;
+            raw2[static_cast<std::size_t>(Action::ChargedMagic)] = false;
+            in2.update(raw2);
+            for (int i = 0; i < 10; ++i) {
+                c2.tick(kStep, ci2, noQuery);
+                in2.consumeEdges();
+            }
+            const bool noFollowUp = c2.snapshot().projectiles.empty() && c2.drainProjectileImpactEvents().empty();
+            ch.check(pauseCancel && noResumeFire && deathCancel && sceneCancel && noFollowUp,
+                     "P1/G1: pause/death/scene-change cancel Charging or Channeling; held RMB resume and dead LMB never fire",
+                     fmtv("pause=%d resume=%d death=%d scene=%d follow=%d", pauseCancel ? 1 : 0,
+                          noResumeFire ? 1 : 0, deathCancel ? 1 : 0, sceneCancel ? 1 : 0,
+                          noFollowUp ? 1 : 0));
+        }
+
+        // 6) G1 左键跨元素共用冷却：风基础弹后切火，0.5s 冷却未结束前切元素按住也不提前发弹；冷却结束后发出火弹并用火冷却 0.8s。
         {
             CombatRuntime c;
             c.loadScene({}, {}, combatData, magic);
@@ -8272,386 +8429,255 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             std::array<bool, kActionCount> raw{};
             CombatTickInput ci = base;
             ci.input = &in;
-            auto swingOnce = [&]() -> int {
-                raw[static_cast<std::size_t>(Action::Melee)] = true;
+            int impacts = 0;
+            bool sawWindProj = false;
+            int firstFireTick = -1;
+            bool sawFireCooldownTotal = false;
+            int emittedAt25 = 0;
+            for (int i = 0; i < 55; ++i) {
+                if (i == 0 || i >= 2) raw[static_cast<std::size_t>(Action::BasicMagic)] = true;
+                else raw[static_cast<std::size_t>(Action::BasicMagic)] = false;
                 in.update(raw);
+                if (i == 1) c.selectElement(Element::Fire);   // Idle 中切元素允许，但冷却应共享
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
-                int stage = 0;
-                for (const MeleeSwingEvent& ev : c.drainMeleeSwingEvents()) stage = ev.stage;
-                raw[static_cast<std::size_t>(Action::Melee)] = false;
-                in.update(raw);
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-                c.drainMeleeSwingEvents();
-                return stage;
-            };
-            // 按住不重复
-            raw[static_cast<std::size_t>(Action::Melee)] = true;
-            in.update(raw);
-            c.tick(kStep, ci, noQuery);
-            in.consumeEdges();
-            int heldEvents = static_cast<int>(c.drainMeleeSwingEvents().size());
-            for (int i = 0; i < 40; ++i) {
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-                heldEvents += static_cast<int>(c.drainMeleeSwingEvents().size());
+                for (const Projectile& p : c.snapshot().projectiles) {
+                    if (p.element == Element::Wind) sawWindProj = true;
+                    if (p.element == Element::Fire && firstFireTick < 0) firstFireTick = i;
+                }
+                if (c.snapshot().player.element == Element::Fire &&
+                    std::fabs(c.snapshot().player.cooldownTotal - 0.8f) < 1.0e-4f &&
+                    c.snapshot().player.cooldown > 0.3f)
+                    sawFireCooldownTotal = true;
+                const int emitted = totalBasics(c, impacts);
+                if (i == 25) emittedAt25 = emitted;
             }
-            const bool noAutoRepeat = heldEvents == 1;
-            raw[static_cast<std::size_t>(Action::Melee)] = false;
-            in.update(raw);
-            c.tick(kStep, ci, noQuery);
-            in.consumeEdges();
-            // 超时重置（0.45s 窗口）
-            for (int i = 0; i < 30; ++i) {
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-            }
-            const int s1 = swingOnce();
-            const int s2 = swingOnce();
-            const int s3 = swingOnce();
-            const int s4 = swingOnce();   // 第三段后立即再点 → 重置为 1
-            const bool comboOk = s1 == 1 && s2 == 2 && s3 == 3 && s4 == 1;
-            // 超时后回到 1
-            const int sTimeoutBase = swingOnce();   // stage 1
-            (void)sTimeoutBase;
-            for (int i = 0; i < 30; ++i) {
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-            }
-            const int sAfterTimeout = swingOnce();
-            ch.check(noAutoRepeat && comboOk && sAfterTimeout == 1,
-                     "P1: LMB single press swings once, held never repeats, combo 1-2-3 resets after finisher/timeout",
-                     fmtv("heldEvents=%d combo=%d/%d/%d/%d afterTimeout=%d", heldEvents, s1, s2, s3, s4,
-                          sAfterTimeout));
+            const int totalAfter55 = totalBasics(c, impacts);
+            const bool sharedCooldownOk = sawWindProj && firstFireTick >= 26 && firstFireTick <= 36 &&
+                                          emittedAt25 == 1 && totalAfter55 == 2 && sawFireCooldownTotal;
+            ch.check(sharedCooldownOk,
+                     "P1/G1: LMB basic cooldown is shared across element switch (wind 0.5s gates fire; next fire shot uses 0.8s cd)",
+                     fmtv("wind=%d firstFireTick=%d at25=%d total=%d fireCd=%d", sawWindProj ? 1 : 0,
+                          firstFireTick, emittedAt25, totalAfter55, sawFireCooldownTotal ? 1 : 0));
         }
 
-        // 7) 左键近战：弧内命中 / 背后与超距排除 / LOS 墙体阻挡 / 单段不重复结算。
+        // 7) G1 左键弹体判定：墙前命中被墙体阻挡（无伤害无事件），开阔地同向同目标命中造成 1.0 水伤害并施加湿。
         {
             std::vector<ActorSpawn> spawns;
             ActorSpawn front;
             front.id = "front";
             front.kind = "CaptainMessenger";
             front.element = "wind";
-            front.pos = glm::vec3(0.0f, -1.5f, 0.0f);
-            front.yaw = 3.14159265f;   // 面向玩家（正面，不吃背身 ×2）
+            front.pos = glm::vec3(0.0f, 6.0f, 0.0f);
+            front.yaw = 0.0f;
             spawns.push_back(front);
-            ActorSpawn behind = front;
-            behind.id = "behind";
-            behind.pos = glm::vec3(0.0f, 1.5f, 0.0f);
-            spawns.push_back(behind);
-            ActorSpawn farEnemy = front;
-            farEnemy.id = "far";
-            farEnemy.pos = glm::vec3(0.0f, -4.5f, 0.0f);
-            farEnemy.yaw = 3.14159265f;
-            spawns.push_back(farEnemy);
-            CombatRuntime c;
-            c.loadScene({}, spawns, combatData, magic);
-            CombatTickInput base = makeBase();
-            InputState in;
-            std::array<bool, kActionCount> raw{};
-            raw[static_cast<std::size_t>(Action::Melee)] = true;
-            in.update(raw);
-            CombatTickInput ci = base;
-            ci.input = &in;
-            c.tick(kStep, ci, noQuery);
-            in.consumeEdges();
-            const std::vector<MeleeSwingEvent> swings = c.drainMeleeSwingEvents();
-            const std::vector<EnemyHitEvent> hits = c.drainEnemyHitEvents();
-            for (int i = 0; i < 12; ++i) {   // 按住多帧仍不重复
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-                c.drainMeleeSwingEvents();
-                c.drainEnemyHitEvents();
-            }
-            const float frontHp = c.actors().hp(0);
-            const float behindHp = c.actors().hp(1);
-            const float farHp = c.actors().hp(2);
-            bool physEvent = false;
-            for (const EnemyHitEvent& e : hits)
-                if (e.actorIndex == 0 && e.physical && e.meleeStage == 1)
-                    physEvent = std::fabs(e.damage - kMeleeDmg) < 1.0e-3f;
-            const bool arcOk = swings.size() == 1 && swings[0].hitCount == 1 && physEvent &&
-                               std::fabs((20.0f - frontHp) - kMeleeDmg) < 1.0e-3f &&
-                               std::fabs(behindHp - 20.0f) < 1.0e-6f && std::fabs(farHp - 20.0f) < 1.0e-6f &&
-                               !c.actors().wet(0) && !c.actors().burning(0) && !c.actors().staggered(0);
-            // 墙体阻挡：玩家→敌人中心被墙截断则不得命中。
+
             CombatRuntime cWall;
-            cWall.loadScene({}, {spawns[0]}, combatData, magic);
-            InputState inW;
-            std::array<bool, kActionCount> rawW{};
-            rawW[static_cast<std::size_t>(Action::Melee)] = true;
-            inW.update(rawW);
-            CombatTickInput ciW = base;
-            ciW.input = &inW;
+            cWall.loadScene({}, spawns, combatData, magic);
             CombatQuery wallQ;
             wallQ.worldSweep = [](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
-                if (a.y > -0.5f && b.y < -0.5f) {
+                if (a.y < 2.0f && b.y >= 2.0f) {
+                    const float t = (2.0f - a.y) / std::max(1.0e-5f, b.y - a.y);
                     CombatHit h;
-                    h.t = 0.0f;
-                    h.point = glm::vec3(a.x, -0.5f, a.z);
-                    h.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                    h.t = t;
+                    h.point = a + (b - a) * t;
+                    h.normal = glm::vec3(0.0f, -1.0f, 0.0f);
                     return h;
                 }
                 return std::nullopt;
             };
-            cWall.tick(kStep, ciW, wallQ);
-            inW.consumeEdges();
-            const bool wallBlocked = std::fabs(cWall.actors().hp(0) - 20.0f) < 1.0e-6f &&
-                                     cWall.drainMeleeSwingEvents().size() == 1 &&
-                                     cWall.drainEnemyHitEvents().empty();
-            ch.check(arcOk && wallBlocked,
-                     "P1: melee arc hits front only, excludes behind/far, wall blocks, no statuses, once per swing",
-                     fmtv("frontHp=%.3f behind=%.1f far=%.1f wall=%d", static_cast<double>(frontHp),
-                          static_cast<double>(behindHp), static_cast<double>(farHp), wallBlocked ? 1 : 0));
+            const std::vector<EnemyHitEvent> wallHits = fireBasicOnce(cWall, Element::Water, &wallQ);
+            const std::vector<ProjectileImpactEvent> wallImpacts = cWall.drainProjectileImpactEvents();
+            const bool wallBlocked = wallHits.empty() && wallImpacts.size() == 1 &&
+                                     wallImpacts[0].kind == 1 &&
+                                     std::fabs(wallImpacts[0].pos.y - 2.0f) < 1.0e-3f &&
+                                     std::fabs(cWall.actors().hp(0) - 20.0f) < 1.0e-6f;
+
+            CombatRuntime cOpen;
+            cOpen.loadScene({}, spawns, combatData, magic);
+            const std::vector<EnemyHitEvent> openHits = fireBasicOnce(cOpen, Element::Water, &noQuery);
+            const bool openHitOk = openHits.size() == 1 && !openHits[0].blocked &&
+                                   std::fabs(openHits[0].damage - 1.0f) < 1.0e-4f &&
+                                   std::fabs(cOpen.actors().hp(0) - 19.0f) < 1.0e-3f && cOpen.actors().wet(0);
+            ch.check(wallBlocked && openHitOk,
+                     "P1/G1: LMB water basic stops on world wall (kind=1 at y=2.0, 0 enemy dmg); open path deals 1.0 dmg + wet",
+                     fmtv("wall=%d open=%d hpW=%.1f hpO=%.2f", wallBlocked ? 1 : 0, openHitOk ? 1 : 0,
+                          static_cast<double>(cWall.actors().hp(0)),
+                          static_cast<double>(cOpen.actors().hp(0))));
         }
 
-        // 8) 自动转向：挥击弧内最近敌人决定朝向；无目标沿当前朝向。
+        // 8) 施法方向来自 aimOrigin/aimDir（准星收敛方向）而非 playerYaw 身体朝向。
         {
-            ActorSpawn t;
-            t.id = "turn_target";
-            t.kind = "CaptainMessenger";
-            t.element = "wind";
-            t.pos = glm::vec3(1.5f, -1.0f, 0.0f);
             CombatRuntime c;
-            c.loadScene({}, {t}, combatData, magic);
+            c.loadScene({}, {}, combatData, magic);
             CombatTickInput base = makeBase();
+            base.playerYaw = 1.5707963f;   // 身体朝 +X
+            base.aimOrigin = glm::vec3(1.0f, 2.0f, 1.5f);
+            base.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);   // 准星朝 +Y
             InputState in;
             std::array<bool, kActionCount> raw{};
-            raw[static_cast<std::size_t>(Action::Melee)] = true;
+            raw[static_cast<std::size_t>(Action::BasicMagic)] = true;
             in.update(raw);
             CombatTickInput ci = base;
             ci.input = &in;
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
-            const std::vector<MeleeSwingEvent> evs = c.drainMeleeSwingEvents();
-            const float expectYaw = std::atan2(1.5f, 1.0f);
-            const bool turned = evs.size() == 1 && std::fabs(evs[0].yaw - expectYaw) < 1.0e-3f &&
-                                evs[0].hitCount == 1;
-            CombatRuntime c2;
-            c2.loadScene({}, {}, combatData, magic);
-            InputState in2;
-            std::array<bool, kActionCount> raw2{};
-            raw2[static_cast<std::size_t>(Action::Melee)] = true;
-            in2.update(raw2);
-            CombatTickInput ci2 = base;
-            ci2.input = &in2;
-            c2.tick(kStep, ci2, noQuery);
-            in2.consumeEdges();
-            const std::vector<MeleeSwingEvent> evs2 = c2.drainMeleeSwingEvents();
-            const bool keptYaw = evs2.size() == 1 && std::fabs(evs2[0].yaw - base.playerYaw) < 1.0e-6f &&
-                                 evs2[0].hitCount == 0 && std::fabs(evs2[0].knockbackSpeed) < 1.0e-6f;
-            ch.check(turned && keptYaw,
-                     "P1: melee auto-turns toward nearest in-arc enemy; no target keeps facing and whiffs",
-                     fmtv("turned=%d hit=%d kept=%d", turned ? 1 : 0,
-                          evs.empty() ? 0 : evs[0].hitCount, keptYaw ? 1 : 0));
+            const bool dirOk = c.snapshot().projectiles.size() == 1;
+            if (dirOk) {
+                const Projectile& p = c.snapshot().projectiles[0];
+                const glm::vec3 expectPos = base.aimOrigin + glm::vec3(0.0f, 20.0f * kStep, 0.0f);
+                ch.check(p.element == Element::Wind &&
+                             glm::length(p.dir - glm::vec3(0.0f, 1.0f, 0.0f)) < 1.0e-4f &&
+                             glm::length(p.pos - expectPos) < 1.0e-3f &&
+                             std::fabs(p.traveled - 20.0f * kStep) < 1.0e-4f,
+                         "P1/G1: LMB basic spawns at aimOrigin along aimDir (+Y), independent of playerYaw (+X), speed 20",
+                         fmtv("pos=%.3f/%.3f dir=%.2f/%.2f traveled=%.3f", static_cast<double>(p.pos.x),
+                              static_cast<double>(p.pos.y), static_cast<double>(p.dir.x),
+                              static_cast<double>(p.dir.y), static_cast<double>(p.traveled)));
+            } else {
+                ch.check(false, "P1/G1: LMB basic spawns at aimOrigin along aimDir (+Y), independent of playerYaw (+X), speed 20",
+                         "no projectile spawned");
+            }
         }
 
-        // 9) Knight 正面盾挡物理普攻；背后命中；硬直后不再格挡。
+        // 9) Knight 元素盾规则（真实左键弹体）：正面挡水（0 伤害无 wet）；风破盾（0.5 伤害+硬直）；硬直中火 1.0 伤害穿透。
         {
             ActorSpawn k;
             k.id = "knight";
             k.kind = "Knight";
             k.element = "wind";
-            k.pos = glm::vec3(0.0f, -1.5f, 0.0f);
-            k.yaw = kPiF;   // 面向 +Y（朝玩家）
-            auto swing = [&](CombatRuntime& c, InputState& in, std::array<bool, kActionCount>& raw,
-                             const CombatTickInput& base) {
-                raw[static_cast<std::size_t>(Action::Melee)] = true;
-                in.update(raw);
-                CombatTickInput ci = base;
-                ci.input = &in;
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-                raw[static_cast<std::size_t>(Action::Melee)] = false;
-                in.update(raw);
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-            };
+            k.pos = glm::vec3(0.0f, 6.0f, 0.0f);
+            k.yaw = 0.0f;   // 面向 -Y（朝玩家）
+
+            CombatRuntime cBlock;
+            cBlock.loadScene({}, {k}, combatData, magic);
+            const auto waterFront = fireBasicOnce(cBlock, Element::Water);
+            const bool frontBlocked = waterFront.size() == 1 && waterFront[0].blocked &&
+                                      std::fabs(waterFront[0].damage) < 1.0e-5f &&
+                                      std::fabs(cBlock.actors().hp(0) - 3.0f) < 1.0e-6f &&
+                                      !cBlock.actors().wet(0);
+
             CombatRuntime c;
             c.loadScene({}, {k}, combatData, magic);
-            CombatTickInput base = makeBase();
-            InputState in;
-            std::array<bool, kActionCount> raw{};
-            swing(c, in, raw, base);
-            const auto blockedHits = c.drainEnemyHitEvents();
-            const auto blockedSwings = c.drainMeleeSwingEvents();
-            bool blockedFlag = false;
-            for (const EnemyHitEvent& e : blockedHits) blockedFlag = blockedFlag || (e.blocked && e.physical);
-            const bool frontBlocked = blockedFlag && blockedSwings.size() == 1 &&
-                                      blockedSwings[0].blockedCount == 1 && blockedSwings[0].hitCount == 0 &&
-                                      std::fabs(c.actors().hp(0) - 3.0f) < 1.0e-6f;
-            // 背后攻击（敌人背对玩家）→ 命中
-            CombatRuntime cBack;
-            ActorSpawn kb = k;
-            kb.yaw = 0.0f;   // 面向 -Y（背对玩家）
-            cBack.loadScene({}, {kb}, combatData, magic);
-            InputState inB;
-            std::array<bool, kActionCount> rawB{};
-            swing(cBack, inB, rawB, base);
-            cBack.drainEnemyHitEvents();
-            const bool backHit = std::fabs(cBack.actors().hp(0) - (3.0f - 2.0f * kMeleeDmg)) < 1.0e-3f;
-            // 硬直（破盾）后正面不再格挡
-            CombatRuntime cStag;
-            cStag.loadScene({}, {k}, combatData, magic);
-            if (const ElementStatusDef* st = magic.findStatus("wind_stagger"))
-                cStag.actors().applyStatus(0, *st);
-            InputState inS;
-            std::array<bool, kActionCount> rawS{};
-            swing(cStag, inS, rawS, base);
-            cStag.drainEnemyHitEvents();
-            const bool staggeredHit = std::fabs(cStag.actors().hp(0) - (3.0f - 2.0f * kMeleeDmg)) < 1.0e-3f;
-            ch.check(frontBlocked && backHit && staggeredHit,
-                     "P1: Knight front shield blocks physical melee; back hit and staggered hit apply damage",
-                     fmtv("front=%d back=%d staggered=%d", frontBlocked ? 1 : 0, backHit ? 1 : 0,
-                          staggeredHit ? 1 : 0));
+            const auto windFront = fireBasicOnce(c, Element::Wind);
+            const bool windUnblocked = windFront.size() == 1 && !windFront[0].blocked &&
+                                       std::fabs(windFront[0].damage - 0.5f) < 1.0e-3f &&
+                                       std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f && c.actors().staggered(0);
+            const bool stillStaggered = c.actors().staggered(0);
+            const auto firePierce = fireBasicOnce(c, Element::Fire);
+            const bool piercedDuringStagger = stillStaggered && firePierce.size() == 1 &&
+                                              !firePierce[0].blocked && !firePierce[0].gated &&
+                                              std::fabs(firePierce[0].damage - 1.0f) < 1.0e-3f &&
+                                              std::fabs(c.actors().hp(0) - 1.5f) < 1.0e-3f &&
+                                              c.actors().burning(0);
+            ch.check(frontBlocked && windUnblocked && piercedDuringStagger,
+                     "P1/G1: Knight front shield blocks LMB water; LMB wind deals 0.5 + staggers; LMB fire pierces during stagger (hp 1.5)",
+                     fmtv("front=%d wind=%d pierce=%d hp=%.2f", frontBlocked ? 1 : 0,
+                          windUnblocked ? 1 : 0, piercedDuringStagger ? 1 : 0,
+                          static_cast<double>(c.actors().hp(0))));
         }
 
-        // 10) Shade 一律计 otherElementHits（同堡垒元素也不计 same）；两击消散。
+        // 10) Shade 元素计数（真实左键基础弹）：同元素基础弹 1 击消散；非对应元素基础弹第 1 击存活、第 2 击消散。
         {
             ActorSpawn s;
             s.id = "shade";
             s.kind = "Shade";
-            s.element = "fire";   // 与玩家当前 element 无关：物理一律 other
-            s.pos = glm::vec3(0.0f, -1.5f, 0.0f);
-            CombatRuntime c;
-            c.loadScene({}, {s}, combatData, magic);
-            CombatTickInput base = makeBase();
-            InputState in;
-            std::array<bool, kActionCount> raw{};
-            bool lastDied = false;
-            auto swing = [&]() {
-                raw[static_cast<std::size_t>(Action::Melee)] = true;
-                in.update(raw);
-                CombatTickInput ci = base;
-                ci.input = &in;
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-                const std::vector<EnemyHitEvent> evs = c.drainEnemyHitEvents();
-                lastDied = false;
-                for (const EnemyHitEvent& e : evs) lastDied = lastDied || e.died;
-                raw[static_cast<std::size_t>(Action::Melee)] = false;
-                in.update(raw);
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-                return evs.size();
-            };
-            const size_t h1 = swing();
-            const bool firstOther = h1 == 1 && c.actors().sameHitsTaken(0) == 0 &&
-                                    c.actors().otherHitsTaken(0) == 1 && c.actors().alive(0) && !lastDied;
-            const size_t h2 = swing();
-            const bool secondKills = h2 == 1 && c.actors().sameHitsTaken(0) == 0 &&
-                                     c.actors().otherHitsTaken(0) == 2 && !c.actors().alive(0) && lastDied;
-            ch.check(firstOther && secondKills,
-                     "P1: melee counts Shade under otherElementHits only and kills on second hit",
-                     fmtv("hit1=%d other1=%d dead2=%d", static_cast<int>(h1),
-                          static_cast<int>(c.actors().otherHitsTaken(0)), secondKills ? 1 : 0));
+            s.element = "wind";
+            s.pos = glm::vec3(0.0f, 6.0f, 0.0f);
+
+            CombatRuntime cSame;
+            cSame.loadScene({}, {s}, combatData, magic);
+            const auto sameEvs = fireBasicOnce(cSame, Element::Wind);
+            bool sameDied = false;
+            for (const EnemyHitEvent& e : sameEvs) sameDied = sameDied || e.died;
+            const bool sameOneHit = sameEvs.size() == 1 && sameDied && !cSame.actors().alive(0) &&
+                                    cSame.actors().sameHitsTaken(0) == 1 &&
+                                    cSame.actors().otherHitsTaken(0) == 0;
+
+            CombatRuntime cOther;
+            cOther.loadScene({}, {s}, combatData, magic);
+            const auto otherEvs1 = fireBasicOnce(cOther, Element::Fire);
+            const bool firstOther = otherEvs1.size() == 1 && cOther.actors().alive(0) &&
+                                    cOther.actors().otherHitsTaken(0) == 1 &&
+                                    cOther.actors().sameHitsTaken(0) == 0;
+            const auto otherEvs2 = fireBasicOnce(cOther, Element::Fire);
+            bool secondDied = false;
+            for (const EnemyHitEvent& e : otherEvs2) secondDied = secondDied || e.died;
+            const bool secondKills = otherEvs2.size() == 1 && secondDied && !cOther.actors().alive(0) &&
+                                     cOther.actors().otherHitsTaken(0) == 2;
+            ch.check(sameOneHit && firstOther && secondKills,
+                     "P1/G1: LMB basic on Shade: matching element 1-shot; non-matching fire takes 2 shots to disperse",
+                     fmtv("same=%d other1=%d other2=%d otherHits=%d", sameOneHit ? 1 : 0,
+                          firstOther ? 1 : 0, secondKills ? 1 : 0, cOther.actors().otherHitsTaken(0)));
         }
 
-        // 11) 无敌 / 休眠 / 伤害门 / 第三段增伤与击退 / 蓄力通道不被普攻打断。
+        // 11) 无敌 / 休眠 / Boss 伤害门（gated）对基础弹生效；Channeling 期间按住左键既不发弹也不打断喷射。
         {
             ActorSpawn t;
             t.id = "dummy";
             t.kind = "CaptainMessenger";
             t.element = "wind";
-            t.pos = glm::vec3(0.0f, -1.5f, 0.0f);
-            t.yaw = 3.14159265f;   // 面向玩家（避免背身 ×2 干扰数值断言）
-            CombatTickInput base = makeBase();
-            auto pressMelee = [&](CombatRuntime& c, InputState& in, std::array<bool, kActionCount>& raw) {
-                raw[static_cast<std::size_t>(Action::Melee)] = true;
-                in.update(raw);
-                CombatTickInput ci = base;
-                ci.input = &in;
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-                raw[static_cast<std::size_t>(Action::Melee)] = false;
-                in.update(raw);
-                c.tick(kStep, ci, noQuery);
-                in.consumeEdges();
-            };
-            // 无敌：不伤害
+            t.pos = glm::vec3(0.0f, 5.0f, 0.0f);
+            t.yaw = 0.0f;
+
             CombatRuntime cInv;
             cInv.loadScene({}, {t}, combatData, magic);
             cInv.actors().setInvulnerable(0, true);
-            InputState inI;
-            std::array<bool, kActionCount> rawI{};
-            pressMelee(cInv, inI, rawI);
-            const bool invOk = std::fabs(cInv.actors().hp(0) - 20.0f) < 1.0e-6f &&
-                               cInv.drainEnemyHitEvents().empty();
-            // 休眠：不伤害
+            const auto invEvs = fireBasicOnce(cInv, Element::Water);
+            const bool invOk = invEvs.empty() && std::fabs(cInv.actors().hp(0) - 20.0f) < 1.0e-6f;
+
             CombatRuntime cDor;
             ActorSpawn td = t;
             td.dormant = true;
             cDor.loadScene({}, {td}, combatData, magic);
-            InputState inD;
-            std::array<bool, kActionCount> rawD{};
-            pressMelee(cDor, inD, rawD);
-            const bool dormOk = cDor.drainEnemyHitEvents().empty() && !cDor.actors().alive(0);
-            // 伤害门：cap 0.1 只扣 0.1；额度用尽后下一击 0 伤害
+            const auto dorEvs = fireBasicOnce(cDor, Element::Water);
+            const bool dormOk = dorEvs.empty() && !cDor.actors().alive(0);
+
             CombatRuntime cGate;
             cGate.loadScene({}, {t}, combatData, magic);
-            cGate.setDamageGate(0.1f);
-            InputState inG;
-            std::array<bool, kActionCount> rawG{};
-            pressMelee(cGate, inG, rawG);
-            cGate.drainEnemyHitEvents();
-            const float gatedHp = cGate.actors().hp(0);
-            const bool gateOk1 = std::fabs((20.0f - gatedHp) - 0.1f) < 1.0e-4f;
-            pressMelee(cGate, inG, rawG);
-            cGate.drainEnemyHitEvents();
-            const bool gateOk2 = std::fabs(cGate.actors().hp(0) - gatedHp) < 1.0e-6f;
-            // 第三段：伤害 ×1.6、击退速度 ×1.5；击退位移在 tickKnockback 后生效
-            CombatRuntime cCombo;
-            ActorSpawn tc = t;
-            tc.pos = glm::vec3(0.0f, -1.2f, 0.0f);
-            cCombo.loadScene({}, {tc}, combatData, magic);
-            InputState inC;
-            std::array<bool, kActionCount> rawC{};
-            std::vector<MeleeSwingEvent> swings;
-            std::vector<EnemyHitEvent> hitEvs;
-            for (int i = 0; i < 3; ++i) {
-                pressMelee(cCombo, inC, rawC);
-                for (const MeleeSwingEvent& ev : cCombo.drainMeleeSwingEvents()) swings.push_back(ev);
-                for (const EnemyHitEvent& e : cCombo.drainEnemyHitEvents()) hitEvs.push_back(e);
-            }
-            const float expectFinisher = kMeleeDmg * md.finisherMultiplier;
-            bool finisherDmg = false, finisherKb = false, normalKb = false;
-            if (!hitEvs.empty() && hitEvs.size() >= 3) {
-                finisherDmg = std::fabs(hitEvs[2].damage - expectFinisher) < 1.0e-3f;
-                normalKb = swings.size() == 3 && std::fabs(swings[0].knockbackSpeed - 3.0f) < 1.0e-4f;
-                finisherKb = swings.size() == 3 && std::fabs(swings[2].knockbackSpeed - 4.5f) < 1.0e-4f;
-            }
-            const glm::vec3 beforeKb = cCombo.actors().spawn(0).pos;
-            cCombo.actors().tickKnockback(0.09f);
-            const glm::vec3 afterKb = cCombo.actors().spawn(0).pos;
-            const bool kbMoved = (afterKb.y - beforeKb.y) < -0.2f;   // 被向后（-Y）推开
-            // 蓄力/通道中按左键不打断
+            cGate.setDamageGate(0.6f);   // 水基础 1.0 被门封顶到 0.6；额度用尽后第二发标 gated 且 0 伤害
+            const auto gEvs1 = fireBasicOnce(cGate, Element::Water);
+            const float hpAfter1 = cGate.actors().hp(0);
+            const bool gateOk1 = gEvs1.size() == 1 && !gEvs1[0].gated &&
+                                 std::fabs(gEvs1[0].damage - 0.6f) < 1.0e-4f &&
+                                 std::fabs(hpAfter1 - 19.4f) < 1.0e-3f &&
+                                 cGate.damageGateRemaining() <= 1.0e-4f;
+            const auto gEvs2 = fireBasicOnce(cGate, Element::Water);
+            const bool gateOk2 = gEvs2.size() == 1 && gEvs2[0].gated &&
+                                 std::fabs(gEvs2[0].damage) < 1.0e-5f &&
+                                 std::fabs(cGate.actors().hp(0) - hpAfter1) < 1.0e-4f;
+
+            // Channeling 中按左键：不发射基础弹体、不中断 Channeling，channelTime 继续增长。
             CombatRuntime cCh;
             cCh.loadScene({}, {}, combatData, magic);
-            cCh.debugGrantOrbs(4u);   // 火之宝珠
-            cCh.debugBeginCharge(Element::Fire);
-            for (int i = 0; i < 90; ++i) cCh.tick(kStep, base, noQuery);   // input null 累积蓄力
-            cCh.debugReleaseCharge();
-            const bool channelingBefore = cCh.snapshot().player.castPhase == CastPhase::Channeling;
+            CombatTickInput base = makeBase();
+            base.orbMask = 1u;
             InputState inCh;
             std::array<bool, kActionCount> rawCh{};
-            rawCh[static_cast<std::size_t>(Action::Melee)] = true;
+            rawCh[static_cast<std::size_t>(Action::ChargedMagic)] = true;
             inCh.update(rawCh);
             CombatTickInput ciCh = base;
             ciCh.input = &inCh;
-            cCh.tick(kStep, ciCh, noQuery);
-            inCh.consumeEdges();
-            const bool channelNotInterrupted = channelingBefore &&
-                                               cCh.snapshot().player.castPhase == CastPhase::Channeling &&
-                                               cCh.drainMeleeSwingEvents().empty();
-            ch.check(invOk && dormOk && gateOk1 && gateOk2 && finisherDmg && normalKb && finisherKb &&
-                         kbMoved && channelNotInterrupted,
-                     "P1: melee respects invulnerable/dormant/damage gate, finisher dmg+knockback, not interrupting channel",
-                     fmtv("inv=%d dorm=%d gate=%d finDmg=%d kb=%.1f/%.1f moved=%d chan=%d", invOk ? 1 : 0,
-                          dormOk ? 1 : 0, (gateOk1 && gateOk2) ? 1 : 0, finisherDmg ? 1 : 0,
-                          swings.size() == 3 ? static_cast<double>(swings[0].knockbackSpeed) : 0.0,
-                          swings.size() == 3 ? static_cast<double>(swings[2].knockbackSpeed) : 0.0,
-                          kbMoved ? 1 : 0, channelNotInterrupted ? 1 : 0));
+            for (int i = 0; i < 75; ++i) {
+                cCh.tick(kStep, ciCh, noQuery);
+                inCh.consumeEdges();
+            }
+            const bool channelingBefore = cCh.snapshot().player.castPhase == CastPhase::Channeling;
+            const float ctBefore = cCh.snapshot().player.channelTime;
+            rawCh[static_cast<std::size_t>(Action::BasicMagic)] = true;
+            inCh.update(rawCh);
+            for (int i = 0; i < 15; ++i) {
+                cCh.tick(kStep, ciCh, noQuery);
+                inCh.consumeEdges();
+            }
+            const bool channelNotInterrupted =
+                channelingBefore && cCh.snapshot().player.castPhase == CastPhase::Channeling &&
+                cCh.snapshot().player.channelTime > ctBefore + 0.1f &&
+                cCh.snapshot().projectiles.empty() && cCh.drainProjectileImpactEvents().empty();
+            ch.check(invOk && dormOk && gateOk1 && gateOk2 && channelNotInterrupted,
+                     "P1/G1: LMB basics respect invulnerable/dormant/damage gate (gated flag); holding LMB during Channeling does nothing",
+                     fmtv("inv=%d dorm=%d gate=%d/%d chan=%d", invOk ? 1 : 0, dormOk ? 1 : 0,
+                          gateOk1 ? 1 : 0, gateOk2 ? 1 : 0, channelNotInterrupted ? 1 : 0));
         }
     }
 
@@ -8659,23 +8685,23 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     // P2：Tab 元素轮盘、模态时停与 P1 审查修复回归
     // =====================================================================
     {
-        // 1) 触发词数据校验（C3）：基础=RMB_press / 强化=RMB_hold_release；旧 LMB 坏值必须拒绝。
+        // 1) 触发词数据校验（G1）：基础=LMB_press / 强化=RMB_hold_stream；坏值 LMB 必须拒绝。
         const SpellDef* fireSpell = magic.findSpell("fire");
-        const bool triggerMetaOk = fireSpell && fireSpell->basic.trigger == "RMB_press" &&
-                                   fireSpell->charged.trigger == "RMB_hold_release";
+        const bool triggerMetaOk = fireSpell && fireSpell->basic.trigger == "LMB_press" &&
+                                   fireSpell->charged.trigger == "RMB_hold_stream";
         const std::filesystem::path p2Dir = std::filesystem::temp_directory_path() /
                                             "threetower_p2_selftest";
         std::error_code p2ec;
         std::filesystem::remove_all(p2Dir, p2ec);
         const bool p2Copied = copyMagicDataFiles(dataDir, p2Dir);
         const bool p2Edited = p2Copied && replaceFileTextOnce(
-            p2Dir / "spells.json", "\"trigger\": \"RMB_press\"", "\"trigger\": \"LMB\"");
+            p2Dir / "spells.json", "\"trigger\": \"LMB_press\"", "\"trigger\": \"LMB\"");
         MagicData p2BadMagic;
         std::string p2BadErr;
         const bool badTriggerRejected = p2Edited && !p2BadMagic.load(p2Dir, p2BadErr) && !p2BadErr.empty();
         std::filesystem::remove_all(p2Dir, p2ec);
         ch.check(triggerMetaOk && badTriggerRejected,
-                 "P2/C3: spell trigger metadata uses RMB_press/RMB_hold_release and rejects LMB",
+                 "P2/C3: spell trigger metadata uses LMB_press/RMB_hold_stream and rejects invalid LMB",
                  fmtv("meta=%d rejected=%d", triggerMetaOk ? 1 : 0, badTriggerRejected ? 1 : 0));
 
         // 2) WheelRuntime 纯逻辑：打开条件、1/2/3 提交、4/Esc/松开 Tab 取消、数字优先于松开、关闭态无操作。
@@ -8783,7 +8809,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             base.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
             InputState in;
             std::array<bool, kActionCount> raw{};
-            raw[static_cast<std::size_t>(Action::Magic)] = true;
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = true;
             in.update(raw);
             CombatTickInput ci = base;
             ci.input = &in;
@@ -8800,7 +8826,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
             const bool noRefireHeld = c.snapshot().projectiles.empty() &&
                                       c.snapshot().player.castPhase == CastPhase::Idle;
-            raw[static_cast<std::size_t>(Action::Magic)] = false;
+            raw[static_cast<std::size_t>(Action::ChargedMagic)] = false;
             in.update(raw);
             c.tick(kStep, ci, noQuery);
             in.consumeEdges();
@@ -8811,7 +8837,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             c2.debugGrantOrbs(1u);
             InputState in2;
             std::array<bool, kActionCount> raw2{};
-            raw2[static_cast<std::size_t>(Action::Magic)] = true;
+            raw2[static_cast<std::size_t>(Action::ChargedMagic)] = true;
             in2.update(raw2);
             CombatTickInput ci2 = base;
             ci2.input = &in2;
@@ -8831,7 +8857,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 c2.tick(kStep, ci2, noQuery);
                 in2.consumeEdges();
             }
-            raw2[static_cast<std::size_t>(Action::Magic)] = false;
+            raw2[static_cast<std::size_t>(Action::ChargedMagic)] = false;
             in2.update(raw2);
             c2.tick(kStep, ci2, noQuery);
             in2.consumeEdges();
@@ -9204,13 +9230,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             cin.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
             c.debugBeginCharge(Element::Fire);
             for (int i = 0; i < 80; ++i) c.tick(kStep, cin, CombatQuery{});
-            c.debugReleaseCharge();
+            bool bothInChannel = c.snapshot().player.castPhase == CastPhase::Channeling;
             for (int i = 0; i < 12; ++i) c.tick(kStep, cin, CombatQuery{});
+            bothInChannel = bothInChannel && (c.snapshot().player.castPhase == CastPhase::Channeling);
+            c.debugReleaseCharge();
             const auto evs = c.drainIgnitableEvents();
             const bool bothBurned = c.ignitables().state(0) == IgnitableState::Burning &&
                                     c.ignitables().state(1) == IgnitableState::Burning &&
                                     evs.size() == 2;
-            // 墙角阻挡 B，只燃 A
+            // 墙角阻挡 B，只燃 A（全程带墙查询，进入 Channeling 后的每一发结算都过 LOS）
             CombatRuntime c2;
             c2.loadScene({}, {}, combatData, magic, chanDefs, &fast);
             c2.debugGrantOrbs(4u);
@@ -9227,12 +9255,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 return std::nullopt;
             };
             c2.debugBeginCharge(Element::Fire);
-            for (int i = 0; i < 80; ++i) c2.tick(kStep, cin, CombatQuery{});
+            for (int i = 0; i < 92; ++i) c2.tick(kStep, cin, wallQ);
+            const bool wallStreaming = c2.snapshot().player.castPhase == CastPhase::Channeling;
             c2.debugReleaseCharge();
-            for (int i = 0; i < 12; ++i) c2.tick(kStep, cin, wallQ);
-            const bool losFiltered = c2.ignitables().state(0) == IgnitableState::Burning &&
+            const bool losFiltered = wallStreaming && c2.ignitables().state(0) == IgnitableState::Burning &&
                                      c2.ignitables().state(1) == IgnitableState::Unlit;
-            channelIgOk = bothBurned && losFiltered;
+            channelIgOk = bothInChannel && bothBurned && losFiltered;
         }
         ch.check(channelIgOk, "P3: charged channel affects multiple in-cone ignitables per tick with per-target LOS");
 
@@ -9847,15 +9875,29 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("points=%d cap=%d fade=%d expire=%d", pointCapOk ? 1 : 0, ribbonCapOk ? 1 : 0,
                       ribbonFadeOk ? 1 : 0, ribbonExpire ? 1 : 0));
 
-        // 4) 施法核心 VFX：近战弧光使用 Ribbon、弹体方向 Ribbon、命中双环 + glyph 爆点、glint。
+        // 4) 施法核心 VFX：直接构造 ribbon（替代已删除的近战弧光）、弹体方向 Ribbon、命中双环 + glyph 爆点、glint。
         {
             VfxSystem vf;
-            vf.meleeSlash(glm::vec3(0.0f), 0.4f, 3, true, false);
-            const int meleeRibbons = vf.ribbonCount();
+            const std::vector<glm::vec3> arcPts = {
+                glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.4f, 0.8f, 0.1f),
+                glm::vec3(0.9f, 1.4f, 0.05f), glm::vec3(1.2f, 2.0f, 0.0f)};
+            VfxSystem::RibbonDesc rd;
+            rd.points = arcPts;
+            rd.widthStart = 0.25f;
+            rd.widthEnd = 0.02f;
+            rd.color = glm::vec4(0.65f, 0.9f, 1.0f, 0.95f);
+            rd.colorEnd = glm::vec4(0.65f, 0.9f, 1.0f, 0.0f);
+            rd.life = 0.35f;
+            rd.tex = VfxTex::Ring;
+            vf.ribbon(rd);
+            const int directRibbons = vf.ribbonCount();
             std::vector<VfxSprite> sp; std::vector<VfxBeam> bm; std::vector<VfxGlyph> gl; std::vector<VfxRibbon> rb;
             vf.buildFrame(sp, bm, gl, rb);
-            const bool meleeOk = meleeRibbons >= 1 && !rb.empty() && rb[0].points.size() >= 2 &&
-                                 !sp.empty() && sp.size() > 10;
+            const bool meleeOk = directRibbons == 1 && rb.size() == 1 && rb[0].points.size() >= 2 &&
+                                 std::fabs(rb[0].widthStart - 0.25f) < 1.0e-5f &&
+                                 std::fabs(rb[0].widthEnd - 0.02f) < 1.0e-5f &&
+                                 rb[0].tex == static_cast<unsigned char>(VfxTex::Ring) &&
+                                 rb[0].color.a > 0.8f;
             VfxSystem vi;
             vi.projectileImpact(Element::Water, glm::vec3(1.0f, 2.0f, 0.5f), glm::vec3(0.0f, 0.0f, 1.0f),
                                 1.0f, true);
@@ -9878,7 +9920,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const bool clearOk = vi.particleCount() == 0 && vi.glyphCount() == 0 && vi.ribbonCount() == 0 &&
                                  emptyG.empty() && emptyR.empty();
             ch.check(meleeOk && impactOk && projRibbonOk && glintOk && clearOk,
-                     "P5: melee slash uses ribbon, projectile ribbon/glint, impact double ring+glyph, clear resets all",
+                     "P5: direct ribbon fields/geometry, projectile ribbon/glint, impact double ring+glyph, clear resets all",
                      fmtv("melee=%d impact=%d projRibbon=%d glint=%d clear=%d", meleeOk ? 1 : 0,
                           impactOk ? 1 : 0, projRibbonOk ? 1 : 0, glintOk ? 1 : 0, clearOk ? 1 : 0));
         }
@@ -10226,6 +10268,20 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  "regression: skipping ending subtitles still opens ending summary", skipErr);
 
         std::filesystem::remove_all(m6Dir, ec);
+    }
+
+    // =====================================================================
+    // G 系列全量玩法新增模块纯逻辑自检（环境/风场/污染/昼夜天气/地表区/网格火/黯蚀雾/宝箱碎片/练习场/NPC/环波/导风口/锁定/手柄）
+    // =====================================================================
+    {
+        std::vector<std::string> fullFailures;
+        int fullChecks = 0;
+        const int fullFails = runFullDesignSelftests(dataDir, fullFailures, fullChecks);
+        std::string detail = fmt("%.0f module checks", static_cast<double>(fullChecks));
+        if (!fullFailures.empty()) detail += " first: " + fullFailures.front();
+        ch.check(fullFails == 0 && fullChecks >= 80,
+                 "G1/full-design: new module pure logic selftests (environment/fire_grid/corrupt_fog/village_props/ring_wave/wind_duct/lock_on/gamepad)",
+                 detail);
     }
 
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);

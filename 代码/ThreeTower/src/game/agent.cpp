@@ -332,7 +332,8 @@ bool actionFromName(std::string name, Action& out)
     for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     static const std::pair<const char*, Action> kMap[] = {
         {"jump", Action::Jump},       {"roll", Action::Roll},         {"interact", Action::Interact},
-        {"melee", Action::Melee},     {"magic", Action::Magic},       {"wheel", Action::Wheel},
+        {"basic_magic", Action::BasicMagic}, {"charged_magic", Action::ChargedMagic},
+        {"magic", Action::ChargedMagic}, {"wheel", Action::Wheel},
         {"wheel_slot_1", Action::WheelSlot1}, {"wheel_slot_2", Action::WheelSlot2},
         {"wheel_slot_3", Action::WheelSlot3}, {"wheel_slot_4", Action::WheelSlot4},
         {"pause", Action::Pause},     {"debug_hud", Action::DebugHud}, {"help", Action::Help},
@@ -1540,7 +1541,7 @@ struct PlaytestAgentImpl {
         w.writeKeyString("game", "ThreeTower");
         w.name("actions");
         w.beginArray();
-        for (const char* a : {"jump", "roll", "interact", "melee", "magic", "wheel", "wheel_slot_1",
+        for (const char* a : {"jump", "roll", "interact", "basic_magic", "charged_magic", "wheel", "wheel_slot_1",
                               "wheel_slot_2", "wheel_slot_3", "wheel_slot_4", "pause", "debug_hud", "help"})
             w.valueString(a);
         w.endArray();
@@ -1770,7 +1771,7 @@ struct PlaytestAgentImpl {
         // 2) 等施法就绪
         {
             float elapsed = 0.0f;
-            while (elapsed < 3.0f) {
+            while (elapsed < 5.0f) {
                 if (!isPlaying()) return fail("WRONG_MODE", "mode changed while waiting cast ready: " + modeString());
                 const PlayerCombatState& pc = s.combat_.snapshot().player;
                 if (pc.castPhase == CastPhase::Idle && pc.cooldown <= 1.0e-4f) break;
@@ -1782,20 +1783,22 @@ struct PlaytestAgentImpl {
                 return fail("TIMEOUT", "cast did not become ready");
         }
 
-        auto aimAndRaw = [&](bool magic) {
+        const bool isChargedMode = (mode == "charged");
+        const Action castAction = isChargedMode ? Action::ChargedMagic : Action::BasicMagic;
+        auto aimAndRaw = [&](bool down) {
             refreshTarget(target);
             float yaw = s.camYaw_, pitch = s.camPitch_;
             computeAimAngles(aimPointFor(target), yaw, pitch);
             s.agentLook_ = true;
             s.agentYaw_ = yaw;
             s.agentPitch_ = std::clamp(pitch, -0.75f, 1.15f);
-            if (magic) s.agentRaw_[static_cast<std::size_t>(Action::Magic)] = true;
+            if (down) s.agentRaw_[static_cast<std::size_t>(castAction)] = true;
         };
 
         bool finished = false;
         bool timedOut = false;
         if (mode == "basic") {
-            // 按下一帧（触发射出）→ 松开 → 等弹体消散
+            // 左键基础魔法：按下 1 帧触发弹体 → 松开 → 等弹体消散
             if (!runFrames(1, dt, [&](int) { aimAndRaw(true); }, std::string(), err)) return fail("INTERNAL", err);
             if (!runFrames(1, dt, [&](int) { aimAndRaw(false); }, std::string(), err)) return fail("INTERNAL", err);
             float elapsed = 0.0f;
@@ -1812,43 +1815,44 @@ struct PlaytestAgentImpl {
             }
             if (!finished && elapsed >= waitSec) timedOut = true;
         } else {
+            // 右键强化流：按住直到满蓄（1.2s），继续按住 streamSec 秒持续喷射，再松开结束并冷却。
             const SpellDef* sp = s.magicData_.findSpell(elementStr(desired));
             const float need = (sp && sp->charged.chargeTime > 0.0f) ? sp->charged.chargeTime : 1.2f;
-            // 按住右键直到满蓄
-            bool released = false;
+            const float streamSec = static_cast<float>(std::clamp(numberField(p, "hold_s", 1.2), 0.1, 8.0));
+            const float totalHold = need + streamSec + 0.05f;
             float holdElapsed = 0.0f;
-            while (holdElapsed < 4.5f) {
-                if (!checkMode()) return fail("WRONG_MODE", "mode changed during charge: " + modeString());
-                const PlayerCombatState pc = s.combat_.snapshot().player;
-                if (pc.castPhase == CastPhase::Charging && pc.chargeTime + 1.0e-3f >= need) {
-                    released = true;
+            bool sawChannel = false;
+            while (holdElapsed < totalHold + 2.0f) {
+                if (!checkMode()) {
+                    runFrames(1, dt, nullptr, std::string(), err);
+                    finished = true;
                     break;
+                }
+                const PlayerCombatState pc = s.combat_.snapshot().player;
+                if (pc.castPhase == CastPhase::Channeling) {
+                    sawChannel = true;
+                    if (pc.channelTime + 1.0e-3f >= streamSec) break;
+                }
+                if (sawChannel && pc.castPhase == CastPhase::Idle) {
+                    finished = true;   // 例如达到持续上限提前收束
+                    break;
+                }
+                if (holdElapsed >= totalHold) {
+                    // 达到设定按住时长仍未进入通道则视为失败
+                    if (!sawChannel) break;
                 }
                 if (!runFrames(1, dt, [&](int) { aimAndRaw(true); }, std::string(), err))
                     return fail("INTERNAL", err);
                 holdElapsed += dt;
             }
-            if (!released) {
-                // 松开按键后返回错误，避免卡在蓄力
+            if (!sawChannel && !finished) {
                 runFrames(1, dt, nullptr, std::string(), err);
-                return fail("TIMEOUT", "charge did not reach full (" + std::to_string(need) + "s)");
+                return fail("TIMEOUT", "charged stream did not start within charge hold");
             }
-            if (!runFrames(1, dt, [&](int) { aimAndRaw(false); }, std::string(), err)) return fail("INTERNAL", err);
-            float elapsed = 0.0f;
-            while (elapsed < std::max(waitSec, 3.0f)) {
-                const CombatSnapshot& cs = s.combat_.snapshot();
-                if (!checkMode()) {
-                    finished = true;
-                    break;
-                }
-                if (cs.player.castPhase == CastPhase::Idle && cs.projectiles.empty() && elapsed >= dt) {
-                    finished = true;
-                    break;
-                }
-                if (!runFrames(1, dt, [&](int) { aimAndRaw(false); }, std::string(), err))
-                    return fail("INTERNAL", err);
-                elapsed += dt;
-            }
+            // 松开右键 2 帧，确保 released 边沿被 CombatRuntime 消费并启动冷却。
+            if (!runFrames(2, dt, [&](int) { aimAndRaw(false); }, std::string(), err))
+                return fail("INTERNAL", err);
+            finished = (s.combat_.snapshot().player.castPhase == CastPhase::Idle);
             if (!finished) timedOut = true;
         }
 

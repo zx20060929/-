@@ -33,7 +33,7 @@ struct PlayerCombatState {
     Element element = Element::Wind;   // 当前选中元素
     CastPhase castPhase = CastPhase::Idle;
     float chargeTime = 0.0f;           // Charging 已蓄力时间
-    float channelTime = 0.0f;          // Channeling 剩余时间
+    float channelTime = 0.0f;          // Channeling 已持续喷射秒数（松开右键结束）
     float cooldown = 0.0f;             // 剩余冷却（基础冷却或强化 3s）
     float cooldownTotal = 0.0f;        // 本次冷却总时长（HUD 冷却环）
     float hurtFlash = 0.0f;            // 受击闪白/红边剩余时间（0.25s）
@@ -108,24 +108,10 @@ struct EnemyHitEvent {
     bool burning = false;
     bool blocked = false;   // M3: 被 Knight 正面盾挡下（免伤免状态，供火花 VFX）
     bool gated = false;     // A2: 被 Boss 护盾伤害门拦截（0 伤害；会话显示「护盾」而非「命中」）
-    // P1：无元素物理普攻（左边三段）——不施加元素状态；Shade 计 otherHits；命中/格挡事件供会话反馈。
-    bool physical = false;
-    int meleeStage = 0;     // 1..3；非近战为 0
     // M6 元素连携：0 无 / 1 蒸发（水火，附带 bonusDamage）/ 2 扩散（风助火势，灼烧蔓延）
     int combo = 0;
     int spreadTargets = 0;  // combo==2 时被蔓延点燃的邻近敌人数
     glm::vec3 pos{0.0f};
-};
-
-// P1：左键近战每次挥击产生一个事件（命中 / 格挡 / 挥空均发）供会话播 VFX/音效/顿帧。
-struct MeleeSwingEvent {
-    int stage = 1;             // 1..3
-    bool finisher = false;     // stage == 3
-    int hitCount = 0;          // 造成伤害/计数的敌人数量
-    int blockedCount = 0;      // 被正面盾挡下的数量
-    float knockbackSpeed = 0.0f; // 本次命中使用的最大击退速度（0 = 未击退）
-    glm::vec3 origin{0.0f};    // 玩家脚底位置
-    float yaw = 0.0f;          // 实际挥击朝向 yaw（0 = 面向 -Y）
 };
 
 // C4：数字键 1/2/3 直接切换元素（slot 1..3 → Wind/Water/Fire）；返回是否有效。
@@ -161,14 +147,13 @@ public:
     std::vector<ReactionEvent> drainReactionEvents();
     std::vector<EnemyHitEvent> drainEnemyHitEvents();
     std::vector<ProjectileImpactEvent> drainProjectileImpactEvents();
-    std::vector<MeleeSwingEvent> drainMeleeSwingEvents();
     // P3：环境可燃点运行时与事件（独立于 ReactionEvent；状态不写入存档）。
     IgnitableRuntime& ignitables() { return ignitables_; }
     const IgnitableRuntime& ignitables() const { return ignitables_; }
     std::vector<IgnitableEvent> drainIgnitableEvents() { return ignitables_.drainEvents(); }
-    // P1：右键手势状态（轻按释放基础 / 按住达标且有宝珠进入蓄力）；取消不补发。
-    bool magicGesturePending() const { return rmbPending_; }
-    Element magicGestureElement() const { return rmbElement_; }
+    // 是否正处于蓄力或强化喷射中（轮盘 / 表情朝向据此判断）。
+    bool magicGesturePending() const { return player_.castPhase != CastPhase::Idle; }
+    // 中断当前施法：蓄力中直接取消，喷射中结束喷射并进入强化冷却。
     void cancelPendingGesture();
 
     // M3 敌人 AI 命中入口：走玩家受击无敌 / 击退 / 死亡判定；返回是否实际造成伤害。
@@ -195,9 +180,10 @@ public:
     // P4 自检：带碰撞/地形查询的基础施法（用于 LOS 追踪候选过滤验证）。
     void debugCastBasicWithQuery(Element element, const glm::vec3& origin, const glm::vec3& dir,
                                  const CombatQuery& query);
-    // debugBeginCharge 等价于切换到 element 并按下一次 Charge（需存活、Idle、冷却结束、对应宝珠已解锁）。
+    // debugBeginCharge 等价于右键按下并持续按住（需存活、Idle、冷却结束、对应宝珠已解锁）；
+    // headless 下传 input=nullptr 的 tick 会自动推进蓄力并在满蓄后持续喷射。
     void debugBeginCharge(Element element);
-    // debugReleaseCharge 等价于释放 Charge 边沿（蓄力达标进入 Channeling，否则回 Idle）。
+    // debugReleaseCharge 等价于松开右键：蓄力未满直接取消，Channeling 结束喷射并进入冷却。
     void debugReleaseCharge();
 
 private:
@@ -215,11 +201,10 @@ private:
                           std::string& outId, glm::vec3& outPos) const;
     bool tryBeginCharge(Element element);
     void startCharge(Element element);
-    void releaseCharge();
+    void beginStreamFromCharge();
+    void finishChannelStream();
     void cancelCasting();
-    // P1：左键三段无元素近战与右键手势。
-    float meleeBaseDamage() const;
-    void tryMeleeSwing(const CombatTickInput& in, const CombatQuery& query);
+    // 右键按住蓄力 → 满蓄持续喷射 → 松开结束并冷却；左键基础连发在 tick 中处理。
     void processMagicGesture(float dt, const CombatTickInput& in, const CombatQuery& query);
     void updateChannel(float dt, const CombatTickInput& in, const CombatQuery& query);
     void settleChannelTick(const SpellCastDef& charged, const glm::vec3& origin, const glm::vec3& dir,
@@ -256,13 +241,8 @@ private:
     std::vector<ReactionEvent> reactionEvents_;
     std::vector<EnemyHitEvent> enemyHitEvents_;
     std::vector<ProjectileImpactEvent> projectileImpactEvents_;
-    std::vector<MeleeSwingEvent> meleeSwingEvents_;
-    // P1：右键 pending gesture 与左键连击状态。
-    bool rmbPending_ = false;
-    Element rmbElement_ = Element::Wind;
-    float rmbHoldTime_ = 0.0f;
-    int meleeStage_ = 0;        // 上一段 1..3（0 = 无连击记录）
-    float meleeComboTimer_ = 0.0f; // 剩余连击窗口秒数
+    // headless debugBeginCharge 的持续按住标记（真实输入路径看 input->held(ChargedMagic)）。
+    bool debugChargeHold_ = false;
 };
 
 } // namespace game

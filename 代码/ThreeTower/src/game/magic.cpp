@@ -178,7 +178,7 @@ bool parseCast(const json::Value& value, bool charged, const std::string& ctx,
         !readString(value, "appliesStatus", out.appliesStatus, true, error, ctx)) {
         return false;
     }
-    const char* expectedTrigger = charged ? "RMB_hold_release" : "RMB_press";
+    const char* expectedTrigger = charged ? "RMB_hold_stream" : "LMB_press";
     if (out.trigger != expectedTrigger) {
         error = ctx + ": trigger must be '" + expectedTrigger + "'";
         return false;
@@ -198,7 +198,7 @@ bool parseCast(const json::Value& value, bool charged, const std::string& ctx,
         }
         if (out.chargeTime <= 0.0f || out.activeDuration <= 0.0f || out.tickInterval <= 0.0f ||
             out.tickInterval > out.activeDuration) {
-            error = ctx + ": chargeTime/activeDuration/tickInterval must be positive and tickInterval <= activeDuration";
+            error = ctx + ": chargeTime/activeDuration(max stream cap)/tickInterval must be positive and tickInterval <= activeDuration";
             return false;
         }
         if (!readNumber(value, "coneAngleDeg", out.coneAngleDeg, true, error, ctx) ||

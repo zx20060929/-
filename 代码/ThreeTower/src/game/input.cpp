@@ -21,9 +21,9 @@ bool readRaw(GLFWwindow* window, Action action)
         return glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS;
     case Action::Interact:
         return glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
-    case Action::Melee:
+    case Action::BasicMagic:
         return glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-    case Action::Magic:
+    case Action::ChargedMagic:
         return glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
     case Action::Wheel:
         return glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS;

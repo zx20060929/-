@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "id": "environment",
+  "units": {
+    "time": "s",
+    "distance": "m",
+    "speed": "m/s",
+    "damage": "hp"
+  },
+  "pollution": {
+    "cleanTweenSeconds": 3.0
+  },
+  "wind": {
+    "baseDirection": [0.94, 0.34],
+    "ambientRotateDegPerSec": 1.5,
+    "localGustDuration": 6.0,
+    "localGustRadius": 11.0
+  },
+  "fire": {
+    "spreadInterval": 0.5,
+    "burnDuration": 6.0,
+    "wetDuration": 8.0,
+    "downwindChance": 0.62,
+    "crosswindChance": 0.26,
+    "upwindChance": 0.04,
+    "localGustBoost": 0.22,
+    "rainDrySeconds": 12.0
+  },
+  "corruptFog": {
+    "dispelSeconds": 1.5,
+    "fadeSeconds": 0.8,
+    "toastCooldownSeconds": 2.0
+  },
+  "weather": {
+    "clearSeconds": 110.0,
+    "rainSeconds": 42.0,
+    "fogSeconds": 50.0,
+    "rainFogDensity": 0.0035,
+    "fogFogDensity": 0.016,
+    "rainGroundDouseSeconds": 1.0
+  },
+  "dayNight": {
+    "cycleSeconds": 600.0,
+    "startHours": 8.0,
+    "beaconLiberationHours": 22.0,
+    "beaconNightHoldSeconds": 120.0
+  },
+  "surfaceDefaults": {
+    "mudPoolDuration": 14.0,
+    "mudSpeedMultiplier": 0.6,
+    "puddleDuration": 12.0,
+    "puddleSpeedMultiplier": 0.6,
+    "fireGroundDuration": 10.0,
+    "fireGroundDamagePerSecond": 1.0
+  }
+}

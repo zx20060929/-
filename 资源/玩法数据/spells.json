@@ -7,9 +7,9 @@
     "damage": "hp"
   },
   "controls": {
-    "basic": "RMB_press",
-    "charged": "RMB_hold_release",
-    "chargedDescription": "按住鼠标右键蓄力；达到 chargeTime 后松开，在面前锥形区域持续 activeDuration，每 tickInterval 结算一次。"
+    "basic": "LMB_press",
+    "charged": "RMB_hold_stream",
+    "chargedDescription": "按住鼠标右键蓄力 1.2s，满蓄后保持按住即持续喷射强化元素流（风/水柱/火焰），松开右键结束喷射并进入 3s 冷却；未满 1.2s 提前松开不释放、无冷却。activeDuration 为单次持续喷射安全上限（秒）。"
   },
   "statusSource": "reactions.json",
   "spells": [
@@ -18,9 +18,9 @@
       "name": "风",
       "orb": "wind",
       "basic": {
-        "trigger": "RMB_press",
+        "trigger": "LMB_press",
         "cooldown": 0.5,
-        "damage": 0.8,
+        "damage": 0.5,
         "range": 12.0,
         "projectileSpeed": 20.0,
         "projectileRadius": 0.35,
@@ -33,13 +33,13 @@
         "areaEffect": true,
         "effects": ["knockback_light"],
         "appliesStatus": "wind_stagger",
-        "notes": "短气流：直线射出；伤害 0.5，以击退为主。吹响风铃、吹转叶片、击退轻物等目标反应见 reactions.json。"
+        "notes": "短气流：左键射出，伤害 0.5、冷却 0.5s、射程 12m，以击退为主；吹响风铃、吹转叶片等目标反应见 reactions.json。"
       },
       "charged": {
-        "trigger": "RMB_hold_release",
+        "trigger": "RMB_hold_stream",
         "requiresOrb": "wind",
         "chargeTime": 1.2,
-        "activeDuration": 2.5,
+        "activeDuration": 8.0,
         "tickInterval": 0.1,
         "cooldown": 3.0,
         "damage": null,
@@ -48,15 +48,9 @@
         "damagePerTick": 0.2,
         "form": "cone_channel",
         "continuous": true,
-        "effects": [
-          "push",
-          "turn",
-          "break_roots",
-          "dispel_fog",
-          "ignite_spread"
-        ],
+        "effects": ["push", "turn", "break_roots", "dispel_fog", "ignite_spread"],
         "appliesStatus": "wind_stagger",
-        "notes": "风之宝珠解锁。强化通道每 0.1s tick 造成 0.125 伤害（即 1.25/s），锥角 35°；damage 仍为 null（直接伤害字段待确认，通道伤害走 damagePerTick）；effects 使用 reactions.json actionVocabulary 规范词。"
+        "notes": "风之宝珠解锁。按住右键蓄力 1.2s 后保持按住持续喷射锥形气流（35°），松开结束并冷却 3s；每 0.1s tick 造成 damagePerTick 伤害并施加反应。"
       }
     },
     {
@@ -64,7 +58,7 @@
       "name": "水",
       "orb": "water",
       "basic": {
-        "trigger": "RMB_press",
+        "trigger": "LMB_press",
         "cooldown": 0.6,
         "damage": 1.0,
         "range": 14.0,
@@ -79,13 +73,13 @@
         "areaEffect": true,
         "effects": ["splash"],
         "appliesStatus": "wet",
-        "notes": "水球：命中后溅开，注入容器、浇灭小火并施加湿状态；目标反应见 reactions.json。"
+        "notes": "水球：左键射出，冷却 0.6s、伤害 1、射程 14m；命中溅开注入容器、浇灭小火并施加湿状态。"
       },
       "charged": {
-        "trigger": "RMB_hold_release",
+        "trigger": "RMB_hold_stream",
         "requiresOrb": "water",
         "chargeTime": 1.2,
-        "activeDuration": 2.5,
+        "activeDuration": 8.0,
         "tickInterval": 0.1,
         "cooldown": 3.0,
         "damage": null,
@@ -94,13 +88,9 @@
         "damagePerTick": 0.25,
         "form": "cone_channel",
         "continuous": true,
-        "effects": [
-          "adjust_water_level",
-          "flush_mud",
-          "extinguish"
-        ],
+        "effects": ["adjust_water_level", "flush_mud", "extinguish"],
         "appliesStatus": "wet",
-        "notes": "水之宝珠解锁。强化通道每 0.1s tick 造成 0.25 伤害（即 2.5/s），锥角 30°；damage 仍为 null（直接伤害字段待确认，通道伤害走 damagePerTick）；effects 使用 reactions.json actionVocabulary 规范词。"
+        "notes": "水之宝珠解锁。按住右键蓄力 1.2s 后保持按住持续喷射水柱（30°），松开结束并冷却 3s；可一次按住完成 3s 冲淤泥/冲发光点。"
       }
     },
     {
@@ -108,8 +98,8 @@
       "name": "火",
       "orb": "fire",
       "basic": {
-        "trigger": "RMB_press",
-        "cooldown": 0.7,
+        "trigger": "LMB_press",
+        "cooldown": 0.8,
         "damage": 1.0,
         "range": 14.0,
         "projectileSpeed": 14.0,
@@ -123,13 +113,13 @@
         "areaEffect": true,
         "effects": ["ignite"],
         "appliesStatus": "burn",
-        "notes": "火球：命中后点燃可燃物，附加灼烧（0.5 点/秒，持续 3 秒，见 reactions.json）；目标反应见 reactions.json。"
+        "notes": "火球：左键射出，冷却 0.8s、伤害 1、射程 14m；命中点燃可燃物并附加灼烧（0.5/s，持续 3s）。"
       },
       "charged": {
-        "trigger": "RMB_hold_release",
+        "trigger": "RMB_hold_stream",
         "requiresOrb": "fire",
         "chargeTime": 1.2,
-        "activeDuration": 2.5,
+        "activeDuration": 8.0,
         "tickInterval": 0.1,
         "cooldown": 3.0,
         "damage": null,
@@ -138,17 +128,11 @@
         "damagePerTick": 0.2,
         "form": "cone_channel",
         "continuous": true,
-        "effects": [
-          "burn",
-          "ignite_spread"
-        ],
+        "effects": ["burn", "ignite_spread"],
         "appliesStatus": "burn",
-        "notes": "火之宝珠解锁。强化通道每 0.1s tick 造成 0.25 伤害（即 2.5/s），锥角 30°；damage 仍为 null（直接伤害字段待确认，通道伤害走 damagePerTick）；effects 使用 reactions.json actionVocabulary 规范词（烧穿厚藤蔓与木闸归 burn，点燃远处归 ignite_spread）。"
+        "notes": "火之宝珠解锁。按住右键蓄力 1.2s 后保持按住持续喷出火焰（30°），松开结束并冷却 3s；可烧穿厚藤蔓与木闸、点燃远处火盆。"
       }
     }
   ],
-  "pendingImplementation": [
-    "spells[].charged.damage 为 null：设计 §3.4 只给出基础魔法伤害，强化魔法直接伤害字段待确认（强化通道持续伤害已由 damagePerTick 表达）。",
-    "effects 使用 reactions.json actionVocabulary 规范词；具体目标分派与谜题/Boss 行为由 puzzles.json 与后续玩法逻辑实现。"
-  ]
+  "pendingImplementation": []
 }

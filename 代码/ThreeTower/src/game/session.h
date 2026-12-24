@@ -197,6 +197,9 @@ public:
     // C4：数字键 1/2/3 直接切换元素（施法中则排队到施法结束；返回是否接受）。
     bool handleElementHotkey(int slot);
     bool debugHandleElementHotkey(int slot) { return handleElementHotkey(slot); }
+    // 鼠标滚轮循环切换元素：direction > 0 顺切，< 0 逆切（环回风→水→火→风）。
+    bool cycleElement(int direction);
+    bool debugCycleElement(int direction) { return cycleElement(direction); }
     // D2/D3：杂兵休眠判定（队长已击败）与检查点回血自检钩子。
     static bool minionDormantOnSceneLoad(const SceneDef& def, const SceneActorDef& actor,
                                          const SaveData& save, const CombatData& data);
@@ -350,8 +353,6 @@ private:
     // 固定步长内检测施法 / 受击 / 翻滚 / 落地边沿，并消费弹体终结事件。
     void processCombatTransitions(const PlayerCombatState& pcs, const glm::vec3& aimDir, float step);
     void handleProjectileImpactEvents();
-    // P1：左键近战挥击事件反馈（VFX / 音效 / 顿帧 / 自动转向平滑）。
-    void handleMeleeSwingEvents();
     // P3：环境可燃点事件表现与持续火焰/烟/点光。
     void handleIgnitableEvents();
     void updateIgnitablePresentation(float dt);
@@ -452,13 +453,6 @@ private:
     bool prevGrounded_ = true;
     float fallSpeed_ = 0.0f;
     float rollDustTimer_ = 0.0f;
-    // P1：近战自动转向短促平滑过渡
-    float meleeTurnTimer_ = 0.0f;
-    float meleeTurnFromYaw_ = 0.0f;
-    float meleeTurnToYaw_ = 0.0f;
-    float meleeReturnTimer_ = 0.0f;     // 转向到位后平滑回移动朝向（0.08s）
-    float meleeReturnFromYaw_ = 0.0f;
-    float meleeReturnToYaw_ = 0.0f;
     // P6：元素反应 FOV / Bloom 瞬态调制（固定步长推进；暂停/轮盘等冻结时不衰减）
     float reactionPunchTimer_ = 0.0f;
     float reactionPunchStrength_ = 0.0f;

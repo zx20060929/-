@@ -159,8 +159,6 @@ public:
     void channelStream(Element element, const glm::vec3& origin, const glm::vec3& dir, const glm::vec3& end,
                        float age, float dt);
     void blockSpark(const glm::vec3& pos, const glm::vec3& facing);
-    // P1：左键近战挥击弧光（无元素物理；P5 将升级为 Ribbon 系统）。
-    void meleeSlash(const glm::vec3& origin, float yaw, int stage, bool hit, bool blocked);
     // P3：可燃点环境表现（state: 1 Burning / 2 Ember / 3 Scorched；按 dt 概率发射火焰/烟/余烬）。
     void ignitableAmbient(const glm::vec3& pos, float radius, int state, float dt);
 

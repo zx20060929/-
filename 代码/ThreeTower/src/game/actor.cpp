@@ -327,37 +327,6 @@ bool ActorRuntime::consumeContactHit(int index)
     return true;
 }
 
-ActorDamageResult ActorRuntime::applyNeutralHit(int index, float damage)
-{
-    ActorDamageResult result;
-    if (index < 0 || index >= static_cast<int>(actors_.size())) return result;
-    Actor& a = actors_[index];
-    if (!a.alive || a.dormant || a.invulnerable) return result;
-    result.hit = true;
-    a.hitAlertTime = 2.0f;   // B3：受击警觉 2s
-    const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
-    if (d.hitsMode) {
-        // 无元素物理攻击：Shade 一律按「其他元素」计数（不要求与堡垒元素比较）。
-        ++a.otherHitsTaken;
-        if (a.otherHitsTaken >= d.otherElementHits) {
-            a.alive = false;
-            result.died = true;
-        }
-        result.damageDealt = 0.0f;
-        return result;
-    }
-    if (damage > 0.0f) {
-        const float dealt = std::min(damage, std::max(a.hp, 0.0f));
-        a.hp = std::max(0.0f, a.hp - damage);
-        result.damageDealt = dealt;
-        if (a.hp <= 0.0f) {
-            a.alive = false;
-            result.died = true;
-        }
-    }
-    return result;
-}
-
 void ActorRuntime::applyKnockback(int index, const glm::vec3& dir, float speed, float duration)
 {
     if (index < 0 || index >= static_cast<int>(actors_.size())) return;

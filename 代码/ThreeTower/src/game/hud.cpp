@@ -300,12 +300,11 @@ void drawCastBar(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont* fon
             std::snprintf(statusBuf, sizeof(statusBuf), "%d%%", percent);
         }
     } else {
-        const float duration = snap.channelDuration > 1.0e-4f ? snap.channelDuration : 2.5f;
-        // 通道条是剩余时间条：channelTime 递减，进度随之收缩。
-        progress = std::clamp(snap.channelTime / duration, 0.0f, 1.0f);
+        // 持续强化喷射条：满格脉动显示激活，松开后转入冷却环。
+        progress = 1.0f;
         fillColor = elementColor;
-        label = "通道";
-        std::snprintf(statusBuf, sizeof(statusBuf), "剩余 %.1f s",
+        label = "强化喷射";
+        std::snprintf(statusBuf, sizeof(statusBuf), "已持续 %.1f s（松开结束）",
                       static_cast<double>(std::max(0.0f, snap.channelTime)));
     }
 
@@ -400,7 +399,7 @@ void drawControlsHint(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont
     const float alpha = std::clamp(snap.controlsHintAlpha, 0.0f, 1.0f);
     if (alpha <= 0.01f) return;
     static const char* const kHint =
-        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · LMB 普攻 · RMB 元素魔法（按下即发基础、按住 0.25s 后蓄力） · 1/2/3 直接切元素 · Tab 轮盘 · E 交互 · H 隐藏提示 · Esc 暂停";
+        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 左键基础魔法 · 右键按住蓄力强化魔法（松开结束） · 1/2/3或滚轮切元素 · Tab 轮盘 · E 交互 · Esc 暂停";
 
     float fontSize = 14.0f;
     ImVec2 size = calcTextSize(font, fontSize, kHint);
@@ -472,12 +471,12 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
         ImGui::BulletText("W A S D：移动");
         ImGui::BulletText("空格：跳跃");
         ImGui::BulletText("Shift：翻滚（带无敌帧）");
-        ImGui::BulletText("鼠标左键：三段无元素近战普攻（连续点击接续连击）");
-        ImGui::BulletText("鼠标右键：元素魔法——轻按释放基础弹体，按住蓄力达标松开进入强化通道");
-        ImGui::BulletText("1/2/3 直接切换风/水/火（不冻结世界）；按 Tab 打开元素轮盘（打开时世界冻结），再按 Tab / 4 / Esc 取消");
-        ImGui::BulletText("E：调查 / 拾取 / 对话 / 关闭手记");
-        ImGui::BulletText("H：开关底部操作提示");
-        ImGui::BulletText("滚轮：调整镜头距离；F3：调试信息");
+        ImGui::BulletText("鼠标左键：释放基础元素魔法（可按住连发，受冷却限制）");
+        ImGui::BulletText("鼠标右键按住：蓄力 1.2s 后持续喷射强化魔法，松开结束并冷却（需对应宝珠）");
+        ImGui::BulletText("1/2/3 或鼠标滚轮切换风/水/火；按 Tab 打开元素轮盘，再按 Tab / 4 / Esc 取消");
+        ImGui::BulletText("E：调查 / 拾取 / 对话 / 开启宝箱 / 关闭手记");
+        ImGui::BulletText("H：显示当前谜题提示并高亮机关");
+        ImGui::BulletText("普通滚轮：切换元素；Ctrl+滚轮：调整镜头距离；F3：调试信息");
         ImGui::EndChild();
     }
 

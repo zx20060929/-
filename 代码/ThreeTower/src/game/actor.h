@@ -87,8 +87,6 @@ public:
     // 则把 contactCooldown 设为 def->contactCooldown 并返回 true（调用方据此扣玩家血与击退）。
     bool consumeContactHit(int index);
 
-    // P1 近战：无元素 physical 命中（Shade 一律计入 otherElementHits）。
-    ActorDamageResult applyNeutralHit(int index, float damage);
     // 击退：速度 m/s（水平方向），持续时间 s；由会话在 AI/Boss 写位姿后每帧 tickKnockback。
     void applyKnockback(int index, const glm::vec3& dir, float speed, float duration);
     void tickKnockback(float dt);

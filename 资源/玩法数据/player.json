@@ -8,30 +8,20 @@
     "speed": "m/s"
   },
   "maxHpHalf": 10,
+  "moveSpeed": 6.0,
   "roll": {
     "distance": 4.0,
     "duration": 0.4,
     "invulnerable": 0.4,
-    "cooldown": 0.6
+    "cooldown": 0.8
   },
   "hurtInvulnerable": 1.0,
   "knockback": {
     "speed": 6.0,
     "duration": 0.2
   },
-  "melee": {
-    "range": 2.2,
-    "arcAngleDeg": 120.0,
-    "comboWindow": 0.45,
-    "baseDamageScaleVsFireBasic": 0.6,
-    "finisherMultiplier": 1.6,
-    "finisherKnockbackMultiplier": 1.5,
-    "hitStopSeconds": [0.06, 0.06, 0.09]
-  },
   "notes": [
-    "生命 5 心 = maxHpHalf 10（半心单位）。",
-    "翻滚：位移 4m / 持续 0.4s / 起始无敌 0.4s / 冷却 0.8s（docs/开工前评审纪要.md D4）。",
-    "受击无敌 1s（D4）；受击击退速度 6 m/s、持续 0.2s 为默认数值（可调）。",
-    "普攻（P1）：左键三段无元素 physical 攻击；单段伤害 = 火基础伤害 × baseDamageScaleVsFireBasic；第三段 × finisherMultiplier 与 finisherKnockbackMultiplier。初值可调。"
+    "数值来源：玩法设计 §4.1 初始值——初始 5 心、跑速 6 m/s、翻滚距离 4m / 持续 0.4s / 无敌 0.4s / 冷却 0.8s、受击无敌 1s。",
+    "施法键位：鼠标左键基础魔法（可按住连发），鼠标右键按住蓄力强化魔法，1/2/3 或鼠标滚轮切换元素。玩家无近战普攻。"
   ]
 }

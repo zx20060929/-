@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G1 键位与数值回归文档、右键持续强化流、移除玩家近战及后续模块纯逻辑底座
+
+- **键位回归（`input.h/.cpp`、`session.cpp`）**：左键 `BasicMagic` 按住/按下连发基础魔法（Idle 受冷却限制），右键 `ChargedMagic` 按住蓄力 1.2s 满蓄自动进入持续元素流（`Channeling` 每 0.1s tick 结算伤害与反应，持续按住持续喷射，松开右键立即结束并进入 3s 冷却；未满 1.2s 早松取消不释放且无冷却；单次安全上限 `activeDuration` 8s 自动收束）；无对应宝珠按右键弹出提示 toast（`texts.json` 新增 `toast.no_*_orb`）；普通鼠标滚轮切元素，Ctrl+滚轮调镜头距离，1/2/3 与 Tab 轮盘保留；Esc 暂停/切场景/死亡取消手势规则适配新状态机（Channeling 取消进 3s 冷却）。
+- **移除玩家近战与数值还原**：彻底删除玩家三段近战（`MeleeDef`、左键近战、`applyNeutralHit`、`meleeSlash` 与挥击事件），保留敌人近战 `meleeHitTest` 与连携/追踪；`player.json` 还原 `maxHpHalf=10`（5 心）、`moveSpeed=6.0`（新增字段强校验）、翻滚 `4m/0.4s/无敌0.4s/CD0.8s`、受击无敌 1.0s；`spells.json` 还原基础触发 `LMB_press`、强化 `RMB_hold_stream`，风/水/火基础 CD `0.5/0.6/0.8`、伤害 `0.5/1/1`、射程 `12/14/14`，强化蓄力 1.2s、CD 3s。同步修正 `texts.json` 日记/提示不再描述按 E 或旧三一二顺序。
+- **Agent 接口适配（`agent.cpp`、`docs/Agent自动化测试说明.md`）**：动作表改为 `basic_magic` / `charged_magic`（`magic` 兼容别名指向强化流），删除 `melee`；`cmdCast` 左键短按基础弹体、右键按住至满蓄并持续 `hold_s`（默认 1.2s）后松开。
+- **后续里程碑纯逻辑底座（先行编写并 82 项断言实测通过）**：新增 `environment.h/.cpp` + `environment.json`（污染等级 3s smoothstep 消退、局部风场 `WindField`、昼夜时钟 `DayNightClock`、晴/雨/雾天气 `WeatherState`、减速/火区 `SurfaceZoneSystem`）、`fire_grid.h/.cpp`（S3 1m 四态网格火蔓延/湿阻/雨灭/焦土）、`corrupt_fog.h/.cpp`（黯蚀雾强化风持续吹散/渐隐/场景过滤）、`prop_anim.h`（枢轴旋转矩阵）、`village_props.h/.cpp`（宝箱开盖与首次开启、4 碎片换 1 心、序章练习场三件套状态机、NPC 五部位手势位姿）、纯头文件 `ring_wave.h`（G6 水波/火圈外扩：跳跃或翻滚躲避、单环最多命中一次）、`wind_duct.h`（G5 S4 导风口风路重定向与线段扫掠命中）、`lock_on.h`（G8 Q 锁定候选选择）、`gamepad_map.h`（G8 手柄死区/触发器/按键边沿映射）；全部登记 `ThreeTower.vcxproj`，由 `selftest_full.h/.cpp` 汇总 82 项纯逻辑断言接入 `runSelfTest`（`runSelfTest` 末尾统一执行）。
+- **自检与修复（`selftest.cpp`、`combat.cpp`）**：全量适配新键位/数值/删除近战断言并新增 G1 专项断言（含按住满蓄自动转流、25 tick、松手 3s CD、早松无 CD 取消、暂停手势取消、左键按住连发、滚轮映射等）；顺带修复 `tryBeginCharge`/`tryBasicCast` 冷却阈值严格 `>0.0f` 导致冷却末帧残留微秒时拒发的 1 帧死区（改为 `1e-4f` 容差）；`environment.h`/`fire_grid.h` 统一 `class` 前置声明消除 MSVC C4099。
+- **验证**：MSVC `Release|x64`（输出至独立目录 `x64/MsvcWork` 避免干扰本机已运行的游戏进程）与 MinGW `build_gcc.ps1`（`x64/MinGWRelease`）均构建通过；两套编译器二进制 `--game-selftest` 均 `0 failure(s)`；MSVC `--selftest` 23 张截图 / `0 failure(s)`（截图与日志写入系统临时目录，未污染仓库）。
+
 ## 2026-12-24 · docs: 玩法设计 v0.2 全量无折扣实施计划
 
 - 新增 `docs/全量玩法实施计划.md` 并登记 `docs/README.md`：记录用户已确认的全量范围（P0/P1/P2 与加分项全做，推翻 D1–D6 相关删减）、独立新建卡通模型资产方案（不动冻结资产）、键位回归文档（左键基础魔法、右键按住蓄力持续喷射、滚轮切元素、移除玩家近战、保留追踪/连携等手感加法）与数值/机关去 E 化/Boss 机制/三层提示/调试工具/验收方案及 G0–G10 里程碑。纯文档变更，未改代码；基线 `--game-selftest` 已复核 `0 failure(s)`。

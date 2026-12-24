@@ -143,6 +143,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     }
 
     if (!player_.init(terrain_, village, error)) return false;
+    player_.config().moveSpeed = combatData_.player().moveSpeed;
 
     bool validSave = false;
     initialScene_ = world_.outdoorSceneId();
@@ -1551,8 +1552,7 @@ void GameSession::handleCombatEvents()
             vfx_.blockSpark(shieldPos, facing);
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.15f), "格挡",
                            glm::vec4(0.78f, 0.82f, 0.88f, 1.0f), 0.85f, false, 0.6f);
-            // 物理近战：格挡音效由 MeleeSwingEvent 统一播放一次，避免多目标重复叠加。
-            if (!e.physical) audio_.play(Sfx::HitHeavy, 0.55f, 1.25f);
+            audio_.play(Sfx::HitHeavy, 0.55f, 1.25f);
             showHint("knight_shield");
             continue;
         }
@@ -1627,8 +1627,8 @@ void GameSession::handleCombatEvents()
         if (e.died) {
             vfx_.floatText(head + glm::vec3(0.0f, 0.0f, 0.35f), "击破！",
                            glm::vec4(1.0f, 0.88f, 0.45f, 1.0f), 1.35f, true, 1.15f);
-            // P6：死亡 = 元素粒子爆散 + 外扩/内收环 + 约 20s 渐淡焦痕（物理击杀仍用中性色）。
-            vfx_.enemyDeath(e.element, sp.pos, e.physical);
+            // P6：死亡 = 元素粒子爆散 + 外扩/内收环 + 约 20s 渐淡焦痕。
+            vfx_.enemyDeath(e.element, sp.pos, false);
             vfx_.addHitstop(0.075f);
             vfx_.addShake(0.08f, 0.26f);
             audio_.play(Sfx::EnemyHurt, 0.85f, 0.95f);
@@ -1640,30 +1640,22 @@ void GameSession::handleCombatEvents()
             else
                 std::snprintf(buf, sizeof(buf), "-%.1f", static_cast<double>(e.damage));
             const bool big = e.damage >= 1.0f;
-            const glm::vec4 col = e.physical ? glm::vec4(0.96f, 0.93f, 0.84f, 1.0f)
-                                  : e.element == Element::Fire ? glm::vec4(1.0f, 0.74f, 0.4f, 1.0f)
+            const glm::vec4 col = e.element == Element::Fire ? glm::vec4(1.0f, 0.74f, 0.4f, 1.0f)
                                   : e.element == Element::Water ? glm::vec4(0.62f, 0.85f, 1.0f, 1.0f)
                                                                 : glm::vec4(0.72f, 1.0f, 0.92f, 1.0f);
             vfx_.floatText(head, buf, col, big ? 1.15f : 0.95f, big, 0.85f);
             if (!charged) {
-                if (e.physical) {
-                    // 物理普攻：顿帧 / 震屏 / 音效由 MeleeSwingEvent 统一结算一次，这里不重复播放。
-                } else {
-                    const float heavy = big ? 1.0f : 0.6f;
-                    vfx_.addHitstop(0.028f + 0.022f * heavy);
-                    vfx_.addShake(0.018f + 0.022f * heavy, 0.16f);
-                    audio_.play(elementHitSfx(e.element), 0.55f, 0.95f + 0.1f * heavy);
-                    audio_.play(Sfx::HitBody, 0.42f, 1.05f);
-                }
+                const float heavy = big ? 1.0f : 0.6f;
+                vfx_.addHitstop(0.028f + 0.022f * heavy);
+                vfx_.addShake(0.018f + 0.022f * heavy, 0.16f);
+                audio_.play(elementHitSfx(e.element), 0.55f, 0.95f + 0.1f * heavy);
+                audio_.play(Sfx::HitBody, 0.42f, 1.05f);
             } else {
                 vfx_.addShake(0.008f, 0.1f);
             }
         } else if (!charged) {
-            vfx_.floatText(head, "命中",
-                           e.physical ? glm::vec4(0.96f, 0.93f, 0.84f, 1.0f)
-                                      : glm::vec4(0.92f, 0.92f, 0.88f, 1.0f),
-                           0.85f, false, 0.6f);
-            if (!e.physical) audio_.play(elementHitSfx(e.element), 0.5f, 1.0f);
+            vfx_.floatText(head, "命中", glm::vec4(0.92f, 0.92f, 0.88f, 1.0f), 0.85f, false, 0.6f);
+            audio_.play(elementHitSfx(e.element), 0.5f, 1.0f);
         }
         auto it = actorSkins_.find(aid);
         if (e.died) {
@@ -1689,7 +1681,6 @@ void GameSession::handleCombatEvents()
             }
         }
     }
-    handleMeleeSwingEvents();
     handleIgnitableEvents();
     for (const ReactionEvent& e : combat_.drainReactionEvents()) handleReactionEvent(e);
 }
@@ -2035,12 +2026,6 @@ void GameSession::resetCombatFeedbackState()
     deadTime_ = 0.0f;
     fallSpeed_ = 0.0f;
     rollDustTimer_ = 0.0f;
-    meleeTurnTimer_ = 0.0f;
-    meleeTurnFromYaw_ = 0.0f;
-    meleeTurnToYaw_ = 0.0f;
-    meleeReturnTimer_ = 0.0f;
-    meleeReturnFromYaw_ = 0.0f;
-    meleeReturnToYaw_ = 0.0f;
     reactionPunchTimer_ = 0.0f;
     reactionPunchStrength_ = 0.0f;
     reactionPunchCooldown_ = 0.0f;
@@ -2183,37 +2168,6 @@ void GameSession::updateIgnitablePresentation(float dt)
         const int state = static_cast<int>(ig.state(i));
         if (state == 0) continue;
         vfx_.ignitableAmbient(def->position, def->radius, state, dt);
-    }
-}
-
-void GameSession::handleMeleeSwingEvents()
-{
-    const MeleeDef& m = combatData_.player().melee;
-    for (const MeleeSwingEvent& ev : combat_.drainMeleeSwingEvents()) {
-        const int idx = std::clamp(ev.stage - 1, 0, 2);
-        const bool hitAny = ev.hitCount > 0 || ev.blockedCount > 0;
-        const bool blockedOnly = ev.blockedCount > 0 && ev.hitCount == 0;
-        vfx_.meleeSlash(ev.origin, ev.yaw, ev.stage, hitAny, blockedOnly);
-        // 自动转向：记录最短角差，后续固定步平滑转到 ev.yaw。
-        const float from = player_.state().yaw;
-        float d = ev.yaw - from;
-        while (d > kPi) d -= 2.0f * kPi;
-        while (d < -kPi) d += 2.0f * kPi;
-        if (std::fabs(d) > 0.01f) {
-            meleeTurnTimer_ = 0.10f;
-            meleeTurnFromYaw_ = from;
-            meleeTurnToYaw_ = from + d;
-            meleeReturnTimer_ = 0.0f;
-        }
-        if (hitAny) {
-            vfx_.addHitstop(m.hitStopSeconds[idx]);
-            vfx_.addShake(ev.finisher ? 0.055f : 0.028f, ev.finisher ? 0.24f : 0.16f);
-            audio_.play(ev.finisher ? Sfx::HitHeavy : Sfx::HitBody, ev.finisher ? 0.62f : 0.48f, 1.0f);
-        } else {
-            // 挥空：轻量反馈，不产生击退 / 伤害 / 重顿帧。
-            vfx_.addShake(0.008f, 0.08f);
-            audio_.play(Sfx::CastWind, 0.22f, 1.25f);
-        }
     }
 }
 
@@ -2583,6 +2537,29 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         if (input_.pressed(Action::WheelSlot1)) handleElementHotkey(1);
         else if (input_.pressed(Action::WheelSlot2)) handleElementHotkey(2);
         else if (input_.pressed(Action::WheelSlot3)) handleElementHotkey(3);
+
+        // 右键按下但无对应宝珠且冷却就绪：明确提示（CombatRuntime 此时不会进入蓄力）。
+        if (input_.pressed(Action::ChargedMagic)) {
+            const Element elNow = combat_.snapshot().player.element;
+            const bool hasOrbForEl = (elNow == Element::Wind) ? hasOrb("wind")
+                                     : (elNow == Element::Water ? hasOrb("water") : hasOrb("fire"));
+            if (!hasOrbForEl) {
+                const char* key = elNow == Element::Wind ? "toast.no_wind_orb"
+                                  : elNow == Element::Water ? "toast.no_water_orb"
+                                                            : "toast.no_fire_orb";
+                const std::string msg = texts_.get(key);
+                showToast(msg.empty() ? "需要对应元素宝珠才能使用强化魔法" : msg, 2.5f, 1);
+            }
+        }
+        // 普通鼠标滚轮循环切换元素（Ctrl + 滚轮保留调整镜头距离）。
+        const float wheelStep = ImGui::GetIO().MouseWheel;
+        if (std::fabs(wheelStep) >= 1.0f && window) {
+            if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) {
+                camDist_ = std::clamp(camDist_ + (wheelStep > 0.0f ? -0.5f : 0.5f), 3.0f, 12.0f);
+            } else {
+                cycleElement(wheelStep > 0.0f ? 1 : -1);
+            }
+        }
     }
 
     if (!paused_ && !deathSequenceActive_) {
@@ -2835,42 +2812,6 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                     in.externalDisplacement = glm::vec2(pcs.knockbackVel.x, pcs.knockbackVel.y) * kStep;
                 }
                 player_.step(kStep, in);
-                if (meleeTurnTimer_ > 0.0f) {
-                    // P1：近战自动转向短促平滑（0.10s 过渡到目标朝向）。
-                    meleeTurnTimer_ = std::max(0.0f, meleeTurnTimer_ - kStep);
-                    const float k = 1.0f - meleeTurnTimer_ / 0.10f;
-                    player_.state().yaw = meleeTurnFromYaw_ + (meleeTurnToYaw_ - meleeTurnFromYaw_) * k;
-                    if (meleeTurnTimer_ <= 0.0f) {
-                        player_.state().yaw = meleeTurnToYaw_;
-                        // 转向到位后若玩家正在移动，0.08s 平滑回到移动朝向（避免下一 tick 硬切）。
-                        if (glm::length(move) > 1.0e-4f) {
-                            meleeReturnTimer_ = 0.08f;
-                            meleeReturnFromYaw_ = meleeTurnToYaw_;
-                            meleeReturnToYaw_ = std::atan2(move.x, -move.y);
-                        }
-                    }
-                } else if (meleeReturnTimer_ > 0.0f) {
-                    const float mul = glm::length(move);
-                    if (mul > 1.0e-4f) {
-                        // 回转窗口内移动方向改变：以当前朝向为起点重定向，避免窗口结束后突变。
-                        const float desired = std::atan2(move.x, -move.y);
-                        float dd = desired - meleeReturnToYaw_;
-                        while (dd > kPi) dd -= 2.0f * kPi;
-                        while (dd < -kPi) dd += 2.0f * kPi;
-                        if (std::fabs(dd) > 0.01f) {
-                            meleeReturnFromYaw_ = player_.state().yaw;
-                            meleeReturnToYaw_ = desired;
-                            meleeReturnTimer_ = 0.08f;
-                        }
-                    }
-                    meleeReturnTimer_ = std::max(0.0f, meleeReturnTimer_ - kStep);
-                    const float k = 1.0f - meleeReturnTimer_ / 0.08f;
-                    float rd = meleeReturnToYaw_ - meleeReturnFromYaw_;
-                    while (rd > kPi) rd -= 2.0f * kPi;
-                    while (rd < -kPi) rd += 2.0f * kPi;
-                    player_.state().yaw = meleeReturnFromYaw_ + rd * k;
-                    if (meleeReturnTimer_ <= 0.0f) player_.state().yaw = meleeReturnToYaw_;
-                }
                 hpHalf_ = pcs.hpHalf;
                 handleCombatEvents();
                 processCombatTransitions(pcs, castDir, kStep);
@@ -4181,6 +4122,16 @@ bool GameSession::handleElementHotkey(int slot)
         return true;
     }
     return false;
+}
+
+bool GameSession::cycleElement(int direction)
+{
+    if (direction == 0) return false;
+    const Element cur = combat_.snapshot().player.element;
+    int idx = cur == Element::Wind ? 0 : (cur == Element::Water ? 1 : 2);
+    const int step = direction > 0 ? 1 : -1;
+    idx = (idx + step + 3) % 3;
+    return handleElementHotkey(idx + 1);
 }
 
 std::string GameSession::doorCompassSuffix(const std::string& doorId)

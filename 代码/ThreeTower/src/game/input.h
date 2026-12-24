@@ -40,8 +40,8 @@ enum class Action : unsigned char {
     Jump = 0,      // Space
     Roll,          // Left Shift
     Interact,      // E
-    Melee,         // Mouse left button（P1：左边三段普攻）
-    Magic,         // Mouse right button（P1：元素魔法轻按基础 / 按住蓄力）
+    BasicMagic,    // Mouse left button：基础魔法（按下/按住连发，受冷却限制）
+    ChargedMagic,  // Mouse right button：按住蓄力 1.2s 后持续强化喷射，松开结束并进入冷却
     Wheel,         // Tab（P2：按住打开元素轮盘）
     WheelSlot1,    // 1
     WheelSlot2,    // 2
@@ -50,7 +50,7 @@ enum class Action : unsigned char {
     Pause,         // Escape
     DebugOrbs,     // F2
     DebugHud,      // F3（切换调试信息面板）
-    Help,          // H（开关底部操作提示）
+    Help,          // H（主动谜题提示；后续里程碑实现机关发光）
     Count
 };
 

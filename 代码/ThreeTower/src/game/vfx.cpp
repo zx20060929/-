@@ -794,58 +794,6 @@ void VfxSystem::blockSpark(const glm::vec3& pos, const glm::vec3& facing)
     (void)tangent;
 }
 
-void VfxSystem::meleeSlash(const glm::vec3& origin, float yaw, int stage, bool hit, bool blocked)
-{
-    if (!enabled_) return;
-    const int st = std::clamp(stage, 1, 3);
-    const bool finisher = st == 3;
-    const glm::vec3 facing(std::sin(yaw), -std::cos(yaw), 0.0f);
-    const glm::vec3 right(std::cos(yaw), std::sin(yaw), 0.0f);
-    const float radius = finisher ? 1.9f : (st == 2 ? 1.7f : 1.55f);
-    const float halfArc = finisher ? 1.25f : 0.95f;   // 弧度（视觉弧）
-    const glm::vec3 center = origin + glm::vec3(0.0f, 0.0f, 1.05f);
-    const glm::vec4 col = blocked ? glm::vec4(1.5f, 1.35f, 0.9f, 0.9f)
-                                  : (hit ? (finisher ? glm::vec4(1.8f, 1.35f, 0.7f, 0.95f)
-                                                     : glm::vec4(1.35f, 1.45f, 1.5f, 0.85f))
-                                         : glm::vec4(0.9f, 0.98f, 1.05f, 0.55f));
-    const int segs = finisher ? 12 : 9;
-    std::vector<glm::vec3> arcPts;
-    arcPts.reserve(static_cast<std::size_t>(segs) + 1);
-    for (int i = 0; i <= segs; ++i) {
-        const float a = -halfArc + (2.0f * halfArc) * static_cast<float>(i) / static_cast<float>(segs);
-        arcPts.push_back(center + (facing * std::cos(a) + right * std::sin(a)) * radius);
-    }
-    // P5：左键近战弧光改用 Ribbon 体系（外层元素中性冷白 + 内层高光；第三段更宽更亮）。
-    RibbonDesc rd;
-    rd.points = arcPts;
-    rd.widthStart = finisher ? 0.22f : 0.15f;
-    rd.widthEnd = finisher ? 0.34f : 0.22f;
-    rd.color = glm::vec4(col.r * 0.75f, col.g * 0.75f, col.b * 0.75f, col.a * 0.55f);
-    rd.colorEnd = col;
-    rd.coreColor = glm::vec4(1.75f, 1.7f, 1.55f, hit ? 0.9f : 0.45f);
-    rd.tex = VfxTex::Streak;
-    rd.additive = true;
-    rd.life = finisher ? 0.2f : 0.16f;
-    ribbon(rd);
-    // 弧光前缘的星屑 / 命中火花
-    const glm::vec3 tip = center + facing * radius;
-    burst(tip, col, hit ? (finisher ? 10 : 6) : 3, hit ? 3.6f : 1.8f, hit ? 0.26f : 0.18f,
-          hit ? VfxTex::Sparkle : VfxTex::StarFour, 0.24f, 1.6f, 0.3f, 2.2f);
-    if (hit) {
-        ParticleDesc f;
-        f.pos = tip;
-        f.size0 = glm::vec2(0.45f, 0.45f);
-        f.size1 = glm::vec2(finisher ? 1.5f : 1.0f, finisher ? 1.5f : 1.0f);
-        f.rot = rand01() * kTwoPi;
-        f.color0 = col;
-        f.color1 = glm::vec4(col.r * 0.5f, col.g * 0.5f, col.b * 0.5f, 0.0f);
-        f.tex = VfxTex::Flash;
-        f.life = 0.16f;
-        spawn(f);
-        if (finisher) ring(origin, 0.5f, 2.2f, 0.34f, glm::vec4(1.5f, 1.25f, 0.75f, 0.65f));
-    }
-}
-
 void VfxSystem::ignitableAmbient(const glm::vec3& pos, float radius, int state, float dt)
 {
     if (!enabled_ || !(dt > 0.0f)) return;

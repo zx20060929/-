@@ -48,7 +48,7 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 | `step` | `frames`、`dt`、`actions[]`、`move:[x,y]`、`look_at` 或 `look:{yaw,pitch}`、`screenshot` | 逐帧推进；`actions` 每帧按住（首帧产生按下边沿）；`move` 为世界 XY 方向，自动换算成相机相对轴；`look_at` 每帧重新瞄准；`screenshot` 在最后一帧 swap 前保存 PNG |
 | `move_to` | `target`、`tolerance`(默认 0.35)、`timeout`(15)、`waypoints[]`、`jump`(false)、`screenshot` | 闭环移动：每帧朝当前路点/目标注入真实移动输入并转动越肩相机；到达/超时/卡住返回 `result` |
 | `look_at` | `target` | 旋转越肩相机使准星对准目标（2 帧），返回快照 |
-| `cast` | `target`、`element`(wind/water/fire)、`mode`("basic"/"charged")、`wait`(4)、`screenshot` | 真实切元素（数字键边沿）→ 等冷却/Idle → 每帧瞄准 → 右键按下/蓄力/松开 → 等弹体/通道结束 |
+| `cast` | `target`、`element`(wind/water/fire)、`mode`("basic"/"charged")、`hold_s`(1.2，强化持续喷射秒数)、`wait`(4)、`screenshot` | 真实切元素（数字键边沿）→ 等冷却/Idle → 每帧瞄准 → basic 左键发射并等弹体消散；charged 按住右键满蓄后持续喷射 `hold_s` 秒再松开并进入冷却 |
 | `interact` | `id`(可选)、`approach`(true)、`close_diary`(true) | 选可用交互点（或指定 id）；距离不足先 `move_to` 接近；发 E 边沿；日记可自动关闭；对话保持打开 |
 | `ui` | `action` | `new_game / continue / skip_story / skip_cinematic / close_diary / close_dialogue / dialogue_choice_1 / dialogue_choice_2 / ending_return / pause / resume` |
 | `wait` | `seconds`、`screenshot` | 无输入推进到指定虚拟秒数（≤60s） |
@@ -56,7 +56,7 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 | `debug` | `op` 与参数 | 显式调试捷径（§4），响应 `result` 带 `debug: true` |
 | `quit` | 无 | 返回 `{"bye":true}` 后进程以 0 退出 |
 
-`step.actions` 可用动作名（小写）：`jump, roll, interact, melee, magic, wheel, wheel_slot_1..4, pause, debug_hud, help`。`debug_orbs` 不开放给普通 `step`，仅通过 `debug` 命令组使用。
+`step.actions` 可用动作名（小写）：`jump, roll, interact, basic_magic, charged_magic, magic`（`magic` 为 `charged_magic` 别名）、`wheel, wheel_slot_1..4, pause, debug_hud, help`。玩家近战已按玩法设计移除，`melee` 不再是合法动作。`debug_orbs` 不开放给普通 `step`，仅通过 `debug` 命令组使用。
 
 ### 2.2 目标引用（`target` / `waypoints`）
 
@@ -113,7 +113,7 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 ## 5. 高层动作细节与边界
 
 - **瞄准**：不直接写施法方向，而是把越肩相机转到「相机方向向量 = normalize(camTarget - aimPoint)」；相机位于目标反侧，准星射线穿过 `camTarget_` 后指向目标，与真实鼠标瞄准路径一致。引导/通道期间每帧更新瞄准。
-- **`cast` 时序**：遵循当前真实手势——右键按下当帧先发一颗基础弹；按住 ≥0.25s 且有对应宝珠进入蓄力，满蓄（各系 1.2s）后松开进入 2.5s 通道。`charged` 会等待完整通道结束；无宝珠返回 `ORB_REQUIRED`。
+- **`cast` 时序**：遵循玩法设计文档的真实操作——`basic` 按左键当帧发射基础弹；`charged` 按住右键蓄力满（各系 1.2s，需对应宝珠）后保持按住持续喷射强化元素流，持续 `hold_s`（默认 1.2s）后松开右键结束并进入 3s 冷却。提前松开（<1.2s）不会发射；无宝珠返回 `ORB_REQUIRED`。
 - **`move_to`**：直接转向 + 可选路点 + 卡住检测（约 0.8s 无进展开始侧移/可选跳跃，2.6s 仍无进展返回 `STUCK`）；不包含完整室内 navmesh，复杂跨房间/平台路径由脚本使用锚点、路点或 `debug.teleport`。进入门触发渐黑且已到终点范围时视为到达。
 - **`interact`**：指定/最近可用交互点；`approach=true` 时会真实走向交互点；不满足 `requiresPuzzle/requiresFlag` 返回 `NOT_AVAILABLE`；日记自动再按 E 关闭，NPC 对话保持打开由脚本选择/关闭。
 - **`ui new_game/continue`**：标题菜单按钮只支持鼠标，这里使用与 HUD 按钮回调相同的 `pendingTitleAction_` 入口；其余 `ui` 动作尽量注入真实按键边沿（E / 1 / 2 / Pause 等）。

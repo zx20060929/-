@@ -186,6 +186,11 @@
     <ClCompile Include="src\game\session.cpp" />
     <ClCompile Include="src\game\agent.cpp" />
     <ClCompile Include="src\game\selftest.cpp" />
+    <ClCompile Include="src\game\environment.cpp" />
+    <ClCompile Include="src\game\fire_grid.cpp" />
+    <ClCompile Include="src\game\corrupt_fog.cpp" />
+    <ClCompile Include="src\game\village_props.cpp" />
+    <ClCompile Include="src\game\selftest_full.cpp" />
     <ClCompile Include="third_party\glad\src\gl.c" />
     <ClCompile Include="third_party\imgui\imgui.cpp" />
     <ClCompile Include="third_party\imgui\imgui_demo.cpp" />
@@ -194,6 +199,18 @@
     <ClCompile Include="third_party\imgui\imgui_widgets.cpp" />
     <ClCompile Include="third_party\imgui\backends\imgui_impl_glfw.cpp" />
     <ClCompile Include="third_party\imgui\backends\imgui_impl_opengl3.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\game\environment.h" />
+    <ClInclude Include="src\game\fire_grid.h" />
+    <ClInclude Include="src\game\corrupt_fog.h" />
+    <ClInclude Include="src\game\prop_anim.h" />
+    <ClInclude Include="src\game\village_props.h" />
+    <ClInclude Include="src\game\ring_wave.h" />
+    <ClInclude Include="src\game\wind_duct.h" />
+    <ClInclude Include="src\game\lock_on.h" />
+    <ClInclude Include="src\game\gamepad_map.h" />
+    <ClInclude Include="src\game\selftest_full.h" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="third_party\cgltf\cgltf.h" />
