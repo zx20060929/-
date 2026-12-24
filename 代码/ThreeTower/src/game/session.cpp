@@ -1536,6 +1536,43 @@ void GameSession::applyBossEvents()
                 showToast(texts_.get("toast.ash_lamp_out"), 1.6f, 0);
                 break;
             }
+            case BossEvent::Type::RingWaveSpawn: {
+                // G6 扩散环波（治水官水圈 / 守夜长火圈 / 老磨盘拍地冲击波）：跳起或翻滚无敌可躲。
+                BossRingWaveEntry e;
+                e.wave.center = ev.pos;
+                e.wave.startRadius = 0.45f;
+                e.wave.radius = 0.45f;
+                e.wave.maxRadius = std::max(1.6f, ev.value);
+                e.wave.expandSpeed = ev.speed > 0.0f ? ev.speed : 5.0f;
+                e.damageHalf = ev.damageHalf > 0.0f ? ev.damageHalf : 2.0f;
+                e.element = ev.text == "fire" ? 1 : ev.text == "wind" ? 2 : 0;
+                bossRingWaves_.push_back(e);
+                const glm::vec4 wc = VfxSystem::elementColor(
+                    e.element == 1 ? Element::Fire : e.element == 2 ? Element::Wind : Element::Water, 0.9f);
+                vfx_.ring(ev.pos, 0.5f, 1.7f, 0.36f, wc);
+                vfx_.addShake(0.06f, 0.22f);
+                audio_.play(e.element == 1 ? Sfx::ExplosionSmall : Sfx::HitWater, 0.7f, 0.9f);
+                break;
+            }
+            case BossEvent::Type::SurfaceZoneSpawn: {
+                // G6 场地表面区：治水官水洼 / 泥沼怪淤泥池（减速）/ 守夜长燃烧地面（持续扣血）。
+                SurfaceZone z;
+                z.id = "bosszone_" + std::to_string(++surfaceZoneCounter_);
+                z.center = ev.pos;
+                z.radius = std::max(1.0f, ev.value);
+                z.duration = ev.duration > 1.0f ? ev.duration : 12.0f;
+                z.remaining = z.duration;
+                z.speedMultiplier = std::clamp(ev.speedMul > 0.0f ? ev.speedMul : 1.0f, 0.2f, 1.0f);
+                z.damagePerSecond = std::max(0.0f, ev.damagePerSecond);
+                z.burningVisual = (ev.text == "fire");
+                surfaceZones_.addZone(z);
+                const glm::vec4 sc = z.burningVisual
+                    ? VfxSystem::elementColor(Element::Fire, 0.85f)
+                    : (ev.text == "mud" ? glm::vec4(0.52f, 0.37f, 0.2f, 0.85f)
+                                        : VfxSystem::elementColor(Element::Water, 0.8f));
+                vfx_.ring(ev.pos, z.radius * 0.35f, z.radius, 0.5f, sc);
+                break;
+            }
             case BossEvent::Type::WindowStart:
                 break;
         }
@@ -2040,6 +2077,7 @@ void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin,
     }
 
     // 场地状态区：减速倍率、火区持续半心扣血、燃烧地面火星。
+    tickBossRingWaves(dt);
     surfaceZones_.tick(dt, false, envData_.rainGroundDouseSeconds);
     surfaceZones_.accumulatePlayerFireDamage(dt, player_.state().pos);
     const int surfaceHalfDmg = surfaceZones_.consumePendingHalfHeartDamage();
@@ -4561,6 +4599,46 @@ void GameSession::tickSideWaterway(float dt)
                       glm::vec4(1.0f, 0.85f, 0.3f, 0.65f), VfxTex::Ring);
         }
     }
+}
+
+// G6：队长 / 守护者扩散环波推进——环带扫过玩家时按脚底离地高度（跳起 >= 0.35m）
+// 或翻滚 / 受击无敌判定为成功躲避，每个环波最多命中一次。
+void GameSession::tickBossRingWaves(float dt)
+{
+    if (bossRingWaves_.empty() || !(dt > 0.0f)) return;
+    const PlayerState& ps = player_.state();
+    const auto snap = combat_.snapshot();
+    float groundZ = ps.pos.z;
+    if (activeSceneGroup_ > 0) {
+        float sup = groundZ;
+        glm::vec3 n;
+        if (collision_.groundAt(ps.pos.x, ps.pos.y, ps.pos.z - 1.8f, ps.pos.z + 1.8f, sup, n))
+            groundZ = sup;
+    } else {
+        groundZ = terrain_.heightAt(ps.pos.x, ps.pos.y);
+    }
+    const bool dodging = snap.player.rolling || snap.player.invulnerable > 0.0f || snap.player.dead;
+    bossRingVfxTimer_ += dt;
+    const bool emitRing = bossRingVfxTimer_ >= 0.12f;
+    if (emitRing) bossRingVfxTimer_ = 0.0f;
+    for (BossRingWaveEntry& e : bossRingWaves_) {
+        if (emitRing && !e.wave.finished()) {
+            const glm::vec4 wc = VfxSystem::elementColor(
+                e.element == 1 ? Element::Fire : e.element == 2 ? Element::Wind : Element::Water,
+                0.85f * e.wave.lifeAlpha());
+            vfx_.ring(e.wave.center, std::max(0.3f, e.wave.radius - 0.34f), e.wave.radius + 0.26f,
+                      0.28f, wc, VfxTex::RingSoft);
+        }
+        if (!stepRingWave(e.wave, dt, ps.pos, 0.42f, groundZ, dodging, false)) continue;
+        if (combat_.tryEnemyHitPlayer(e.damageHalf, glm::normalize(ps.pos - e.wave.center), 0.0f)) {
+            vfx_.addShake(0.12f, 0.3f);
+            vfx_.addHitstop(0.06f);
+            audio_.play(Sfx::HitHeavy, 0.85f, 0.9f);
+        }
+    }
+    bossRingWaves_.erase(std::remove_if(bossRingWaves_.begin(), bossRingWaves_.end(),
+                                        [](const BossRingWaveEntry& e) { return e.wave.finished(); }),
+                         bossRingWaves_.end());
 }
 
 void GameSession::startCinematic(const std::string& id)

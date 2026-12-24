@@ -117,6 +117,20 @@ struct BossDef {
     float extinguishWindup = 0.6f;
     float extinguishRecover = 0.4f;
     std::string extinguishClip = "Attack_Extinguish";
+    // G6：队长/守护者区分机制数值（数据外置）
+    float chargeCooldownPhase2 = 0.0f;    // 二阶段冲刺/冲撞冷却秒（0 = 用基础冷却；信使长 2.8s）
+    int ringCountPhase2 = 1;              // 二阶段环波连发数量（治水官 3 道水圈、守夜长 2 道火环）
+    float ringWaveSpeed = 5.0f;           // RingWave 扩散速度 m/s
+    float ringWaveMaxRadius = 6.5f;       // RingWave 最大半径 m
+    float ringIntervalSeconds = 0.38f;    // 多环连发间隔秒
+    float zoneRadius = 2.4f;              // 一阶段场地水洼/泥池/火区半径
+    float zoneRadiusPhase2 = 3.6f;        // 二阶段场地水洼/泥池/燃烧地面半径（变大）
+    float zoneDuration = 12.0f;           // 场地表面区持续秒数
+    float zoneSlowMul = 0.55f;            // 水洼/泥池减速倍率
+    float zoneFireDamagePerSecond = 1.0f; // 燃烧地面伤害（半心/秒；1.0 = 每秒半心）
+    float ashCounterDelay = 1.25f;        // 灰烬守卫二阶段点 1 灭 1 黑雾准备延迟秒（抢 4 盏同亮窗口）
+    float mudSlingCooldown = 3.4f;        // 泥沼怪一阶段淤泥甩击落泥池间隔秒
+    float rollSpeedPhase2 = 9.5f;         // 老磨盘二轮滚动冲撞速度 m/s
 };
 
 struct EnemyDef {

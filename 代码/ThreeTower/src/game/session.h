@@ -26,6 +26,7 @@
 #include "game/environment.h"
 #include "game/fire_grid.h"
 #include "game/prop_anim.h"
+#include "game/ring_wave.h"
 #include "game/reaction_world.h"
 #include "game/village_props.h"
 #include "game/input.h"
@@ -174,6 +175,21 @@ public:
     glm::vec3 s5DrainSouthPos() const { return envData_.s5DrainSouthPos; }
     bool debugBridgeCollisionEnabled() const { return collision_.isPartEnabled("PART_TideFortInt_Bridge"); }
     void debugForceTickSideWaterway(float dt) { tickSideWaterway(dt); }
+    // G6 自检：注入一发 Boss 扩散环波（由 tickBossRingWaves 按站位 / 跳跃结算），并读取玩家半心。
+    void debugSpawnBossRingWave(glm::vec3 center, float maxRadius, float speed, float damageHalf,
+                                const std::string& element) {
+        BossRingWaveEntry e;
+        e.wave.center = center;
+        e.wave.startRadius = 0.45f;
+        e.wave.radius = 0.45f;
+        e.wave.maxRadius = maxRadius > 1.0f ? maxRadius : 6.0f;
+        e.wave.expandSpeed = speed > 0.0f ? speed : 5.0f;
+        e.damageHalf = damageHalf;
+        e.element = element == "fire" ? 1 : element == "wind" ? 2 : 0;
+        bossRingWaves_.push_back(e);
+    }
+    int debugBossRingWaveCount() const { return static_cast<int>(bossRingWaves_.size()); }
+    int debugPlayerHpHalf() const { return combat_.snapshot().player.hpHalf; }
     bool hasDiary(const std::string& key) const { return save_.diaries.count(key) > 0; }
     bool hasFlag(const std::string& flag) const { return save_.flags.count(flag) > 0; }
     bool diaryOpen() const { return diaryOpen_; }
@@ -512,6 +528,15 @@ private:
     EnvironmentData envData_;
     ReactionWorld reactionWorld_;
     SurfaceZoneSystem surfaceZones_;
+    struct BossRingWaveEntry {
+        RingWave wave;
+        float damageHalf = 2.0f;
+        int element = 0;   // 0=水（治水官）1=火（守夜长）2=风（老磨盘拍地）
+    };
+    std::vector<BossRingWaveEntry> bossRingWaves_;
+    int surfaceZoneCounter_ = 0;
+    float bossRingVfxTimer_ = 0.0f;
+    void tickBossRingWaves(float dt);
     WindField windField_;
     CorruptFogSystem corruptFog_;
     PracticeYard practiceYard_;

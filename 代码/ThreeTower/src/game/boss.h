@@ -47,7 +47,9 @@ struct BossEvent {
         WindowStart,      // value = 窗口时长 s
         RingBurst,        // pos = 中心, value = 半径（队长水环 / 守夜长火环）
         LeapSplash,       // pos = 落点（守护者 leap 落地淤泥池）
-        ExtinguishLamp    // index = 被吹灭的灯座序号, pos = 灯座位置（AshGuard 二阶段）
+        ExtinguishLamp,    // index = 被吹灭的灯座序号, pos = 灯座位置（AshGuard 二阶段）
+        RingWaveSpawn,     // G6 扩散环波：pos 中心 / value 最大半径 / speed 扩散速度 / damageHalf 伤害 / text 元素(water|fire|wind)
+        SurfaceZoneSpawn   // G6 场地表面区：text 类型(water|mud|fire) / value 半径 / duration / speedMul / damagePerSecond
     };
     Type type = Type::Toast;
     std::string text;
@@ -55,6 +57,13 @@ struct BossEvent {
     glm::vec3 pos{0.0f};
     glm::vec3 dir{0.0f};
     float value = 0.0f;
+    // G6 扩展参数：RingWaveSpawn（speed 扩散速度、damageHalf 伤害、text 元素）；
+    // SurfaceZoneSpawn（text 类型 water/mud/fire、duration 秒、speedMul 减速倍率、damagePerSecond 半心/秒）。
+    float speed = 5.0f;
+    float damageHalf = 2.0f;
+    float duration = 12.0f;
+    float speedMul = 1.0f;
+    float damagePerSecond = 0.0f;
 };
 
 class BossRuntime {
@@ -92,6 +101,13 @@ public:
     float windowRemaining() const { return windowTime_; }
     bool windowOpen() const { return phase_ == BossPhase::Window || phase_ == BossPhase::Window2; }
     bool enraged() const { return enrage_; }
+    // G6：已点亮/破除护盾点数（任意序统计）、灰烬二阶段点 1 灭 1 待执行标记（自检与 HUD 用）。
+    int litShieldCount() const {
+        int n = 0;
+        for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i) if (rootsBroken_[i]) ++n;
+        return n;
+    }
+    bool ashExtinguishPending() const { return ashExtinguishPending_; }
     // 护盾阶段（Shield / Phase2 且窗口未开）：护盾点可被冲刷、光点可见（狂怒后不可再破）。
     bool shieldWashing() const { return !enrage_ && (phase_ == BossPhase::Shield || phase_ == BossPhase::Phase2); }
 
@@ -165,6 +181,22 @@ private:
     bool enrage_ = false;
     float liberateTime_ = 0.0f;
     bool liberateCinematicStarted_ = false;
+
+    // G6：任意序护盾点独立曝光（ashguard / sludge 按点索引）、灰烬点 1 灭 1 调度、多环连发与泥池计时
+    float lampExposure_[kMaxShieldPoints] = {0.0f, 0.0f, 0.0f, 0.0f};
+    bool ashExtinguishPending_ = false;
+    float ashExtinguishTimer_ = 0.0f;
+    int lastLitLampIndex_ = -1;
+    int extinguishTargetIndex_ = -1;
+    int pendingRings_ = 0;
+    float pendingRingTimer_ = 0.0f;
+    glm::vec3 pendingRingCenter_{0.0f};
+    float pendingRingMaxR_ = 6.0f;
+    float pendingRingSpeed_ = 5.0f;
+    float pendingRingDamageHalf_ = 2.0f;
+    std::string pendingRingText_{"water"};
+    float chargeRecoverExtra_ = 0.0f;
+    float mudPoolTimer_ = 3.4f;
 
     std::vector<BossEvent> events_;
 };

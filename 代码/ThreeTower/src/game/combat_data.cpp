@@ -359,8 +359,9 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 error = bctx + ": cleanBuilding must be -1 or 0..2";
                 return false;
             }
-            if (bd.chargeStyle != "dash" && bd.chargeStyle != "ring" && bd.chargeStyle != "leap") {
-                error = bctx + ": chargeStyle must be dash / ring / leap";
+            if (bd.chargeStyle != "dash" && bd.chargeStyle != "ring" && bd.chargeStyle != "leap" &&
+                bd.chargeStyle != "ring_wave" && bd.chargeStyle != "fire_ring") {
+                error = bctx + ": chargeStyle must be dash / ring / leap / ring_wave / fire_ring";
                 return false;
             }
             if (bd.ringRadius <= 0.0f || bd.liberateDuration <= 0.0f) {
@@ -430,6 +431,45 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                     error = mctx + ": invalid summon parameters";
                     return false;
                 }
+            }
+            // G6：环波 / 场地表面区 / 灰烬点 1 灭 1 / 二轮冲刺冷却参数
+            if (const json::Value* chg = bossValue->find("charge")) {
+                if (!readNumber(*chg, "cooldownPhase2", bd.chargeCooldownPhase2, false, error, bctx + ".charge"))
+                    return false;
+            }
+            if (const json::Value* rw = bossValue->find("ringWave")) {
+                if (!readNumber(*rw, "speed", bd.ringWaveSpeed, false, error, bctx + ".ringWave") ||
+                    !readNumber(*rw, "maxRadius", bd.ringWaveMaxRadius, false, error, bctx + ".ringWave") ||
+                    !readNumber(*rw, "interval", bd.ringIntervalSeconds, false, error, bctx + ".ringWave") ||
+                    !readInt(*rw, "countPhase2", bd.ringCountPhase2, false, error, bctx + ".ringWave")) {
+                    return false;
+                }
+            }
+            if (const json::Value* zn = bossValue->find("surfaceZone")) {
+                if (!readNumber(*zn, "radius", bd.zoneRadius, false, error, bctx + ".surfaceZone") ||
+                    !readNumber(*zn, "radiusPhase2", bd.zoneRadiusPhase2, false, error, bctx + ".surfaceZone") ||
+                    !readNumber(*zn, "duration", bd.zoneDuration, false, error, bctx + ".surfaceZone") ||
+                    !readNumber(*zn, "slowMul", bd.zoneSlowMul, false, error, bctx + ".surfaceZone") ||
+                    !readNumber(*zn, "fireDamagePerSecond", bd.zoneFireDamagePerSecond, false, error, bctx + ".surfaceZone") ||
+                    !readNumber(*zn, "mudSlingCooldown", bd.mudSlingCooldown, false, error, bctx + ".surfaceZone")) {
+                    return false;
+                }
+            }
+            if (const json::Value* ash = bossValue->find("ashPhase2")) {
+                if (!readNumber(*ash, "counterDelay", bd.ashCounterDelay, false, error, bctx + ".ashPhase2"))
+                    return false;
+            }
+            if (const json::Value* rl2 = bossValue->find("roll")) {
+                if (!readNumber(*rl2, "speedPhase2", bd.rollSpeedPhase2, false, error, bctx + ".roll"))
+                    return false;
+            }
+            if (bd.ringWaveSpeed <= 0.0f || bd.ringWaveMaxRadius <= 0.5f || bd.ringCountPhase2 < 1 ||
+                bd.ringIntervalSeconds <= 0.05f || bd.zoneRadius <= 0.2f ||
+                bd.zoneRadiusPhase2 < bd.zoneRadius || bd.zoneDuration <= 1.0f ||
+                bd.zoneSlowMul <= 0.1f || bd.zoneSlowMul > 1.0f || bd.ashCounterDelay <= 0.1f ||
+                bd.mudSlingCooldown <= 0.2f || bd.chargeCooldownPhase2 < 0.0f || bd.rollSpeedPhase2 < 0.0f) {
+                error = bctx + ": G6 ringWave/surfaceZone/ashPhase2 numeric range invalid";
+                return false;
             }
             if (const json::Value* roots = bossValue->find("roots")) {
                 if (!roots->isObject()) {

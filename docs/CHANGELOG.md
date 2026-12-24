@@ -3,6 +3,17 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G6 三队长与三守护者机制数值全量还原（扩散环波 / 场地表面区 / 任意序护盾点）
+
+- **数值按设计 §6 全量还原**：三队长与三守护者 HP 统一 20 点（`enemies.json`），50% 进二阶段；队长伤害统一 1 心（近战/技能 `damageHalf=2` 半心，接触沿用 0.5 心）；守护者输出窗口 10 秒、窗口伤害上限 8 → **10 点**（`windowDamageCap` / `roots.damageCap`）。破盾节奏：老磨盘 3 根须**依次**每团 2.0s、泥沼怪 3 发光点**任意序**每点 3.0s、灰烬守卫 4 灯座**任意序**点亮。
+- **扩散环波系统真正接入战斗**（`ring_wave.h` + 新增 `BossEvent::RingWaveSpawn`）：治水官水波改为地面扩散水圈（速度 5.2 m/s、最大半径 6.5m）、守夜长火圈改为外扩火环（一阶段到 `ringRadius`，二阶段到 7.8m），老磨盘拍地改为冲击波（不再瞬发扣血）；`GameSession::tickBossRingWaves` 在 `tickGameplayEnvironment` 内结算——脚底离地 ≥0.35m（跳跃）或翻滚/受击无敌即躲过，每环最多命中一次，并驱动扩张环 VFX、震屏、命中停顿与音效。
+- **场地表面区接入 Boss 战**（新增 `BossEvent::SurfaceZoneSpawn` → `SurfaceZoneSystem::addZone`）：泥沼怪一阶段起按 3.4s 周期泼洒淤泥留下减速池、二阶段落点池更大（2.4 → 3.8m）；治水官二阶段水圈留减速水洼（0.55 移速）；守夜长二阶段火圈留燃烧地面（1 秒 0.5 心，可由雨水熄灭）。
+- **三队长差异化**：信使长二阶段召 3 只蚀影（`scenes.json` 新增 `S4_summon_03`）+ 冲刺冷却 6 → 2.8s；治水官不再召唤、改为水圈连发 3 道 + 水洼；守夜长不再召唤、改为火圈外扩连发 2 道 + 燃烧区。
+- **灰烬守卫二阶段「点 1 灭 1」抢时间**：每次点亮一盏后进入 `ashPhase2.counterDelay=1.25s` 黑雾准备，倒计时结束才熄灭**另一盏**已亮灯；若在倒计时内抢满 4 盏同亮，`openGuardianWindow` 立即破盾并取消该次灭灯；一阶段保留 5.5s 周期黑雾灭灯（任意已亮灯，可任意序重燃），灯座前摇 0.6s 与 `Attack_Extinguish` clip 对齐。
+- **宝珠附三队长日记**：`S5_orb_water` 补 `diaryKey: diary.TideFort_02`（与书桌日记同 key 去重），三堡垒宝珠交互现均直接记录对应队长日记（设计 §6.3）。
+- **新增/同步自检**：新增磨盘冲击波事件（伤害半心 = 拍地伤害、`text=wind`、半径 > 4m）、会话侧环波「站地扣血 / 空中躲过」两项断言与 `session.h` 调试注入接口；同步 30 余处旧断言（HP 16 → 20、伤害门 8 → 10、冲刷 1.2/2.0 → 2.0/3.0、`chargeStyle` `ring` → `ring_wave`/`fire_ring`、治水官/守夜长零召唤断言、宝珠日记 key、M6 日记引用 18 处 / 唯一 17 篇）。
+- **验证**：MSVC/MinGW 双构建通过、双 `--game-selftest` 0 failure(s)，查看器 `--selftest` 23 图 0 failure(s)；`--agent` 实机在真实潮闸堡场景触发 CaptainWarden，站地连续吃到扩散水圈（生命 5 心 → 4 心 → 3 心，每次 1 心），截图已看图核查。
+
 ## 2026-12-24 · feat: 全量玩法 G5 S5 自由调水与第二水道双水位联动、S4 导风口绕柱
 
 - **独立玩法道具包接入框架（S4/S5 先行落地）**：`world.h/.cpp` 新增 `gameplayPacks()` / `gameplayPacksForScene()` / `gameplayModelDir()` / `scanSceneWithGameplayPacks()`（原生 GLB 与 `资源/模型/Gameplay/*.glb` 合并扫描锚点/PART/OVERLAY/COL），`ensureSceneLoaded` 加载场景时自动追加加载其独立道具包渲染、碰撞与锚点；`puzzle_data` 与自检目标扫描同步使用合并扫描。冻结 ThreeTowers 资产未改动。

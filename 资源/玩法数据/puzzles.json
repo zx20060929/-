@@ -324,6 +324,7 @@
       "promptKey": "prompt.orb_water",
       "requiresFlag": "boss:S5_captain",
       "grantOrb": "water",
+      "diaryKey": "diary.TideFort_02",
       "returnToEntry": true
     },
     {

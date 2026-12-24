@@ -2449,7 +2449,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         winEv = true;
                 const bool windowOk = winEv && boss.windowOpen() &&
                                       std::fabs(boss.windowRemaining() - 10.0f) < 0.1f &&
-                                      std::fabs(combat.damageGateRemaining() - 8.0f) < 1.0e-4f;
+                                      std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-4f;
                 // 10s 窗口结束 → 二轮：根须重置 + 召唤 2 Shade + 无敵
                 for (int i = 0; i < 610; ++i) {
                     combat.tick(ks, cin, cq);
@@ -2469,7 +2469,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 boss.tick(ks, combat, cin.playerPos, true, aq);
                 boss.drainEvents();
                 const bool win2Ok = boss.phase() == BossPhase::Window2 &&
-                                    std::fabs(combat.damageGateRemaining() - 8.0f) < 1.0e-4f;
+                                    std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-4f;
                 for (int i = 0; i < 610; ++i) {
                     combat.tick(ks, cin, cq);
                     boss.tick(ks, combat, cin.playerPos, true, aq);
@@ -2665,13 +2665,16 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool wardenOk = warden && warden->boss.defined &&
                               warden->boss.templateType == "captain" &&
                               warden->boss.meleeClip == "Attack_Swing" &&
-                              warden->boss.chargeStyle == "ring" &&
+                              warden->boss.chargeStyle == "ring_wave" &&
                               warden->boss.chargeClip == "Skill_WaterRing" &&
                               warden->boss.ringRadius > 3.0f &&
                               warden->boss.triggerAnchor == "ANCHOR_checkpoint_TideFort_03" &&
                               warden->boss.introCinematic == "S5_captain_intro" &&
                               warden->boss.endCinematic == "S5_captain_end" &&
-                              warden->boss.defeatCaptain == "CaptainWarden" && warden->boss.summonEnabled;
+                              warden->boss.defeatCaptain == "CaptainWarden" && !warden->boss.summonEnabled &&
+                              warden->boss.ringWaveMaxRadius > 5.0f &&
+                              warden->boss.ringCountPhase2 == 3 &&
+                              std::fabs(warden->boss.zoneSlowMul - 0.55f) < 1.0e-4f;
         ch.check(wardenOk, "boss: CaptainWarden water-ring captain block loads from data");
 
         // B：水环触发 → 环身 AoE（近战圈外、环内），无位移不触发直线冲锋
@@ -2704,20 +2707,29 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             CombatQuery cq;
             CombatTickInput cin;
             cin.playerPos = glm::vec3(0.0f, 3.3f, 0.0f);   // dist 3.3：近战 2.9 外、水环 3.8 内
-            bool ringEvent = false, sawRingClip = false;
+            bool ringEvent = false, sawRingClip = false, waveEv = false;
+            float waveMaxR = 0.0f;
+            std::string waveText;
             float minDist = 1.0e9f;
             for (int i = 0; i < 180; ++i) {
                 combat.tick(kStep, cin, cq);
                 boss.tick(kStep, combat, cin.playerPos, true, aq);
-                for (const BossEvent& e : boss.drainEvents())
+                for (const BossEvent& e : boss.drainEvents()) {
                     if (e.type == BossEvent::Type::RingBurst) ringEvent = true;
+                    if (e.type == BossEvent::Type::RingWaveSpawn) {
+                        waveEv = true;
+                        waveMaxR = e.value;
+                        waveText = e.text;
+                    }
+                }
                 if (boss.currentClip() == "Skill_WaterRing") sawRingClip = true;
                 const glm::vec3& p = combat.actors().spawn(0).pos;
                 minDist = std::min(minDist, glm::length(glm::vec2(p.x - 0.0f, p.y - 3.3f)));
             }
-            const bool ringOk = ringEvent && sawRingClip && minDist > 1.5f &&
-                                combat.snapshot().player.hpHalf < 10;
-            ch.check(ringOk, "boss: Warden casts water-ring AoE in place (no dash) outside melee range",
+            // G6：治水官水波改为地面扩散水圈（会话按跳起 / 翻滚判定躲避），BossRuntime 不再瞬发扣血。
+            const bool ringOk = ringEvent && waveEv && waveText == "water" && waveMaxR > 5.0f &&
+                                sawRingClip && minDist > 1.5f;
+            ch.check(ringOk, "boss: Warden casts expanding water ring wave in place (no dash, jump/roll dodgeable)",
                      fmt("minDist=%.2f hp=%.0f", static_cast<double>(minDist),
                          static_cast<double>(combat.snapshot().player.hpHalf)));
         }
@@ -2796,8 +2808,14 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 const bool keepTideOk = pr3.counterOf("S5_tide_valve") == 3 && pr3.isSolved("S5_tide_valve");
                 const InteractionDef* orbIn = pd5.findInteraction("S5_orb_water");
                 const InteractionDef* diary2 = pd5.findInteraction("S5_diary_02");
-                const bool diaryDedupeOk = orbIn && diary2 && orbIn->diaryKey.empty() &&
-                                           diary2->diaryKey == "diary.TideFort_02";
+                // G6：三队长宝珠均附对应队长日记（设计 §6.3「露出X之宝珠和Y日记」），同 key 去重不重复计入。
+                const InteractionDef* orb4 = pd5.findInteraction("S4_orb_wind");
+                const InteractionDef* orb6 = pd5.findInteraction("S6_orb_fire");
+                const bool diaryDedupeOk = orbIn && diary2 && orb4 && orb6 &&
+                                           orbIn->diaryKey == "diary.TideFort_02" &&
+                                           diary2->diaryKey == "diary.TideFort_02" &&
+                                           orb4->diaryKey == "diary.WindOutpost_02" &&
+                                           orb6->diaryKey == "diary.CinderRidge_02";
                 const SceneDef* tideScene = world.findScene("scene_tide_fort");
                 const bool s5KillOk = tideScene && tideScene->hasKillZ &&
                                       std::fabs(tideScene->killZ + 2.6f) < 1.0e-4f;
@@ -2901,6 +2919,30 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                      fmtv("open=%.0f closed4=%.0f reopen=%.0f persist=%.0f",
                          sbOpen ? 1.0 : 0.0, sbClosedByB4 ? 1.0 : 0.0,
                          sbReopen ? 1.0 : 0.0, sbPersist ? 1.0 : 0.0));
+
+            // G6 会话侧：扩散环波命中站地玩家、跳跃（脚底离地 >= 0.35m）躲过同一环波。
+            GameSession rw;
+            std::string rwErr;
+            const bool rwInit = rw.init(assetRoot, tdir / "ring.json", true, false, 0.0f, 0.0f, rwErr);
+            rw.debugReloadPuzzles();
+            const glm::vec3 pp = rw.debugPlayerPosition();
+            rw.debugSetPosition(pp);   // 贴地（含碰撞 / 地形吸附）
+            const int hp0 = rw.debugPlayerHpHalf();
+            rw.debugSpawnBossRingWave(glm::vec3(pp.x + 3.0f, pp.y, pp.z), 6.0f, 5.0f, 2.0f, "water");
+            for (int i = 0; i < 110; ++i) rw.debugTickEnvironment(1.0f / 60.0f);
+            const bool hitStanding = rw.debugPlayerHpHalf() < hp0 && rw.debugBossRingWaveCount() == 0;
+            const int hp1 = rw.debugPlayerHpHalf();
+            for (int i = 0; i < 90; ++i) {
+                if (i == 0)
+                    rw.debugSpawnBossRingWave(glm::vec3(pp.x + 3.0f, pp.y, pp.z), 6.0f, 5.0f, 2.0f, "fire");
+                rw.debugPlacePlayerAt(glm::vec3(pp.x, pp.y, pp.z + 0.55f));   // 保持空中高度
+                rw.debugTickEnvironment(1.0f / 60.0f);
+                if (rw.debugBossRingWaveCount() == 0 && i > 20) break;
+            }
+            const bool jumpedClear = rw.debugPlayerHpHalf() == hp1;
+            ch.check(rwInit && hitStanding && jumpedClear,
+                     "G6 session: boss ring waves damage a grounded player and are evaded by being airborne",
+                     fmtv("hit=%.0f jump=%.0f", hitStanding ? 1.0 : 0.0, jumpedClear ? 1.0 : 0.0));
             ch.check(syncOk && persisted && restoreOk && tide3Ok && persisted3,
                      "session: tide counter drives bridge part + save.tideLevel (2 & 3) persists across reload",
                      fmt("sync=%.0f persisted=%.0f restore=%.0f", syncOk ? 1.0 : 0.0,
@@ -2921,14 +2963,16 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 sludgeDef->boss.shieldTargetPrefix == "S2_glow_0" &&
                                 sludgeDef->boss.shieldAction == "flush_mud" &&
                                 sludgeDef->boss.shellOverlay == "OVERLAY_SludgeShell" &&
-                                std::fabs(sludgeDef->boss.rootExposureNeeded - 1.2f) < 1.0e-4f &&
+                                std::fabs(sludgeDef->boss.rootExposureNeeded - 3.0f) < 1.0e-4f &&
+                                std::fabs(sludgeDef->boss.zoneRadius - 2.4f) < 1.0e-4f &&
+                                std::fabs(sludgeDef->boss.zoneRadiusPhase2 - 3.8f) < 1.0e-4f &&
                                 std::fabs(sludgeDef->boss.liberateDuration - 4.0f) < 1.0e-4f &&
                                 sludgeDef->boss.defeatFlag == "boss:S2_sludge" &&
                                 sludgeDef->boss.triggerAnchor == "ANCHOR_checkpoint_Watermill_03" &&
                                 sludgeDef->boss.introCinematic == "S2_sludge_intro" &&
                                 sludgeDef->boss.endCinematic == "S2_sludge_end" &&
-                                sludgeDef->boss.summonEnabled;
-            ch.check(dataOk, "boss: Sludge sludge-shell guardian block loads from data");
+                                !sludgeDef->boss.summonEnabled;
+            ch.check(dataOk, "boss: Sludge guardian block loads (3s wash per glow point, mud pools, no summon)");
             // A2：护盾点反应动作门控数据（基础弹体 action=none 不破盾；强化对应动作才破盾）
             {
                 const ReactionDef* sludgeRe = magic.findReaction("sludge");
@@ -2980,12 +3024,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 boss.tick(ks, combat, cin.playerPos, true, aq);   // Shield 首 tick 伤害门 0
                 const bool shieldOk = boss.phase() == BossPhase::Shield &&
                                       std::fabs(combat.damageGateRemaining()) < 1.0e-4f;
-                // 依次冲刷 3 个发光点（每点 20×0.1 = 2.0s，单次 2.5s 强化水通道内可破）；错序被忽略
+                // G6：3 个发光点任意顺序冲刷，每点 34×0.1 = 3.4s（设计「对准发光点冲刷约 3 秒」）
                 boss.onRootReaction(1, 0.1f);
-                const bool orderIgnore = boss.rootIndex() == 0 && boss.rootExposure() == 0.0f;
+                const bool orderIgnore = boss.litShieldCount() == 0 && boss.rootExposure() > 0.0f;
                 int brokenEv = 0;
                 for (int r = 0; r < 3; ++r) {
-                    for (int i = 0; i < 20; ++i) boss.onRootReaction(r, 0.1f);
+                    for (int i = 0; i < 34; ++i) boss.onRootReaction(r, 0.1f);
                     for (const BossEvent& e : boss.drainEvents())
                         if (e.type == BossEvent::Type::RootBroken && e.index == r) ++brokenEv;
                 }
@@ -2996,14 +3040,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     if (e.type == BossEvent::Type::WindowStart && std::fabs(e.value - 10.0f) < 1.0e-4f)
                         winEv = true;
                 const bool washOk = shieldOk && orderIgnore && brokenEv == 3 && winEv && boss.windowOpen();
-                // 窗口超时 → 二轮：RootReset + 召唤 2 Shade 激活
+                // 窗口超时 → 二轮：RootReset（泥壳点复位）；G6 泥沼怪不再召唤蚀影
                 for (int i = 0; i < 620; ++i) {
                     combat.tick(ks, cin, cq);
                     boss.tick(ks, combat, cin.playerPos, true, aq);
                     boss.drainEvents();
                 }
                 const bool phase2Ok = boss.phase2() && boss.phase() == BossPhase::Phase2 &&
-                                      !combat.actors().dormant(1) && !combat.actors().dormant(2);
+                                      combat.actors().dormant(1) && combat.actors().dormant(2) &&
+                                      !boss.rootHidden(0) && !boss.rootHidden(1) && !boss.rootHidden(2);
                 // 二轮 Leap：玩家 8m（近战 3.2 外 / 触发 9 内）→ Attack_Leap 前摇 + 位移 + 落点淤泥池
                 bool sawLeapClip = false, leapSplash = false;
                 for (int i = 0; i < 140 && !leapSplash; ++i) {   // 覆盖前摇 0.9s + 位移 0.5s
@@ -3015,12 +3060,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 }
                 const bool leapOk = sawLeapClip && leapSplash;
                 ch.check(washOk && phase2Ok && leapOk,
-                         "boss: sludge shell wash (order/2s x3, fits one 2.5s channel) -> 10s window -> phase2 summon -> leap splash",
+                         "boss: sludge shell wash (any order, 3s per glow point) -> 10s window -> phase2 no-summon -> leap splash",
                          fmt("wash=%.0f p2=%.0f leap=%.0f", washOk ? 1.0 : 0.0, phase2Ok ? 1.0 : 0.0,
                              leapOk ? 1.0 : 0.0));
                 // 二轮冲刷 3 点 → Window2 → 超时狂怒（伤害门解除）
                 for (int r = 0; r < 3; ++r)
-                    for (int i = 0; i < 20; ++i) boss.onRootReaction(r, 0.1f);
+                    for (int i = 0; i < 34; ++i) boss.onRootReaction(r, 0.1f);
                 combat.tick(ks, cin, cq);
                 boss.tick(ks, combat, cin.playerPos, true, aq);
                 boss.drainEvents();
@@ -3089,9 +3134,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool capDataOk = capDef && capDef->boss.defined &&
                                capDef->boss.templateType == "captain" &&
                                capDef->boss.meleeClip == "Attack_Thrust" &&
-                               capDef->boss.chargeStyle == "ring" &&
+                               capDef->boss.chargeStyle == "fire_ring" &&
                                capDef->boss.chargeClip == "Skill_FireRing" &&
-                               capDef->boss.ringRadius > 3.0f && capDef->boss.summonEnabled &&
+                               capDef->boss.ringRadius > 3.0f && !capDef->boss.summonEnabled &&
+                               capDef->boss.ringCountPhase2 == 2 &&
+                               std::fabs(capDef->boss.zoneFireDamagePerSecond - 1.0f) < 1.0e-4f &&
                                capDef->boss.triggerAnchor == "ANCHOR_checkpoint_CinderRidge_03" &&
                                capDef->boss.introCinematic == "S6_captain_intro" &&
                                capDef->boss.endCinematic == "S6_captain_end" &&
@@ -3723,29 +3770,40 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             boss.configure(cfg);
             CombatTickInput cin;
             cin.playerPos = glm::vec3(0.0f, 3.4f, 0.0f);
-            bool ringEv = false, sawRingClip = false, hurtOk = false;
+            bool ringEv = false, sawRingClip = false, fireWaveOk = false;
             for (int i = 0; i < 100; ++i) {
                 combat.tick(ks, cin, cq);
                 boss.tick(ks, combat, cin.playerPos, true, aq);
-                for (const BossEvent& e : boss.drainEvents())
+                for (const BossEvent& e : boss.drainEvents()) {
                     if (e.type == BossEvent::Type::RingBurst) ringEv = true;
+                    if (e.type == BossEvent::Type::RingWaveSpawn && e.text == "fire" && e.value > 3.5f)
+                        fireWaveOk = true;
+                }
                 if (boss.currentClip() == "Skill_FireRing") sawRingClip = true;
-                if (combat.snapshot().player.hpHalf < 10) hurtOk = true;
             }
             combat.actors().applyHit(0, Element::Fire, 10.0f);
-            bool armorOff = false, sawSummonClip = false;
+            // G6：守夜长二阶段改为「火圈外扩连发 + 留燃烧地面」，不再召唤蚀影（设计 §6.3 只有信使长召唤）。
+            bool armorOff = false, multiRing = false, burnZone = false, sawSummonEv = false;
+            int p2Waves = 0;
             CombatTickInput farTick;
-            farTick.playerPos = glm::vec3(0.0f, 30.0f, 0.0f);
-            for (int i = 0; i < 240; ++i) {
+            farTick.playerPos = glm::vec3(0.0f, 3.4f, 0.0f);
+            for (int i = 0; i < 1500; ++i) {   // 25s：足够两轮火环连发（冷却 6s）
+                const glm::vec3 bpos = combat.actors().spawn(0).pos;
+                farTick.playerPos = glm::vec3(bpos.x, bpos.y + 5.0f, bpos.z);   // 维持 5m 环圈距离
                 combat.tick(ks, farTick, cq);
                 boss.tick(ks, combat, farTick.playerPos, true, aq);
-                for (const BossEvent& e : boss.drainEvents())
+                for (const BossEvent& e : boss.drainEvents()) {
                     if (e.type == BossEvent::Type::ArmorOff) armorOff = true;
-                if (boss.currentClip() == "Skill_Summon") sawSummonClip = true;
+                    if (e.type == BossEvent::Type::ActivateSummon) sawSummonEv = true;
+                    if (e.type == BossEvent::Type::RingWaveSpawn && e.text == "fire") ++p2Waves;
+                    if (e.type == BossEvent::Type::SurfaceZoneSpawn && e.text == "fire" &&
+                        e.damagePerSecond > 0.0f) burnZone = true;
+                }
+                if (p2Waves >= 3) multiRing = true;
             }
-            const bool phase2Ok = armorOff && sawSummonClip && !combat.actors().dormant(1) &&
-                                  !combat.actors().dormant(2) && combat.actors().alive(1) &&
-                                  combat.actors().alive(2);
+            // G6：守夜长二阶段靠火环连发 + 燃烧地面施压，绝不召唤蚀影。
+            const bool phase2Ok = armorOff && multiRing && burnZone && !sawSummonEv &&
+                                  combat.actors().dormant(1) && combat.actors().dormant(2);
             boss.resetAfterRespawn();
             combat.resetAfterRespawn(combatData, magic);
             const bool respawnOk = boss.phase() == BossPhase::Dormant && !boss.defeated() &&
@@ -3769,11 +3827,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                       boss.phase() == BossPhase::Done;
             boss.resetAfterRespawn();
             const bool postDefeatStable = boss.phase() == BossPhase::Done;
-            ch.check(ringEv && sawRingClip && hurtOk && phase2Ok && respawnOk && retriggerOk &&
+            ch.check(ringEv && sawRingClip && fireWaveOk && phase2Ok && respawnOk && retriggerOk &&
                          defeatedDone && postDefeatStable,
-                     "boss: CaptainNightwatch FireRing AoE + phase2 summon; respawn retriggers; defeat cinematic Done",
-                     fmt("ring=%.0f p2=%.0f respawn=%.0f", (ringEv && hurtOk) ? 1.0 : 0.0,
-                         phase2Ok ? 1.0 : 0.0, (respawnOk && retriggerOk && defeatedDone) ? 1.0 : 0.0));
+                     "boss: CaptainNightwatch fire ring wave + phase2 multi-ring/burning ground; respawn retriggers; defeat Done",
+                     fmtv("ring=%.0f waves=%d p2=%.0f respawn=%.0f", (ringEv && fireWaveOk) ? 1.0 : 0.0,
+                         p2Waves, phase2Ok ? 1.0 : 0.0,
+                         (respawnOk && retriggerOk && defeatedDone) ? 1.0 : 0.0));
         } else {
             ch.check(false, "boss: enemies.json CaptainNightwatch boss block missing");
         }
@@ -3818,10 +3877,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 boss.tick(ks, combat, castIn.playerPos, true, aq);
                 boss.drainEvents();
             }
-            const bool gatedHp = std::fabs(combat.actors().hp(0) - 16.0f) < 1.0e-3f;
+            const bool gatedHp = std::fabs(combat.actors().hp(0) - 20.0f) < 1.0e-3f;
 
+            // G6 灰烬守卫：四盏灯座任意顺序点亮（先点第 2 盏也应累积该盏进度，不影响其他灯）。
             boss.onRootReaction(1, 0.1f);
-            const bool orderIgnored = boss.rootIndex() == 0 && boss.rootExposure() == 0.0f;
+            const bool orderIgnored = boss.litShieldCount() == 0 && boss.rootExposure() > 0.0f;
             auto lightLamp = [&boss](int idx) {
                 for (int i = 0; i < 3; ++i) boss.onRootReaction(idx, 0.1f);
                 std::vector<BossEvent> evs = boss.drainEvents();
@@ -3842,7 +3902,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const bool windowOk = shieldStart && gatedHp && orderIgnored && lampsOk && winEv &&
                                   boss.phase() == BossPhase::Window && boss.windowOpen() &&
                                   boss.allRootsBroken() &&
-                                  std::fabs(combat.damageGateRemaining() - 8.0f) < 1.0e-3f;
+                                  std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-3f;
             const glm::vec3 bp = combat.actors().spawn(0).pos;
             combat.debugCastBasic(Element::Fire, bp + glm::vec3(0.0f, 3.0f, 1.2f),
                                   glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3851,7 +3911,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 boss.tick(ks, combat, castIn.playerPos, true, aq);
                 boss.drainEvents();
             }
-            const bool weakDamageOk = combat.actors().hp(0) < 16.0f - 1.0e-3f;
+            const bool weakDamageOk = combat.actors().hp(0) < 20.0f - 1.0e-3f;
 
             for (int i = 0; i < 620; ++i) {
                 combat.tick(ks, castIn, cq);
@@ -3892,9 +3952,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const bool window2Ok = extinguishOk && otherKept && relightOne && relightRest &&
                                    win2Ev && boss.phase() == BossPhase::Window2 &&
                                    boss.allRootsBroken() &&
-                                   std::fabs(combat.damageGateRemaining() - 8.0f) < 1.0e-3f;
+                                   std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-3f;
             ch.check(windowOk && weakDamageOk && phase2Reset && window2Ok,
-                     "boss: AshGuard 4 lamps (charged order) break shield + damage gate; phase2 extinguish -> relight -> Window2",
+                     "boss: AshGuard 4 lamps any-order break shield + damage gate; phase2 extinguish one -> relight -> Window2",
                      fmt("win=%.0f weak=%.0f ext=%.0f", windowOk ? 1.0 : 0.0, weakDamageOk ? 1.0 : 0.0,
                          (phase2Reset && window2Ok) ? 1.0 : 0.0));
 
@@ -4391,6 +4451,54 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       flyingCrosses ? 1 : 0, bossStunOk ? 1 : 0, sludgeLeapOk ? 1 : 0));
     }
 
+    // ---- G6: 老磨盘拍地改为可躲避扩散冲击波（BossRuntime 不再瞬发扣血）----
+    {
+        const EnemyDef* millG6 = combatData.findEnemy("Millstone");
+        int waveEv = 0;
+        float hpAfter = 10.0f;
+        bool sawSlamClip = false, waveCarriesSlamDamage = false;
+        if (millG6 && millG6->boss.defined) {
+            std::vector<ActorSpawn> sp;
+            sp.push_back(ActorSpawn{"g6_mill", "Millstone", "wind", glm::vec3(0.0f, 0.0f, 14.0f), 0.0f});
+            CombatRuntime combat;
+            combat.loadScene({}, sp, combatData, magic);
+            BossConfig cfg;
+            cfg.actorId = "g6_mill";
+            cfg.kind = "Millstone";
+            cfg.actorIndex = 0;
+            cfg.def = millG6->boss;
+            cfg.def.introCinematic.clear();
+            cfg.def.endCinematic.clear();
+            cfg.home = glm::vec3(0.0f, 0.0f, 14.0f);
+            cfg.hasTrigger = true;
+            cfg.triggerPos = glm::vec3(0.0f, 0.0f, 14.0f);
+            BossRuntime boss;
+            boss.configure(cfg);
+            AiQuery aq;
+            CombatQuery cq;
+            CombatTickInput cin;
+            cin.playerPos = glm::vec3(0.0f, 3.4f, 14.0f);   // 近战 3.2 外、拍地半径 3.5 内
+            for (int i = 0; i < 60 * 9; ++i) {
+                combat.tick(1.0f / 60.0f, cin, cq);
+                boss.tick(1.0f / 60.0f, combat, cin.playerPos, true, aq);
+                for (const BossEvent& e : boss.drainEvents()) {
+                    if (e.type != BossEvent::Type::RingWaveSpawn || e.text != "wind") continue;
+                    ++waveEv;
+                    if (std::fabs(e.damageHalf - millG6->boss.slamDamageHalf) < 1.0e-4f &&
+                        e.value > 4.0f) waveCarriesSlamDamage = true;
+                }
+                if (boss.currentClip() == "Attack_Slam") sawSlamClip = true;
+            }
+            hpAfter = static_cast<float>(combat.snapshot().player.hpHalf);
+        }
+        // 伤害半心数与拍地一致、由会话环波结算（近战/接触才会直接扣血，故不断言 HP 不变）。
+        (void)hpAfter;
+        ch.check(waveEv >= 2 && sawSlamClip && waveCarriesSlamDamage,
+                 "G6: Millstone ground-slap emits dodgeable expanding shockwave (no instant BossRuntime damage)",
+                 fmtv("waves=%.0f clip=%.0f hp=%.0f", static_cast<double>(waveEv),
+                      sawSlamClip ? 1.0 : 0.0, static_cast<double>(hpAfter)));
+    }
+
     // ---- A2: 护盾期命中事件带 gated 标记（0 伤害）----
     {
         bool gateEventOk = false;
@@ -4416,7 +4524,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         }
                     }
                 }
-                const bool hpUnchanged = std::fabs(c.actors().hp(0) - 16.0f) < 1.0e-4f;
+                const bool hpUnchanged = std::fabs(c.actors().hp(0) - 20.0f) < 1.0e-4f;
                 // 关闭伤害门后同一发命中不再 gated 且有伤害。
                 c.setDamageGate(-1.0f);
                 c.debugCastBasic(Element::Wind, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
@@ -5037,11 +5145,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                              std::fabs(kd->ai.detectRadius - 12.0f) < 1.0e-5f &&
                              std::fabs(pd.rollCooldown - 0.8f) < 1.0e-5f &&
                              std::fabs(pd.moveSpeed - 6.0f) < 1.0e-5f &&
-                             md->hp == 16.0f && sd->hp == 16.0f && ad->hp == 16.0f &&
-                             std::fabs(md->boss.rootExposureNeeded - 1.2f) < 1.0e-5f &&
-                             std::fabs(sd->boss.rootExposureNeeded - 1.2f) < 1.0e-5f &&
-                             std::fabs(md->boss.windowDamageCap - 8.0f) < 1.0e-5f &&
-                             std::fabs(ad->boss.windowDamageCap - 8.0f) < 1.0e-5f;
+                             md->hp == 20.0f && sd->hp == 20.0f && ad->hp == 20.0f &&
+                             std::fabs(md->boss.rootExposureNeeded - 2.0f) < 1.0e-5f &&
+                             std::fabs(sd->boss.rootExposureNeeded - 3.0f) < 1.0e-5f &&
+                             std::fabs(ad->boss.rootExposureNeeded - 0.3f) < 1.0e-5f &&
+                             std::fabs(md->boss.windowDamageCap - 10.0f) < 1.0e-5f &&
+                             std::fabs(ad->boss.windowDamageCap - 10.0f) < 1.0e-5f;
+                             std::fabs(sd->boss.windowDamageCap - 10.0f) < 1.0e-5f;
         // 真实击杀时间（CombatRuntime 基础弹连发）：队长（无盾）与 Knight（背向避开正面盾）。
         auto killTime = [&](const char* kind, float yaw, Element el) -> float {
             std::vector<ActorSpawn> sp;
@@ -5146,7 +5256,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 chIn.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
                 for (int i = 0; i < 72; ++i) cc.tick(1.0f / 60.0f, chIn, cq);
                 const bool autoChanneling = cc.snapshot().player.castPhase == CastPhase::Channeling;
-                for (int i = 0; i < 150; ++i) {
+                for (int i = 0; i < 340; ++i) {
                     const int ri = boss2.rootIndex();
                     const glm::vec3 tp = (ri == 1) ? r1.center : r0.center;
                     glm::vec3 ad = tp - chIn.aimOrigin;
@@ -5167,7 +5277,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 channelTwoOk = autoChanneling && streamedHeld && boss2.rootIndex() == 2 &&
                                boss2.rootHidden(0) && boss2.rootHidden(1) && !boss2.rootHidden(2);
                 // 破第三点 → 打开窗口；玩家贴近 boss2（0,12）站 4.5s 应吃到一次低频砸地并看到 RingBurst
-                for (int i = 0; i < 12; ++i) {
+                for (int i = 0; i < 26; ++i) {
                     boss2.onRootReaction(boss2.rootIndex(), 0.1f);
                     boss2.drainEvents();
                 }
@@ -5189,7 +5299,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
         }
         ch.check(channelTwoOk && windowAttackOk,
-                 "B7: one charged channel breaks 2 shield points (exposure 1.2s); window keeps low-frequency slam attack",
+                 "B7: one charged channel breaks 2 millstone roots (2.0s each); window keeps low-frequency slam attack",
                  fmtv("two=%d window=%d", channelTwoOk ? 1 : 0, windowAttackOk ? 1 : 0));
     }
 
@@ -5769,8 +5879,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const EnemyDef* ms = combatData.findEnemy("Sludge");
         const EnemyDef* ma = combatData.findEnemy("AshGuard");
         const bool capOk = cm && cw && cn && cm->boss.defined && cw->boss.defined && cn->boss.defined &&
-                           cm->boss.chargeStyle == "dash" && cw->boss.chargeStyle == "ring" &&
-                           cn->boss.chargeStyle == "ring" &&
+                           cm->boss.chargeStyle == "dash" && cw->boss.chargeStyle == "ring_wave" &&
+                           cn->boss.chargeStyle == "fire_ring" &&
+                           std::fabs(cm->boss.chargeCooldownPhase2 - 2.8f) < 1.0e-4f &&
                            std::fabs(cw->boss.ringRadius - 3.8f) < 1.0e-4f &&
                            std::fabs(cn->boss.ringRadius - 4.0f) < 1.0e-4f &&
                            std::fabs(cn->boss.chargeDuration - 0.4f) < 1.0e-4f &&
@@ -5780,9 +5891,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 mm->boss.rootsCount == 3 && ms->boss.rootsCount == 3 &&
                                 ma->boss.rootsCount == 4 && mm->boss.rollSpeed < ms->boss.rollSpeed &&
                                 ma->boss.extinguishEnabled &&
-                                std::fabs(ma->boss.extinguishCooldown - 3.5f) < 1.0e-4f;
+                                std::fabs(ma->boss.extinguishCooldown - 5.5f) < 1.0e-4f &&
+                                std::fabs(ma->boss.ashCounterDelay - 1.25f) < 1.0e-4f;
         ch.check(capOk && guardianOk,
-                 "B9: captains differ (dash vs ring 3.8/4.0, windup/duration) and guardians differ (3/3/4 points, roll speed, AshGuard extinguish 3.5s)",
+                 "B9: captains differ (dash / ring_wave / fire_ring, 3.8/4.0, messenger phase2 CD) and guardians differ (3/3/4 points, roll speed, AshGuard 5.5s + counter delay)",
                  fmtv("cap=%d guardian=%d", capOk ? 1 : 0, guardianOk ? 1 : 0));
     }
 
@@ -10486,8 +10598,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                           !m6BadPuzzles.load(m6BadDir, exportDir, world, combatData, magic,
                                                              &m6Texts, m6BadErr) &&
                                           m6BadErr.find("anchor") != std::string::npos;
+        // G6：S5 治水官日记同时挂在书桌与宝珠交互上（宝珠附队长日记，key 去重）→ 引用 18 处、唯一 17 篇。
         ch.check(m6PuzzlesOk && dialoguesOk && narrativeOk && npcOutdoor == 4 &&
-                     diaryInteractions == 17 && diaryKeys.size() == 17 && rejectsOutdoorAnchor,
+                     diaryInteractions == 18 && diaryKeys.size() == 17 && rejectsOutdoorAnchor,
                  "M6: dialogues/narratives/village interactions and 17 diaries (11 original + 6 outdoor) present and validated",
                  fmtv("dlg=%d npc=%d diaries=%d unique=%d rejectAnchor=%d",
                       static_cast<int>(m6Texts.dialogues().size()), npcOutdoor, diaryInteractions,

@@ -75,8 +75,8 @@
         "fortressIndex": 0,
         "moveSpeed": 2.6,
         "attack": {"range": 2.9, "arcDeg": 130, "windup": 0.7, "recover": 0.5, "cooldown": 1.6, "damageHalf": 2},
-        "charge": {"enabled": true, "windup": 1.0, "speed": 12.0, "duration": 0.6, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.5},
-        "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
+        "charge": {"enabled": true, "windup": 1.0, "speed": 12.0, "duration": 0.6, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "cooldownPhase2": 2.8, "hitRadius": 1.5},
+        "summon": {"enabled": true, "count": 3, "cooldown": 12.0, "windup": 0.6}
       }
     },
     {
@@ -98,12 +98,14 @@
         "fortressIndex": 1,
         "moveSpeed": 2.6,
         "meleeClip": "Attack_Swing",
-        "chargeStyle": "ring",
+        "chargeStyle": "ring_wave",
         "chargeClip": "Skill_WaterRing",
         "ringRadius": 3.8,
         "attack": {"range": 2.9, "arcDeg": 130, "windup": 0.7, "recover": 0.5, "cooldown": 1.6, "damageHalf": 2},
         "charge": {"enabled": true, "windup": 0.8, "speed": 12.0, "duration": 0.6, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.5},
-        "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
+        "summon": {"enabled": false, "count": 0, "cooldown": 12.0, "windup": 0.6},
+        "ringWave": {"speed": 5.2, "maxRadius": 6.5, "interval": 0.38, "countPhase2": 3},
+        "surfaceZone": {"radius": 2.6, "radiusPhase2": 3.6, "duration": 14.0, "slowMul": 0.55}
       }
     },
     {
@@ -125,17 +127,19 @@
         "fortressIndex": 2,
         "moveSpeed": 2.6,
         "meleeClip": "Attack_Thrust",
-        "chargeStyle": "ring",
+        "chargeStyle": "fire_ring",
         "chargeClip": "Skill_FireRing",
         "ringRadius": 4.0,
         "attack": {"range": 2.9, "arcDeg": 130, "windup": 0.6, "recover": 0.4, "cooldown": 1.6, "damageHalf": 2},
         "charge": {"enabled": true, "windup": 0.7, "speed": 12.0, "duration": 0.4, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.5},
-        "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
+        "summon": {"enabled": false, "count": 0, "cooldown": 12.0, "windup": 0.6},
+        "ringWave": {"speed": 5.0, "maxRadius": 7.8, "interval": 0.45, "countPhase2": 2},
+        "surfaceZone": {"radius": 2.4, "radiusPhase2": 3.4, "duration": 10.0, "slowMul": 1.0, "fireDamagePerSecond": 1.0}
       }
     },
     {
       "kind": "Millstone",
-      "hp": 16,
+      "hp": 20,
       "radius": 1.0,
       "contactDamageHalf": 0,
       "contactCooldown": 1.0,
@@ -155,15 +159,15 @@
         "cleanBuilding": 0,
         "attack": {"range": 3.2, "arcDeg": 120, "windup": 0.9, "recover": 0.6, "cooldown": 2.0, "damageHalf": 2},
         "charge": {"enabled": true, "windup": 0.5, "speed": 7.0, "duration": 0.5, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.8},
-        "roots": {"count": 3, "exposureNeeded": 1.2, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 8.0},
+        "roots": {"count": 3, "exposureNeeded": 2.0, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 10.0},
         "slam": {"radius": 3.5, "windup": 1.0, "damageHalf": 2, "cooldown": 3.0},
-        "roll": {"windup": 1.2, "speed": 7.0, "duration": 0.8},
+        "roll": {"windup": 1.2, "speed": 7.0, "speedPhase2": 9.5, "duration": 0.8},
         "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
       }
     },
     {
       "kind": "Sludge",
-      "hp": 16,
+      "hp": 20,
       "radius": 1.0,
       "contactDamageHalf": 0,
       "contactCooldown": 1.0,
@@ -189,15 +193,16 @@
         "liberateDuration": 4.0,
         "attack": {"range": 3.2, "arcDeg": 120, "windup": 0.9, "recover": 0.6, "cooldown": 2.0, "damageHalf": 2},
         "charge": {"enabled": true, "windup": 0.9, "speed": 9.0, "duration": 0.5, "damageHalf": 2, "triggerDist": 9.0, "cooldown": 6.0, "hitRadius": 1.5},
-        "roots": {"count": 3, "exposureNeeded": 1.2, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 8.0},
+        "roots": {"count": 3, "exposureNeeded": 3.0, "decayPerSecond": 0.5, "windowDuration": 10.0, "damageCap": 10.0},
         "slam": {"radius": 3.5, "windup": 1.0, "damageHalf": 2, "cooldown": 3.0},
         "roll": {"windup": 0.9, "speed": 9.0, "duration": 0.5},
-        "summon": {"enabled": true, "count": 2, "cooldown": 12.0, "windup": 0.6}
+        "summon": {"enabled": false, "count": 0, "cooldown": 12.0, "windup": 0.6},
+        "surfaceZone": {"radius": 2.4, "radiusPhase2": 3.8, "duration": 12.0, "slowMul": 0.55, "mudSlingCooldown": 3.4}
       }
     },
     {
       "kind": "AshGuard",
-      "hp": 16,
+      "hp": 20,
       "radius": 1.0,
       "contactDamageHalf": 0,
       "contactCooldown": 1.0,
@@ -219,8 +224,9 @@
         "liberateDuration": 4.0,
         "attack": {"range": 3.2, "arcDeg": 120, "windup": 0.7, "recover": 0.5, "cooldown": 1.8, "damageHalf": 2},
         "slam": {"radius": 3.5, "windup": 1.0, "damageHalf": 2, "cooldown": 3.0},
-        "roots": {"count": 4, "exposureNeeded": 0.3, "decayPerSecond": 1.5, "windowDuration": 10.0, "damageCap": 8.0},
-        "extinguish": {"enabled": true, "cooldown": 3.5, "windup": 0.6, "recover": 0.4, "clip": "Attack_Extinguish"}
+        "ashPhase2": {"counterDelay": 1.25},
+        "roots": {"count": 4, "exposureNeeded": 0.3, "decayPerSecond": 0.5, "windowDuration": 10.0, "damageCap": 10.0},
+        "extinguish": {"enabled": true, "cooldown": 5.5, "windup": 0.6, "recover": 0.4, "clip": "Attack_Extinguish"}
       }
     }
   ],
