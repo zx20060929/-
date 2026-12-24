@@ -3,6 +3,10 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · asset: 独立卡通玩法道具包（Blender 程序化生成 4 个 GLB + manifest + CREDITS）
+
+- 新增 `资源/模型/Gameplay/`：`village_outdoor.glb`（7 栋木筋房与碰撞、6 套五部件 NPC 与笑脸、羊群货车、序章练习场三件套、4 宝箱与心之碎片、路牌旗帜、面粉面包、梯田水位与秧苗、5 个室外可燃点）、`extra_s1_props.glb`（二层厚藤帘与 `COL_PART`）、`extra_s4_wind.glb`（绕石柱导风铜管与进出风锚点）、`extra_s5_water.glb`（副水道阀 B、水位柱、吊桥式副桥与封闭奖励台），附 `manifest.json` 精确枢轴/锚点清单、`CREDITS.md` 原创版权说明与可复现脚本 `scripts/build_gameplay_assets.py`。全部原创代码几何、不触碰冻结 `ThreeTowers` 资产；Blender 5.1 无头构建成功并出 4 张预览图核查布局。尚未接入 C++（G7 接入）。
+
 ## 2026-12-24 · feat: 全量玩法 G2 湿阻燃、厚藤强化火烧穿、木箱烧毁重生、火盆吹旺/水熄同步、场地减速火区、黯蚀雾与序章练习场
 
 - **新增纯逻辑模块 `reaction_world.h/.cpp`**（登记 `.vcxproj/.filters`，纳入 `selftest_full` 纯逻辑测试，模块断言由 82 增至 91 项）：

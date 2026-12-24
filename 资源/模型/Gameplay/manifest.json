@@ -1,0 +1,629 @@
+{
+  "version": 1,
+  "coordinateNote": "All mesh vertices and anchor positions are engine world coordinates (Z-up meters); load with place=(0,0,0) and scale=(0,0,0).",
+  "packs": [
+    {
+      "assetId": "GP:village_outdoor",
+      "file": "village_outdoor.glb",
+      "scene": "outdoor",
+      "sceneGroup": 0
+    },
+    {
+      "assetId": "GP:extra_s1_props",
+      "file": "extra_s1_props.glb",
+      "scene": "scene_windmill",
+      "sceneGroup": 1
+    },
+    {
+      "assetId": "GP:extra_s4_wind",
+      "file": "extra_s4_wind.glb",
+      "scene": "scene_wind_outpost",
+      "sceneGroup": 4
+    },
+    {
+      "assetId": "GP:extra_s5_water",
+      "file": "extra_s5_water.glb",
+      "scene": "scene_tide_fort",
+      "sceneGroup": 5
+    }
+  ],
+  "village": {
+    "assetId": "GP:village_outdoor",
+    "file": "village_outdoor.glb",
+    "scene": "outdoor",
+    "sceneGroup": 0,
+    "houses": [
+      {
+        "id": "House_01",
+        "node": "GP_House_01",
+        "center": [
+          -15.0,
+          -6.0
+        ],
+        "yaw": 1.9513
+      },
+      {
+        "id": "House_02",
+        "node": "GP_House_02",
+        "center": [
+          15.0,
+          -13.0
+        ],
+        "yaw": -2.2849
+      },
+      {
+        "id": "House_03",
+        "node": "GP_House_03",
+        "center": [
+          18.0,
+          10.0
+        ],
+        "yaw": -1.0637
+      },
+      {
+        "id": "House_04",
+        "node": "GP_House_04",
+        "center": [
+          -17.0,
+          -15.0
+        ],
+        "yaw": 2.2938
+      },
+      {
+        "id": "House_05",
+        "node": "GP_House_05",
+        "center": [
+          -6.0,
+          17.5
+        ],
+        "yaw": 0.3303
+      },
+      {
+        "id": "House_06",
+        "node": "GP_House_06",
+        "center": [
+          4.5,
+          19.5
+        ],
+        "yaw": -0.2268
+      },
+      {
+        "id": "House_07",
+        "node": "GP_House_07",
+        "center": [
+          -20.0,
+          7.5
+        ],
+        "yaw": 1.212
+      }
+    ],
+    "npcs": {
+      "Chief": {
+        "partPrefix": "PART_GP_NPC_Chief_",
+        "foot": [
+          0.0,
+          4.6,
+          10.000457770656901
+        ],
+        "yaw": 0.0,
+        "neck": [
+          0.0,
+          4.599999904632568,
+          11.42045783996582
+        ],
+        "shoulderL": [
+          -0.4000000059604645,
+          4.599999904632568,
+          11.300457954406738
+        ],
+        "shoulderR": [
+          0.4000000059604645,
+          4.599999904632568,
+          11.300457954406738
+        ],
+        "smileNode": "GP_Smile_NPC_Chief_",
+        "footAnchor": "ANCHOR_GP_NPC_Chief",
+        "neckAnchor": "ANCHOR_GP_NPC_Chief_Neck",
+        "shoulderLAnchor": "ANCHOR_GP_NPC_Chief_ShoulderL",
+        "shoulderRAnchor": "ANCHOR_GP_NPC_Chief_ShoulderR",
+        "id": "chief",
+        "nameKey": "npc.chief"
+      },
+      "Miller": {
+        "partPrefix": "PART_GP_NPC_Miller_",
+        "foot": [
+          -3.8,
+          5.2,
+          10.000457770656901
+        ],
+        "yaw": -0.25,
+        "neck": [
+          -3.799999952316284,
+          5.199999809265137,
+          11.42045783996582
+        ],
+        "shoulderL": [
+          -4.187564849853516,
+          5.298961162567139,
+          11.300457954406738
+        ],
+        "shoulderR": [
+          -3.4124350547790527,
+          5.101038455963135,
+          11.300457954406738
+        ],
+        "smileNode": "GP_Smile_NPC_Miller_",
+        "footAnchor": "ANCHOR_GP_NPC_Miller",
+        "neckAnchor": "ANCHOR_GP_NPC_Miller_Neck",
+        "shoulderLAnchor": "ANCHOR_GP_NPC_Miller_ShoulderL",
+        "shoulderRAnchor": "ANCHOR_GP_NPC_Miller_ShoulderR",
+        "id": "miller",
+        "nameKey": "npc.miller"
+      },
+      "Wheelwright": {
+        "partPrefix": "PART_GP_NPC_Wheelwright_",
+        "foot": [
+          4.4,
+          4.2,
+          10.000457770656901
+        ],
+        "yaw": 0.25,
+        "neck": [
+          4.400000095367432,
+          4.199999809265137,
+          11.42045783996582
+        ],
+        "shoulderL": [
+          4.012434959411621,
+          4.101038455963135,
+          11.300457954406738
+        ],
+        "shoulderR": [
+          4.787565231323242,
+          4.298961162567139,
+          11.300457954406738
+        ],
+        "smileNode": "GP_Smile_NPC_Wheelwright_",
+        "footAnchor": "ANCHOR_GP_NPC_Wheelwright",
+        "neckAnchor": "ANCHOR_GP_NPC_Wheelwright_Neck",
+        "shoulderLAnchor": "ANCHOR_GP_NPC_Wheelwright_ShoulderL",
+        "shoulderRAnchor": "ANCHOR_GP_NPC_Wheelwright_ShoulderR",
+        "id": "wheelwright",
+        "nameKey": "npc.wheelwright"
+      },
+      "Keeper": {
+        "partPrefix": "PART_GP_NPC_Keeper_",
+        "foot": [
+          -2.2,
+          -4.8,
+          10.000457770656901
+        ],
+        "yaw": 2.85,
+        "neck": [
+          -2.200000047683716,
+          -4.800000190734863,
+          11.42045783996582
+        ],
+        "shoulderL": [
+          -1.816885232925415,
+          -4.91499137878418,
+          11.300457954406738
+        ],
+        "shoulderR": [
+          -2.5831148624420166,
+          -4.685009002685547,
+          11.300457954406738
+        ],
+        "smileNode": "GP_Smile_NPC_Keeper_",
+        "footAnchor": "ANCHOR_GP_NPC_Keeper",
+        "neckAnchor": "ANCHOR_GP_NPC_Keeper_Neck",
+        "shoulderLAnchor": "ANCHOR_GP_NPC_Keeper_ShoulderL",
+        "shoulderRAnchor": "ANCHOR_GP_NPC_Keeper_ShoulderR",
+        "id": "keeper",
+        "nameKey": "npc.keeper"
+      },
+      "Shepherd": {
+        "partPrefix": "PART_GP_NPC_Shepherd_",
+        "foot": [
+          -9.5,
+          8.5,
+          10.000457770656901
+        ],
+        "yaw": 1.2,
+        "neck": [
+          -9.5,
+          8.5,
+          11.42045783996582
+        ],
+        "shoulderL": [
+          -9.644943237304688,
+          8.12718391418457,
+          11.300457954406738
+        ],
+        "shoulderR": [
+          -9.355056762695312,
+          8.87281608581543,
+          11.300457954406738
+        ],
+        "smileNode": "GP_Smile_NPC_Shepherd_",
+        "footAnchor": "ANCHOR_GP_NPC_Shepherd",
+        "neckAnchor": "ANCHOR_GP_NPC_Shepherd_Neck",
+        "shoulderLAnchor": "ANCHOR_GP_NPC_Shepherd_ShoulderL",
+        "shoulderRAnchor": "ANCHOR_GP_NPC_Shepherd_ShoulderR",
+        "id": "shepherd",
+        "nameKey": "npc.shepherd"
+      },
+      "Merchant1": {
+        "partPrefix": "PART_GP_NPC_Merchant1_",
+        "foot": [
+          10.5,
+          7.5,
+          10.000457770656901
+        ],
+        "yaw": -0.9,
+        "neck": [
+          10.5,
+          7.5,
+          11.42045783996582
+        ],
+        "shoulderL": [
+          10.25135612487793,
+          7.81333065032959,
+          11.300457954406738
+        ],
+        "shoulderR": [
+          10.74864387512207,
+          7.18666934967041,
+          11.300457954406738
+        ],
+        "smileNode": "GP_Smile_NPC_Merchant1_",
+        "footAnchor": "ANCHOR_GP_NPC_Merchant1",
+        "neckAnchor": "ANCHOR_GP_NPC_Merchant1_Neck",
+        "shoulderLAnchor": "ANCHOR_GP_NPC_Merchant1_ShoulderL",
+        "shoulderRAnchor": "ANCHOR_GP_NPC_Merchant1_ShoulderR",
+        "id": "merchant1",
+        "nameKey": "npc.merchant1"
+      }
+    },
+    "chests": [
+      {
+        "id": "chest_1",
+        "assetId": "GP:village_outdoor",
+        "baseNode": "GP_Chest_01_Base",
+        "lidNode": "PART_GP_Chest_01_Lid",
+        "shardNode": "GP_Chest_01_Shard",
+        "anchor": "ANCHOR_GP_Chest_01",
+        "hingeAnchor": "ANCHOR_GP_Chest_01_Hinge",
+        "base": [
+          -28.0,
+          16.0,
+          10.002
+        ],
+        "hinge": [
+          -28.164,
+          16.387,
+          10.762
+        ],
+        "axis": [
+          0.92106,
+          0.38942,
+          0.0
+        ],
+        "shardBase": [
+          -28.0,
+          16.0,
+          10.982
+        ],
+        "openAngleRad": 1.92,
+        "interactPos": [
+          -28.0,
+          16.0,
+          10.002
+        ]
+      },
+      {
+        "id": "chest_2",
+        "assetId": "GP:village_outdoor",
+        "baseNode": "GP_Chest_02_Base",
+        "lidNode": "PART_GP_Chest_02_Lid",
+        "shardNode": "GP_Chest_02_Shard",
+        "anchor": "ANCHOR_GP_Chest_02",
+        "hingeAnchor": "ANCHOR_GP_Chest_02_Hinge",
+        "base": [
+          46.0,
+          -24.0,
+          5.064
+        ],
+        "hinge": [
+          46.237,
+          -23.653,
+          5.824
+        ],
+        "axis": [
+          0.82534,
+          -0.56464,
+          0.0
+        ],
+        "shardBase": [
+          46.0,
+          -24.0,
+          6.044
+        ],
+        "openAngleRad": 1.92,
+        "interactPos": [
+          46.0,
+          -24.0,
+          5.064
+        ]
+      },
+      {
+        "id": "chest_3",
+        "assetId": "GP:village_outdoor",
+        "baseNode": "GP_Chest_03_Base",
+        "lidNode": "PART_GP_Chest_03_Lid",
+        "shardNode": "GP_Chest_03_Shard",
+        "anchor": "ANCHOR_GP_Chest_03",
+        "hingeAnchor": "ANCHOR_GP_Chest_03_Hinge",
+        "base": [
+          46.0,
+          52.0,
+          22.469
+        ],
+        "hinge": [
+          45.66,
+          51.753,
+          23.229
+        ],
+        "axis": [
+          -0.5885,
+          0.8085,
+          0.0
+        ],
+        "shardBase": [
+          46.0,
+          52.0,
+          23.449
+        ],
+        "openAngleRad": 1.92,
+        "interactPos": [
+          46.0,
+          52.0,
+          22.469
+        ]
+      },
+      {
+        "id": "chest_4",
+        "assetId": "GP:village_outdoor",
+        "baseNode": "GP_Chest_04_Base",
+        "lidNode": "PART_GP_Chest_04_Lid",
+        "shardNode": "GP_Chest_04_Shard",
+        "anchor": "ANCHOR_GP_Chest_04",
+        "hingeAnchor": "ANCHOR_GP_Chest_04_Hinge",
+        "base": [
+          -6.0,
+          74.0,
+          35.838
+        ],
+        "hinge": [
+          -6.042,
+          74.418,
+          36.598
+        ],
+        "axis": [
+          0.995,
+          0.09983,
+          0.0
+        ],
+        "shardBase": [
+          -6.0,
+          74.0,
+          36.818
+        ],
+        "openAngleRad": 1.92,
+        "interactPos": [
+          -6.0,
+          74.0,
+          35.838
+        ]
+      }
+    ],
+    "flourBreadNodes": [
+      "GP_FlourBread_Group"
+    ],
+    "beaconReliefNodes": [
+      "GP_Caravan_Cart",
+      "GP_Sheep_01",
+      "GP_Sheep_02",
+      "GP_Sheep_03"
+    ],
+    "beaconReliefNpcs": [
+      "shepherd",
+      "merchant1"
+    ],
+    "practice": {
+      "fireAnchor": "ANCHOR_GP_Practice_Fire",
+      "windAnchor": "ANCHOR_GP_Practice_Wind",
+      "waterAnchor": "ANCHOR_GP_Practice_Water",
+      "bladesNode": "PART_GP_PracticeMill_Blades",
+      "bladesHubAnchor": "ANCHOR_GP_PracticeWind_Hub",
+      "bladesAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "waterSurfaceNode": "PART_GP_PracticeWater_Surface",
+      "waterRiseMeters": 0.0
+    },
+    "terraces": {
+      "waterNodes": [
+        "PART_GP_Terrace_Water_01",
+        "PART_GP_Terrace_Water_02",
+        "PART_GP_Terrace_Water_03"
+      ],
+      "waterLowOffsets": [
+        -0.28,
+        -0.28,
+        -0.28
+      ],
+      "dryNodes": [
+        "GP_Seedling_Dry_01",
+        "GP_Seedling_Dry_02",
+        "GP_Seedling_Dry_03"
+      ],
+      "greenNodes": [
+        "GP_Seedling_Green_01",
+        "GP_Seedling_Green_02",
+        "GP_Seedling_Green_03"
+      ]
+    },
+    "ignitablesOutdoor": [
+      {
+        "id": "out_ign_prop_01",
+        "type": "barrel",
+        "position": [
+          -30.0,
+          20.0,
+          10.647
+        ],
+        "radius": 1.0,
+        "node": "GP_IgnOutdoor_01"
+      },
+      {
+        "id": "out_ign_prop_02",
+        "type": "barrel",
+        "position": [
+          -28.2,
+          22.6,
+          10.619
+        ],
+        "radius": 1.0,
+        "node": "GP_IgnOutdoor_02"
+      },
+      {
+        "id": "out_ign_prop_03",
+        "type": "cart",
+        "position": [
+          22.0,
+          -8.0,
+          10.0
+        ],
+        "radius": 1.3,
+        "node": "GP_IgnOutdoor_03"
+      },
+      {
+        "id": "out_ign_prop_04",
+        "type": "haystack",
+        "position": [
+          26.0,
+          16.0,
+          10.003
+        ],
+        "radius": 1.6,
+        "node": "GP_IgnOutdoor_04"
+      },
+      {
+        "id": "out_ign_prop_05",
+        "type": "haystack",
+        "position": [
+          -24.0,
+          -8.0,
+          10.0
+        ],
+        "radius": 1.6,
+        "node": "GP_IgnOutdoor_05"
+      }
+    ]
+  },
+  "s1": {
+    "assetId": "GP:extra_s1_props",
+    "file": "extra_s1_props.glb",
+    "scene": "scene_windmill",
+    "sceneGroup": 1,
+    "thickVineNode": "PART_GP_ThickVine_S1",
+    "thickVineAnchor": "ANCHOR_GP_ThickVine_S1",
+    "thickVineColPart": "PART_GP_ThickVine_S1",
+    "chestAlcovePos": [
+      -10.8,
+      -5.0,
+      7.0
+    ]
+  },
+  "s4": {
+    "assetId": "GP:extra_s4_wind",
+    "file": "extra_s4_wind.glb",
+    "scene": "scene_wind_outpost",
+    "sceneGroup": 4,
+    "inletAnchor": "ANCHOR_GP_S4_DuctInlet",
+    "outletAnchor": "ANCHOR_GP_S4_DuctOutlet",
+    "inlet": [
+      -2.799999952316284,
+      49.0,
+      3.4000000953674316
+    ],
+    "inletNormal": [
+      0.0,
+      -1.0,
+      0.0
+    ],
+    "inletRadius": 1.15,
+    "outlet": [
+      -2.5999999046325684,
+      55.0,
+      4.800000190734863
+    ],
+    "outletDir": [
+      0.92798,
+      0.356915,
+      0.107074
+    ],
+    "rangeEfficiency": 0.9
+  },
+  "s5": {
+    "assetId": "GP:extra_s5_water",
+    "file": "extra_s5_water.glb",
+    "scene": "scene_tide_fort",
+    "sceneGroup": 5,
+    "bridgeNode": "PART_GP_S5_SideBridge",
+    "bridgeColPart": "PART_GP_S5_SideBridge",
+    "bridgeHinge": [
+      6.599999904632568,
+      43.79999923706055,
+      0.8799999952316284
+    ],
+    "bridgeAxis": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "bridgeRaisedAngleDeg": 65.0,
+    "fillAnchor": "ANCHOR_S5_ValveB_Fill",
+    "drainAnchor": "ANCHOR_S5_ValveB_Drain",
+    "fillPos": [
+      5.300000190734863,
+      41.599998474121094,
+      2.0
+    ],
+    "drainPos": [
+      7.900000095367432,
+      41.599998474121094,
+      2.0
+    ],
+    "waterColNode": "PART_GP_S5_LevelB_Column",
+    "waterColPivotAnchor": "ANCHOR_S5_LevelB_Pivot",
+    "waterColPivot": [
+      9.399999618530273,
+      41.599998474121094,
+      0.8999999761581421
+    ],
+    "bonusRewardAnchorPos": [
+      6.6,
+      55.0,
+      0.9
+    ],
+    "bonusRewardPos": [
+      6.6,
+      56.0,
+      1.8
+    ]
+  }
+}
