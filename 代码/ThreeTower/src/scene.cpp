@@ -949,6 +949,7 @@ static bool resolveItem(const Scene& scene, const DrawItem& it, const FrameState
         case ItemTag::River:      visible = st.showRiver;      break;
         case ItemTag::Character:  visible = st.showCharacter;  break;
         case ItemTag::Enemy:      visible = st.showEnemies;    break;
+        case ItemTag::Npc:        visible = st.showBuildings;  break;
         default:                  visible = st.showBuildings;  break;
     }
     if (visible && it.overlayOf != OverlayOf::None) {
@@ -1908,7 +1909,7 @@ const SkinnedAsset* SceneRenderer::getSkinnedAsset(const std::string& path, std:
 }
 
 int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::string& path,
-                               glm::vec3 place, bool isCharacter, std::string& err)
+                               glm::vec3 place, bool isCharacter, std::string& err, bool isNpc)
 {
     const SkinnedAsset* asset = getSkinnedAsset(path, err);
     if (!asset) return -1;
@@ -1918,13 +1919,15 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
     in.sourceFile = path;
     in.place = place;
     in.isCharacter = isCharacter;
+    in.isNpc = isNpc;
     in.sceneGroup = isCharacter ? -1 : 0;   // player always visible; preview enemies outdoor (0)
     in.visible = true;
     in.overlayVisible = true;
     in.nodeCount = asset->nodeCount;
     int enemyIndex = 0;
-    for (const SkinnedInstance& s : scene.skins) if (!s.isCharacter) ++enemyIndex;
-    in.enemyIndex = isCharacter ? -1 : enemyIndex;
+    for (const SkinnedInstance& s : scene.skins)
+        if (!s.isCharacter && !s.isNpc) ++enemyIndex;
+    in.enemyIndex = (isCharacter || isNpc) ? -1 : enemyIndex;
 
     in.parent = asset->parent;
     in.topoOrder = asset->topoOrder;
@@ -1966,8 +1969,8 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
         item.kind = ci.kind;
         item.baseModel = ci.skinned ? ci.localModel : Tplace * ci.localModel;
         item.pivot = ci.skinned ? place : glm::vec3(item.baseModel * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
-        item.tag = isCharacter ? ItemTag::Character : ItemTag::Enemy;
-        item.overlayOf = ci.isOverlay ? (isCharacter ? OverlayOf::None : OverlayOf::Enemy) : OverlayOf::None;
+        item.tag = isCharacter ? ItemTag::Character : (isNpc ? ItemTag::Npc : ItemTag::Enemy);
+        item.overlayOf = ci.isOverlay ? ((isCharacter || isNpc) ? OverlayOf::None : OverlayOf::Enemy) : OverlayOf::None;
         item.overlayOwner = enemyIndex;
         item.isOverlay = ci.isOverlay;
         item.isPart = ci.isPart;
@@ -1976,7 +1979,7 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
         item.skinIndex = ci.skinned ? skinIndex : -1;
         item.hasVColor = ci.hasVColor;
         item.baseColor = ci.baseColor;
-        if (ci.skinned) item.enemyIndex = isCharacter ? -1 : enemyIndex;
+        if (ci.skinned) item.enemyIndex = (isCharacter || isNpc) ? -1 : enemyIndex;
         item.sealColor = glm::vec3(1.0f);
         item.alphaMode = ci.alphaMode;
         item.blendHasAlpha = ci.blendHasAlpha;

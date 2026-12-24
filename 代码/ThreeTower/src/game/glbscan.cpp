@@ -255,4 +255,31 @@ int countNonWhiteBaseColorMaterials(const std::filesystem::path& path)
     return count;
 }
 
+bool scanSkinnedGlbSummary(const std::filesystem::path& path, SkinnedGlbSummary& out)
+{
+    out = SkinnedGlbSummary{};
+    cgltf_options options = {};
+    cgltf_data* data = nullptr;
+    const std::string narrowPath = narrowPathAcp(path);
+    if (cgltf_parse_file(&options, narrowPath.c_str(), &data) != cgltf_result_success || !data) return false;
+    out.nodeCount = static_cast<int>(data->nodes_count);
+    out.skinCount = static_cast<int>(data->skins_count);
+    out.jointCount = data->skins_count > 0 ? static_cast<int>(data->skins[0].joints_count) : 0;
+    out.imageCount = static_cast<int>(data->images_count);
+    out.materialCount = static_cast<int>(data->materials_count);
+    for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+        const cgltf_node* n = &data->nodes[ni];
+        if (!n->mesh || !n->skin) continue;
+        ++out.meshNodes;
+        for (cgltf_size pi = 0; pi < n->mesh->primitives_count; ++pi)
+            if (n->mesh->primitives[pi].targets_count > 0) ++out.morphPrimitives;
+    }
+    for (cgltf_size ai = 0; ai < data->animations_count; ++ai) {
+        const cgltf_animation* a = &data->animations[ai];
+        out.clipNames.emplace_back(a->name ? a->name : "");
+    }
+    cgltf_free(data);
+    return true;
+}
+
 } // namespace game

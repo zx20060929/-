@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 村民替换为 VRoid 蒙皮角色并接入待机 / 行走 / 对话动画
+
+- 新增 `资源/模型/Gameplay/villagers/{chief,miller,wheelwright,keeper,shepherd,merchant1}.glb`（6 个，共 15.5 MB，CC0）：由 `scripts/merge_vroid_anim.py` 从 majo-no-tabitabi 的 VRoid 角色（`char_town_a/b_v2`、`char_villager_a/b/c_v2`、`char_granny_v2`，pixiv VRoid 样例 + Moonveil Miko 服装）与共享动画库 `anim_ual` / `anim_miko` 离线合并：删除 morph targets 并重排 accessors / bufferViews；按节点名把动画通道重映射到角色节点；仅 `J_Bip_C_Hips.position` 按 `hipsHeight / 0.887` 缩放；clip 重命名 `idle_loop / idle_fold_loop / idle_lantern_loop / walk_loop / talk_loop / wave`。
+- 引擎：`scene.h/.cpp` 新增 `ItemTag::Npc` 与 `SkinnedInstance::isNpc`、`loadSkinned(..., bool isNpc)`；NPC 绘制项按 `showBuildings` 显隐，不计入敌人索引 / 覆盖层。`session.h/.cpp` 新增 `npcSkins_`：外景绑定时从 `Gameplay/villagers/` 加载 6 个蒙皮村民（`sceneGroup 0`），`tickVillage` 每 tick 写 `place / yaw / visible` 并按 `VillageNpcActor::desiredClip()` 切 clip（移动 `walk_loop`、对话前 1.6s 播一次 `wave` 再 `talk_loop`、其余各自 `idleClip`）；`GP_Smile_NPC_*` 头顶笑脸改用 `ItemVisual::usePlace` 跟随当前脚底（修复守塔人迁移后笑脸留在原地）；`applyVillagePoses` 对蒙皮村民跳过旧刚体五部件位姿。
+- 数据：`village_data.h/.cpp` 支持 NPC `model` / `idleClip` 字段（有 `model` 时 `partPrefix` 与颈 / 肩锚点可省略，仍校验 `smileNode` 与 `footAnchor`）；`village_props.h/.cpp` 新增 `VillageNpcActor::idleClip / talkElapsed_ / desiredClip()`（纯逻辑）；`glbscan` 新增 `scanSkinnedGlbSummary`。
+- 资产：`build_gameplay_assets.py` 不再生成 `PART_GP_NPC_*` 五部件，保留 `ANCHOR_GP_NPC_*` 与头顶 2.15m 的 `GP_Smile_NPC_*`；manifest `npcs` 段改为 `model / idleClip / yaw / foot / smileNode / footAnchor`；CREDITS 补 VRoid / UAL / anim_miko 署名。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 0 failure(s)（新增“6 个村民 glb 含蒙皮 / 图集贴图 / idle·walk·talk·wave clip / 无 morph targets”断言，G7 改为 desiredClip 纯逻辑断言含 `wave → talk_loop`）；查看器 `--selftest` 23 图 0 failure(s) 且与基线 23/23 逐像素一致；`--shot` 实机截图确认 6 位村民（含抱臂 / 提灯等待机姿势）、贴图图集（2048²）与朝向（面向玩家）正确。
+
 ## 2026-12-24 · asset: 村庄房屋 / 道具 / 作物 / 环境点缀改用 majo-no-tabitabi CC0 资产
 
 - 新增 `资源/模型/Gameplay/third_party/majo/`（21 个 CC0 模型 + `SOURCES.json` 逐项记录作者 / 许可 / 原始来源 URL，约 1.8 MB）：经 `scripts/sync_majo_assets.py` 从 majo-no-tabitabi 仓库 `assets/models` 同步，全部 CC0（Quaternius / Kay Lousberg–KayKit）。

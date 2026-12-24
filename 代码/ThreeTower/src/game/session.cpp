@@ -2281,6 +2281,7 @@ void GameSession::syncVillageProgress(bool restore)
             a.partPrefix = nd.partPrefix;
             a.nameKey = nd.nameKey;
             a.dialogueId = "village_" + nd.id;
+            a.idleClip = nd.idleClip.empty() ? std::string("idle_loop") : nd.idleClip;
             a.configureHome(nd.foot, nd.yaw);
             NpcPosePivots p;
             p.neckPivotWorld = nd.neck;
@@ -2294,6 +2295,7 @@ void GameSession::syncVillageProgress(bool restore)
                                    practiceHubPos_);
     for (const std::string& f : villageData_.flourBreadNodes) nodeAssetId_.emplace(f, "GP:village_outdoor");
     applyVillageRestorationState();
+    loadVillageNpcSkins();
     if (restore) {
         for (VillageNpcActor& a : npcs_) a.snapToGoal();
         terraceRise_ = clean_[1] ? 1.0f : 0.0f;
@@ -2458,6 +2460,7 @@ void GameSession::tickVillage(float dt)
 
     applyVillageRestorationState();
     updateChestProximity();
+    updateVillageNpcSkins(dt);
     spawnVillageAmbientSmoke(dt);
     // 宝箱盖 / 梯田水面 / 村民关节都是逐帧动画，必须每 tick 重下发一次部件位姿。
     refreshPartPoses();
@@ -2558,13 +2561,77 @@ void GameSession::applyVillagePoses()
         }
     }
     // 村民：root 位移/转向 + 颈、帽、双臂关节旋转（清单给的是 home 姿态下的世界枢轴）。
+    // 蒙皮村民（model 非空）由 updateVillageNpcSkins 写 SkinnedInstance.place/yaw/clip，不走刚体五部件。
     for (const VillageNpcActor& a : npcs_) {
         if (!a.active) continue;
+        const VillageNpcDef* nd = villageData_.findNpc(a.id);
+        if (nd && !nd->model.empty()) continue;
         const auto pit = npcPivots_.find(a.id);
         if (pit == npcPivots_.end()) continue;
         for (const NpcPartDelta& d : a.computeDeltas(pit->second, simTime_))
             partPoses_.push_back(PartPose{a.partPrefix + d.suffix, d.delta});
     }
+}
+
+// ---------------------------------------------------------------------------
+// P3：蒙皮村民（VRoid）—— 加载 villagers/*.glb，按 VillageNpcActor 状态写位置 / 朝向 / clip
+// ---------------------------------------------------------------------------
+void GameSession::loadVillageNpcSkins()
+{
+    if (!scene_ || !renderer_ || !villageReady_) return;
+    const std::filesystem::path dir = gameplayModelDir(exportDir_) / "villagers";
+    for (const VillageNpcDef& nd : villageData_.npcs) {
+        if (nd.model.empty()) continue;
+        if (npcSkins_.count(nd.id) > 0) continue;
+        const std::filesystem::path p = dir / nd.model;
+        std::string lerr;
+        const int idx = renderer_->loadSkinned(*scene_, "npc_" + nd.id, narrowPathAcp(p), nd.foot, false,
+                                               lerr, true);
+        if (idx < 0) {
+            std::fprintf(stderr, "[village] npc %s model load failed: %s\n", nd.id.c_str(), lerr.c_str());
+            continue;
+        }
+        SkinnedInstance& in = scene_->skins[idx];
+        in.sceneGroup = 0;
+        in.visible = true;
+        SceneRenderer::play(in, nd.idleClip.empty() ? "idle_loop" : nd.idleClip, true);
+        in.playing = true;
+        in.finished = false;
+        renderer_->poseSkinned(in);
+        npcSkins_[nd.id] = idx;
+    }
+}
+
+void GameSession::updateVillageNpcSkins(float dt)
+{
+    if (!scene_ || !renderer_ || npcSkins_.empty()) return;
+    if (activeScene_ != world_.outdoorSceneId()) return;
+    for (const VillageNpcActor& a : npcs_) {
+        const auto it = npcSkins_.find(a.id);
+        if (it == npcSkins_.end()) continue;
+        SkinnedInstance& in = scene_->skins[it->second];
+        in.visible = a.active;
+        if (!a.active) continue;
+        in.place = a.currentFoot;
+        in.yaw = a.yaw;
+        const std::string want = a.desiredClip();
+        const int clip = in.findClip(want);
+        if (clip >= 0 && in.curClip != clip) SceneRenderer::play(in, want, false);
+        renderer_->updateSkinned(in, dt);
+    }
+}
+
+std::string GameSession::debugNpcDesiredClip(const std::string& id) const
+{
+    for (const VillageNpcActor& a : npcs_)
+        if (a.id == id) return a.desiredClip();
+    return std::string();
+}
+
+void GameSession::debugTriggerNpcTalk(const std::string& id, float seconds)
+{
+    for (VillageNpcActor& a : npcs_)
+        if (a.id == id) a.triggerTalk(seconds);
 }
 
 bool GameSession::villageNpcActive(const std::string& id) const
@@ -5228,6 +5295,21 @@ void GameSession::applyFrameState(FrameState& st) const
                 iv.visible = true;
                 iv.usePlace = true;
                 iv.place = g.offset;
+                st.itemVisuals.push_back(std::move(iv));
+            }
+        }
+        // 蒙皮村民：笑脸标记（烘焙在头顶上方）随当前脚底移动（守塔人迁移后不再留在原地）。
+        if (villageReady_) {
+            for (const VillageNpcActor& a : npcs_) {
+                const VillageNpcDef* nd = villageData_.findNpc(a.id);
+                if (!nd || nd->model.empty() || nd->smileNode.empty()) continue;
+                if (hiddenParts_.count(nd->smileNode)) continue;
+                ItemVisual iv;
+                iv.assetId = assetIdForNode(nd->smileNode);
+                iv.nodeName = nd->smileNode;
+                iv.visible = true;
+                iv.usePlace = true;
+                iv.place = a.currentFoot;
                 st.itemVisuals.push_back(std::move(iv));
             }
         }

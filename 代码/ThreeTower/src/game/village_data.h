@@ -16,6 +16,9 @@ namespace game {
 struct VillageHouseDef { std::string id, node; glm::vec2 center{0.0f}; float yaw = 0.0f; };
 struct VillageNpcDef {
     std::string id, nameKey, partPrefix, smileNode;
+    // 蒙皮村民（VRoid，P3）：model 为 glb 文件名（相对 资源/模型/Gameplay/villagers/），idleClip 为待机 clip。
+    // model 为空时走旧刚体五部件路径（partPrefix + 颈 / 肩锚点）。
+    std::string model, idleClip;
     std::string footAnchor, neckAnchor, shoulderLAnchor, shoulderRAnchor;
     glm::vec3 foot{0.0f}, neck{0.0f}, shoulderL{0.0f}, shoulderR{0.0f};
     float yaw = 0.0f;

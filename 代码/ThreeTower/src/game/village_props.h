@@ -132,17 +132,27 @@ public:
     float walkSpeed = 2.2f;        // 自动迁移时的步速 m/s
     glm::vec3 goalFoot{0.0f};      // 目标脚底位置
     bool relocateRequested = false;
+    std::string idleClip = "idle_loop"; // 蒙皮村民待机 clip 名（清单 npcs.*.idleClip，来自 villagers/*.glb）
+
+    static constexpr float kWaveSeconds = 1.6f; // 对话开场挥手（wave，1.7s clip）占用时长
 
     void configureHome(const glm::vec3& home, float initialYaw);
     void requestMoveTo(const glm::vec3& target, float speed = -1.0f); // 切换目标位置后逐帧平滑走过去
     void snapToGoal();                                              // 读档直接落在目标点
-    void triggerTalk(float seconds = 2.5f) { talkTimer_ = seconds; }
+    void triggerTalk(float seconds = 2.5f) {
+        if (talkTimer_ <= 0.0f) talkElapsed_ = 0.0f;   // 新一次对话：从挥手 clip 开始
+        talkTimer_ = seconds;
+    }
     void tick(float dt, const glm::vec3& playerFoot, float facePlayerDist = 5.0f);
     bool moving() const { return moving_; }
     bool isAtGoal(float eps = 0.08f) const;
     float talkRemaining() const { return talkTimer_; }
 
-    // 计算各可动件（Body/Head/Hat/ArmL/ArmR）的世界左乘 delta 矩阵列表。
+    // 蒙皮村民（VRoid）当前应播放的 clip：对话开头先播一次 wave → talk_loop；移动 → walk_loop；否则 idleClip。
+    // 纯逻辑、无 GL 依赖，供会话切 clip 与 --game-selftest 断言。
+    std::string desiredClip() const;
+
+    // 计算各可动件（Body/Head/Hat/ArmL/ArmR）的世界左乘 delta 矩阵列表（旧刚体五部件路径）。
     // 输入关节锚点取“初始 home 姿态下的世界坐标”，函数内部用 root 矩阵把它们变换到当前位置再求局部旋转。
     std::vector<NpcPartDelta> computeDeltas(const NpcPosePivots& piv, float timeSec) const;
     // 角色当前世界前向 (sin(yaw), -cos(yaw), 0) 与解剖学右侧向 (-cos(yaw), -sin(yaw), 0)。
@@ -151,6 +161,7 @@ public:
 
 private:
     float talkTimer_ = 0.0f;
+    float talkElapsed_ = 0.0f;
     float animPhase_ = 0.0f;
     bool moving_ = false;
 };

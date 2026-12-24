@@ -291,6 +291,9 @@ public:
     bool villageNpcMoving(const std::string& id) const;
     glm::vec3 villageNpcFoot(const std::string& id) const;
     void debugTickVillage(float dt) { tickVillage(dt); }
+    // 蒙皮村民（VRoid）当前应播放的 clip（wave / talk_loop / walk_loop / idleClip），无 GL 依赖。
+    std::string debugNpcDesiredClip(const std::string& id) const;
+    void debugTriggerNpcTalk(const std::string& id, float seconds);
     // 自检：某节点本帧是否下发了部件位姿（宝箱盖 / 梯田水面 / 村民关节）。
     bool debugHasPartPose(const std::string& node) const {
         for (const PartPose& p : partPoses_)
@@ -680,6 +683,7 @@ private:
     HeartShardWallet shards_;
     std::vector<VillageNpcActor> npcs_;
     std::unordered_map<std::string, NpcPosePivots> npcPivots_;
+    std::unordered_map<std::string, int> npcSkins_;   // 蒙皮村民 actor id → Scene::skins 下标
     // 节点名 → 渲染 assetId：同一 sceneGroup 内场景原生 glb 与独立道具包 glb 的节点混在一起，
     // ItemVisual 显隐必须按真实 assetId 下发（GP 包节点用 "GP:xxx"），否则隐藏无效。
     std::unordered_map<std::string, std::string> nodeAssetId_;
@@ -702,6 +706,8 @@ private:
     void loadVillageData();
     void syncVillageProgress(bool restore);
     void applyVillageRestorationState();
+    void loadVillageNpcSkins();
+    void updateVillageNpcSkins(float dt);
     void tickVillage(float dt);
     void applyVillagePoses();
     void updateChestProximity();

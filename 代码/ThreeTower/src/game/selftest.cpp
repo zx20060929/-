@@ -10913,6 +10913,44 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                              g7.assetIdForNode("PART_GP_Chest_01_Lid") == "GP:village_outdoor" &&
                              g7.assetIdForNode("PART_GP_ThickVine_S1") == "GP:extra_s1_props";
 
+        // 2a) P3：6 个 VRoid 村民 glb —— 存在、含蒙皮与内嵌贴图、无 morph targets、clip 齐全（idle/walk/talk/wave + 各自 idleClip）。
+        {
+            bool npcGlbs = true;
+            std::string npcGlbDetail;
+            const std::filesystem::path villagerDir = gameplayModelDir(exportDir) / "villagers";
+            for (const VillageNpcDef& n : vd.npcs) {
+                SkinnedGlbSummary sum;
+                const bool ok = !n.model.empty() && std::filesystem::exists(villagerDir / n.model) &&
+                                scanSkinnedGlbSummary(villagerDir / n.model, sum);
+                if (!ok) {
+                    npcGlbs = false;
+                    npcGlbDetail += n.id + ":missing ";
+                    continue;
+                }
+                bool clipsOk = sum.skinCount >= 1 && sum.jointCount > 0 && sum.imageCount > 0 &&
+                               sum.morphPrimitives == 0;
+                for (const char* need : {"idle_loop", "walk_loop", "talk_loop", "wave"}) {
+                    bool found = false;
+                    for (const std::string& c : sum.clipNames)
+                        if (c == need) found = true;
+                    if (!found) clipsOk = false;
+                }
+                if (!n.idleClip.empty()) {
+                    bool found = false;
+                    for (const std::string& c : sum.clipNames)
+                        if (c == n.idleClip) found = true;
+                    if (!found) clipsOk = false;
+                }
+                if (!clipsOk) {
+                    npcGlbs = false;
+                    npcGlbDetail += n.id + ":bad ";
+                }
+            }
+            ch.check(npcGlbs,
+                     "G7/asset: 6 skinned villager glbs (skin + atlas images + idle/walk/talk/wave clips, no morph targets)",
+                     npcGlbDetail);
+        }
+
         // 2b) 清单里的道具高度必须与高度图一致（±0.6m），否则会浮空或陷进地形。
         const std::unique_ptr<Terrain> g7Heightmap = std::make_unique<Terrain>();
         Terrain& g7Terrain = *g7Heightmap;
@@ -11030,22 +11068,30 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         g7.debugTickVillage(0.6f);
         const bool keeperLeaving = g7.villageNpcMoving("keeper") &&
                                    g7.villageNpcFoot("keeper").y > vd.npcs[3].foot.y;
-        // 村民关节位姿必须逐帧下发（Body / ArmR 在 partPoses_ 中），否则模型不会走动与挥手。
-        const bool npcPose = g7.debugHasPartPose(vd.npcs[3].partPrefix + "Body") &&
-                             g7.debugHasPartPose(vd.npcs[3].partPrefix + "ArmR");
+        // P3：蒙皮村民的 clip 选择纯逻辑 —— 守塔人迁移中 walk_loop、待机村民回各自 idleClip、对话先 wave 再 talk_loop。
+        const bool npcPose = g7.debugNpcDesiredClip("keeper") == "walk_loop" &&
+                             g7.debugNpcDesiredClip("chief") == vd.npcs[0].idleClip;
+        bool npcTalkOk = false;
+        if (npcPose) {
+            g7.debugTriggerNpcTalk("chief", 4.0f);
+            g7.debugTickVillage(0.05f);
+            const bool waveClip = g7.debugNpcDesiredClip("chief") == "wave";
+            for (int i = 0; i < 40; ++i) g7.debugTickVillage(0.05f);
+            npcTalkOk = waveClip && g7.debugNpcDesiredClip("chief") == "talk_loop";
+        }
         // 厚藤已烧时（读档 / 场景重载）道具包节点必须真能被隐藏：assetId 归属正确即可下发。
         const bool vineHidden = g7.assetIdForNode("PART_GP_ThickVine_S1") == "GP:extra_s1_props";
 
         ch.check(g7Packs && g7Asset && g7Fresh && g7NpcGate && nearOk && openOnce && lidAnim && lidPose &&
                      shardOne && leveled && g7SaveOk && reloadOk && flourShown && terraceDone &&
-                     beaconShown && keeperLeaving && npcPose && vineHidden,
+                     beaconShown && keeperLeaving && npcPose && npcTalkOk && vineHidden,
                  "G7: chests + heart shards to +1 heart (save v3), 3 village restoration states, NPC gate and keeper migration",
                  fmtv("packs=%d asset=%d fresh=%d gate=%d near=%d open=%d lid=%d lidPose=%d shard=%d lvl=%d save=%d "
-                      "reload=%d flour=%d terr=%d beacon=%d keeper=%d npcPose=%d",
+                      "reload=%d flour=%d terr=%d beacon=%d keeper=%d npcPose=%d npcTalk=%d",
                       g7Packs ? 1 : 0, g7Asset ? 1 : 0, g7Fresh ? 1 : 0, g7NpcGate ? 1 : 0, nearOk ? 1 : 0,
                       openOnce ? 1 : 0, lidAnim ? 1 : 0, lidPose ? 1 : 0, shardOne ? 1 : 0, leveled ? 1 : 0,
                       g7SaveOk ? 1 : 0, reloadOk ? 1 : 0, flourShown ? 1 : 0, terraceDone ? 1 : 0,
-                      beaconShown ? 1 : 0, keeperLeaving ? 1 : 0, npcPose ? 1 : 0));
+                      beaconShown ? 1 : 0, keeperLeaving ? 1 : 0, npcPose ? 1 : 0, npcTalkOk ? 1 : 0));
         std::filesystem::remove_all(g7Dir, ec);
     }
 

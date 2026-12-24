@@ -217,7 +217,10 @@ void VillageNpcActor::tick(float dt, const glm::vec3& playerFoot, float facePlay
 {
     if (!(dt > 0.0f)) return;
     animPhase_ += dt;
-    if (talkTimer_ > 0.0f) talkTimer_ = std::max(0.0f, talkTimer_ - dt);
+    if (talkTimer_ > 0.0f) {
+        talkTimer_ = std::max(0.0f, talkTimer_ - dt);
+        talkElapsed_ += dt;
+    }
 
     glm::vec2 toGoal(goalFoot.x - currentFoot.x, goalFoot.y - currentFoot.y);
     const float distGoal = glm::length(toGoal);
@@ -250,6 +253,14 @@ void VillageNpcActor::tick(float dt, const glm::vec3& playerFoot, float facePlay
         const float desiredYaw = std::atan2(toPlayer.x, -toPlayer.y);
         yaw += normalizeAngleDiff(yaw, desiredYaw) * std::min(1.0f, dt * 6.0f);
     }
+}
+
+std::string VillageNpcActor::desiredClip() const
+{
+    if (talkTimer_ > 0.0f)
+        return talkElapsed_ < kWaveSeconds ? std::string("wave") : std::string("talk_loop");
+    if (moving_) return "walk_loop";
+    return idleClip.empty() ? std::string("idle_loop") : idleClip;
 }
 
 std::vector<NpcPartDelta> VillageNpcActor::computeDeltas(const NpcPosePivots& piv, float timeSec) const

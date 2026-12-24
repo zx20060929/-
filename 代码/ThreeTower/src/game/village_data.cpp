@@ -237,16 +237,27 @@ bool VillageAssetData::load(const std::filesystem::path& manifestPath, std::stri
         VillageNpcDef d;
         if (!readName(nv, "id", d.id, true, error, ctx)) return false;
         if (!readName(nv, "nameKey", d.nameKey, true, error, ctx)) return false;
-        if (!readName(nv, "partPrefix", d.partPrefix, true, error, ctx)) return false;
+        if (!readName(nv, "model", d.model, false, error, ctx)) return false;
+        if (!readName(nv, "idleClip", d.idleClip, false, error, ctx)) return false;
+        // 旧刚体五部件 NPC 仍要求 partPrefix 与颈 / 肩锚点；蒙皮村民（model 非空）可省略。
+        const bool rigid = d.model.empty();
+        if (!readName(nv, "partPrefix", d.partPrefix, rigid, error, ctx)) return false;
+        if (rigid) {
+            if (!readName(nv, "neckAnchor", d.neckAnchor, true, error, ctx)) return false;
+            if (!readName(nv, "shoulderLAnchor", d.shoulderLAnchor, true, error, ctx)) return false;
+            if (!readName(nv, "shoulderRAnchor", d.shoulderRAnchor, true, error, ctx)) return false;
+        } else {
+            if (!readName(nv, "neckAnchor", d.neckAnchor, false, error, ctx)) return false;
+            if (!readName(nv, "shoulderLAnchor", d.shoulderLAnchor, false, error, ctx)) return false;
+            if (!readName(nv, "shoulderRAnchor", d.shoulderRAnchor, false, error, ctx)) return false;
+            if (d.idleClip.empty()) d.idleClip = "idle_loop";
+        }
         if (!readName(nv, "smileNode", d.smileNode, true, error, ctx)) return false;
         if (!readName(nv, "footAnchor", d.footAnchor, true, error, ctx)) return false;
-        if (!readName(nv, "neckAnchor", d.neckAnchor, true, error, ctx)) return false;
-        if (!readName(nv, "shoulderLAnchor", d.shoulderLAnchor, true, error, ctx)) return false;
-        if (!readName(nv, "shoulderRAnchor", d.shoulderRAnchor, true, error, ctx)) return false;
         if (!readVec3(nv, "foot", d.foot, true, error, ctx)) return false;
-        if (!readVec3(nv, "neck", d.neck, true, error, ctx)) return false;
-        if (!readVec3(nv, "shoulderL", d.shoulderL, true, error, ctx)) return false;
-        if (!readVec3(nv, "shoulderR", d.shoulderR, true, error, ctx)) return false;
+        if (!readVec3(nv, "neck", d.neck, rigid, error, ctx)) return false;
+        if (!readVec3(nv, "shoulderL", d.shoulderL, rigid, error, ctx)) return false;
+        if (!readVec3(nv, "shoulderR", d.shoulderR, rigid, error, ctx)) return false;
         if (!readFloat(nv, "yaw", d.yaw, false, error, ctx)) return false;
         npcs.push_back(std::move(d));
     }
@@ -406,9 +417,11 @@ bool VillageAssetData::validate(const std::function<bool(const std::string&)>& n
         if (!need(nodeExists, "house " + h.id + " node", h.node, error)) return false;
     }
     for (const VillageNpcDef& n : npcs) {
-        if (!need(nodeExists, "npc " + n.id + " partPrefix", n.partPrefix, error)) return false;
         if (!need(nodeExists, "npc " + n.id + " smileNode", n.smileNode, error)) return false;
         if (!need(anchorExists, "npc " + n.id + " footAnchor", n.footAnchor, error)) return false;
+        // 蒙皮村民的 glb 在 Gameplay/villagers/ 独立校验，不参与场景 glb 的节点 / 锚点检查。
+        if (!n.model.empty()) continue;
+        if (!need(nodeExists, "npc " + n.id + " partPrefix", n.partPrefix, error)) return false;
         if (!need(anchorExists, "npc " + n.id + " neckAnchor", n.neckAnchor, error)) return false;
         if (!need(anchorExists, "npc " + n.id + " shoulderLAnchor", n.shoulderLAnchor, error)) return false;
         if (!need(anchorExists, "npc " + n.id + " shoulderRAnchor", n.shoulderRAnchor, error)) return false;

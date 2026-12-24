@@ -99,190 +99,88 @@
     ],
     "npcs": {
       "Chief": {
-        "partPrefix": "PART_GP_NPC_Chief_",
+        "id": "chief",
+        "nameKey": "npc.chief",
+        "model": "chief.glb",
+        "idleClip": "idle_fold_loop",
+        "yaw": 0.0,
         "foot": [
           0.0,
           4.6,
-          10.000457770656901
-        ],
-        "yaw": 0.0,
-        "neck": [
-          0.0,
-          4.599999904632568,
-          11.42045783996582
-        ],
-        "shoulderL": [
-          -0.4000000059604645,
-          4.599999904632568,
-          11.300457954406738
-        ],
-        "shoulderR": [
-          0.4000000059604645,
-          4.599999904632568,
-          11.300457954406738
+          10.0
         ],
         "smileNode": "GP_Smile_NPC_Chief_",
-        "footAnchor": "ANCHOR_GP_NPC_Chief",
-        "neckAnchor": "ANCHOR_GP_NPC_Chief_Neck",
-        "shoulderLAnchor": "ANCHOR_GP_NPC_Chief_ShoulderL",
-        "shoulderRAnchor": "ANCHOR_GP_NPC_Chief_ShoulderR",
-        "id": "chief",
-        "nameKey": "npc.chief"
+        "footAnchor": "ANCHOR_GP_NPC_Chief"
       },
       "Miller": {
-        "partPrefix": "PART_GP_NPC_Miller_",
+        "id": "miller",
+        "nameKey": "npc.miller",
+        "model": "miller.glb",
+        "idleClip": "idle_loop",
+        "yaw": -0.25,
         "foot": [
           -3.8,
           5.2,
-          10.000457770656901
-        ],
-        "yaw": -0.25,
-        "neck": [
-          -3.799999952316284,
-          5.199999809265137,
-          11.42045783996582
-        ],
-        "shoulderL": [
-          -4.187564849853516,
-          5.298961162567139,
-          11.300457954406738
-        ],
-        "shoulderR": [
-          -3.4124350547790527,
-          5.101038455963135,
-          11.300457954406738
+          10.0
         ],
         "smileNode": "GP_Smile_NPC_Miller_",
-        "footAnchor": "ANCHOR_GP_NPC_Miller",
-        "neckAnchor": "ANCHOR_GP_NPC_Miller_Neck",
-        "shoulderLAnchor": "ANCHOR_GP_NPC_Miller_ShoulderL",
-        "shoulderRAnchor": "ANCHOR_GP_NPC_Miller_ShoulderR",
-        "id": "miller",
-        "nameKey": "npc.miller"
+        "footAnchor": "ANCHOR_GP_NPC_Miller"
       },
       "Wheelwright": {
-        "partPrefix": "PART_GP_NPC_Wheelwright_",
+        "id": "wheelwright",
+        "nameKey": "npc.wheelwright",
+        "model": "wheelwright.glb",
+        "idleClip": "idle_loop",
+        "yaw": 0.25,
         "foot": [
           4.4,
           4.2,
-          10.000457770656901
-        ],
-        "yaw": 0.25,
-        "neck": [
-          4.400000095367432,
-          4.199999809265137,
-          11.42045783996582
-        ],
-        "shoulderL": [
-          4.012434959411621,
-          4.101038455963135,
-          11.300457954406738
-        ],
-        "shoulderR": [
-          4.787565231323242,
-          4.298961162567139,
-          11.300457954406738
+          10.0
         ],
         "smileNode": "GP_Smile_NPC_Wheelwright_",
-        "footAnchor": "ANCHOR_GP_NPC_Wheelwright",
-        "neckAnchor": "ANCHOR_GP_NPC_Wheelwright_Neck",
-        "shoulderLAnchor": "ANCHOR_GP_NPC_Wheelwright_ShoulderL",
-        "shoulderRAnchor": "ANCHOR_GP_NPC_Wheelwright_ShoulderR",
-        "id": "wheelwright",
-        "nameKey": "npc.wheelwright"
+        "footAnchor": "ANCHOR_GP_NPC_Wheelwright"
       },
       "Keeper": {
-        "partPrefix": "PART_GP_NPC_Keeper_",
+        "id": "keeper",
+        "nameKey": "npc.keeper",
+        "model": "keeper.glb",
+        "idleClip": "idle_lantern_loop",
+        "yaw": 2.85,
         "foot": [
           -2.2,
           -4.8,
-          10.000457770656901
-        ],
-        "yaw": 2.85,
-        "neck": [
-          -2.200000047683716,
-          -4.800000190734863,
-          11.42045783996582
-        ],
-        "shoulderL": [
-          -1.816885232925415,
-          -4.91499137878418,
-          11.300457954406738
-        ],
-        "shoulderR": [
-          -2.5831148624420166,
-          -4.685009002685547,
-          11.300457954406738
+          10.0
         ],
         "smileNode": "GP_Smile_NPC_Keeper_",
-        "footAnchor": "ANCHOR_GP_NPC_Keeper",
-        "neckAnchor": "ANCHOR_GP_NPC_Keeper_Neck",
-        "shoulderLAnchor": "ANCHOR_GP_NPC_Keeper_ShoulderL",
-        "shoulderRAnchor": "ANCHOR_GP_NPC_Keeper_ShoulderR",
-        "id": "keeper",
-        "nameKey": "npc.keeper"
+        "footAnchor": "ANCHOR_GP_NPC_Keeper"
       },
       "Shepherd": {
-        "partPrefix": "PART_GP_NPC_Shepherd_",
+        "id": "shepherd",
+        "nameKey": "npc.shepherd",
+        "model": "shepherd.glb",
+        "idleClip": "idle_loop",
+        "yaw": 1.2,
         "foot": [
           -9.5,
           8.5,
-          10.000457770656901
-        ],
-        "yaw": 1.2,
-        "neck": [
-          -9.5,
-          8.5,
-          11.42045783996582
-        ],
-        "shoulderL": [
-          -9.644943237304688,
-          8.12718391418457,
-          11.300457954406738
-        ],
-        "shoulderR": [
-          -9.355056762695312,
-          8.87281608581543,
-          11.300457954406738
+          10.0
         ],
         "smileNode": "GP_Smile_NPC_Shepherd_",
-        "footAnchor": "ANCHOR_GP_NPC_Shepherd",
-        "neckAnchor": "ANCHOR_GP_NPC_Shepherd_Neck",
-        "shoulderLAnchor": "ANCHOR_GP_NPC_Shepherd_ShoulderL",
-        "shoulderRAnchor": "ANCHOR_GP_NPC_Shepherd_ShoulderR",
-        "id": "shepherd",
-        "nameKey": "npc.shepherd"
+        "footAnchor": "ANCHOR_GP_NPC_Shepherd"
       },
       "Merchant1": {
-        "partPrefix": "PART_GP_NPC_Merchant1_",
+        "id": "merchant1",
+        "nameKey": "npc.merchant1",
+        "model": "merchant1.glb",
+        "idleClip": "idle_fold_loop",
+        "yaw": -0.9,
         "foot": [
           10.5,
           7.5,
-          10.000457770656901
-        ],
-        "yaw": -0.9,
-        "neck": [
-          10.5,
-          7.5,
-          11.42045783996582
-        ],
-        "shoulderL": [
-          10.25135612487793,
-          7.81333065032959,
-          11.300457954406738
-        ],
-        "shoulderR": [
-          10.74864387512207,
-          7.18666934967041,
-          11.300457954406738
+          10.0
         ],
         "smileNode": "GP_Smile_NPC_Merchant1_",
-        "footAnchor": "ANCHOR_GP_NPC_Merchant1",
-        "neckAnchor": "ANCHOR_GP_NPC_Merchant1_Neck",
-        "shoulderLAnchor": "ANCHOR_GP_NPC_Merchant1_ShoulderL",
-        "shoulderRAnchor": "ANCHOR_GP_NPC_Merchant1_ShoulderR",
-        "id": "merchant1",
-        "nameKey": "npc.merchant1"
+        "footAnchor": "ANCHOR_GP_NPC_Merchant1"
       }
     },
     "chests": [

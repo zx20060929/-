@@ -21,7 +21,7 @@ enum class Kind : int { Lit = 0, Grass = 1, Water = 2, Seal = 3 };
 enum class AlphaMode : unsigned char { Opaque = 0, Mask = 1, Blend = 2 };
 
 // Visibility driver of an item, resolved once at load time from the node / asset name.
-enum class ItemTag : unsigned char { Static, Terrain, Grass, River, Character, Enemy };
+enum class ItemTag : unsigned char { Static, Terrain, Grass, River, Character, Enemy, Npc };
 enum class OverlayOf : unsigned char { None, Building, Fortress, Enemy };
 enum class PartKind : unsigned char { None, Blades, Wheel, Vane, Bridge, Fuel, Sluice };
 
@@ -118,6 +118,7 @@ struct SkinnedInstance {
     glm::vec3 place{0.0f};          // Blender world position of the model origin
     float yaw = 0.0f;               // radians around world Z; 0 = facing -Y (south)
     bool isCharacter = false;       // Nexo: textured, clips ordered Idle/Walk/Run
+    bool isNpc = false;             // 村庄蒙皮 NPC（按 showBuildings 显隐，不进敌人枚举 / 覆盖层）
     int enemyIndex = -1;            // 0..N-1 for enemies (legacy), -1 otherwise
     int sceneGroup = 0;             // 0 = outdoor, 1..6 = indoor, -1 = always visible (Nexo)
     bool visible = true;            // master visibility (actor list / viewer)
@@ -427,7 +428,7 @@ public:
     // optional embedded texture) as a new SkinnedInstance placed at `place`.
     // Returns the skin index or -1 on failure.
     int loadSkinned(Scene& scene, const std::string& id, const std::string& path,
-                    glm::vec3 place, bool isCharacter, std::string& err);
+                    glm::vec3 place, bool isCharacter, std::string& err, bool isNpc = false);
 
     // Nexo convenience wrapper: loadSkinned(..., id "character", place (0,0,10), isCharacter).
     bool loadCharacter(Scene& scene, const std::string& path, std::string& err);

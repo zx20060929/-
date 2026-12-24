@@ -7,8 +7,9 @@
       --python "资源/模型/Gameplay/scripts/build_gameplay_assets.py"
 
 生成（内部网格顶点均为引擎世界坐标；导出 glTF Y-up 后由引擎 gltfToWorldMatrix 还原为相同坐标）：
-  1. village_outdoor.glb    室外（sceneGroup=0）：7 房、村长/磨坊主/水车匠/守塔人+牧人/商人 6 套可动部件 NPC
-                            与笑脸和关节锚点、羊与商队货车、练习场三件套、4 个铰链宝箱与心之碎片、路牌与旗帜、
+  1. village_outdoor.glb    室外（sceneGroup=0）：7 房（majo 房屋）、水井 / 集市摊位 / 木栅栏、外围树 / 灌木 / 石头点缀、
+                            6 位蒙皮 NPC 的脚底锚点与头顶笑脸（模型在 villagers/，由 merge_vroid_anim.py 生成）、
+                            羊与商队货车、练习场三件套、4 个铰链宝箱与心之碎片、路牌与旗帜、
                             面粉与面包、梯田与秧苗水位、5 个室外可燃木桶/货车/草垛与碰撞。
   2. extra_s1_props.glb     S1（sceneGroup=1）：二层西侧凹室厚藤蔓帘 PART_GP_ThickVine_S1 + 碰撞 + 锚点。
   3. extra_s4_wind.glb      S4（sceneGroup=4）：绕开风铃石柱导风铜管（入口/出口与锚点）及 2 只木桶。
@@ -553,20 +554,40 @@ def build_village_outdoor():
         houses_manifest.append({"id": hname, "node": "GP_" + hname, "center": [hx, hy], "yaw": round(yaw, 4)})
 
     # ---- NPC 6 位（前 4 为设计主要 NPC，后 2 烽火解放后随牧人商队出现） ----
+    # P3：村民模型改为 VRoid 蒙皮角色（Gameplay/villagers/<id>.glb，由 scripts/merge_vroid_anim.py 生成）；
+    # 本包只保留脚底锚点 ANCHOR_GP_NPC_<名> 与头顶笑脸标记 GP_Smile_NPC_<名>_（会话用 ItemVisual 跟随脚底）。
+    # npc_specs: (stem, 出生点 x, y, yaw, 待机 clip)
     npc_specs = [
-        ("Chief", "PART_GP_NPC_Chief_", 0.0, 4.6, 0.0, "cloth_blue", "hair_gray", "chief"),
-        ("Miller", "PART_GP_NPC_Miller_", -3.8, 5.2, -0.25, "cloth_brown", "hair_dark", "miller"),
-        ("Wheelwright", "PART_GP_NPC_Wheelwright_", 4.4, 4.2, 0.25, "cloth_green", "hair_dark", "wheelwright"),
-        ("Keeper", "PART_GP_NPC_Keeper_", -2.2, -4.8, 2.85, "cloth_purple", "hair_gray", "keeper"),
-        ("Shepherd", "PART_GP_NPC_Shepherd_", -9.5, 8.5, 1.2, "straw", "hair_dark", "straw"),
-        ("Merchant1", "PART_GP_NPC_Merchant1_", 10.5, 7.5, -0.9, "cloth_red", "hair_dark", "straw"),
+        ("Chief", 0.0, 4.6, 0.0, "idle_fold_loop"),
+        ("Miller", -3.8, 5.2, -0.25, "idle_loop"),
+        ("Wheelwright", 4.4, 4.2, 0.25, "idle_loop"),
+        ("Keeper", -2.2, -4.8, 2.85, "idle_lantern_loop"),
+        ("Shepherd", -9.5, 8.5, 1.2, "idle_loop"),
+        ("Merchant1", 10.5, 7.5, -0.9, "idle_fold_loop"),
     ]
-    for (stem, prefix, nx, ny, yaw, shirt, hair, hat) in npc_specs:
+    for (stem, nx, ny, yaw, idle_clip) in npc_specs:
         fz = HS.height_at(nx, ny)
-        info = build_npc_set(prefix, (nx, ny, fz), yaw, shirt, hair, hat)
-        info["id"] = stem.lower()
-        info["nameKey"] = "npc." + stem.lower()
-        npcs[stem] = info
+        nid = stem.lower()
+        add_anchor(f"ANCHOR_GP_NPC_{stem}", (nx, ny, fz))
+        # 头顶笑脸标记：悬在脚底上方 2.15m，由会话在村庄有解放后显示
+        b = MeshBuilder()
+        for k in range(5):
+            ang = math.radians(205 + k * 32)
+            bx = math.cos(ang) * 0.085
+            bz = 2.15 + math.sin(ang) * 0.065
+            b.sphere((nx + bx, ny, fz + bz), 0.028, "smile")
+        smile_name = f"GP_Smile_NPC_{stem}_"
+        b.build(smile_name)
+        npcs[stem] = {
+            "id": nid,
+            "nameKey": "npc." + nid,
+            "model": nid + ".glb",
+            "idleClip": idle_clip,
+            "yaw": yaw,
+            "foot": [round(nx, 3), round(ny, 3), round(fz, 3)],
+            "smileNode": smile_name,
+            "footAnchor": f"ANCHOR_GP_NPC_{stem}",
+        }
 
     # ---- 羊群与商队货车（烽火塔解放后显示） ----
     for i, (sx, sy) in enumerate(((-10.8, 9.6), (-11.8, 7.8), (-9.2, 10.4)), start=1):
@@ -1197,14 +1218,17 @@ def main():
 |---|---|
 | Quaternius（poly.pizza / quaternius.com） | `bld_house_fantasy`、`bld_mill_house`、`bld_well_roofed`、`bld_market_stand`、`bld_fence_picket`、`prop_cart`、`prop_hay_sheaf`、`plant_wheat_1`、`plant_wheat_2`、`plant_rice_1`、`rock_moss_1`、`ani_sheep` |
 | Kay Lousberg（KayKit，kaylousberg.itch.io） | `prop_barrel_large`、`prop_crate_large`、`tree_broadleaf_1`、`tree_broadleaf_3`、`tree_pine_1`、`plant_bush_1`、`plant_bush_3`、`rock_boulder_1`、`rock_boulder_3` |
+| pixiv Inc.（VRoid Project），服装几何与贴图：Moonveil Miko | 6 位蒙皮村民 `char_town_a_v2` / `char_town_b_v2` / `char_villager_a_v2` / `char_villager_b_v2` / `char_villager_c_v2` / `char_granny_v2`（合并输出到 `villagers/*.glb`） |
+| Quaternius（Universal Animation Library 1 + 2） | 村民待机 / 行走 / 对话 clip（`idle_loop`、`idle_fold_loop`、`idle_lantern_loop`、`walk_loop`、`talk_loop`） |
+| Moonveil Miko（原创关键帧） | 村民对话挥手 clip `wave` |
 
-以上全部为 **CC0 1.0**（无署名要求，此处列出来源以备查）。
+以上全部为 **CC0 1.0**（无署名要求，此处列出来源以备查）。村民 glb 由 `scripts/merge_vroid_anim.py` 离线合并：删除 morph targets、按节点名重映射动画通道、仅把 `J_Bip_C_Hips.position` 按 `hipsHeight / 0.887` 等比缩放（与 majo-no-tabitabi 的 rig.js 重定向规则一致）。
 
 ## 资产清单与落位
 
 1. `village_outdoor.glb`（`assetId = "GP:village_outdoor"`，sceneGroup 0）：
    - 7 栋卡通木筋房 `GP_House_01..07` 与碰撞（`bld_house_fantasy` ×5、`bld_mill_house` ×2，屋顶按原设计改色）；水井 `GP_Well`、集市摊位 `GP_MarketStand`、木栅栏 `GP_Fence_01..08` 与碰撞；外围环境点缀 `GP_Tree_*` / `GP_Bush_*` / `GP_Rock_*`（无碰撞）。
-   - 4 位主要 NPC（`Chief` 村长、`Miller` 磨坊主、`Wheelwright` 水车匠、`Keeper` 守塔人）及解放后出现的 `Shepherd` 牧人、`Merchant1` 商人，每人 `PART_GP_NPC_*_{Body,Head,Hat,ArmL,ArmR}` 五可动件、关节锚点与笑脸 `GP_Smile_*`。
+   - 4 位主要 NPC（`Chief` 村长、`Miller` 磨坊主、`Wheelwright` 水车匠、`Keeper` 守塔人）及解放后出现的 `Shepherd` 牧人、`Merchant1` 商人：蒙皮 VRoid 模型在 `villagers/<id>.glb`（见 `merge_vroid_anim.py`），本包保留脚底锚点 `ANCHOR_GP_NPC_*` 与头顶笑脸标记 `GP_Smile_NPC_*`。
    - 羊 `GP_Sheep_01..03` 与商队货车 `GP_Caravan_Cart`（`prop_cart` + `prop_crate_large`，烽火塔解放后可见）；序章练习场三件套（含 `PART_GP_PracticeMill_Blades` 与 `PART_GP_PracticeWater_Surface`）。
    - 4 个宝箱（`GP_Chest_01..04_Base`、`PART_GP_Chest_0*_Lid` 铰链盖、`GP_Chest_0*_Shard` 心之碎片、铰链锚点）；路牌 `GP_RoadSign_*`、旗帜 `GP_Flag_*`；面粉面包 `GP_FlourBread_Group`；梯田 `GP_Terrace_Base_*`、水位 `PART_GP_Terrace_Water_*`、干/绿秧苗组（`plant_wheat_1` 染麦黄 / `plant_rice_1`）；5 个室外可燃木桶/货车/草垛（`prop_barrel_large` / `prop_cart` / `prop_hay_sheaf`）。
 2. `extra_s1_props.glb`（`GP:extra_s1_props`，sceneGroup 1）：S1 二层西侧厚藤帘 `PART_GP_ThickVine_S1` + `COL_PART_GP_ThickVine_S1` + `ANCHOR_GP_ThickVine_S1`。
