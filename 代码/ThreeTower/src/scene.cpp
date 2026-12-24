@@ -1033,8 +1033,11 @@ static void readAccessorFloats(const cgltf_accessor* acc, float* dst)
 // ---------------------------------------------------------------------------
 // SceneRenderer
 // ---------------------------------------------------------------------------
-bool SceneRenderer::init(std::string& err)
+bool SceneRenderer::buildProgramSet(std::vector<GLuint>& programs, MainUniforms& mainU,
+                                    SkyUniforms& skyU, ShadowUniforms& shadowU,
+                                    GlowUniforms& glowU, VfxUniforms& vfxU, std::string& err)
 {
+    (void)programs;
     GLuint main = linkProgram(kMainVS, kMainFS, err);
     if (!main) return false;
     GLuint sky = linkProgram(kSkyVS, kSkyFS, err);
@@ -1048,43 +1051,82 @@ bool SceneRenderer::init(std::string& err)
         glDeleteProgram(main); glDeleteProgram(sky); glDeleteProgram(shadow); glDeleteProgram(glow);
         return false;
     }
-    programs_ = {main, sky, shadow, glow, vfx};
+    programs = {main, sky, shadow, glow, vfx};
 
     // uniform locations are resolved once; samplers are bound once via program uniforms
     auto loc = [](GLuint p, const char* n) { return glGetUniformLocation(p, n); };
-    mainU_.viewProj = loc(main, "uViewProj");       mainU_.model = loc(main, "uModel");
-    mainU_.mode = loc(main, "uMode");               mainU_.time = loc(main, "uTime");
-    mainU_.skinned = loc(main, "uSkinned");         mainU_.useVColor = loc(main, "uUseVColor");
-    mainU_.jointMat = loc(main, "uJointMat");       mainU_.tex = loc(main, "uTex");
-    mainU_.useTex = loc(main, "uUseTex");           mainU_.sealColor = loc(main, "uSealColor");
-    mainU_.sealIntensity = loc(main, "uSealIntensity"); mainU_.camPos = loc(main, "uCamPos");
-    mainU_.fogColor = loc(main, "uFogColor");       mainU_.rough = loc(main, "uRough");
-    mainU_.fogDensity = loc(main, "uFogDensity");   mainU_.alphaMode = loc(main, "uAlphaMode");
-    mainU_.overlayAlpha = loc(main, "uOverlayAlpha"); mainU_.tint = loc(main, "uTint");
-    mainU_.emissive = loc(main, "uEmissive");
-    mainU_.sunDir = loc(main, "uSunDir");           mainU_.sunColor = loc(main, "uSunColor");
-    mainU_.skyColor = loc(main, "uSkyColor");       mainU_.groundColor = loc(main, "uGroundColor");
-    mainU_.shadowMap = loc(main, "uShadowMap");     mainU_.shadowVP = loc(main, "uShadowVP");
-    mainU_.shadowOn = loc(main, "uShadowOn");       mainU_.lightCount = loc(main, "uLightCount");
-    mainU_.lightPos = loc(main, "uLightPos");       mainU_.lightColor = loc(main, "uLightColor");
-    mainU_.lightRadius = loc(main, "uLightRadius");
-    mainU_.grassWindDir = loc(main, "uGrassWindDir"); mainU_.grassGust = loc(main, "uGrassGust");
-    mainU_.grassCharCount = loc(main, "uGrassCharCount"); mainU_.grassCharSpots = loc(main, "uGrassCharSpots[0]");
-    glProgramUniform1i(main, mainU_.tex, 0);
-    glProgramUniform1i(main, mainU_.shadowMap, 1);
-    glProgramUniform1i(main, mainU_.jointMat, 2);
+    mainU.viewProj = loc(main, "uViewProj");       mainU.model = loc(main, "uModel");
+    mainU.mode = loc(main, "uMode");               mainU.time = loc(main, "uTime");
+    mainU.skinned = loc(main, "uSkinned");         mainU.useVColor = loc(main, "uUseVColor");
+    mainU.jointMat = loc(main, "uJointMat");       mainU.tex = loc(main, "uTex");
+    mainU.useTex = loc(main, "uUseTex");           mainU.sealColor = loc(main, "uSealColor");
+    mainU.sealIntensity = loc(main, "uSealIntensity"); mainU.camPos = loc(main, "uCamPos");
+    mainU.fogColor = loc(main, "uFogColor");       mainU.rough = loc(main, "uRough");
+    mainU.fogDensity = loc(main, "uFogDensity");   mainU.alphaMode = loc(main, "uAlphaMode");
+    mainU.overlayAlpha = loc(main, "uOverlayAlpha"); mainU.tint = loc(main, "uTint");
+    mainU.emissive = loc(main, "uEmissive");
+    mainU.sunDir = loc(main, "uSunDir");           mainU.sunColor = loc(main, "uSunColor");
+    mainU.skyColor = loc(main, "uSkyColor");       mainU.groundColor = loc(main, "uGroundColor");
+    mainU.shadowMap = loc(main, "uShadowMap");     mainU.shadowVP = loc(main, "uShadowVP");
+    mainU.shadowOn = loc(main, "uShadowOn");       mainU.lightCount = loc(main, "uLightCount");
+    mainU.lightPos = loc(main, "uLightPos");       mainU.lightColor = loc(main, "uLightColor");
+    mainU.lightRadius = loc(main, "uLightRadius");
+    mainU.grassWindDir = loc(main, "uGrassWindDir"); mainU.grassGust = loc(main, "uGrassGust");
+    mainU.grassCharCount = loc(main, "uGrassCharCount"); mainU.grassCharSpots = loc(main, "uGrassCharSpots[0]");
+    glProgramUniform1i(main, mainU.tex, 0);
+    glProgramUniform1i(main, mainU.shadowMap, 1);
+    glProgramUniform1i(main, mainU.jointMat, 2);
 
-    skyU_.invViewProj = loc(sky, "uInvViewProj");   skyU_.sunDir = loc(sky, "uSunDir");
-    skyU_.sunColor = loc(sky, "uSunColor");         skyU_.skyTop = loc(sky, "uSkyTop");
-    skyU_.skyHorizon = loc(sky, "uSkyHorizon");
+    skyU.invViewProj = loc(sky, "uInvViewProj");   skyU.sunDir = loc(sky, "uSunDir");
+    skyU.sunColor = loc(sky, "uSunColor");         skyU.skyTop = loc(sky, "uSkyTop");
+    skyU.skyHorizon = loc(sky, "uSkyHorizon");
 
-    shadowU_.lightVP = loc(shadow, "uLightVP");     shadowU_.model = loc(shadow, "uModel");
-    shadowU_.skinned = loc(shadow, "uSkinned");     shadowU_.jointMat = loc(shadow, "uJointMat");
-    glProgramUniform1i(shadow, shadowU_.jointMat, 2);
+    shadowU.lightVP = loc(shadow, "uLightVP");     shadowU.model = loc(shadow, "uModel");
+    shadowU.skinned = loc(shadow, "uSkinned");     shadowU.jointMat = loc(shadow, "uJointMat");
+    glProgramUniform1i(shadow, shadowU.jointMat, 2);
 
-    glowU_.viewProj = loc(glow, "uViewProj");       glowU_.pxPerMeter = loc(glow, "uPxPerMeter");
-    vfxU_.viewProj = loc(vfx, "uViewProj");         vfxU_.texArray = loc(vfx, "uTexArray");
-    glProgramUniform1i(vfx, vfxU_.texArray, 0);
+    glowU.viewProj = loc(glow, "uViewProj");       glowU.pxPerMeter = loc(glow, "uPxPerMeter");
+    vfxU.viewProj = loc(vfx, "uViewProj");         vfxU.texArray = loc(vfx, "uTexArray");
+    glProgramUniform1i(vfx, vfxU.texArray, 0);
+    return true;
+}
+
+bool SceneRenderer::reloadShaders(std::string& err)
+{
+    err.clear();
+    std::vector<GLuint> newPrograms;
+    MainUniforms mu;
+    SkyUniforms su;
+    ShadowUniforms shu;
+    GlowUniforms gu;
+    VfxUniforms vu;
+    if (!buildProgramSet(newPrograms, mu, su, shu, gu, vu, err)) return false;   // 失败保留旧 program
+    for (GLuint old : programs_)
+        if (old) glDeleteProgram(old);
+    programs_ = newPrograms;
+    mainU_ = mu;
+    skyU_ = su;
+    shadowU_ = shu;
+    glowU_ = gu;
+    vfxU_ = vu;
+    return true;
+}
+
+bool SceneRenderer::init(std::string& err)
+{
+    std::vector<GLuint> newPrograms;
+    MainUniforms mu;
+    SkyUniforms su;
+    ShadowUniforms shu;
+    GlowUniforms gu;
+    VfxUniforms vu;
+    if (!buildProgramSet(newPrograms, mu, su, shu, gu, vu, err)) return false;
+    programs_ = newPrograms;
+    mainU_ = mu;
+    skyU_ = su;
+    shadowU_ = shu;
+    glowU_ = gu;
+    vfxU_ = vu;
 
     glGenVertexArrays(1, &skyVao_);
 

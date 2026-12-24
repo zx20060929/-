@@ -406,6 +406,8 @@ struct FrameState {
 class SceneRenderer {
 public:
     bool init(std::string& err);
+    // G10（F5）：先编译链接全部新 program，全部成功才替换旧 program；失败保留旧 program 并写 err。
+    bool reloadShaders(std::string& err);
     void shutdown();
     // Deletes GPU objects owned by the Scene (item VAOs, textures, joint textures).
     // Call before shutdown() while the GL context is still alive.
@@ -461,6 +463,9 @@ private:
     struct VfxUniforms { GLint viewProj = -1, texArray = -1; };
 
     bool buildPrograms(std::string& err);
+    bool buildProgramSet(std::vector<GLuint>& programs, MainUniforms& mainU, SkyUniforms& skyU,
+                         ShadowUniforms& shadowU, GlowUniforms& glowU, VfxUniforms& vfxU,
+                         std::string& err);
     void drawShadowPass(Scene& scene, const FrameState& st);
     void drawSkyPass(const FrameState& st);
     void drawScenePass(Scene& scene, const FrameState& st, bool shadowOn);

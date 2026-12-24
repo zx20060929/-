@@ -11178,6 +11178,30 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       static_cast<double>(polBefore), static_cast<double>(polMid),
                       static_cast<double>(polDone)));
         g8.debugRestoreActiveScene();
+
+        // 5) G10：F3 传送条目 / F5 事务重载（保留进度）/ F1 无敌 / F4 可视化开关
+        const std::vector<GameSession::TeleportEntry> tp = g8.teleportEntries();
+        bool hasOut = false, hasWind = false, hasFort = false;
+        for (const GameSession::TeleportEntry& te : tp) {
+            if (te.scene == "outdoor") hasOut = true;
+            if (te.scene == "scene_windmill") hasWind = true;
+            if (te.scene == "scene_tide_fort") hasFort = true;
+        }
+        const bool tpOk = tp.size() >= 7 && hasOut && hasWind && hasFort;
+        const int hpBefore = g8.debugHpHalf();
+        std::string rerr = "sentinel";
+        const bool reloadOk = g8.reloadDataTransaction(rerr) && rerr.empty() && g8.debugHpHalf() == hpBefore;
+        g8.toggleInvincible();
+        const bool invOk = g8.invincible();
+        g8.toggleInvincible();
+        g8.toggleDebugViz();
+        const bool vizOk = g8.debugViz();
+        g8.toggleDebugViz();
+        ch.check(tpOk && reloadOk && invOk && vizOk,
+                 "G10/session: teleport entries, transactional data reload keeps progress, F1/F4 toggles",
+                 fmtv("entries=%d tp=%d reload=%d inv=%d viz=%d", static_cast<int>(tp.size()), tpOk ? 1 : 0,
+                      reloadOk ? 1 : 0, invOk ? 1 : 0, vizOk ? 1 : 0));
+        g8.debugRestoreActiveScene();
         std::filesystem::remove_all(g8Dir, ec);
     }
 

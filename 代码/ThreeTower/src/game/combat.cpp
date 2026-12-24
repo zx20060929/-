@@ -367,6 +367,7 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
 bool CombatRuntime::damagePlayer(int half)
 {
     if (player_.dead) return false;
+    if (invincible_) return false;   // F1 调试无敌：所有玩家伤害统一在此拦截
     if (hurtInvuln_ > 0.0f || rollInvuln_ > 0.0f) return false;
     if (half <= 0) return false;
 

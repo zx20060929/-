@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G10（上）F1–F6/F12 调试工具、`--shot` 自动截图与 `--puzzle-check` 谜题检查
+
+- **调试热键**（`main.cpp` 游戏帧内按物理键盘边沿检测，Agent / `--shot` 步进不响应）：**F1** 无敌开关（`CombatRuntime::setInvincible` 在 `damagePlayer` 统一拦截全部玩家伤害，HUD 右下角「无敌 ON」小字 + toast）；**F2** 全宝珠（保留）；**F3** 传送菜单（ImGui 窗口列出村庄出生点 + 6 个场景入口 + 全部保存点共 32 条，鼠标点击或数字键 1–9 直接传送，Esc 关闭；`debugTeleportTo` 走真实 `applySceneSwitch`）；**F4** 碰撞/触发器/感知可视化（`debugViz_` 开启时 `applyFrameState` 用 `vfxBeams` 画敌人 `detectRadius` 蓝圈 / `leashRadius` 橙圈 / 攻击扇形红边与弧、反应目标 AABB 绿框、燃烧火格橙框、水面青框与场地状态区圈）；**F5** 事务式重载（`reloadDataTransaction` 先读临时 `EnvironmentData` / `TextData` 校验成功再替换并重配风场/昼夜/天气/污染，失败保留现状并 toast 报错，谜题/宝珠/生命/存档进度不受影响；`SceneRenderer::reloadShaders` 抽出 `buildProgramSet`，全部新 program 编译链接成功才删除旧 program，失败保留旧 program）；**F6** 截图到 `screenshots/shot_XXXX.png`（`.gitignore` 新增 `screenshots/`）；**F12** ImGui 调试面板（场景/时刻/天气/污染/生命/宝珠/解放/Boss/未解谜题摘要、时刻滑块、晴/雨/雾/自动按钮、无敌复选、玩家移速与当前生命滑块实时生效）。
+- **`--shot <out.png>` 自动截图**：支持 `--scene <id>`（走 `debugTeleportTo`）、`--pos x,y,z`、`--cam x,y,z --cam-target x,y,z`（换算为会话相机的 yaw/pitch/距离）、`--frames N`（先推进 N 帧再冻结存图）；默认新档并使用独立 `saves/shot_save.json`、跳过开场叙事；非法参数（`--pos`/`--cam` 缺 3 分量、`--frames < 0`、`--cam == --cam-target`）非 0 退出；渲染走完整游戏帧（含 HUD / 后处理）。
+- **`--puzzle-check <id|all>` 谜题检查**：无窗口启动 `GameSession`，以数据表里的真实反应事件序列（`debugHandleReaction`，非 `solve_puzzle` 捷径）驱动并断言解开：`S4_bell_gate`（三铃序列开门）、`S1_vane`（叶片满 → `S1_lift` 链 → 木箱推满 → `S1_door`）、`S2_trough`（冲泥 → `S2_well` 链 → 左槽注水 → `S2_tank` → `S2_switch`）、`S5_tide_valve`（主阀至 A=2 + 副水道至 B=3）、`S6_brazier_gate`（四火盆序列开门）；逐条打印 PASS/FAIL，未知 id 报错并以 1 退出，全部通过退出码 0。
+- **验证**：MSVC / MinGW 双构建通过，双 `--game-selftest` 0 failure(s)（新增 `G10/session` 断言：32 条传送条目、事务重载保留进度、F1/F4 开关），查看器 `--selftest` 23 图 0 failure(s)；`--puzzle-check all` 5/5 PASS 退出码 0、`--puzzle-check nope` 退出码 1；`--shot` 输出有效游戏帧 PNG（已看图核查村庄场景与 HUD）。
+
 ## 2026-12-24 · feat: 全量玩法 G9 昼夜循环与夜景光照、晴/雨/雾天气与雨丝、污染色阶后处理与火焰热扭曲
 
 - **昼夜循环接入会话**（纯逻辑 `DayNightClock` 在 G1 已落地，本次真正驱动画面）：`initGameplayEnvironment` 按 `environment.json` 的 `dayNight` 配置昼夜时钟（600s 一圈、8:00 起始、烽火解放后拨到 22:00 保持 120s）；`applyFrameState` 取 `dayNight_.palette()` 并以**正午调色板为基准归一**（正午光照与查看器默认白昼值逐项一致，其余时段按比例变化），输出 `sunDir/sunColor/skyColor/groundColor/fogColor/skyTop/skyHorizon/fogDensity`；夜晚为冷蓝低强度月光（22:00 日照 2.60 → 0.54），点光颜色随 `nightFactor` 最高 ×1.6 让灯火在夜里更突出。室内场景预设（`sunScale/skyScale/fogDensity` 等）仍在昼夜之后叠加。

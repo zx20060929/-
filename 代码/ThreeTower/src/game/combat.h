@@ -187,6 +187,9 @@ public:
     // 调试 / 自检入口（不经过 InputState）：
     // 走完整受击逻辑（受受击/翻滚无敌帧限制）；测试死亡请用 debugSetHp，或多次间隔调用。
     void debugDamagePlayerHalf(int half);   // 直接扣半心（走受击无敌/死亡判定，可测受击与死亡）
+    // F1 调试无敌：开启后所有玩家伤害（接触 / 技能 / 环波 / 燃烧地面）一律不生效。
+    void setInvincible(bool on) { invincible_ = on; }
+    bool invincible() const { return invincible_; }
     // 设置调试宝珠位掩码（与 tick 入参 orbMask 按位或）；resetAfterRespawn 保留。
     void debugGrantOrbs(unsigned mask);     // 设置 orbMask（测试用；会话正常走 tick 输入 orbMask）
     // 绕过无敌直接设置血量（夹紧 0..max，<=0 标记 dead；不会解除已有的 dead）。
@@ -264,6 +267,7 @@ private:
     std::vector<ProjectileImpactEvent> projectileImpactEvents_;
     // headless debugBeginCharge 的持续按住标记（真实输入路径看 input->held(ChargedMagic)）。
     bool debugChargeHold_ = false;
+    bool invincible_ = false;   // F1 调试无敌（damagePlayer 统一拦截）
 };
 
 } // namespace game

@@ -2864,6 +2864,102 @@ float GameSession::computePollutionGrade() const
     return 0.0f;
 }
 
+// G10（F3）：传送菜单条目——外景村庄出生点 + 每个场景的入口与全部保存点。
+std::vector<GameSession::TeleportEntry> GameSession::teleportEntries() const
+{
+    std::vector<TeleportEntry> out;
+    for (const SceneDef& def : world_.scenes()) {
+        if (def.isOutdoor()) out.push_back(TeleportEntry{"村庄 · 出生点", def.id, std::string()});
+        if (!def.entryAnchor.empty())
+            out.push_back(TeleportEntry{def.name + " · 入口", def.id, def.entryAnchor});
+        for (const std::string& cp : def.checkpoints)
+            out.push_back(TeleportEntry{def.name + " · " + cp, def.id, cp});
+    }
+    return out;
+}
+
+// G10（F3）：直接切到指定场景的指定锚点（室内锚点在 applySceneSwitch 加载后按名字解析）。
+bool GameSession::debugTeleportTo(const std::string& sceneId, const std::string& anchorName)
+{
+    const SceneDef* def = world_.findScene(sceneId);
+    if (!def) return false;
+    TransitionRequest req;
+    req.sceneId = def->id;
+    req.indoor = !def->isOutdoor();
+    req.yaw = kYawNorth;
+    if (req.indoor) {
+        req.anchorName = anchorName.empty() ? def->entryAnchor : anchorName;
+        req.spawn = glm::vec3(0.0f);
+    } else {
+        glm::vec3 p(0.0f);
+        if (!anchorName.empty() && anchorPosition(def->id, anchorName, p)) {
+            req.spawn = p;
+            req.anchorName = anchorName;
+        } else {
+            if (const Landmark* lm = terrain_.findLandmark("village"))
+                req.spawn = glm::vec3(lm->x, lm->y, 0.0f);
+            req.anchorName.clear();
+        }
+    }
+    std::string err;
+    return applySceneSwitch(req, false, err);
+}
+
+// G10（F5）：事务式重载 JSON（environment.json + texts.json）——
+// 全部读进临时对象并校验通过后才替换运行时数据；失败返回 false 且不改动现状。
+// 已解谜题 / 宝珠 / 生命 / 存档进度均不触碰。
+bool GameSession::reloadDataTransaction(std::string& error)
+{
+    error.clear();
+    const std::filesystem::path dataDir = assetRoot_ / L"资源" / L"玩法数据";
+    EnvironmentData envTmp;
+    if (!envTmp.load(dataDir / "environment.json", error)) return false;
+    TextData textTmp;
+    if (!textTmp.load(dataDir, error)) return false;
+    envData_ = std::move(envTmp);
+    texts_ = std::move(textTmp);
+    windField_.configure(envData_.baseWindDir, envData_.ambientWindRotateDegPerSec,
+                         envData_.localGustDuration, envData_.localGustRadius);
+    dayNight_.configure(envData_.dayNightCycleSeconds, envData_.startHours,
+                        envData_.beaconLiberationHours, envData_.beaconNightHoldSeconds);
+    weather_.configure(envData_.clearWeatherSeconds, envData_.rainWeatherSeconds,
+                       envData_.fogWeatherSeconds, envData_.rainFogDensity, envData_.fogFogDensity,
+                       envData_.rainGroundDouseSeconds);
+    pollution_.configure(envData_.cleanTweenSeconds);
+    if (texts_.has("toast.data_reloaded"))
+        showToast(texts_.get("toast.data_reloaded"), 2.0f, 1);
+    return true;
+}
+
+// G10（F12）：调试面板状态摘要（场景 / 时刻 / 天气 / 污染 / 生命 / 宝珠 / 解放 / Boss / 未解谜题）。
+std::string GameSession::debugStatusSummary() const
+{
+    char buf[512];
+    const SceneDef* def = world_.findScene(activeScene_);
+    const char* sceneName = def ? def->name.c_str() : activeScene_.c_str();
+    const char* bossText = "无";
+    if (boss_.configured())
+        bossText = boss_.defeated() ? "已击败" : (boss_.windowOpen() ? "输出窗口" : "战斗中");
+    std::snprintf(buf, sizeof(buf),
+                  "场景: %s (%s)\n时刻: %.1f 时   天气: %s   污染: %.2f\n"
+                  "生命: %d/%d 半心   无敌: %s\n宝珠: 风%d 水%d 火%d   村庄解放: %d/3   Boss: %s",
+                  sceneName, activeScene_.c_str(), static_cast<double>(dayNight_.hours()),
+                  weather_.kindName(), static_cast<double>(pollutionGrade_), hpHalf_, maxHpHalf_,
+                  invincible_ ? "ON" : "OFF", hasOrb("wind") ? 1 : 0, hasOrb("water") ? 1 : 0,
+                  hasOrb("fire") ? 1 : 0,
+                  (clean_[0] ? 1 : 0) + (clean_[1] ? 1 : 0) + (clean_[2] ? 1 : 0), bossText);
+    std::string out = buf;
+    out += "\n未解谜题:";
+    int shown = 0;
+    for (const PuzzleDef& pd : puzzleData_.puzzles()) {
+        if (pd.scene != activeScene_ || puzzles_.isSolved(pd.id)) continue;
+        out += (shown++ == 0) ? " " : ", ";
+        out += pd.id;
+    }
+    if (shown == 0) out += " 无";
+    return out;
+}
+
 void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir)
 {
     if (!(dt > 0.0f)) return;
@@ -4839,6 +4935,103 @@ void GameSession::applyFrameState(FrameState& st) const
             st.vfxSprites.push_back(VfxSprite{glm::vec3(px, py, pz), glm::vec2(sz, sz), 0.0f,
                                               glm::vec4(0.62f, 0.74f, 0.94f, 0.42f * (1.0f - ph)),
                                               static_cast<unsigned char>(VfxTex::RingSoft), true, true});
+        }
+    }
+
+    // G10（F4）：调试可视化——敌人感知/牵引圈与攻击扇形（蓝/橙/红）、反应目标 AABB（绿）、
+    // 燃烧火格框（橙）、水面框（青）、场地状态区圈（红）。仅 F4 开启时生成，默认不产生任何光束。
+    if (debugViz_) {
+        auto addBeam = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec4& col) {
+            st.vfxBeams.push_back(VfxBeam{a, b, 0.045f, 0.045f, col,
+                                          static_cast<unsigned char>(VfxTex::Glow), true});
+        };
+        auto addRing = [&](const glm::vec3& c, float r, const glm::vec4& col, int segs, float z) {
+            const float step = 6.2831853f / static_cast<float>(segs);
+            glm::vec3 prev(c.x + r, c.y, c.z + z);
+            for (int i = 1; i <= segs; ++i) {
+                const float a = step * static_cast<float>(i);
+                const glm::vec3 cur(i == segs ? c.x + r : c.x + std::cos(a) * r,
+                                    i == segs ? c.y : c.y + std::sin(a) * r, c.z + z);
+                addBeam(prev, cur, col);
+                prev = cur;
+            }
+        };
+        const ActorRuntime& vizActors = combat_.actors();
+        for (int i = 0; i < vizActors.count(); ++i) {
+            if (!vizActors.alive(i) || vizActors.dormant(i)) continue;
+            const ActorSpawn& sp = vizActors.spawn(i);
+            const EnemyDef* ed = combatData_.findEnemy(sp.kind);
+            if (!ed) continue;
+            const glm::vec3 base = sp.pos + glm::vec3(0.0f, 0.0f, 0.08f);
+            addRing(base, ed->ai.detectRadius, glm::vec4(0.25f, 0.55f, 1.0f, 0.55f), 28, 0.0f);
+            if (ed->ai.leashRadius > 0.0f)
+                addRing(base, ed->ai.leashRadius, glm::vec4(1.0f, 0.65f, 0.20f, 0.40f), 36, 0.0f);
+            if (ed->ai.attackRange > 0.0f) {
+                const float half = glm::radians(ed->ai.attackArcDeg * 0.5f);
+                const float span = half * 2.0f;
+                glm::vec3 prev = base + glm::vec3(std::sin(sp.yaw - half), -std::cos(sp.yaw - half), 0.0f) *
+                                            ed->ai.attackRange;
+                addBeam(base, prev, glm::vec4(1.0f, 0.25f, 0.20f, 0.6f));
+                const int arcSegs = 6;
+                for (int k = 1; k <= arcSegs; ++k) {
+                    const float a = sp.yaw - half + span * static_cast<float>(k) / arcSegs;
+                    const glm::vec3 cur = base + glm::vec3(std::sin(a), -std::cos(a), 0.0f) * ed->ai.attackRange;
+                    addBeam(prev, cur, glm::vec4(1.0f, 0.25f, 0.20f, 0.6f));
+                    prev = cur;
+                }
+                addBeam(base, prev, glm::vec4(1.0f, 0.25f, 0.20f, 0.6f));
+            }
+        }
+        // 反应目标 AABB（仅取玩家 30m 内的目标，避免跨场景串显）
+        for (const ReactionTarget& rt : combat_.targets()) {
+            if (glm::length(rt.center - player_.state().pos) > 30.0f) continue;
+            const glm::vec3 lo = rt.center - rt.halfExtents;
+            const glm::vec3 hi = rt.center + rt.halfExtents;
+            const glm::vec3 c8[8] = {
+                {lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z},
+                {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}};
+            static const int kEdges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                                              {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+            for (const auto& e : kEdges)
+                addBeam(c8[e[0]], c8[e[1]], glm::vec4(0.30f, 1.0f, 0.50f, 0.55f));
+        }
+        // 燃烧火格框（橙）
+        auto addGridBoxes = [&](const FireGrid& grid) {
+            const std::vector<FireCellVisual> vis = grid.collectVisuals(player_.state().pos, 14.0f, 24);
+            const float h = grid.cellSize() * 0.5f;
+            for (const FireCellVisual& v : vis) {
+                if (v.state != FireCellState::Burning) continue;
+                const glm::vec3 p0(v.pos.x - h, v.pos.y - h, v.pos.z + 0.06f);
+                const glm::vec3 p1(v.pos.x + h, v.pos.y - h, v.pos.z + 0.06f);
+                const glm::vec3 p2(v.pos.x + h, v.pos.y + h, v.pos.z + 0.06f);
+                const glm::vec3 p3(v.pos.x - h, v.pos.y + h, v.pos.z + 0.06f);
+                const glm::vec4 col(1.0f, 0.55f, 0.15f, 0.65f);
+                addBeam(p0, p1, col);
+                addBeam(p1, p2, col);
+                addBeam(p2, p3, col);
+                addBeam(p3, p0, col);
+            }
+        };
+        if (activeScene_ == "scene_beacon") addGridBoxes(beaconFireGrid_);
+        else if (activeSceneGroup_ == 0) addGridBoxes(outdoorFireGrid_);
+        // 水面 / 危险区框（青）
+        for (const WaterPlane& wp : st.waterPlanes) {
+            const glm::vec3 p0(wp.center.x - wp.halfSize.x, wp.center.y - wp.halfSize.y, wp.center.z + 0.08f);
+            const glm::vec3 p1(wp.center.x + wp.halfSize.x, wp.center.y - wp.halfSize.y, wp.center.z + 0.08f);
+            const glm::vec3 p2(wp.center.x + wp.halfSize.x, wp.center.y + wp.halfSize.y, wp.center.z + 0.08f);
+            const glm::vec3 p3(wp.center.x - wp.halfSize.x, wp.center.y + wp.halfSize.y, wp.center.z + 0.08f);
+            const glm::vec4 col(0.25f, 0.85f, 1.0f, 0.6f);
+            addBeam(p0, p1, col);
+            addBeam(p1, p2, col);
+            addBeam(p2, p3, col);
+            addBeam(p3, p0, col);
+        }
+        // 场地状态区圈（红 = 燃烧地面，灰蓝 = 减速池）
+        for (const SurfaceZone& z : surfaceZones_.zones()) {
+            if (z.remaining <= 0.0f) continue;
+            const glm::vec4 col = z.burningVisual ? glm::vec4(1.0f, 0.3f, 0.2f, 0.55f)
+                                                  : glm::vec4(0.55f, 0.6f, 0.75f, 0.45f);
+            addRing(z.center, z.radius, col, 24, 0.05f);
         }
     }
 
@@ -7035,6 +7228,7 @@ void GameSession::drawHud()
     snap.puzzleHintEnabled = puzzleHintEnabled_;
     snap.controlsHintEnabled = controlsHintEnabled_;
     snap.compassEnabled = compassEnabled_;
+    snap.invincible = invincible_;
     snap.gamepadConnected = padConnected_;
     snap.controlsHintAlpha = playTime_ < 26.0f ? 1.0f : std::clamp((34.0f - playTime_) / 8.0f, 0.0f, 1.0f);
     snap.mouseSensitivity = mouseSensitivity_;

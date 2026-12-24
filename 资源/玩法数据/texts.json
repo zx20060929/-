@@ -17,6 +17,7 @@
     "toast.practice_water_done": "学会了基础水：左键用水灌满了练习水桶",
     "toast.practice_all_done": "三种基础元素都已掌握！前往三座塔前的据点吧",
     "prompt.chest": "按 E 开启宝箱",
+    "toast.data_reloaded": "已重载环境与文本数据",
     "toast.puzzle_hint_on": "谜题提示（H）已开启",
     "toast.puzzle_hint_off": "谜题提示（H）已在暂停菜单中关闭",
     "puzzleHint.generic": "先看清这一步的机关：按住右键蓄满再持续喷射强化魔法，方向比力气更重要。",

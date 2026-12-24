@@ -1251,6 +1251,10 @@ void drawHud(HudSnapshot& snap)
         drawCastBar(dl, snap, ds, font, currentElementColor);       // 6
     }
     drawInfoPanel(snap);                                            // 7（F3 调试信息，默认隐藏）
+    if (!gameplayHidden && snap.invincible) {                       // G10（F1 无敌开关小字）
+        drawTextAt(dl, font, 13.0f, ImVec2(ds.x - 96.0f, ds.y - 132.0f),
+                   IM_COL32(255, 226, 120, 235), "无敌 ON");
+    }
     if (!gameplayHidden) {
         drawObjective(dl, snap, ds, font);                          // 15 当前目标
         drawCompass(dl, snap, ds, font);                            // A4 顶部罗盘

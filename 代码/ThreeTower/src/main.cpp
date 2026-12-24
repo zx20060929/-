@@ -553,6 +553,204 @@ static void renderFrame(SceneRenderer& renderer, Scene& scene, PostFX& post, con
 }
 
 // ---------------------------------------------------------------------------
+// G10：调试工具（F3 传送菜单 / F12 调试面板）与 --puzzle-check
+// ---------------------------------------------------------------------------
+static void drawTeleportMenu(game::GameSession& session, int fbW, int fbH)
+{
+    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(fbW) * 0.5f - 270.0f, 70.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(540.0f, 460.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("传送（F3 关闭）", nullptr)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextDisabled("点击条目，或按数字键 1-9 传送前 9 项；Esc 关闭");
+    ImGui::Separator();
+    const std::vector<game::GameSession::TeleportEntry> entries = session.teleportEntries();
+    std::string goScene;
+    std::string goAnchor;
+    bool go = false;
+    int idx = 0;
+    ImGui::BeginChild("##tp_list", ImVec2(-1.0f, -1.0f), ImGuiChildFlags_Borders);
+    for (const game::GameSession::TeleportEntry& e : entries) {
+        char label[256];
+        std::snprintf(label, sizeof(label), "%s##tp%d", e.label.c_str(), idx);
+        if (ImGui::Selectable(label)) {
+            goScene = e.scene;
+            goAnchor = e.anchor;
+            go = true;
+        }
+        ++idx;
+    }
+    ImGui::EndChild();
+    if (!ImGui::GetIO().WantTextInput) {
+        for (int k = 0; k < 9 && k < static_cast<int>(entries.size()); ++k) {
+            if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_1 + k), false)) {
+                goScene = entries[static_cast<size_t>(k)].scene;
+                goAnchor = entries[static_cast<size_t>(k)].anchor;
+                go = true;
+            }
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) session.toggleTeleportMenu();
+    }
+    ImGui::End();
+    if (go) {
+        session.debugTeleportTo(goScene, goAnchor);
+        if (session.teleportMenuOpen()) session.toggleTeleportMenu();
+    }
+}
+
+static void drawDebugPanel(game::GameSession& session, int fbW, int /*fbH*/)
+{
+    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(fbW) - 370.0f, 60.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(340.0f, 0.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("调试面板（F12 关闭）", nullptr)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextUnformatted(session.debugStatusSummary().c_str());
+    ImGui::Separator();
+    ImGui::TextDisabled("昼夜 / 天气");
+    float hours = session.debugHours();
+    if (ImGui::SliderFloat("时刻（时）", &hours, 0.0f, 24.0f, "%.1f")) {
+        session.debugSetHours(hours);
+        session.debugSyncWeatherNow();
+    }
+    if (ImGui::Button("晴")) session.debugSetWeather("clear", true);
+    ImGui::SameLine();
+    if (ImGui::Button("雨")) session.debugSetWeather("rain", true);
+    ImGui::SameLine();
+    if (ImGui::Button("雾")) session.debugSetWeather("fog", true);
+    ImGui::SameLine();
+    if (ImGui::Button("自动")) session.debugWeatherAuto();
+    ImGui::Separator();
+    ImGui::TextDisabled("实时调数值");
+    bool inv = session.invincible();
+    if (ImGui::Checkbox("无敌（F1）", &inv)) session.toggleInvincible();
+    float spd = session.debugMoveSpeed();
+    if (ImGui::SliderFloat("玩家移速 m/s", &spd, 2.0f, 12.0f, "%.1f")) session.debugSetMoveSpeed(spd);
+    int hp = session.debugHpHalf();
+    if (ImGui::SliderInt("当前生命（半心）", &hp, 1, std::max(1, session.debugMaxHpHalf())))
+        session.debugSetHpHalf(hp);
+    ImGui::End();
+}
+
+// G10：--puzzle-check <id|all>。无窗口启动会话，按数据表驱动的真实反应事件序列检查谜题可完成性。
+// 支持：S4_bell_gate / S1_vane（含 S1_lift 链）/ S2_trough（含 S2_well 链）/ S5_tide_valve（含副水道）/ S6_brazier_gate。
+static int runPuzzleCheck(const fs::path& rt, const std::string& which)
+{
+    game::GameSession s;
+    const fs::path savePath = fs::temp_directory_path() / "threetower_puzzlecheck.json";
+    std::string err;
+    if (!s.init(rt, savePath, true, false, 0.0f, 0.0f, err)) {
+        std::fprintf(stderr, "puzzle-check: init failed: %s\n", err.c_str());
+        return 1;
+    }
+    auto react = [&s](const std::string& target, const std::string& reaction, const std::string& action,
+                      const std::string& part, game::Element el, int times) {
+        for (int k = 0; k < times; ++k) {
+            game::ReactionEvent ev;
+            ev.targetId = target;
+            ev.reactionId = reaction;
+            ev.action = action;
+            ev.part = part;
+            ev.element = el;
+            ev.tier = game::CastTier::Basic;
+            s.debugHandleReaction(ev);
+        }
+        s.debugTickEnvironment(0.25f);
+    };
+    struct CaseResult {
+        std::string id;
+        bool ok;
+        std::string detail;
+    };
+    std::vector<CaseResult> results;
+    auto runOne = [&](const std::string& pid) {
+        bool okCase = false;
+        std::string detail;
+        if (pid == "S4_bell_gate") {
+            s.debugSetActiveScene("scene_wind_outpost");
+            s.debugRestoreActiveScene();
+            const char* bells[3] = {"S4_bell_01", "S4_bell_02", "S4_bell_03"};
+            for (int i = 0; i < 3; ++i)
+                react(bells[i], "wind_bell", "ring", std::string("PART_Bell_") + (i == 0 ? "01" : (i == 1 ? "02" : "03")),
+                      game::Element::Wind, 1);
+            okCase = s.debugPuzzleSolved("S4_bell_gate");
+            detail = okCase ? "3 bells -> gate open" : "bell sequence failed";
+        } else if (pid == "S1_vane") {
+            s.debugSetActiveScene("scene_windmill");
+            s.debugRestoreActiveScene();
+            react("S1_vane", "windmill_blade_gear", "turn", "PART_VaneWheel", game::Element::Wind, 4);
+            const bool vane = s.debugPuzzleSolved("S1_vane");
+            const bool lift = s.debugPuzzleSolved("S1_lift");
+            react("S1_crate", "light_crate", "push", "PART_Crate", game::Element::Wind, 4);
+            const bool crate = s.debugPuzzleSolved("S1_crate");
+            const bool door = s.debugPuzzleSolved("S1_door");
+            okCase = vane && lift && crate && door;
+            detail = okCase ? "vane -> lift -> crate -> door" : "S1 chain incomplete";
+        } else if (pid == "S2_trough") {
+            s.debugSetActiveScene("scene_watermill");
+            s.debugRestoreActiveScene();
+            react("S2_trough", "sludge", "flush_mud", "", game::Element::Water, 4);
+            const bool trough = s.debugPuzzleSolved("S2_trough");
+            const bool well = s.debugPuzzleSolved("S2_well");
+            react("S2_tank_l", "water_container_valve", "adjust_water_level", "PART_WatermillInt_PumpWheel",
+                  game::Element::Water, 4);
+            const bool tank = s.debugPuzzleSolved("S2_tank");
+            const bool sw = s.debugPuzzleSolved("S2_switch");
+            okCase = trough && well && tank && sw;
+            detail = okCase ? "trough -> well -> tank -> switch" : "S2 chain incomplete";
+        } else if (pid == "S5_tide_valve") {
+            s.debugSetActiveScene("scene_tide_fort");
+            s.debugRestoreActiveScene();
+            react("S5_valve_fill", "water_container_valve", "adjust_water_level", "PART_TideFortInt_Valve_Fill",
+                  game::Element::Water, 2);
+            const bool mainValve = s.debugPuzzleSolved("S5_tide_valve") && s.tideLevel() == 2;
+            react("S5_valve_b_fill", "water_container_valve", "adjust_water_level", "", game::Element::Water, 3);
+            const bool sideValve = s.debugPuzzleSolved("S5_side_water") && s.sideTideLevel() == 3;
+            okCase = mainValve && sideValve;
+            detail = okCase ? "tide A=2, side B=3" : "S5 valves incomplete";
+        } else if (pid == "S6_brazier_gate") {
+            s.debugSetActiveScene("scene_cinder_ridge");
+            s.debugRestoreActiveScene();
+            for (int i = 1; i <= 4; ++i) {
+                char tid[32];
+                char part[64];
+                std::snprintf(tid, sizeof(tid), "S6_brazier_%02d", i);
+                std::snprintf(part, sizeof(part), "PART_CinderRidgeInt_Brazier_%02d", i);
+                react(tid, "brazier_lamp", "light", part, game::Element::Fire, 1);
+            }
+            okCase = s.debugPuzzleSolved("S6_brazier_gate");
+            detail = okCase ? "4 braziers -> gate open" : "brazier sequence failed";
+        } else {
+            detail = "unknown puzzle id";
+        }
+        results.push_back(CaseResult{pid, okCase, detail});
+    };
+    static const char* kSupported[] = {"S4_bell_gate", "S1_vane", "S2_trough", "S5_tide_valve", "S6_brazier_gate"};
+    if (which == "all") {
+        for (const char* id : kSupported) runOne(id);
+    } else {
+        bool known = false;
+        for (const char* id : kSupported)
+            if (which == id) known = true;
+        if (!known) {
+            std::fprintf(stderr, "puzzle-check: unknown id '%s' (supported: S4_bell_gate S1_vane S2_trough "
+                                 "S5_tide_valve S6_brazier_gate all)\n", which.c_str());
+            return 1;
+        }
+        runOne(which);
+    }
+    bool allOk = true;
+    for (const CaseResult& r : results) {
+        std::printf("[puzzle-check] %-16s %s  (%s)\n", r.id.c_str(), r.ok ? "PASS" : "FAIL", r.detail.c_str());
+        allOk = allOk && r.ok;
+    }
+    std::printf("puzzle-check: %d case(s), %s\n", static_cast<int>(results.size()), allOk ? "all PASS" : "FAILED");
+    return allOk ? 0 : 1;
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 int main(int argc, char** argv)
@@ -571,6 +769,16 @@ int main(int argc, char** argv)
     std::string savePathOverride;
     std::string shotDir = "selftest_shots";
     std::string bgmExportDir;
+    // G10：--shot 自动截图与 --puzzle-check 无窗口谜题检查
+    std::string shotOutPath;
+    std::string shotScene;
+    bool shotHasPos = false;
+    glm::vec3 shotPos(0.0f);
+    bool shotHasCam = false;
+    glm::vec3 shotCamPos(0.0f);
+    glm::vec3 shotCamTarget(0.0f);
+    int shotFrames = 12;
+    std::string puzzleCheckId;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--selftest") == 0) {
             selftest = true;
@@ -596,6 +804,29 @@ int main(int argc, char** argv)
         } else if (std::strcmp(argv[i], "--bgm-export") == 0) {
             bgmExport = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') bgmExportDir = argv[++i];
+        } else if (std::strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
+            shotOutPath = argv[++i];
+        } else if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
+            shotScene = argv[++i];
+        } else if (std::strcmp(argv[i], "--pos") == 0 && i + 1 < argc) {
+            shotHasPos = std::sscanf(argv[++i], "%f,%f,%f", &shotPos.x, &shotPos.y, &shotPos.z) == 3;
+            if (!shotHasPos) { std::fprintf(stderr, "--pos expects x,y,z\n"); return 1; }
+        } else if (std::strcmp(argv[i], "--cam") == 0 && i + 1 < argc) {
+            if (std::sscanf(argv[++i], "%f,%f,%f", &shotCamPos.x, &shotCamPos.y, &shotCamPos.z) != 3) {
+                std::fprintf(stderr, "--cam expects x,y,z\n");
+                return 1;
+            }
+        } else if (std::strcmp(argv[i], "--cam-target") == 0 && i + 1 < argc) {
+            if (std::sscanf(argv[++i], "%f,%f,%f", &shotCamTarget.x, &shotCamTarget.y, &shotCamTarget.z) != 3) {
+                std::fprintf(stderr, "--cam-target expects x,y,z\n");
+                return 1;
+            }
+            shotHasCam = true;
+        } else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
+            shotFrames = std::atoi(argv[++i]);
+            if (shotFrames < 0) { std::fprintf(stderr, "--frames must be >= 0\n"); return 1; }
+        } else if (std::strcmp(argv[i], "--puzzle-check") == 0 && i + 1 < argc) {
+            puzzleCheckId = argv[++i];
         } else if (std::strcmp(argv[i], "--spawn") == 0 && i + 2 < argc) {
             spawnX = std::strtof(argv[i + 1], nullptr);
             spawnY = std::strtof(argv[i + 2], nullptr);
@@ -604,6 +835,11 @@ int main(int argc, char** argv)
         }
     }
 
+    if (!shotOutPath.empty()) gameMode = true;   // G10：--shot 复用完整游戏会话与渲染管线
+    if (shotHasCam && glm::length(shotCamPos - shotCamTarget) < 1.0e-3f) {
+        std::fprintf(stderr, "--cam and --cam-target must differ\n");
+        return 1;
+    }
     if (agentMode) {
         if (agentPort < 1 || agentPort > 65535) {
             std::fprintf(stderr, "--port must be in [1,65535]\n");
@@ -658,15 +894,25 @@ int main(int argc, char** argv)
         return game::runSelfTest(terrainMeta, rt) == 0 ? 0 : 2;
     }
 
+    // G10：--puzzle-check <id|all>：无窗口谜题可完成性检查（真实反应事件序列驱动），退出码 0/1。
+    if (!puzzleCheckId.empty()) {
+        fs::path rt = findAssetRoot();
+        if (rt.empty()) { std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n"); return 1; }
+        return runPuzzleCheck(rt, puzzleCheckId);
+    }
+
     // Gameplay session (terrain + world data + save) initializes before GL.
     game::GameSession gameSession;
     if (gameMode && !selftest) {
         fs::path rt = findAssetRoot();
         if (rt.empty()) { std::fprintf(stderr, "asset root (资源/模型/ThreeTowers) not found\n"); return 1; }
-        fs::path defaultSave = agentMode ? (rt / L"saves" / L"agent_save.json") : (rt / L"saves" / L"save.json");
+        fs::path defaultSave = agentMode ? (rt / L"saves" / L"agent_save.json")
+                               : (!shotOutPath.empty() ? (rt / L"saves" / L"shot_save.json")
+                                                       : (rt / L"saves" / L"save.json"));
         fs::path savePath = savePathOverride.empty() ? defaultSave : fs::path(savePathOverride);
         std::string gerr;
-        if (!gameSession.init(rt, savePath, newGame, hasSpawn, spawnX, spawnY, gerr)) {
+        const bool startNewNow = newGame || !shotOutPath.empty();   // --shot 默认新档
+        if (!gameSession.init(rt, savePath, startNewNow, hasSpawn, spawnX, spawnY, gerr)) {
             std::fprintf(stderr, "game init failed: %s\n", gerr.c_str());
             return 1;
         }
@@ -1315,14 +1561,50 @@ int main(int argc, char** argv)
             glfwTerminate();
             return 1;
         }
+        if (!shotOutPath.empty()) gameSession.debugSkipStory();   // --shot 跳过开场叙事
         gameSession.syncCamera(view.cam.target, view.cam.yaw, view.cam.pitch, view.cam.dist);
     }
+
+    // G10：热键调试状态（F6 截图编号 / F12 面板开关），供 stepGameFrame 与主循环共享
+    int hotkeyShotCounter = 0;
+    bool debugPanelVisible = false;
 
     // ------------------------------------------------------------ game frame (--game / --agent 共用)
     auto stepGameFrame = [&](float gameDt, bool advance, const std::string& shotPath) -> bool {
         glfwPollEvents();
         glfwGetFramebufferSize(window, &fbW, &fbH);
         if (fbW <= 0 || fbH <= 0) return false;
+        // G10：交互游玩帧的调试热键（Agent / --shot 步进不响应物理键盘）
+        std::string autoShot;
+        if (advance && !agentMode) {
+            auto edge = [&](int key, bool& prev) {
+                const bool down = glfwGetKey(window, key) == GLFW_PRESS;
+                const bool hit = down && !prev;
+                prev = down;
+                return hit;
+            };
+            static bool f1Prev = false, f3Prev = false, f4Prev = false, f5Prev = false,
+                        f6Prev = false, f12Prev = false;
+            if (edge(GLFW_KEY_F1, f1Prev)) {
+                gameSession.toggleInvincible();
+                gameSession.debugToast(gameSession.invincible() ? "无敌：开（F1）" : "无敌：关（F1）");
+            }
+            if (edge(GLFW_KEY_F3, f3Prev)) gameSession.toggleTeleportMenu();
+            if (edge(GLFW_KEY_F4, f4Prev)) gameSession.toggleDebugViz();
+            if (edge(GLFW_KEY_F5, f5Prev)) {
+                std::string derr, serr;
+                const bool okData = gameSession.reloadDataTransaction(derr);
+                const bool okShaders = renderer.reloadShaders(serr);
+                if (okData && okShaders) gameSession.debugToast("已重载数据与着色器（F5）");
+                else gameSession.debugToast(std::string("重载失败：") + (okData ? serr : derr));
+            }
+            if (edge(GLFW_KEY_F6, f6Prev)) {
+                char shotName[64];
+                std::snprintf(shotName, sizeof(shotName), "screenshots/shot_%04d.png", hotkeyShotCounter++);
+                autoShot = shotName;
+            }
+            if (edge(GLFW_KEY_F12, f12Prev)) debugPanelVisible = !debugPanelVisible;
+        }
         const float animDt = advance ? gameDt : 0.0f;
         if (!gameSession.worldFrozenForRender()) view.animTime += animDt;
         if (view.clean[0]) view.angleWindmill += animDt * 0.65f;
@@ -1332,6 +1614,10 @@ int main(int argc, char** argv)
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
+        if (advance && !agentMode) {
+            if (gameSession.teleportMenuOpen()) drawTeleportMenu(gameSession, fbW, fbH);
+            if (debugPanelVisible) drawDebugPanel(gameSession, fbW, fbH);
+        }
         if (advance) {
             gameSession.update(window, renderer, gameDt);
             gameSession.drawHud();
@@ -1352,7 +1638,10 @@ int main(int argc, char** argv)
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
         bool shotOk = true;
-        if (!shotPath.empty()) {
+        const std::string& finalShotPath = autoShot.empty() ? shotPath : autoShot;
+        if (!finalShotPath.empty()) {
+            const std::string& shotPathUse = finalShotPath;
+            const std::string& shotPath = shotPathUse;
             std::error_code sec;
             std::u8string u8;
             u8.reserve(shotPath.size());
@@ -1390,6 +1679,33 @@ int main(int argc, char** argv)
         glfwDestroyWindow(window);
         glfwTerminate();
         return rc;
+    }
+
+    // G10：--shot 自动截图（--scene/--pos/--cam/--cam-target/--frames 可选）——渲染 N 帧后存图退出
+    if (!shotOutPath.empty()) {
+        if (!shotScene.empty()) gameSession.debugTeleportTo(shotScene, std::string());
+        if (shotHasPos) gameSession.debugSetPosition(shotPos);
+        if (shotHasCam) {
+            const glm::vec3 d = shotCamPos - shotCamTarget;
+            const float len = glm::length(d);
+            if (len > 1.0e-3f)
+                gameSession.debugSetCamera(std::atan2(d.y, d.x),
+                                           std::asin(std::clamp(d.z / len, -1.0f, 1.0f)), len);
+        }
+        bool frameOk = true;
+        for (int f = 0; f < shotFrames && frameOk; ++f)
+            frameOk = stepGameFrame(1.0f / 60.0f, true, std::string());
+        if (frameOk) frameOk = stepGameFrame(0.0f, false, shotOutPath);
+        std::printf("[shot] %s -> %s\n", frameOk ? "ok" : "failed", shotOutPath.c_str());
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext();
+        renderer.releaseScene(scene);
+        renderer.shutdown();
+        post.shutdown();
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return frameOk ? 0 : 1;
     }
 
     // ------------------------------------------------------------ interactive loop

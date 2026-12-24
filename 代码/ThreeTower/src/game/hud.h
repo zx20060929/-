@@ -164,6 +164,7 @@ struct HudSnapshot {
     bool controlsHintEnabled = true;
     bool gamepadConnected = false;
     bool compassEnabled = true;      // G8：右上简易指南针开关
+    bool invincible = false;         // G10（F1）：调试无敌 ON 小字提示
     // D5：死亡演出
     bool deathScreen = false;
     std::string deathTitle;

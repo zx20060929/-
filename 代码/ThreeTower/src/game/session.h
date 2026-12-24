@@ -236,6 +236,37 @@ public:
     int debugHeatPointCount() const { return heatPointCount_; }
     void debugSyncWeatherNow() { tickDayNightWeather(0.0f); }
 
+    // ---- G10 调试工具（F1 无敌 / F3 传送菜单 / F4 可视化 / F5 重载 / F12 面板）自检与 Agent 钩子 ----
+    struct TeleportEntry {
+        std::string label;
+        std::string scene;
+        std::string anchor;
+    };
+    void toggleInvincible() { invincible_ = !invincible_; combat_.setInvincible(invincible_); }
+    bool invincible() const { return invincible_; }
+    std::vector<TeleportEntry> teleportEntries() const;
+    bool debugTeleportTo(const std::string& sceneId, const std::string& anchorName);
+    void toggleTeleportMenu() { teleportMenuOpen_ = !teleportMenuOpen_; }
+    bool teleportMenuOpen() const { return teleportMenuOpen_; }
+    void toggleDebugViz() { debugViz_ = !debugViz_; }
+    bool debugViz() const { return debugViz_; }
+    // F5：事务式重载（environment.json + texts.json；先读临时对象校验，失败不改现状）。
+    bool reloadDataTransaction(std::string& error);
+    void debugToast(const std::string& text) { showToast(text, 2.4f, 1); }
+    // F12：调试面板读数与实时调数值
+    std::string debugStatusSummary() const;
+    void debugSetMoveSpeed(float v) { player_.config().moveSpeed = std::clamp(v, 1.0f, 12.0f); }
+    float debugMoveSpeed() const { return player_.config().moveSpeed; }
+    int debugHpHalf() const { return hpHalf_; }
+    int debugMaxHpHalf() const { return maxHpHalf_; }
+    void debugSetCamera(float yaw, float pitch, float dist) {
+        camYaw_ = yaw;
+        camPitch_ = pitch;
+        camDist_ = dist;
+        camEffDist_ = dist;
+        focusTimer_ = 0.0f;
+    }
+
     // ---- G7 村庄收集 / 恢复自检与 Agent 钩子 ----
     bool villageReady() const { return villageReady_; }
     const VillageAssetData& villageData() const { return villageData_; }
@@ -755,6 +786,11 @@ private:
     void tickDayNightWeather(float dt);
     void syncPollutionInstant();
     float computePollutionGrade() const;
+
+    // ---- G10：调试开关 ----
+    bool invincible_ = false;       // F1
+    bool teleportMenuOpen_ = false; // F3
+    bool debugViz_ = false;         // F4
 
     FadeController fade_;
     float transitionCooldown_ = 0.0f;
