@@ -144,6 +144,7 @@ public:
     const ActorRuntime& actors() const { return actors_; }
     ActorRuntime& actors() { return actors_; }
     const std::vector<ReactionTarget>& targets() const { return targets_; }
+    const std::vector<Projectile>& projectiles() const { return projectiles_; }
     std::vector<ReactionEvent> drainReactionEvents();
     std::vector<EnemyHitEvent> drainEnemyHitEvents();
     std::vector<ProjectileImpactEvent> drainProjectileImpactEvents();

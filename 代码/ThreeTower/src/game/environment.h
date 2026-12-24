@@ -134,6 +134,20 @@ public:
     float puddleSpeedMultiplier = 0.6f;
     float fireGroundDuration = 10.0f;
     float fireGroundDamagePerSecond = 1.0f;
+
+    float wetPropSeconds = 8.0f;
+    float thickBurnSeconds = 1.2f;
+    float crateRespawnSeconds = 3.0f;
+
+    struct FogZoneDef {
+        std::string id;
+        std::string sceneId;
+        std::string anchor;
+        glm::vec3 offset{0.0f};
+        float radius = 2.2f;
+        float dispelSeconds = 1.5f;
+    };
+    std::vector<FogZoneDef> fogZones;
 };
 
 struct SkyPalette {

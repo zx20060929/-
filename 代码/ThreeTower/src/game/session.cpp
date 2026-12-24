@@ -302,6 +302,7 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
         request.indoor = false;
     }
 
+    initGameplayEnvironment();
     std::string serr;
     if (!applySceneSwitch(request, false, serr)) {
         error = serr;
@@ -635,6 +636,7 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     syncTideLevel();
     if (indoor) restoreWatermillLiftIfNeeded(player_.state().pos);
     syncSceneVisualState();
+    syncGameplayScene(*def);
     // M3 E 交互点：解析当前场景交互锚点（含可选 offset）或 M6 数据化世界坐标 position。
     sceneInteractions_.clear();
     for (const InteractionDef& in : puzzleData_.interactions()) {
@@ -1506,6 +1508,48 @@ void GameSession::syncCombatScene(const SceneDef& def)
         rt.continuous = t.continuous;
         targets.push_back(rt);
     }
+    // G2 厚藤蔓目标：由独立道具包提供锚点 PART_GP_ThickVine_S1 时在 S1 运行时挂载（基础火无效，强化火烧穿）。
+    if (activeScene_ == "scene_windmill") {
+        glm::vec3 thickPos(0.0f);
+        if (anchorPosition(def.id, "ANCHOR_GP_ThickVine_S1", thickPos)) {
+            ReactionTarget rt;
+            rt.id = "S1_thick_vine";
+            rt.reaction = "flammable_barrier";
+            rt.part = "PART_GP_ThickVine_S1";
+            rt.center = thickPos;
+            rt.halfExtents = glm::vec3(1.3f, 0.5f, 1.5f);
+            rt.continuous = true;
+            targets.push_back(rt);
+        }
+    }
+
+    // G2 序章练习场三件套目标：默认在村口空地生成，若场景存在对应 ANCHOR_GP_Practice_* 锚点则吸附到模型中心。
+    practiceTargetCenters_.clear();
+    if (def.isOutdoor()) {
+        glm::vec3 village(0.0f, 0.0f, terrain_.heightAt(0.0f, 0.0f));
+        if (const Landmark* lm = terrain_.findLandmark("village"))
+            village = glm::vec3(lm->x, lm->y, terrain_.heightAt(lm->x, lm->y));
+        struct PracticeSpawn { const char* id; const char* anchor; const char* reaction; glm::vec2 offset; bool cont; };
+        const PracticeSpawn practiceDefs[3] = {
+            {"Practice_FireTarget", "ANCHOR_GP_Practice_Fire", "flammable_barrier", glm::vec2(6.0f, -10.0f), false},
+            {"Practice_WindModel", "ANCHOR_GP_Practice_Wind", "windmill_blade_gear", glm::vec2(13.0f, -5.0f), true},
+            {"Practice_WaterBucket", "ANCHOR_GP_Practice_Water", "water_container_valve", glm::vec2(17.0f, 2.0f), true},
+        };
+        for (const PracticeSpawn& ps : practiceDefs) {
+            ReactionTarget rt;
+            rt.id = ps.id;
+            rt.reaction = ps.reaction;
+            glm::vec3 center(village.x + ps.offset.x, village.y + ps.offset.y,
+                             terrain_.heightAt(village.x + ps.offset.x, village.y + ps.offset.y) + 1.0f);
+            glm::vec3 anchored(0.0f);
+            if (anchorPosition(def.id, ps.anchor, anchored)) center = anchored + glm::vec3(0.0f, 0.0f, 0.8f);
+            rt.center = center;
+            rt.halfExtents = glm::vec3(0.85f, 0.85f, 1.0f);
+            rt.continuous = ps.cont;
+            practiceTargetCenters_[rt.id] = center;
+            targets.push_back(rt);
+        }
+    }
     combat_.loadScene(targets, spawns, combatData_, magicData_, def.ignitables, &ignitableData_);
     syncAiScene(def, spawns);
     syncBossScene(def, spawns);
@@ -1685,9 +1729,282 @@ void GameSession::handleCombatEvents()
     for (const ReactionEvent& e : combat_.drainReactionEvents()) handleReactionEvent(e);
 }
 
+void GameSession::initGameplayEnvironment()
+{
+    const std::filesystem::path dataDir = assetRoot_ / L"资源" / L"玩法数据";
+    std::string err;
+    if (!envData_.load(dataDir / "environment.json", err)) {
+        std::printf("[gameplay-env] environment.json load failed: %s\n", err.c_str());
+        envDataReady_ = false;
+        return;
+    }
+    envDataReady_ = true;
+    windField_.configure(envData_.baseWindDir, envData_.ambientWindRotateDegPerSec,
+                         envData_.localGustDuration, envData_.localGustRadius);
+    ReactionWorldConfig rcfg;
+    rcfg.wetPropSeconds = envData_.wetPropSeconds;
+    rcfg.thickBurnSeconds = envData_.thickBurnSeconds;
+    rcfg.crateRespawnSeconds = envData_.crateRespawnSeconds;
+    reactionWorld_.configure(rcfg);
+}
+
+void GameSession::syncGameplayScene(const SceneDef& def)
+{
+    windField_.configure(envData_.baseWindDir, envData_.ambientWindRotateDegPerSec,
+                         envData_.localGustDuration, envData_.localGustRadius);
+    reactionWorld_.clear();
+    surfaceZones_ = SurfaceZoneSystem();
+    extinguishedBraziers_.clear();
+    surfaceSpeedMul_ = 1.0f;
+    fogBasicToastCooldown_ = 0.0f;
+    thickSparkTimer_ = 0.0f;
+
+    corruptFog_.clear();
+    for (const EnvironmentData::FogZoneDef& fd : envData_.fogZones) {
+        if (fd.sceneId != def.id) continue;
+        glm::vec3 pos(0.0f);
+        if (!anchorPosition(def.id, fd.anchor, pos)) continue;
+        CorruptFogZone z;
+        z.id = fd.id;
+        z.center = pos + fd.offset;
+        z.radius = fd.radius;
+        z.dispelSeconds = fd.dispelSeconds;
+        z.fadeSeconds = envData_.corruptFogFadeSeconds;
+        z.sceneGroup = def.sceneGroup;
+        corruptFog_.addZone(z);
+    }
+    for (const std::string& f : save_.flags)
+        if (f.rfind("fog:", 0) == 0) corruptFog_.setDispelledInstant(f.substr(4));
+
+    practiceYard_ = PracticeYard();
+    const auto hasFlag = [this](const char* k) { return save_.flags.find(k) != save_.flags.end(); };
+    practiceYard_.restoreLearned(hasFlag("practice:fire"), hasFlag("practice:wind"),
+                                 hasFlag("practice:water"));
+    practiceAllDoneToastShown_ = practiceYard_.allLearned();
+}
+
+void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir)
+{
+    if (!(dt > 0.0f)) return;
+    windField_.tick(dt);
+
+    // 木箱烧毁到期重生：若轨道机关尚未解开，复位木箱位移与轨道进度（防死局）。
+    const std::vector<std::string> respawned = reactionWorld_.tick(dt);
+    for (const std::string& id : respawned) {
+        const TargetDef* td = findTargetDef(id);
+        const std::string partName = (td && !td->part.empty()) ? td->part : std::string("PART_Crate");
+        hiddenParts_.erase(partName);
+        setPartEnabled(partName, true);
+        clearNodeStyle(partName);
+        if (id == "S1_crate" && !puzzles_.isSolved("S1_crate")) {
+            puzzles_.resetProgress("S1_crate");
+            partTweens_.erase(partName);
+            setPartValue(partName, 0.0f);
+            setPartValue("PART_Plate", 0.0f);
+        }
+    }
+
+    // 场地状态区：减速倍率、火区持续半心扣血、燃烧地面火星。
+    surfaceZones_.tick(dt, false, envData_.rainGroundDouseSeconds);
+    surfaceZones_.accumulatePlayerFireDamage(dt, player_.state().pos);
+    const int surfaceHalfDmg = surfaceZones_.consumePendingHalfHeartDamage();
+    if (surfaceHalfDmg > 0 && !combat_.snapshot().player.dead) combat_.debugDamagePlayerHalf(surfaceHalfDmg);
+    surfaceSpeedMul_ = surfaceZones_.sampleAt(player_.state().pos).speedMultiplier;
+
+    surfaceVisualTimer_ += dt;
+    const bool emitVisual = (surfaceVisualTimer_ >= 0.18f);
+    if (emitVisual) surfaceVisualTimer_ = 0.0f;
+    if (emitVisual) {
+        for (const SurfaceZone& z : surfaceZones_.zones()) {
+            if (!z.burningVisual || z.remaining <= 0.0f) continue;
+            vfx_.ignitableAmbient(z.center, z.radius, 1, 0.18f);
+        }
+        if (activeScene_ == world_.outdoorSceneId()) {
+            const auto pitF = practiceTargetCenters_.find(practiceYard_.fireTargetId);
+            if (pitF != practiceTargetCenters_.end()) {
+                if (practiceYard_.fireBurning())
+                    vfx_.burst(pitF->second, glm::vec4(1.0f, 0.5f, 0.12f, 0.95f), 4, 1.4f, 0.24f,
+                               VfxTex::Glow, 0.55f, -1.5f, 0.6f);
+                else if (practiceYard_.fireCharredVisible())
+                    vfx_.burst(pitF->second, glm::vec4(0.3f, 0.28f, 0.28f, 0.45f), 1, 0.3f, 0.35f,
+                               VfxTex::Smoke, 1.1f, 0.2f, 0.8f, 0.8f);
+            }
+            const auto pitW = practiceTargetCenters_.find(practiceYard_.waterTargetId);
+            if (pitW != practiceTargetCenters_.end() && practiceYard_.waterDisplayLevel() > 0.05f) {
+                const glm::vec3 wp = pitW->second + glm::vec3(0.0f, 0.0f, -0.5f + practiceYard_.waterDisplayLevel());
+                vfx_.burst(wp, glm::vec4(0.3f, 0.7f, 1.0f, 0.85f), 2, 0.7f, 0.14f, VfxTex::Glow, 0.6f, 2.0f, 0.2f);
+            }
+        }
+    }
+
+    // 黯蚀雾：强化风锥吹散，吹散后写 flag 持久化。
+    if (fogBasicToastCooldown_ > 0.0f) fogBasicToastCooldown_ = std::max(0.0f, fogBasicToastCooldown_ - dt);
+    const PlayerCombatState& pcs = combat_.snapshot().player;
+    const bool windStreamActive = (pcs.castPhase == CastPhase::Channeling && pcs.element == Element::Wind);
+    float windStreamRange = 12.0f;
+    if (const SpellDef* ws = magicData_.findSpell("wind")) windStreamRange = ws->charged.range;
+    const CorruptFogEvents fogEv = corruptFog_.tick(dt, windStreamActive, castOrigin, castDir,
+                                                    windStreamRange, true, activeSceneGroup_);
+    if (!windStreamActive && fogBasicToastCooldown_ <= 0.0f) {
+        for (const Projectile& p : combat_.projectiles()) {
+            if (p.element != Element::Wind) continue;
+            bool nearFog = false;
+            for (const CorruptFogZone& z : corruptFog_.zones()) {
+                if (z.sceneGroup != activeSceneGroup_ || z.dispelled) continue;
+                const glm::vec3 d = z.center - p.pos;
+                if (glm::dot(d, d) <= (z.radius + 0.6f) * (z.radius + 0.6f)) { nearFog = true; break; }
+            }
+            if (nearFog) {
+                fogBasicToastCooldown_ = envData_.corruptFogToastCooldown;
+                showToast(texts_.get("toast.fog_needs_charged_wind"), 2.2f, 1);
+                break;
+            }
+        }
+    }
+    for (const std::string& id : fogEv.dispelledIds) {
+        save_.flags.insert("fog:" + id);
+        std::string werr;
+        writeSaveAtomic(savePathFs_, save_, werr);
+        for (const CorruptFogZone& z : corruptFog_.zones())
+            if (z.id == id)
+                vfx_.ring(z.center, 0.2f, 2.5f, 0.5f, glm::vec4(0.55f, 0.85f, 1.0f, 0.8f));
+        showToast(texts_.get("toast.fog_dispelled"), 2.0f, 1);
+    }
+    if (emitVisual && !corruptFog_.zones().empty()) {
+        for (const CorruptFogZone& z : corruptFog_.zones()) {
+            const float vis = corruptFog_.visibility(z);
+            if (vis <= 0.02f) continue;
+            for (int i = 0; i < 4; ++i) {
+                const float ang = static_cast<float>(i) * 1.5708f + playTime_ * 0.5f + z.center.x;
+                VfxSystem::ParticleDesc d;
+                d.pos = z.center + glm::vec3(std::cos(ang) * z.radius * 0.55f, std::sin(ang) * z.radius * 0.55f,
+                                             static_cast<float>(i % 3 - 1) * 0.35f);
+                d.vel = glm::vec3(-std::sin(ang) * 0.35f, std::cos(ang) * 0.35f, 0.12f);
+                d.size0 = glm::vec2(z.radius * 1.25f);
+                d.size1 = glm::vec2(z.radius * 1.5f);
+                d.color0 = glm::vec4(0.23f, 0.15f, 0.34f, 0.55f * vis);
+                d.color1 = glm::vec4(0.23f, 0.15f, 0.34f, 0.0f);
+                d.tex = VfxTex::Smoke;
+                d.additive = false;
+                d.life = 0.8f;
+                vfx_.spawn(d);
+            }
+        }
+    }
+
+    practiceYard_.tick(dt);
+}
+
+void GameSession::handlePracticeReaction(const ReactionEvent& e)
+{
+    const bool wasFire = practiceYard_.learnedFire();
+    const bool wasWind = practiceYard_.learnedWind();
+    const bool wasWater = practiceYard_.learnedWater();
+    const float windBefore = practiceYard_.windProgress();
+    const float waterBefore = practiceYard_.waterDisplayLevel();
+    practiceYard_.react(e.targetId, e.action, e.tier == CastTier::Charged, 0.1f);
+
+    glm::vec3 center(0.0f);
+    bool haveCenter = false;
+    if (auto it = practiceTargetCenters_.find(e.targetId); it != practiceTargetCenters_.end()) {
+        center = it->second;
+        haveCenter = true;
+    } else {
+        for (const ReactionTarget& rt : combat_.targets())
+            if (rt.id == e.targetId) { center = rt.center; haveCenter = true; break; }
+    }
+    if (haveCenter && (std::fabs(practiceYard_.windProgress() - windBefore) > 1.0e-4f ||
+                       std::fabs(practiceYard_.waterDisplayLevel() - waterBefore) > 1.0e-4f)) {
+        vfx_.burst(center, glm::vec4(0.7f, 0.9f, 1.0f, 0.85f), 3, 1.2f, 0.18f, VfxTex::Glow, 0.4f);
+    }
+
+    bool newFlag = false;
+    auto addFlag = [&](const std::string& f) {
+        if (save_.flags.insert(f).second) newFlag = true;
+    };
+    if (practiceYard_.learnedFire()) addFlag("practice:fire");
+    if (practiceYard_.learnedWind()) addFlag("practice:wind");
+    if (practiceYard_.learnedWater()) addFlag("practice:water");
+    if (practiceYard_.allLearned() && save_.flags.insert("practice:all").second) {
+        practiceAllDoneToastShown_ = true;
+        showToast(texts_.get("toast.practice_all_done"), 3.5f, 1);
+    }
+    if (!wasFire && practiceYard_.learnedFire()) showToast(texts_.get("toast.practice_fire_done"), 3.0f, 1);
+    if (!wasWind && practiceYard_.learnedWind()) showToast(texts_.get("toast.practice_wind_done"), 3.0f, 1);
+    if (!wasWater && practiceYard_.learnedWater()) showToast(texts_.get("toast.practice_water_done"), 3.0f, 1);
+    if (newFlag) {
+        std::string werr;
+        writeSaveAtomic(savePathFs_, save_, werr);
+    }
+}
+
 void GameSession::handleReactionEvent(const ReactionEvent& e)
 {
     if (e.tier == CastTier::Basic) triggerReactionPunch(0.7f);
+
+    if (e.action == "light") extinguishedBraziers_.erase(e.targetId);
+
+    if (e.targetId == practiceYard_.fireTargetId || e.targetId == practiceYard_.windTargetId ||
+        e.targetId == practiceYard_.waterTargetId) {
+        handlePracticeReaction(e);
+        return;
+    }
+
+    bool brazierExtinguishHandled = false;
+    if (envDataReady_) {
+        ReactionRulesTarget rr;
+        if (const TargetDef* td = findTargetDef(e.targetId)) rr.thick = td->thick;
+        if (e.targetId == "S1_thick_vine") rr.thick = true;
+        rr.respawnOnBurn = (e.targetId == "S1_crate");
+        reactionWorld_.setTargetRules(e.targetId, rr);
+
+        glm::vec3 tCenter = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.0f);
+        for (const ReactionTarget& rt : combat_.targets())
+            if (rt.id == e.targetId) { tCenter = rt.center; break; }
+        if (e.element == Element::Wind) {
+            const glm::vec2 toTarget(tCenter.x - player_.state().pos.x, tCenter.y - player_.state().pos.y);
+            const glm::vec2 blowDir = glm::length(toTarget) > 0.1f ? glm::normalize(toTarget)
+                                                                   : windField_.baseDirection();
+            windField_.addWindGust(tCenter, blowDir);
+        }
+        const WindSample wsample = windField_.sampleAt(tCenter);
+        const ReactionDecision rd = reactionWorld_.onReaction(e, wsample.direction);
+
+        if (rd.showWetSteam) vfx_.steamBurst(tCenter, 0.9f);
+        if (e.action == "wet" && shownHints_.insert("g2_wet_fireproof_hint").second)
+            showToast(texts_.get("toast.wet_applied_hint"), 2.8f, 0);
+        if (rd.showWetBlockedToast) showToast(texts_.get("toast.wet_blocks_fire"), 2.0f, 1);
+        if (rd.showThickBasicHint) showToast(texts_.get("toast.thick_needs_charged_fire"), 2.2f, 1);
+        if (rd.crateJustBurned) {
+            const std::string partName = !e.part.empty() ? e.part : std::string("PART_Crate");
+            partTweens_.erase(partName);
+            hiddenParts_.insert(partName);
+            setPartEnabled(partName, false);
+            clearNodeStyle(partName);
+            vfx_.burst(tCenter, glm::vec4(1.0f, 0.45f, 0.12f, 0.95f), 14, 3.0f, 0.25f, VfxTex::Glow, 0.7f);
+            showToast(texts_.get("toast.crate_burn_respawn"), 2.4f, 1);
+            return;
+        }
+        if (rd.extinguishRollbackSequence) {
+            puzzles_.onExtinguishStep(e.targetId, activeScene_);
+            extinguishedBraziers_.insert(e.targetId);
+            syncCinderBraziers();
+            brazierExtinguishHandled = true;
+        }
+        if (rd.suppress) {
+            if (rd.thickProgressTick) {
+                thickSparkTimer_ += 0.1f;
+                vfx_.burst(tCenter, glm::vec4(1.0f, 0.6f, 0.15f, 0.9f), 3, 1.8f, 0.16f, VfxTex::Glow, 0.35f);
+                if (thickSparkTimer_ >= 0.3f) {
+                    thickSparkTimer_ = 0.0f;
+                    vfx_.floatText(tCenter + glm::vec3(0.0f, 0.0f, 1.0f),
+                                   std::to_string(static_cast<int>(rd.thickProgress01 * 100.0f + 0.5f)) + "%",
+                                   glm::vec4(1.0f, 0.7f, 0.25f, 1.0f), 0.75f, false, 0.45f);
+                }
+            }
+            return;
+        }
+    }
     const std::size_t visualHashBefore = sceneVisualStateHash();
     // M2 幂等演示：只驱动部件 / 着色，不解门、不记谜题序列（序列与开门归 M3 puzzles.json）。
     // M3：先交给谜题运行时（序列 / 进度 / 计数），再应用其效果（开门三效果等）。
@@ -1805,11 +2122,31 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
                 styleOverride = true;
             }
             showToast(texts_.get("toast.brazier_out"), 1.2f, 0);
+        } else if (brazierExtinguishHandled) {
+            if (hasPart) {
+                clearNodeStyle(e.part);
+                styleOverride = true;
+            }
+            showToast(texts_.get("toast.brazier_water_synced"), 1.6f, 0);
         }
     } else if (e.action == "fan_flame") {
+        const ReactionTargetState* fs = envDataReady_ ? reactionWorld_.findState(e.targetId) : nullptr;
+        const float brightnessMul = fs ? (1.0f + fs->fanBoost) : 1.2f;
         if (hasPart) {
-            setNodeStyle(e.part, glm::vec3(1.0f, 0.7f, 0.4f), glm::vec3(0.4f, 0.15f, 0.03f));
+            setNodeStyle(e.part, glm::vec3(1.0f, 0.7f, 0.4f), linearFireColor() * (1.5f * brightnessMul));
             styleOverride = true;
+        }
+        // 吹旺视觉：火苗向当前风向倾斜，并喷出更高更亮的橙色火苗粒子。
+        if (fs) {
+            glm::vec3 fc(0.0f);
+            bool haveFc = false;
+            for (const ReactionTarget& rt : combat_.targets())
+                if (rt.id == e.targetId) { fc = rt.center; haveFc = true; break; }
+            if (haveFc) {
+                const glm::vec3 leanOffset(fs->fanDir.x, fs->fanDir.y, 0.0f);
+                vfx_.burst(fc + leanOffset * (0.25f + fs->fanLeanRad), glm::vec4(1.0f, 0.62f, 0.2f, 0.95f),
+                           5, 1.5f, 0.22f * brightnessMul, VfxTex::Glow, 0.5f, -1.6f, 0.6f);
+            }
         }
         showToast(texts_.get("toast.fan_flame"), 1.2f, 0);
     } else if (e.action == "adjust_water_level" || e.action == "flush_mud") {
@@ -2799,6 +3136,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 }
                 // 受击闪白计时（固定步长）；粒子由 VfxSystem 每帧推进。
                 for (auto& kv : actorHitFlash_) kv.second = std::max(0.0f, kv.second - kStep);
+                tickGameplayEnvironment(kStep, player_.state().pos + glm::vec3(0.0f, 0.0f, 1.35f), castDir);
                 const PlayerCombatState& pcs = combat_.snapshot().player;
 
                 PlayerInput in;
@@ -2807,6 +3145,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 if (pcs.rolling) {
                     in.move = glm::vec2(pcs.rollDir.x, pcs.rollDir.y);
                     in.speedOverride = pcs.rollSpeed;   // 翻滚 4m / 0.4s = 10 m/s
+                } else if (surfaceSpeedMul_ < 0.999f) {
+                    in.speedOverride = player_.config().moveSpeed * surfaceSpeedMul_; // G2 泥池/水洼减速
                 }
                 if (glm::length(pcs.knockbackVel) > 1.0e-4f) {
                     in.externalDisplacement = glm::vec2(pcs.knockbackVel.x, pcs.knockbackVel.y) * kStep;
@@ -3308,6 +3648,7 @@ void GameSession::applyFrameState(FrameState& st) const
                                              ? static_cast<int>(pdef->steps.size())
                                              : puzzles_.sequenceIndex(pdef->id);
                     for (int i = 0; i < litCount && i < static_cast<int>(pdef->steps.size()); ++i) {
+                        if (extinguishedBraziers_.count(pdef->steps[static_cast<size_t>(i)])) continue;
                         const TargetDef* t = findTargetDef(pdef->steps[static_cast<size_t>(i)]);
                         if (t && !t->flameAnchor.empty() &&
                             anchorPosition(activeScene_, t->flameAnchor, p))
@@ -3869,6 +4210,7 @@ void GameSession::debugRestoreActiveScene()
     if (puzzles_.loaded()) puzzles_.restoreScene(activeScene_);
     applyPuzzleEffects(true);
     syncSceneVisualState();
+    if (const SceneDef* curDef = world_.findScene(activeScene_)) syncGameplayScene(*curDef);
 }
 
 const TargetDef* GameSession::findTargetDef(const std::string& id) const
@@ -3964,7 +4306,7 @@ void GameSession::syncCinderBraziers()
     for (int i = 0; i < count; ++i) {
         const TargetDef* t = findTargetDef(def->steps[static_cast<size_t>(i)]);
         const std::string part = t ? t->part : std::string();
-        const bool lit = i < litCount;
+        const bool lit = (i < litCount) && extinguishedBraziers_.count(def->steps[static_cast<size_t>(i)]) == 0;
         if (i < static_cast<int>(ashOverlays.size())) overlays_.setHidden(ashOverlays[static_cast<size_t>(i)], lit);
         if (!part.empty()) {
             if (lit)

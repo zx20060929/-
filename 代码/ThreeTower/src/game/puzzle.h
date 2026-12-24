@@ -33,6 +33,12 @@ public:
     // 反应事件分派（action 为 reactions.json 动作词，charged = 强化通道）。
     void onReaction(const std::string& targetId, const std::string& action, const std::string& sceneId,
                     bool charged);
+    // G2：水熄灭火盆并同步未解 sequence 谜题进度：若 targetId 位于当前已点亮的序列步内，
+    // 将 seqIndex 回退到该步下标（该盆及其后火盆需重新点燃）并发出 resetEffects 中仅复位视觉的部分由会话同步；
+    // 已解开的谜题不改 solved（避免已开门重新锁死卡玩家）。返回是否回退了序列下标。
+    bool onExtinguishStep(const std::string& targetId, const std::string& sceneId);
+    // G2：重置未解 progress 谜题的进度到 0（例如轨道木箱烧毁重生回起点）；已解谜题不动。返回是否重置。
+    bool resetProgress(const std::string& id);
     // 交互直接解开 interact 谜题（返回是否命中）。
     bool onInteract(const std::string& puzzleId);
     void tick(float dt);

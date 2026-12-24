@@ -1,4 +1,4 @@
-#include "game/selftest.h"
+﻿#include "game/selftest.h"
 
 #include "game/actor.h"
 #include "game/ai.h"
@@ -10282,6 +10282,84 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ch.check(fullFails == 0 && fullChecks >= 80,
                  "G1/full-design: new module pure logic selftests (environment/fire_grid/corrupt_fog/village_props/ring_wave/wind_duct/lock_on/gamepad)",
                  detail);
+    }
+
+    // =====================================================================
+    // G2 通用反应接入配套：谜题序列回退/进度重置/目标 thick 解析/文案 key
+    // =====================================================================
+    {
+        TextData tdG2;
+        std::string eG2;
+        const bool textsLoaded = tdG2.load(dataDir, eG2);
+        PuzzleData pdG2;
+        const bool puzzlesLoaded = pdG2.load(dataDir, exportDir, world, combatData, magic, &tdG2, eG2);
+        ch.check(textsLoaded && puzzlesLoaded &&
+                     tdG2.has("toast.wet_blocks_fire") && tdG2.has("toast.thick_needs_charged_fire") &&
+                     tdG2.has("toast.crate_burn_respawn") && tdG2.has("toast.fog_needs_charged_wind") &&
+                     tdG2.has("toast.practice_all_done"),
+                 "G2/data: gameplay reaction toast keys present and puzzles load cleanly", eG2);
+
+        if (puzzlesLoaded) {
+            const PuzzleDef* seqDef = nullptr;
+            for (const PuzzleDef& p : pdG2.puzzles())
+                if (p.type == "sequence" && p.scene == "scene_cinder_ridge" && p.steps.size() >= 3) { seqDef = &p; break; }
+            bool seqRollbackOk = false, seqSolvedProtected = false;
+            if (seqDef) {
+                PuzzleRuntime prG2;
+                prG2.load(pdG2, std::set<std::string>{});
+                prG2.onReaction(seqDef->steps[0], "light", "scene_cinder_ridge", false);
+                prG2.onReaction(seqDef->steps[1], "light", "scene_cinder_ridge", false);
+                const bool atTwo = (prG2.sequenceIndex(seqDef->id) == 2);
+                const bool roll0 = prG2.onExtinguishStep(seqDef->steps[0], "scene_cinder_ridge");
+                const bool backTo0 = (prG2.sequenceIndex(seqDef->id) == 0);
+                // 熄灭第一步后重燃前两步，再熄灭第二步应回到 1
+                prG2.onReaction(seqDef->steps[0], "light", "scene_cinder_ridge", false);
+                prG2.onReaction(seqDef->steps[1], "light", "scene_cinder_ridge", false);
+                prG2.onExtinguishStep(seqDef->steps[1], "scene_cinder_ridge");
+                const bool backTo1 = (prG2.sequenceIndex(seqDef->id) == 1);
+                seqRollbackOk = atTwo && roll0 && backTo0 && backTo1;
+
+                PuzzleRuntime prSolved;
+                prSolved.load(pdG2, std::set<std::string>{});
+                for (const std::string& sid : seqDef->steps)
+                    prSolved.onReaction(sid, "light", "scene_cinder_ridge", false);
+                const bool solvedNow = prSolved.isSolved(seqDef->id);
+                const bool rollSolved = prSolved.onExtinguishStep(seqDef->steps[0], "scene_cinder_ridge");
+                seqSolvedProtected = solvedNow && !rollSolved && prSolved.isSolved(seqDef->id);
+            }
+            ch.check(seqRollbackOk && seqSolvedProtected,
+                     "G2/puzzle: water extinguish rolls back unsolved brazier sequence index but never relocks solved puzzle",
+                     seqRollbackOk ? "rollback ok" : "rollback mismatch");
+
+            PuzzleRuntime prProg;
+            prProg.load(pdG2, std::set<std::string>{"S1_vane", "S1_lift"});
+            prProg.onReaction("S1_crate", "push", "scene_windmill", false);
+            const float pBefore = prProg.progressOf("S1_crate");
+            const bool resetOk = prProg.resetProgress("S1_crate");
+            const float pAfterReset = prProg.progressOf("S1_crate");
+            const bool resetAfterSolveProtected = [&]() {
+                for (int i = 0; i < 10 && !prProg.isSolved("S1_crate"); ++i)
+                    prProg.onReaction("S1_crate", "push", "scene_windmill", false);
+                const bool solved = prProg.isSolved("S1_crate");
+                const bool r = prProg.resetProgress("S1_crate");
+                return solved && !r && prProg.isSolved("S1_crate");
+            }();
+            ch.check(pBefore > 0.0f && resetOk && pAfterReset == 0.0f && resetAfterSolveProtected,
+                     "G2/puzzle: resetProgress resets partial S1_crate rail progress to 0 and never resets a solved puzzle",
+                     fmt("pBefore=%.2f", static_cast<double>(pBefore)) +
+                         " resetOk=" + std::to_string(resetOk ? 1 : 0) +
+                         " afterSolveProt=" + std::to_string(resetAfterSolveProtected ? 1 : 0));
+        }
+
+        bool thickFieldParsed = true;
+        {
+            // 用 targets.json 内存构造 thick 字段校验（验证 JSON 解析器接受 thick 且默认 false）。
+            const TargetDef* nonThick = nullptr;
+            for (const TargetDef& t : combatData.targets())
+                if (t.id == "S1_root_01") { nonThick = &t; break; }
+            thickFieldParsed = (nonThick != nullptr && !nonThick->thick);
+        }
+        ch.check(thickFieldParsed, "G2/data: TargetDef thick flag defaults to false for normal roots/barriers");
     }
 
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);

@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G2 湿阻燃、厚藤强化火烧穿、木箱烧毁重生、火盆吹旺/水熄同步、场地减速火区、黯蚀雾与序章练习场
+
+- **新增纯逻辑模块 `reaction_world.h/.cpp`**（登记 `.vcxproj/.filters`，纳入 `selftest_full` 纯逻辑测试，模块断言由 82 增至 91 项）：
+  - 湿阻燃：可燃障碍/木箱被水 `wet` 后 `wetPropSeconds`（默认 8s）内免疫火 `burn/ignite_spread/ignite_downwind/ignite`（拦截时不进入谜题/守护者护盾/通用染色，冒水汽并节流提示），湿动作同时清零厚藤烧穿进度。
+  - 厚藤蔓/厚木闸：新增 `TargetDef.thick`（可选 `thick` JSON 字段，默认 false）；基础火拦截并提示需强化火，强化火每 tick 累积 `thickBurnSeconds`（默认 1.2s），途中仅出火花与烧穿百分比飘字，满进度一次性放行单次 `burn` 并幂等锁定（持续喷射不重复触发）。S1 厚藤帘 `S1_thick_vine` 在 `syncCombatScene` 按独立道具锚点 `ANCHOR_GP_ThickVine_S1` 运行时挂载（待 G7 道具 GLB 加载即生效），不污染静态 `targets.json` 的冻结导出锚点白名单自检。
+  - 轻型木箱烧毁重生：`S1_crate` 火 `burn` 烧毁后隐藏 `PART_Crate` 并禁用碰撞、拦截烧毁期间风推；3s（`crateRespawnSeconds`）后在轨道起点重生——恢复显隐/碰撞/着色，并在谜题未解时 `PuzzleRuntime::resetProgress` 复位木箱进度与 `PART_Crate`/`PART_Plate` 位移（已解保护不复位，防死局也不破坏已完成机关）。
+  - 火盆吹旺与水熄同步：`fan_flame` 累积火苗亮度加成与风向倾斜角（随时间衰减），沿风向喷出更亮更高火苗粒子并增强火盆自发光；水 `extinguish` 熄灭任何火盆（含 S6 已点亮的序列盆）并 `PuzzleRuntime::onExtinguishStep` 把未解序列 `seqIndex` 回退到被浇灭步，已解谜题保留 `solved` 不重新锁门但视觉火苗与点光同步熄灭（`extinguishedBraziers_` 覆盖集），随后立即可用火球重新点亮（火盆不被湿阻燃卡火）。
+- **场地状态区接入会话固定步（`SurfaceZoneSystem`）**：玩家脚底采样的减速倍率通过 `PlayerInput.speedOverride` 平滑作用（翻滚不被覆盖），燃烧地面按 `damagePerSecond` 累积半心队列经 `combat_.debugDamagePlayerHalf` 扣血（受既有受击无敌保护），燃烧区定期播火星环境粒子。G6 队长/守护者泥池、水洼、火圈场地效果将直接写入该系统。
+- **黯蚀雾 `CorruptFogSystem` 接入会话与存档**：`environment.json` 新增 `fogZones`（2 处室外非主路侧翼、1 处 S1 凹地，均解析现有锚点加偏移定位，不阻塞无宝珠主线）与 `gameplay` 阈值段；强化风锥命中累积曝光吹散、写 `save_.flags`（`fog:<id>`）并落盘，重进场景/读档瞬时恢复吹散态；普通风弹接近给节流提示；烟团体按 `visibility` 浓度渐隐绘制。
+- **序章练习场三件套状态机接入（`PracticeYard`）**：在村口空地（村庄地标旁 +6,-10 / +13,-5 / +17,2 处，避开敌人警戒圈与门触发圈）生成 `Practice_FireTarget`（基础火烧）、`Practice_WindModel`（基础风吹转）、`Practice_WaterBucket`（基础水灌满）三个反应目标，自动吸附到后续 Blender 模型锚点 `ANCHOR_GP_Practice_Fire/Wind/Water`；正确元素进度飘字与反馈粒子、错元素不触发、练习火靶 3s 燃烧后 6s 焦痕复原；学会状态写 `practice:fire/wind/water` flag 持久化，首次各里程碑弹对应教学提示、全掌握弹总结提示。
+- **新增文案**：`texts.json` 增加湿阻燃、厚藤提示、木箱重生、黯蚀雾、练习场四类教学等 12 条 `toast.*` 文案。
+- **测试与验证**：`selftest_full` 新增湿阻燃到期恢复、厚藤基础火拒绝/强化 12 tick 单次烧穿锁定/水浇清零进度、木箱 3s 倒计时重生与期间禁推、火盆吹旺倾斜/水熄/立即重燃等断言；`selftest.cpp` 新增 G2 序列水熄回退（未解回退、已解不锁回）、`resetProgress` 前置满足后复位与已解保护、`thick` 字段默认 false、12 个 toast key 存在断言。验证：MSVC 与 MinGW 双构建通过、两套编译器 `--game-selftest` 均 `0 failure(s)`，查看器 `--selftest` 23 图 `0 failure(s)`。
+
 ## 2026-12-24 · feat: 全量玩法 G1 键位与数值回归文档、右键持续强化流、移除玩家近战及后续模块纯逻辑底座
 
 - **键位回归（`input.h/.cpp`、`session.cpp`）**：左键 `BasicMagic` 按住/按下连发基础魔法（Idle 受冷却限制），右键 `ChargedMagic` 按住蓄力 1.2s 满蓄自动进入持续元素流（`Channeling` 每 0.1s tick 结算伤害与反应，持续按住持续喷射，松开右键立即结束并进入 3s 冷却；未满 1.2s 早松取消不释放且无冷却；单次安全上限 `activeDuration` 8s 自动收束）；无对应宝珠按右键弹出提示 toast（`texts.json` 新增 `toast.no_*_orb`）；普通鼠标滚轮切元素，Ctrl+滚轮调镜头距离，1/2/3 与 Tab 轮盘保留；Esc 暂停/切场景/死亡取消手势规则适配新状态机（Channeling 取消进 3s 冷却）。

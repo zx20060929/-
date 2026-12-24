@@ -10,6 +10,7 @@
 #include "game/gamepad_map.h"
 #include "game/lock_on.h"
 #include "game/prop_anim.h"
+#include "game/reaction_world.h"
 #include "game/ring_wave.h"
 #include "game/village_props.h"
 #include "game/wind_duct.h"
@@ -530,6 +531,90 @@ int runFullDesignSelftests(const std::filesystem::path& dataDir, std::vector<std
         PadMappedInput m2 = mapGamepadInput(raw, 1.0f / 60.0f);
         PadMappedInput e2 = withGamepadEdges(m2, m1);
         c.expect(e2.jumpHeld && !e2.jumpPressed, "gamepad: holding A does not repeat pressed edge each frame");
+    }
+
+    // ------------------------------------------------------------------
+    // 16. G2 ReactionWorld：湿阻燃/厚藤强化火烧穿/木箱烧毁3s重生/火盆吹旺熄灭
+    // ------------------------------------------------------------------
+    {
+        EnvironmentData ed;
+        std::string eerr;
+        c.expect(ed.load(root / "environment.json", eerr), "g2env: environment.json gameplay/fogZones load: " + eerr);
+        c.expect(ed.wetPropSeconds > 0.0f && ed.thickBurnSeconds >= 0.5f &&
+                     std::fabs(ed.crateRespawnSeconds - 3.0f) < 1.0e-4f &&
+                     ed.fogZones.size() == 3, "g2env: gameplay thresholds and 3 fogZones parsed");
+
+        ReactionWorld rw;
+        ReactionWorldConfig cfg;
+        cfg.wetPropSeconds = 8.0f;
+        cfg.thickBurnSeconds = 1.2f;
+        cfg.crateRespawnSeconds = 3.0f;
+        rw.configure(cfg);
+        rw.setTargetRules("thick_vine_1", ReactionRulesTarget{true, false});
+        rw.setTargetRules("S1_crate", ReactionRulesTarget{false, true});
+
+        auto makeEv = [](const std::string& id, const std::string& rid, const std::string& action,
+                         Element el, CastTier tier) {
+            ReactionEvent ev;
+            ev.targetId = id; ev.reactionId = rid; ev.action = action; ev.element = el; ev.tier = tier;
+            return ev;
+        };
+
+        // 湿阻燃：先 water wet，随后基础火 burn 被拦截；湿到期后 fire 恢复可点。
+        ReactionDecision w1 = rw.onReaction(makeEv("vine1", "flammable_barrier", "wet", Element::Water, CastTier::Basic), {1, 0});
+        ReactionDecision f1 = rw.onReaction(makeEv("vine1", "flammable_barrier", "burn", Element::Fire, CastTier::Basic), {1, 0});
+        c.expect(w1.showWetSteam && f1.suppress && f1.showWetBlockedToast && f1.showWetSteam,
+                 "reactionworld: water wets barrier and blocks immediate fire with steam/toast (no puzzle or burn tint)");
+        rw.tick(4.0f);
+        ReactionDecision fTooEarly = rw.onReaction(makeEv("vine1", "flammable_barrier", "burn", Element::Fire, CastTier::Basic), {1, 0});
+        rw.tick(4.1f);
+        ReactionDecision fDry = rw.onReaction(makeEv("vine1", "flammable_barrier", "burn", Element::Fire, CastTier::Basic), {1, 0});
+        c.expect(fTooEarly.suppress && !fDry.suppress, "reactionworld: wet barrier stays fireproof until wet timer expires");
+
+        // 厚藤蔓：基础火永不烧穿；强化火需持续 12 个 tick（1.2s），仅最后一次放行一次 burn，之后幂等。
+        ReactionDecision tb = rw.onReaction(makeEv("thick_vine_1", "flammable_barrier", "burn", Element::Fire, CastTier::Basic), {1, 0});
+        int forwardCount = 0, progressTicks = 0;
+        for (int i = 0; i < 11; ++i) {
+            ReactionDecision td = rw.onReaction(makeEv("thick_vine_1", "flammable_barrier", "burn", Element::Fire, CastTier::Charged), {1, 0});
+            if (!td.suppress) ++forwardCount;
+            if (td.thickProgressTick) ++progressTicks;
+        }
+        const bool notThroughBefore12 = (forwardCount == 0 && progressTicks == 11);
+        ReactionDecision t12 = rw.onReaction(makeEv("thick_vine_1", "flammable_barrier", "burn", Element::Fire, CastTier::Charged), {1, 0});
+        ReactionDecision t13 = rw.onReaction(makeEv("thick_vine_1", "flammable_barrier", "burn", Element::Fire, CastTier::Charged), {1, 0});
+        c.expect(tb.suppress && tb.showThickBasicHint, "reactionworld: basic fire cannot burn thick vine and hints for charged fire");
+        c.expect(notThroughBefore12 && !t12.suppress && t12.thickProgress01 > 0.99f && t13.suppress,
+                 "reactionworld: charged fire burns thick vine through after ~1.2s exactly once (latched)");
+
+        // 湿动作清零厚藤累积进度
+        rw.setTargetRules("thick_vine_2", ReactionRulesTarget{true, false});
+        for (int i = 0; i < 8; ++i)
+            rw.onReaction(makeEv("thick_vine_2", "flammable_barrier", "burn", Element::Fire, CastTier::Charged), {1, 0});
+        rw.onReaction(makeEv("thick_vine_2", "flammable_barrier", "wet", Element::Water, CastTier::Basic), {1, 0});
+        const ReactionTargetState* st2 = rw.findState("thick_vine_2");
+        c.expect(st2 && st2->thickAccum == 0.0f && st2->wetRemaining > 7.0f,
+                 "reactionworld: wetting partially burned thick vine resets charged-fire progress");
+
+        // 木箱烧毁：烧毁期间风推无效，3.0s 后到期重生并恢复可推动。
+        rw.onReaction(makeEv("S1_crate", "light_crate", "burn", Element::Fire, CastTier::Basic), {1, 0});
+        ReactionDecision pushBurned = rw.onReaction(makeEv("S1_crate", "light_crate", "push", Element::Wind, CastTier::Basic), {1, 0});
+        std::vector<std::string> rA = rw.tick(2.9f);
+        std::vector<std::string> rB = rw.tick(0.2f);
+        ReactionDecision pushAfter = rw.onReaction(makeEv("S1_crate", "light_crate", "push", Element::Wind, CastTier::Basic), {1, 0});
+        c.expect(pushBurned.suppress && rA.empty() && rB.size() == 1 && rB[0] == "S1_crate" && !pushAfter.suppress,
+                 "reactionworld: burned crate blocks push while burned and respawns at 3s timer");
+
+        // 火盆：吹旺累积 fanBoost/fanLeanRad 并记录风向；熄灭清零并标记序列回退；熄灭后火可立即重燃。
+        rw.onReaction(makeEv("brz1", "brazier_lamp", "light", Element::Fire, CastTier::Basic), {1, 0});
+        rw.onReaction(makeEv("brz1", "brazier_lamp", "fan_flame", Element::Wind, CastTier::Basic), {0.6f, 0.8f});
+        const ReactionTargetState* bs = rw.findState("brz1");
+        const bool fanOk = bs && bs->lit && bs->fanBoost > 0.1f && bs->fanLeanRad > 0.05f &&
+                           std::fabs(bs->fanDir.x - 0.6f) < 1.0e-3f;
+        ReactionDecision ext = rw.onReaction(makeEv("brz1", "brazier_lamp", "extinguish", Element::Water, CastTier::Basic), {0.6f, 0.8f});
+        ReactionDecision relit = rw.onReaction(makeEv("brz1", "brazier_lamp", "light", Element::Fire, CastTier::Basic), {0.6f, 0.8f});
+        bs = rw.findState("brz1");
+        c.expect(fanOk && ext.extinguishRollbackSequence && relit.brazierJustLit && bs->lit && bs->fanBoost == 0.0f,
+                 "reactionworld: brazier fan_flame brightens and leans flame; water extinguishes with sequence flag and immediate fire relights");
     }
 
     totalChecksOut = c.checks;

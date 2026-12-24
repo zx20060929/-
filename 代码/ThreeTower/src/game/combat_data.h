@@ -21,6 +21,7 @@ struct TargetDef {
     std::string auxPart;   // 可选：同时点亮的附带部件（S3 火盆燃料 / 远端火盆）
     std::string flameAnchor; // 可选：点亮时的火焰/光效锚点（点光 VFX）
     bool continuous = false; // M3: 强化通道每 tick（0.1s）持续发出反应事件（不去重）
+    bool thick = false;      // G2：厚藤蔓/厚木闸变体（基础火不可烧毁，仅强化火持续烧穿）
 };
 
 struct EnemyAiDef {

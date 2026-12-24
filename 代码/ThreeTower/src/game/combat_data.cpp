@@ -585,7 +585,8 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
             !readString(value, "part", target.part, false, error, tctx) ||
             !readString(value, "auxPart", target.auxPart, false, error, tctx) ||
             !readString(value, "flameAnchor", target.flameAnchor, false, error, tctx) ||
-            !readBool(value, "continuous", target.continuous, false, error, tctx)) {
+            !readBool(value, "continuous", target.continuous, false, error, tctx) ||
+            !readBool(value, "thick", target.thick, false, error, tctx)) {
             return false;
         }
         if (const json::Value* off = value.find("offset")) {

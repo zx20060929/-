@@ -590,6 +590,66 @@ bool EnvironmentData::load(const std::filesystem::path& jsonPath, std::string& e
         error = ctx + ": surface speed multiplier must be in (0,1) and dayNightCycleSeconds >= 30";
         return false;
     }
+
+    if (const json::Value* gp = root.find("gameplay")) {
+        if (!gp->isObject()) {
+            error = ctx + ": gameplay must be an object";
+            return false;
+        }
+        wetPropSeconds = readNum(*gp, "wetPropSeconds", wetPropSeconds);
+        thickBurnSeconds = readNum(*gp, "thickBurnSeconds", thickBurnSeconds);
+        crateRespawnSeconds = readNum(*gp, "crateRespawnSeconds", crateRespawnSeconds);
+        if (wetPropSeconds <= 0.0f || thickBurnSeconds <= 0.1f || crateRespawnSeconds <= 0.2f) {
+            error = ctx + ": gameplay wetPropSeconds/thickBurnSeconds/crateRespawnSeconds invalid";
+            return false;
+        }
+    }
+    if (const json::Value* fz = root.find("fogZones")) {
+        if (!fz->isArray()) {
+            error = ctx + ": fogZones must be an array";
+            return false;
+        }
+        fogZones.clear();
+        for (const json::Value& v : fz->array) {
+            if (!v.isObject()) {
+                error = ctx + ": fogZones item must be an object";
+                return false;
+            }
+            FogZoneDef def;
+            const json::Value* idv = v.find("id");
+            const json::Value* sv = v.find("scene");
+            const json::Value* av = v.find("anchor");
+            if (!idv || !idv->isString() || idv->string.empty() ||
+                !sv || !sv->isString() || sv->string.empty() ||
+                !av || !av->isString() || av->string.empty()) {
+                error = ctx + ": fogZones item requires non-empty id/scene/anchor strings";
+                return false;
+            }
+            def.id = idv->string;
+            def.sceneId = sv->string;
+            def.anchor = av->string;
+            def.radius = readNum(v, "radius", def.radius);
+            def.dispelSeconds = readNum(v, "dispelSeconds", corruptFogDispelSeconds);
+            if (def.radius <= 0.2f || def.dispelSeconds <= 0.1f) {
+                error = ctx + ": fogZones radius/dispelSeconds out of range";
+                return false;
+            }
+            if (const json::Value* off = v.find("offset")) {
+                if (!off->isArray() || off->array.size() != 3) {
+                    error = ctx + ": fogZones offset must be [x,y,z]";
+                    return false;
+                }
+                for (int k = 0; k < 3; ++k)
+                    def.offset[k] = static_cast<float>(off->array[static_cast<size_t>(k)].number);
+            }
+            for (const FogZoneDef& prev : fogZones)
+                if (prev.id == def.id) {
+                    error = ctx + ": duplicate fogZones id " + def.id;
+                    return false;
+                }
+            fogZones.push_back(def);
+        }
+    }
     return true;
 }
 

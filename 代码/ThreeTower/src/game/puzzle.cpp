@@ -216,6 +216,35 @@ void PuzzleRuntime::onReaction(const std::string& targetId, const std::string& a
     propagateChains();
 }
 
+bool PuzzleRuntime::onExtinguishStep(const std::string& targetId, const std::string& sceneId)
+{
+    if (!data_) return false;
+    bool changed = false;
+    for (State& st : states_) {
+        const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st.defIndex)];
+        if (def.scene != sceneId || def.type != "sequence" || st.solved) continue;
+        const auto it = std::find(def.steps.begin(), def.steps.end(), targetId);
+        if (it == def.steps.end()) continue;
+        const int idx = static_cast<int>(it - def.steps.begin());
+        if (idx < st.seqIndex) {
+            st.seqIndex = idx;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool PuzzleRuntime::resetProgress(const std::string& id)
+{
+    State* st = findState(id);
+    if (!st || st->solved) return false;
+    const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st->defIndex)];
+    if (def.type != "progress") return false;
+    st->progress = 0.0f;
+    st->seqIndex = 0;
+    return true;
+}
+
 bool PuzzleRuntime::onInteract(const std::string& puzzleId)
 {
     if (!data_) return false;

@@ -89,6 +89,9 @@
     <ClCompile Include="src\game\selftest_full.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\reaction_world.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="third_party\glad\src\gl.c">
       <Filter>third_party\glad</Filter>
     </ClCompile>

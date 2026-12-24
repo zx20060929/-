@@ -22,6 +22,10 @@
 #include "game/collision.h"
 #include "game/combat.h"
 #include "game/combat_data.h"
+#include "game/corrupt_fog.h"
+#include "game/environment.h"
+#include "game/reaction_world.h"
+#include "game/village_props.h"
 #include "game/input.h"
 #include "game/ignitable.h"
 #include "game/magic.h"
@@ -474,6 +478,28 @@ private:
     std::unordered_map<std::string, glm::vec3> partPivots_;
     std::vector<PartPose> partPoses_;
     std::unordered_set<std::string> hiddenParts_;   // M5 hidePart / showPart（烧毁藤蔓/干草绳等）
+
+    // G2：环境 / 通用元素反应 / 场地状态区 / 黯蚀雾 / 序章练习场运行时（参数来自 environment.json）
+    EnvironmentData envData_;
+    ReactionWorld reactionWorld_;
+    SurfaceZoneSystem surfaceZones_;
+    WindField windField_;
+    CorruptFogSystem corruptFog_;
+    PracticeYard practiceYard_;
+    bool envDataReady_ = false;
+    float surfaceSpeedMul_ = 1.0f;
+    float fogBasicToastCooldown_ = 0.0f;
+    float thickSparkTimer_ = 0.0f;
+    float practiceVisualTimer_ = 0.0f;
+    float surfaceVisualTimer_ = 0.0f;
+    bool practiceAllDoneToastShown_ = false;
+    std::unordered_set<std::string> extinguishedBraziers_; // 被水浇灭的火盆覆盖显示（含已解序列火盆）
+    std::unordered_map<std::string, glm::vec3> practiceTargetCenters_; // 练习目标 id -> 世界中心
+
+    void initGameplayEnvironment();
+    void syncGameplayScene(const SceneDef& def);
+    void tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir);
+    void handlePracticeReaction(const ReactionEvent& e);
     OverlayState overlays_;
     std::vector<NodeTint> nodeTints_;
 
