@@ -3,6 +3,10 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · docs: 玩法设计 v0.2 全量无折扣实施计划
+
+- 新增 `docs/全量玩法实施计划.md` 并登记 `docs/README.md`：记录用户已确认的全量范围（P0/P1/P2 与加分项全做，推翻 D1–D6 相关删减）、独立新建卡通模型资产方案（不动冻结资产）、键位回归文档（左键基础魔法、右键按住蓄力持续喷射、滚轮切元素、移除玩家近战、保留追踪/连携等手感加法）与数值/机关去 E 化/Boss 机制/三层提示/调试工具/验收方案及 G0–G10 里程碑。纯文档变更，未改代码；基线 `--game-selftest` 已复核 `0 failure(s)`。
+
 ## 2026-12-24 · test: Agent 自动化测试协议与全流程通关脚本
 
 - **内置 Agent 协议（`--agent --port <port>`）**：新增 `代码/ThreeTower/src/game/agent.h/.cpp`，以**隐藏 GL 窗口 + 虚拟时间逐帧步进**运行完整 `GameSession` 与真实渲染；本地 TCP JSON Lines 提供 `hello / observe / step / look_at / move_to / cast / interact / ui / wait / screenshot / debug / quit`。`debug` 为显式调试捷径（teleport/grant_orbs/set_flag/solve_puzzle/set_hp），其余动作只注入玩家可产生的输入（InputState Action 边沿、相机角、世界移动方向）并走真实玩法逻辑。
