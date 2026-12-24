@@ -245,6 +245,23 @@ bool PuzzleRuntime::resetProgress(const std::string& id)
     return true;
 }
 
+bool PuzzleRuntime::completeProgress(const std::string& id)
+{
+    if (!data_) return false;
+    State* st = findState(id);
+    if (!st || st->solved) return false;
+    const PuzzleDef& def = data_->puzzles()[static_cast<size_t>(st->defIndex)];
+    if (def.type != "progress") return false;
+    for (const std::string& req : def.requiresPuzzles) {
+        const State* rs = findState(req);
+        if (!rs || !rs->solved) return false;
+    }
+    st->progress = 1.0f;
+    solveState(*st);
+    propagateChains();
+    return true;
+}
+
 bool PuzzleRuntime::onInteract(const std::string& puzzleId)
 {
     if (!data_) return false;

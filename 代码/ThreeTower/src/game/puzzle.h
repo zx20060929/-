@@ -39,6 +39,9 @@ public:
     bool onExtinguishStep(const std::string& targetId, const std::string& sceneId);
     // G2：重置未解 progress 谜题的进度到 0（例如轨道木箱烧毁重生回起点）；已解谜题不动。返回是否重置。
     bool resetProgress(const std::string& id);
+    // G3：直接完成未解 progress 谜题（用于物理模拟结果推进，如网格火蔓延抵达对岸火盆）；
+    // 仍需满足 requires 依赖，会发出 effects 并做链式传播。返回是否新解开。
+    bool completeProgress(const std::string& id);
     // 交互直接解开 interact 谜题（返回是否命中）。
     bool onInteract(const std::string& puzzleId);
     void tick(float dt);

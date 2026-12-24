@@ -221,15 +221,9 @@
       "stepDelta": 1.0,
       "channelDelta": 1.0,
       "effects": [
-        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_01"},
-        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Wall_01"},
-        {"op": "hidePart", "target": "PART_BeaconInt_Vine_01"},
-        {"op": "disableCol", "target": "PART_BeaconInt_Vine_01"}
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_01"}
       ],
-      "resetEffects": [
-        {"op": "showPart", "target": "PART_BeaconInt_Vine_01"},
-        {"op": "enableCol", "target": "PART_BeaconInt_Vine_01"}
-      ]
+      "resetEffects": []
     },
     {
       "id": "S3_brazier_02",
@@ -241,15 +235,9 @@
       "stepDelta": 1.0,
       "channelDelta": 1.0,
       "effects": [
-        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_02"},
-        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Wall_02"},
-        {"op": "hidePart", "target": "PART_BeaconInt_Vine_02"},
-        {"op": "disableCol", "target": "PART_BeaconInt_Vine_02"}
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_02"}
       ],
-      "resetEffects": [
-        {"op": "showPart", "target": "PART_BeaconInt_Vine_02"},
-        {"op": "enableCol", "target": "PART_BeaconInt_Vine_02"}
-      ]
+      "resetEffects": []
     },
     {
       "id": "S3_brazier_03",
@@ -261,15 +249,9 @@
       "stepDelta": 1.0,
       "channelDelta": 1.0,
       "effects": [
-        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_03"},
-        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Vines_Wall_03"},
-        {"op": "hidePart", "target": "PART_BeaconInt_Vine_03"},
-        {"op": "disableCol", "target": "PART_BeaconInt_Vine_03"}
+        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Crystals_Brazier_03"}
       ],
-      "resetEffects": [
-        {"op": "showPart", "target": "PART_BeaconInt_Vine_03"},
-        {"op": "enableCol", "target": "PART_BeaconInt_Vine_03"}
-      ]
+      "resetEffects": []
     },
     {
       "id": "S3_hay_ignite",

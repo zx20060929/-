@@ -246,6 +246,8 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     hasSaveFile_ = validSave;
     titleMenu_ = (!startNew && !hasSpawn);
     if (startNew && !hasSpawn) beginStory("opening");
+    // G3：环境/风场/通用反应配置放在 init（而非 bind）加载，保证无头自检与正式 bind 路径一致可用。
+    initGameplayEnvironment();
     return true;
 }
 
@@ -302,7 +304,6 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
         request.indoor = false;
     }
 
-    initGameplayEnvironment();
     std::string serr;
     if (!applySceneSwitch(request, false, serr)) {
         error = serr;
@@ -1550,6 +1551,32 @@ void GameSession::syncCombatScene(const SceneDef& def)
             targets.push_back(rt);
         }
     }
+    // G3：S3 一至三层藤蔓目标（运行时挂载，不触碰 targets.json 冻结锚点白名单）：
+    // 需先点亮对应层火盆再火烧藤蔓（湿阻燃由 reaction_world 拦截）。
+    if (def.id == "scene_beacon" && envDataReady_) {
+        for (const EnvironmentData::VineTargetDef& vd : envData_.beaconVines) {
+            if (save_.flags.count(vd.burnedFlag)) continue;
+            ReactionTarget rt;
+            rt.id = vd.id;
+            rt.reaction = "flammable_barrier";
+            rt.part = vd.part;
+            rt.center = vd.center;
+            rt.halfExtents = vd.halfExtents;
+            rt.continuous = false;
+            targets.push_back(rt);
+        }
+    }
+    // G3：室外草地 1m 网格火样区反应目标（风 sway 吹动局部风向、水 wet 浇湿、火 ignite_spread 点燃网格）。
+    if (def.isOutdoor() && envDataReady_) {
+        ReactionTarget rt;
+        rt.id = "Outdoor_GrassField";
+        rt.reaction = "grass";
+        rt.center = glm::vec3(envData_.outdoorGrassCenter.x, envData_.outdoorGrassCenter.y,
+                              terrain_.heightAt(envData_.outdoorGrassCenter.x, envData_.outdoorGrassCenter.y) + 0.5f);
+        rt.halfExtents = glm::vec3(envData_.outdoorGrassRadius, envData_.outdoorGrassRadius, 0.9f);
+        rt.continuous = false;
+        targets.push_back(rt);
+    }
     combat_.loadScene(targets, spawns, combatData_, magicData_, def.ignitables, &ignitableData_);
     syncAiScene(def, spawns);
     syncBossScene(def, spawns);
@@ -1781,6 +1808,50 @@ void GameSession::syncGameplayScene(const SceneDef& def)
     practiceYard_.restoreLearned(hasFlag("practice:fire"), hasFlag("practice:wind"),
                                  hasFlag("practice:water"));
     practiceAllDoneToastShown_ = practiceYard_.allLearned();
+
+    // G3：S3 四层 1m 网格火（干草带 → 干草绳斜跨两岸 → 远端火盆燃料盘），固定种子可复现。
+    beaconFireGrid_.setup(envData_.beaconHayOrigin, envData_.beaconHayGridW, envData_.beaconHayGridH,
+                          FireGridParams::fromEnv(envData_), 20261225u);
+    beaconFireGrid_.setRainExposed(false);
+    const float hayZ = envData_.beaconHayCenter.z;
+    beaconFireGrid_.setHeightSampler([hayZ](float, float) { return hayZ; });
+    beaconFireGrid_.paintFuelCircle(envData_.beaconHayCenter, envData_.beaconHayRadius);
+    beaconFireGrid_.paintFuelSegment(envData_.beaconRopeFrom, envData_.beaconRopeTo,
+                                     envData_.beaconRopeHalfWidth);
+    beaconFireGrid_.paintFuelCircle(envData_.beaconFarBrazier, envData_.beaconFarIgniteRadius);
+    beaconFireGrid_.resetAllToDry();
+    beaconFireEverBurned_ = false;
+    beaconFireOutTimer_ = 0.0f;
+
+    // G3：室外草地 1m 网格火样区（露天可淋雨）。
+    const int ogN = std::max(6, static_cast<int>(std::ceil(envData_.outdoorGrassRadius * 2.0f)) + 2);
+    const float ogHalf = static_cast<float>(ogN) * 0.5f;
+    const float ogZ = terrain_.heightAt(envData_.outdoorGrassCenter.x, envData_.outdoorGrassCenter.y) + 0.04f;
+    outdoorFireGrid_.setup(glm::vec3(envData_.outdoorGrassCenter.x - ogHalf,
+                                     envData_.outdoorGrassCenter.y - ogHalf, ogZ),
+                           ogN, ogN, FireGridParams::fromEnv(envData_), 20261226u);
+    outdoorFireGrid_.setRainExposed(true);
+    outdoorFireGrid_.paintFuelCircle(glm::vec3(envData_.outdoorGrassCenter.x,
+                                               envData_.outdoorGrassCenter.y, ogZ),
+                                     envData_.outdoorGrassRadius * 0.95f);
+    outdoorFireGrid_.resetAllToDry();
+    outdoorFireEverBurned_ = false;
+    outdoorFireOutTimer_ = 0.0f;
+    fireVisualTimer_ = 0.0f;
+    windGustStreamTimer_ = 0.0f;
+    fireLightPositions_.clear();
+
+    burnedVines_.clear();
+    if (def.id == "scene_beacon") {
+        for (const EnvironmentData::VineTargetDef& vd : envData_.beaconVines) {
+            if (save_.flags.count(vd.burnedFlag)) applyBurnedVineVisual(vd, false);
+        }
+    }
+    if (def.id == "scene_windmill" && save_.flags.count("S1:thickVineBurned")) {
+        hiddenParts_.insert("PART_GP_ThickVine_S1");
+        setPartEnabled("PART_GP_ThickVine_S1", false);
+        reactionWorld_.mutableState("S1_thick_vine").thickBurnedLatch = true;
+    }
 }
 
 void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir)
@@ -1892,6 +1963,9 @@ void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin,
         }
     }
 
+    if (vineToastCooldown_ > 0.0f) vineToastCooldown_ = std::max(0.0f, vineToastCooldown_ - dt);
+    tickFireSpread(dt, castOrigin, castDir, windStreamActive);
+
     practiceYard_.tick(dt);
 }
 
@@ -1938,6 +2012,199 @@ void GameSession::handlePracticeReaction(const ReactionEvent& e)
     }
 }
 
+const EnvironmentData::VineTargetDef* GameSession::findBeaconVineDef(const std::string& id) const
+{
+    for (const EnvironmentData::VineTargetDef& vd : envData_.beaconVines)
+        if (vd.id == id) return &vd;
+    return nullptr;
+}
+
+void GameSession::applyBurnedVineVisual(const EnvironmentData::VineTargetDef& vd, bool persist)
+{
+    hiddenParts_.insert(vd.part);
+    setPartEnabled(vd.part, false);
+    if (!vd.overlay.empty()) overlays_.setHidden(vd.overlay, true);
+    burnedVines_.insert(vd.id);
+    if (persist && !vd.burnedFlag.empty()) {
+        save_.flags.insert(vd.burnedFlag);
+        std::string werr;
+        writeSaveAtomic(savePathFs_, save_, werr);
+    }
+}
+
+void GameSession::handleBeaconVineReaction(const EnvironmentData::VineTargetDef& vd, const ReactionEvent& e)
+{
+    if (burnedVines_.count(vd.id) || (!vd.burnedFlag.empty() && save_.flags.count(vd.burnedFlag))) {
+        if (!hiddenParts_.count(vd.part)) applyBurnedVineVisual(vd, false);
+        return;
+    }
+    if (e.action != "burn") return;   // wet 蒸汽与阻燃拦截由 ReactionWorld 处理，其余动作无效果
+    const bool brazierLit = puzzles_.isSolved(vd.brazierPuzzle) &&
+                            extinguishedBraziers_.count(vd.brazierPuzzle) == 0;
+    if (!brazierLit) {
+        if (vineToastCooldown_ <= 0.0f) {
+            vineToastCooldown_ = 2.0f;
+            showToast(texts_.get("toast.vine_needs_brazier"), 2.4f, 1);
+        }
+        return;
+    }
+    applyBurnedVineVisual(vd, true);
+    vfx_.burst(vd.center, glm::vec4(1.0f, 0.5f, 0.14f, 0.95f), 22, 3.0f, 0.28f, VfxTex::Glow, 0.95f);
+    audio_.play(Sfx::HitFire, 0.85f, 1.0f);
+    showToast(texts_.get("toast.vine_burned"), 2.2f, 1);
+}
+
+void GameSession::tickFireSpread(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir,
+                                 bool windStreamActive)
+{
+    if (!(dt > 0.0f)) return;
+
+    // 局部风补给（节流 0.3s）：右键持续风通道沿准星水平吹向刷新阵风；飞行中的基础风弹经过火场也补充阵风。
+    windGustStreamTimer_ = std::max(0.0f, windGustStreamTimer_ - dt);
+    if (windGustStreamTimer_ <= 0.0f) {
+        bool emitted = false;
+        glm::vec2 streamDir(castDir.x, castDir.y);
+        const float sdLen = glm::length(streamDir);
+        if (sdLen > 1.0e-4f) streamDir /= sdLen;
+        if (windStreamActive && sdLen > 1.0e-4f) {
+            glm::vec3 gpos = castOrigin + glm::vec3(streamDir.x, streamDir.y, 0.0f) * 3.5f;
+            float radius = envData_.localGustRadius;
+            if (activeScene_ == "scene_beacon") {
+                const glm::vec3& hc = envData_.beaconHayCenter;
+                if (glm::length(glm::vec2(gpos.x - hc.x, gpos.y - hc.y)) < 16.0f) {
+                    gpos = glm::vec3((hc.x + envData_.beaconFarBrazier.x) * 0.5f,
+                                     (hc.y + envData_.beaconFarBrazier.y) * 0.5f, hc.z);
+                    radius = envData_.beaconWindGustRadius;
+                }
+            }
+            windField_.addWindGust(gpos, streamDir, radius, 0.9f);
+            emitted = true;
+        }
+        if (!emitted) {
+            for (const Projectile& p : combat_.projectiles()) {
+                if (p.element != Element::Wind) continue;
+                if (activeScene_ == "scene_beacon") {
+                    const glm::vec3& hc = envData_.beaconHayCenter;
+                    if (glm::length(glm::vec2(p.pos.x - hc.x, p.pos.y - hc.y)) < 10.0f &&
+                        std::fabs(p.pos.z - hc.z) < 5.5f) {
+                        windField_.addWindGust(p.pos, glm::vec2(p.dir.x, p.dir.y),
+                                               envData_.beaconWindGustRadius, 1.6f);
+                        emitted = true;
+                        break;
+                    }
+                } else if (activeScene_ == world_.outdoorSceneId()) {
+                    if (glm::length(glm::vec2(p.pos.x - envData_.outdoorGrassCenter.x,
+                                              p.pos.y - envData_.outdoorGrassCenter.y)) <
+                        envData_.outdoorGrassRadius + 3.5f) {
+                        windField_.addWindGust(p.pos, glm::vec2(p.dir.x, p.dir.y),
+                                               envData_.beaconWindGustRadius, 1.6f);
+                        emitted = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (emitted) windGustStreamTimer_ = 0.3f;
+    }
+
+    // S3 四层网格火推进：火焰格进入远端火盆范围 → 正规 completeProgress(S3_hay_spread) 发效果与链式开门。
+    if (activeScene_ == "scene_beacon" || beaconFireGrid_.hasBurning()) {
+        beaconFireGrid_.tick(dt, windField_, false);
+    }
+    if (!puzzles_.isSolved("S3_hay_spread")) {
+        if (beaconFireGrid_.hasBurning()) {
+            beaconFireEverBurned_ = true;
+            beaconFireOutTimer_ = 0.0f;
+            const std::vector<FireCellVisual> nearFar =
+                beaconFireGrid_.collectVisuals(envData_.beaconFarBrazier, envData_.beaconFarIgniteRadius, 24);
+            bool reached = false;
+            for (const FireCellVisual& v : nearFar) {
+                if (v.state == FireCellState::Burning) { reached = true; break; }
+            }
+            if (reached) {
+                if (!puzzles_.isSolved("S3_hay_ignite")) {
+                    if (puzzles_.completeProgress("S3_hay_ignite")) applyPuzzleEffects(false);
+                }
+                if (puzzles_.completeProgress("S3_hay_spread")) {
+                    applyPuzzleEffects(false);
+                    beaconFireGrid_.resetAllToDry();
+                    beaconFireEverBurned_ = false;
+                    beaconFireOutTimer_ = 0.0f;
+                    clearNodeStyle("PART_BeaconInt_HayStrip");
+                    syncBeaconPuzzleVisuals();
+                    const glm::vec3 fp = envData_.beaconFarBrazier + glm::vec3(0.0f, 0.0f, 1.2f);
+                    vfx_.burst(fp, glm::vec4(1.0f, 0.55f, 0.16f, 0.98f), 26, 4.0f, 0.32f, VfxTex::Glow, 1.2f);
+                    vfx_.ring(fp, 0.3f, 3.2f, 0.6f, glm::vec4(1.0f, 0.62f, 0.2f, 0.9f));
+                    audio_.play(Sfx::HitFire, 0.9f, 0.9f);
+                    showToast(texts_.get("toast.hay_spread"), 2.8f, 1);
+                }
+            } else {
+                setNodeStyle("PART_BeaconInt_HayStrip", glm::vec3(1.0f, 0.65f, 0.3f), linearFireColor() * 2.0f);
+            }
+        } else if (beaconFireEverBurned_) {
+            beaconFireOutTimer_ += dt;
+            if (beaconFireOutTimer_ >= envData_.beaconRetrySeconds) {
+                beaconFireGrid_.resetAllToDry();
+                beaconFireEverBurned_ = false;
+                beaconFireOutTimer_ = 0.0f;
+                clearNodeStyle("PART_BeaconInt_HayStrip");
+                syncBeaconPuzzleVisuals();
+                showToast(texts_.get("toast.hay_retry"), 3.0f, 1);
+            }
+        }
+    } else if (beaconFireEverBurned_ || beaconFireGrid_.hasBurning()) {
+        // 已解谜后不再保留残余网格火（远端火盆由 S3_hay_spread 视觉持续点亮）。
+        beaconFireGrid_.resetAllToDry();
+        beaconFireEverBurned_ = false;
+        beaconFireOutTimer_ = 0.0f;
+        clearNodeStyle("PART_BeaconInt_HayStrip");
+        syncBeaconPuzzleVisuals();
+    }
+
+    // 室外草地网格火推进：草地随天气露天淋雨（天气系统在 G9 接入 WeatherState 前传 false）。
+    outdoorFireGrid_.tick(dt, windField_, false);
+    if (outdoorFireGrid_.hasBurning()) {
+        outdoorFireEverBurned_ = true;
+        outdoorFireOutTimer_ = 0.0f;
+    } else if (outdoorFireEverBurned_) {
+        outdoorFireOutTimer_ += dt;
+        if (outdoorFireOutTimer_ >= envData_.outdoorGrassRegrowSeconds) {
+            outdoorFireGrid_.resetAllToDry();
+            outdoorFireEverBurned_ = false;
+            outdoorFireOutTimer_ = 0.0f;
+        }
+    }
+
+    // 火焰/烟雾粒子与燃烧簇点光采样（室内外互斥，点光复用 applyFrameState 剩余预算）。
+    fireVisualTimer_ += dt;
+    const bool emitFire = (fireVisualTimer_ >= 0.16f);
+    if (emitFire) fireVisualTimer_ = 0.0f;
+    fireLightPositions_.clear();
+    auto emitGridVisuals = [&](const FireGrid& grid, bool beaconGrid) {
+        if (beaconGrid != (activeScene_ == "scene_beacon")) return;
+        const std::vector<FireCellVisual> vis = grid.collectVisuals(player_.state().pos, 28.0f, 40);
+        int flames = 0;
+        for (const FireCellVisual& v : vis) {
+            if (v.state != FireCellState::Burning) continue;
+            if (fireLightPositions_.size() < 3) {
+                bool farEnough = true;
+                for (const glm::vec3& lp : fireLightPositions_)
+                    if (glm::length(lp - v.pos) < 3.0f) { farEnough = false; break; }
+                if (farEnough) fireLightPositions_.push_back(v.pos + glm::vec3(0.0f, 0.0f, 0.5f));
+            }
+            if (!emitFire || flames >= 14) continue;
+            ++flames;
+            vfx_.burst(v.pos + glm::vec3(0.0f, 0.0f, 0.2f), glm::vec4(1.0f, 0.55f, 0.14f, 0.95f),
+                       2, 1.2f, 0.18f, VfxTex::Glow, 0.55f);
+            if ((flames & 3) == 0)
+                vfx_.burst(v.pos + glm::vec3(0.0f, 0.0f, 0.8f), glm::vec4(0.25f, 0.23f, 0.22f, 0.38f),
+                           1, 0.35f, 0.42f, VfxTex::Smoke, 1.2f);
+        }
+    };
+    emitGridVisuals(beaconFireGrid_, true);
+    emitGridVisuals(outdoorFireGrid_, false);
+}
+
 void GameSession::handleReactionEvent(const ReactionEvent& e)
 {
     if (e.tier == CastTier::Basic) triggerReactionPunch(0.7f);
@@ -1959,13 +2226,29 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
         reactionWorld_.setTargetRules(e.targetId, rr);
 
         glm::vec3 tCenter = player_.state().pos + glm::vec3(0.0f, 0.0f, 1.0f);
-        for (const ReactionTarget& rt : combat_.targets())
-            if (rt.id == e.targetId) { tCenter = rt.center; break; }
+        bool foundTCenter = false;
+        for (const ReactionTarget& rt : combat_.targets()) {
+            if (rt.id == e.targetId) { tCenter = rt.center; foundTCenter = true; break; }
+        }
+        if (!foundTCenter) {
+            if (e.targetId == "S3_hay") {
+                tCenter = envData_.beaconHayCenter;
+            } else if (e.targetId == "Outdoor_GrassField") {
+                tCenter = glm::vec3(envData_.outdoorGrassCenter.x, envData_.outdoorGrassCenter.y,
+                                    terrain_.heightAt(envData_.outdoorGrassCenter.x,
+                                                      envData_.outdoorGrassCenter.y) + 0.5f);
+            } else if (const EnvironmentData::VineTargetDef* tvd = findBeaconVineDef(e.targetId)) {
+                tCenter = tvd->center;
+            }
+        }
         if (e.element == Element::Wind) {
             const glm::vec2 toTarget(tCenter.x - player_.state().pos.x, tCenter.y - player_.state().pos.y);
             const glm::vec2 blowDir = glm::length(toTarget) > 0.1f ? glm::normalize(toTarget)
                                                                    : windField_.baseDirection();
-            windField_.addWindGust(tCenter, blowDir);
+            const bool spreadWind = (e.targetId == "S3_hay" || e.reactionId == "grass");
+            windField_.addWindGust(tCenter, blowDir,
+                                   spreadWind ? envData_.beaconWindGustRadius : -1.0f,
+                                   spreadWind ? envData_.beaconWindGustDuration : -1.0f);
         }
         const WindSample wsample = windField_.sampleAt(tCenter);
         const ReactionDecision rd = reactionWorld_.onReaction(e, wsample.direction);
@@ -2003,6 +2286,51 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
                 }
             }
             return;
+        }
+
+        // G3：S1 厚藤帘强化火烧穿唯一一刻（rd.suppress=false 且 action=burn）→ 永久隐藏 + 禁碰 + flag 落盘。
+        if (e.targetId == "S1_thick_vine" && e.action == "burn" && !save_.flags.count("S1:thickVineBurned")) {
+            const std::string partName = "PART_GP_ThickVine_S1";
+            partTweens_.erase(partName);
+            hiddenParts_.insert(partName);
+            setPartEnabled(partName, false);
+            clearNodeStyle(partName);
+            save_.flags.insert("S1:thickVineBurned");
+            std::string werr;
+            writeSaveAtomic(savePathFs_, save_, werr);
+            vfx_.burst(tCenter, glm::vec4(1.0f, 0.5f, 0.15f, 0.95f), 24, 3.2f, 0.3f, VfxTex::Glow, 1.0f);
+            audio_.play(Sfx::HitFire, 0.9f, 0.95f);
+            showToast(texts_.get("toast.vine_burned"), 2.4f, 1);
+            return;
+        }
+
+        // G3：S3 一至三层藤蔓——必须先点亮本层火盆再火烧（湿阻燃已在上方 rd.suppress 拦截）。
+        if (const EnvironmentData::VineTargetDef* vd = findBeaconVineDef(e.targetId)) {
+            handleBeaconVineReaction(*vd, e);
+            return;
+        }
+
+        // G3：1m 网格火——火点燃 / 水浇湿扑灭（风只通过 WindField 改变局部风向，不直接触发蔓延完成）。
+        if (e.targetId == "S3_hay") {
+            if (e.action == "ignite_spread") {
+                beaconFireGrid_.igniteAt(tCenter, envData_.beaconHayRadius);
+                if (beaconFireGrid_.hasBurning()) {
+                    beaconFireEverBurned_ = true;
+                    beaconFireOutTimer_ = 0.0f;
+                }
+            } else if (e.action == "wet") {
+                beaconFireGrid_.applyWater(tCenter, envData_.beaconHayRadius + 0.6f);
+            }
+        } else if (e.reactionId == "grass" || e.targetId == "Outdoor_GrassField") {
+            if (e.action == "ignite_spread") {
+                outdoorFireGrid_.igniteAt(tCenter, 1.6f);
+                if (outdoorFireGrid_.hasBurning()) {
+                    outdoorFireEverBurned_ = true;
+                    outdoorFireOutTimer_ = 0.0f;
+                }
+            } else if (e.action == "wet") {
+                outdoorFireGrid_.applyWater(tCenter, 2.4f);
+            }
         }
     }
     const std::size_t visualHashBefore = sceneVisualStateHash();
@@ -2175,7 +2503,8 @@ void GameSession::handleReactionEvent(const ReactionEvent& e)
     }
     // 反应后的通用着色 / 提示不得覆盖谜题驱动的火盆 / 灯座 / AshGuard 状态；
     // 仅在谜题可视化状态变化或有通用着色写入时同步，避免持续通道每 tick 全量重刷。
-    if (styleOverride || sceneVisualStateHash() != visualHashBefore) syncSceneVisualState();
+    if (styleOverride || e.action == "light" || e.action == "extinguish" ||
+        sceneVisualStateHash() != visualHashBefore) syncSceneVisualState();
 }
 
 void GameSession::setSaveNotice(const std::string& text)
@@ -3339,6 +3668,24 @@ void GameSession::applyFrameState(FrameState& st) const
     st.angleWatermill = angleWatermill_;
     st.angleVane = angleVane_;
     st.nodeTints = nodeTints_;
+
+    // G3：草地局部风向 / 阵风摆动与室外草地焦化 uniform（无燃烧时 count=0，草地公式除风向随环境风场外保持默认）。
+    {
+        const WindSample ws = windField_.sampleAt(player_.state().pos);
+        if (glm::length(ws.direction) > 1.0e-4f) st.grassWindDir = glm::normalize(ws.direction);
+        st.grassGust = (activeSceneGroup_ == 0 && ws.localGust) ? 0.85f : 0.0f;
+        st.grassCharCount = 0;
+        if (activeSceneGroup_ == 0 && outdoorFireEverBurned_) {
+            const glm::vec3 gc(envData_.outdoorGrassCenter.x, envData_.outdoorGrassCenter.y, 0.0f);
+            const std::vector<FireCellVisual> vis = outdoorFireGrid_.collectVisuals(
+                gc, envData_.outdoorGrassRadius * 1.8f, FrameState::kMaxGrassCharSpots);
+            for (const FireCellVisual& fv : vis) {
+                if (st.grassCharCount >= FrameState::kMaxGrassCharSpots) break;
+                const float kind = (fv.state == FireCellState::Burning) ? 2.0f : 1.0f;
+                st.grassCharSpots[st.grassCharCount++] = glm::vec4(fv.pos.x, fv.pos.y, 0.72f, kind);
+            }
+        }
+    }
     if (scene_) overlays_.apply(scene_->overlayNodes, st.overlayAlpha);
 
     // ---- 世界空间 VFX（PT-06）：VfxSystem 粒子/光束 + 即时绘制的弹体核心 / 蓄力环 / 通道光束 ----
@@ -3661,7 +4008,7 @@ void GameSession::applyFrameState(FrameState& st) const
                     for (const PuzzleDef& pdef : puzzleData_.puzzles()) {
                         if (pdef.scene != activeScene_ || pdef.type != "progress" ||
                             pdef.stepAction != "light" || pdef.steps.empty() ||
-                            !puzzles_.isSolved(pdef.id))
+                            (!puzzles_.isSolved(pdef.id) || extinguishedBraziers_.count(pdef.steps[0]) != 0))
                             continue;
                         const TargetDef* t = findTargetDef(pdef.steps[0]);
                         if (t && !t->flameAnchor.empty() &&
@@ -3692,6 +4039,10 @@ void GameSession::applyFrameState(FrameState& st) const
             }
         }
     }
+    // G3：网格火燃烧簇点光（使用剩余预算，最多 3 簇）。
+    for (const glm::vec3& flp : fireLightPositions_)
+        addPointLight(flp, linearFireColor() * 3.6f, 9.0f, 1.35f);
+
     // P3：燃烧中的环境可燃点点光 —— 仅占剩余槽位（锚点灯 / 火盆优先；满 16 盏时粒子仍显示）。
     {
         const IgnitableRuntime& ig = combat_.ignitables();
@@ -4327,14 +4678,15 @@ void GameSession::syncBeaconPuzzleVisuals()
         if (!t) continue;
         const bool solved = puzzles_.isSolved(p.id);
         if (p.stepAction == "light") {
+            const bool litNow = solved && extinguishedBraziers_.count(p.steps[0]) == 0;
             if (!t->part.empty()) {
-                if (solved)
+                if (litNow)
                     setNodeStyle(t->part, glm::vec3(1.0f, 0.74f, 0.42f), linearFireColor() * 2.6f);
                 else
                     clearNodeStyle(t->part);
             }
             if (!t->auxPart.empty()) {
-                if (solved)
+                if (litNow)
                     setNodeStyle(t->auxPart, glm::vec3(1.0f, 0.78f, 0.45f), linearFireColor() * 3.0f);
                 else
                     clearNodeStyle(t->auxPart);

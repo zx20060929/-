@@ -171,11 +171,11 @@
       "id": "hay_windfire",
       "name": "干草带（风助火势）",
       "actions": {
-        "wind": {"basic": "ignite_downwind", "charged": "ignite_downwind"},
+        "wind": {"basic": "sway", "charged": "sway"},
         "water": {"basic": "wet", "charged": "wet"},
         "fire": {"basic": "ignite_spread", "charged": "ignite_spread"}
       },
-      "notes": "S3 四层组合：火先点燃干草带，风使火顺风沿干草绳蔓延并点燃远端火盆。"
+      "notes": "S3 四层真实组合：火点燃干草带后在 1m 网格上真实蔓延；风只改变局部风向（sway + WindField 阵风），使火顺风沿干草绳烧到对岸火盆；水浇湿阻燃并扑灭燃烧格。"
     },
     {
       "id": "grass",
@@ -185,7 +185,7 @@
         "water": {"basic": "wet", "charged": "wet"},
         "fire": {"basic": "ignite_spread", "charged": "ignite_spread"}
       },
-      "notes": "按 D1 评审，草地 1m 网格概率火蔓延已砍；干草带脚本化燃烧由 combos 中的风+火规则与 M3 谜题配置驱动。"
+      "notes": "已恢复 1m 网格概率火蔓延：火点燃草地可燃格，风魔法改变局部风向驱动顺风蔓延，水浇湿阻燃/扑灭，露天持续雨可灭露天的火，烧后留下焦土并在复原期后重新长草。"
     }
   ],
   "combos": [

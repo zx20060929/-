@@ -49,6 +49,8 @@ uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform int uMode;      // 0 lit, 1 grass, 2 water, 3 seal
 uniform float uTime;
+uniform vec2 uGrassWindDir;
+uniform float uGrassGust;
 uniform int uSkinned;
 uniform int uUseVColor;
 uniform samplerBuffer uJointMat;   // glTF-space skin matrices
@@ -93,7 +95,8 @@ void main()
         float w1 = sin(TAU * (uTime / 4.0) + phase * TAU + 0.45 * wp.x + 0.18 * wp.y);
         float w2 = sin(TAU * (uTime / 8.0) + phase * TAU + 0.27 * wp.x - 0.40 * wp.y);
         float disp = pow(sway, 1.6) * 0.17 * (0.62 * w1 + 0.38 * w2 + 0.16);
-        vec2 wdir = vec2(0.94, 0.34);
+        if (uGrassGust > 0.001) disp *= (1.0 + uGrassGust);
+        vec2 wdir = uGrassWindDir;
         wp += vec3(wdir.x * disp, wdir.y * disp, -0.20 * disp);
     } else if (uMode == 2) {
         // river waves (spec 7.2)
@@ -124,6 +127,8 @@ in vec2 vUV1;
 
 uniform int uMode;
 uniform float uTime;
+uniform int uGrassCharCount;
+uniform vec4 uGrassCharSpots[24];
 uniform sampler2D uTex;
 uniform int uUseTex;
 uniform vec3 uSealColor;
@@ -248,6 +253,21 @@ void main()
         albedo = tex * vColor.rgb;
         N = normalize(N * 0.45 + vec3(0.0, 0.0, 0.75));
         color = shade(albedo, N, vWorld, 0.88);
+        if (uGrassCharCount > 0) {
+            float charAmt = 0.0;
+            float emberAmt = 0.0;
+            for (int ci = 0; ci < 24; ++ci) {
+                if (ci >= uGrassCharCount) break;
+                vec4 cs = uGrassCharSpots[ci];
+                float d = length(vWorld.xy - cs.xy);
+                float r = max(cs.z, 0.05);
+                float fall = 1.0 - smoothstep(r * 0.45, r, d);
+                if (cs.w > 1.5) emberAmt = max(emberAmt, fall);
+                else charAmt = max(charAmt, fall);
+            }
+            color = mix(color, color * vec3(0.16, 0.13, 0.12), charAmt * 0.9);
+            color += vec3(0.85, 0.28, 0.04) * emberAmt * (0.45 + 0.35 * sin(uTime * 9.0 + vWorld.x * 3.0));
+        }
     } else if (uMode == 3) {
         // ---- seal: engine-driven emission (glb has Emission Strength = 0) ----
         color = shade(albedo, N, vWorld, 0.9) * 0.55 + uSealColor * uSealIntensity;
@@ -1046,6 +1066,8 @@ bool SceneRenderer::init(std::string& err)
     mainU_.shadowOn = loc(main, "uShadowOn");       mainU_.lightCount = loc(main, "uLightCount");
     mainU_.lightPos = loc(main, "uLightPos");       mainU_.lightColor = loc(main, "uLightColor");
     mainU_.lightRadius = loc(main, "uLightRadius");
+    mainU_.grassWindDir = loc(main, "uGrassWindDir"); mainU_.grassGust = loc(main, "uGrassGust");
+    mainU_.grassCharCount = loc(main, "uGrassCharCount"); mainU_.grassCharSpots = loc(main, "uGrassCharSpots[0]");
     glProgramUniform1i(main, mainU_.tex, 0);
     glProgramUniform1i(main, mainU_.shadowMap, 1);
     glProgramUniform1i(main, mainU_.jointMat, 2);
@@ -2128,6 +2150,13 @@ void SceneRenderer::drawScenePass(Scene& scene, const FrameState& st, bool shado
     glUniform3fv(mainU_.fogColor, 1, &st.fogColor.x);
     glUniform1f(mainU_.fogDensity, st.fogDensity);
     glUniform1f(mainU_.time, st.time);
+    glUniform2fv(mainU_.grassWindDir, 1, &st.grassWindDir.x);
+    glUniform1f(mainU_.grassGust, st.grassGust);
+    {
+        const int gc = glm::clamp(st.grassCharCount, 0, FrameState::kMaxGrassCharSpots);
+        glUniform1i(mainU_.grassCharCount, gc);
+        if (gc > 0) glUniform4fv(mainU_.grassCharSpots, gc, &st.grassCharSpots[0].x);
+    }
     glUniformMatrix4fv(mainU_.shadowVP, 1, GL_FALSE, &st.shadowVP[0][0]);
     glUniform1i(mainU_.shadowOn, shadowOn ? 1 : 0);
 
@@ -2234,6 +2263,13 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
     glUniform3fv(mainU_.fogColor, 1, &st.fogColor.x);
     glUniform1f(mainU_.fogDensity, st.fogDensity);
     glUniform1f(mainU_.time, st.time);
+    glUniform2fv(mainU_.grassWindDir, 1, &st.grassWindDir.x);
+    glUniform1f(mainU_.grassGust, st.grassGust);
+    {
+        const int gc = glm::clamp(st.grassCharCount, 0, FrameState::kMaxGrassCharSpots);
+        glUniform1i(mainU_.grassCharCount, gc);
+        if (gc > 0) glUniform4fv(mainU_.grassCharSpots, gc, &st.grassCharSpots[0].x);
+    }
     glUniformMatrix4fv(mainU_.shadowVP, 1, GL_FALSE, &st.shadowVP[0][0]);
     glUniform1i(mainU_.shadowOn, shadowOn ? 1 : 0);
     const int lc = glm::clamp(st.lightCount, 0, kMaxPointLights);

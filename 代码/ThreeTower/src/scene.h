@@ -382,7 +382,14 @@ struct FrameState {
     std::vector<ItemVisual> itemVisuals;   // M2 static item visibility / alpha overrides
     std::vector<WaterPlane> waterPlanes;   // M4 procedural water surfaces (empty = none)
 
-    int tideLevel = 1;          // 0..4, bridge rises at level == 2
+    int tideLevel = 1;
+
+    // G3：草地局部风向 / 阵风加强 / 焦化与燃烧格 uniform（默认值严格保持查看器原公式输出不变）。
+    static constexpr int kMaxGrassCharSpots = 24;
+    glm::vec2 grassWindDir{0.94f, 0.34f};
+    float grassGust = 0.0f;
+    int grassCharCount = 0;
+    glm::vec4 grassCharSpots[kMaxGrassCharSpots]{}; // xy 世界坐标，z 半径，w 类型（1 焦土/湿暗，2 燃烧余烬）          // 0..4, bridge rises at level == 2
 
     float angleWindmill = 0.0f; // radians, PART_Blades around world Y (Blender)
     float angleWatermill = 0.0f;// radians, PART_Wheel around world X
@@ -442,6 +449,7 @@ private:
         GLint sunDir = -1, sunColor = -1, skyColor = -1, groundColor = -1;
         GLint shadowMap = -1, shadowVP = -1, shadowOn = -1;
         GLint lightCount = -1, lightPos = -1, lightColor = -1, lightRadius = -1;
+        GLint grassWindDir = -1, grassGust = -1, grassCharCount = -1, grassCharSpots = -1;
     };
     struct SkyUniforms { GLint invViewProj = -1, sunDir = -1, sunColor = -1, skyTop = -1, skyHorizon = -1; };
     struct ShadowUniforms { GLint lightVP = -1, model = -1, skinned = -1, jointMat = -1; };

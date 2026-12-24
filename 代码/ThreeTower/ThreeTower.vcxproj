@@ -191,6 +191,7 @@
     <ClCompile Include="src\game\corrupt_fog.cpp" />
     <ClCompile Include="src\game\village_props.cpp" />
     <ClCompile Include="src\game\selftest_full.cpp" />
+    <ClCompile Include="src\game\reaction_world.cpp" />
     <ClCompile Include="third_party\glad\src\gl.c" />
     <ClCompile Include="third_party\imgui\imgui.cpp" />
     <ClCompile Include="third_party\imgui\imgui_demo.cpp" />

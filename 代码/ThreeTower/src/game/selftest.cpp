@@ -3056,7 +3056,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                   sealed->action(Element::Fire, CastTier::Basic) == "none" &&
                                   sealed->action(Element::Fire, CastTier::Charged) == "light" &&
                                   hayReaction->action(Element::Fire, CastTier::Basic) == "ignite_spread" &&
-                                  hayReaction->action(Element::Wind, CastTier::Basic) == "ignite_downwind";
+                                  hayReaction->action(Element::Wind, CastTier::Basic) == "sway" &&
+                                  hayReaction->action(Element::Wind, CastTier::Charged) == "sway";
         const bool dataM5Ok = capDataOk && ashDataOk && reactionM5Ok && s6Summons == 2 &&
                               pdM5Ok && hasEndFlag(s6End, "boss:S6_captain") &&
                               hasEndFlag(s3End, "boss:S3_ashguard") &&
@@ -3214,7 +3215,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                      fmtv("orb=%.0f idem=%.0f cap=%.0f clean=%.0f", orbFirst ? 1.0 : 0.0,
                           orbTwice ? 1.0 : 0.0, capPurified ? 1.0 : 0.0, cleanPersist ? 1.0 : 0.0));
 
-            // C. S3 谜题链（headless）：逐层火盆 + requires 解锁 + 藤蔓隐藏/碰撞禁用；风助火 + 桥升 3m
+            // C. S3 谜题链（headless）：逐层火盆只点火盆不去藤；藤蔓烧毁与火蔓延到位由 G3 会话/物理驱动
             bool s3BraziersOk = false, s3HayOk = false;
             {
                 PuzzleRuntime pr;
@@ -3241,16 +3242,24 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 pr.drainEffects();
                 s3BraziersOk = orderGate && pr.isSolved("S3_brazier_01") &&
                                pr.isSolved("S3_brazier_02") && pr.isSolved("S3_brazier_03") &&
-                               hideC && hideWall && hideVine && colOff;
+                               hideC && !hideWall && !hideVine && !colOff;
 
-                pr.onReaction("S3_hay", "ignite_downwind", "scene_beacon", false);
+                PuzzleRuntime prReq;
+                prReq.load(pdM5, none);
+                const bool spreadNeedsIgnite = !prReq.completeProgress("S3_hay_spread");
+
+                pr.onReaction("S3_hay", "sway", "scene_beacon", false);
                 const bool windBeforeFire = !pr.isSolved("S3_hay_ignite") &&
                                             !pr.isSolved("S3_hay_spread");
                 pr.drainEffects();
                 pr.onReaction("S3_hay", "ignite_spread", "scene_beacon", false);
                 const bool igniteOk = pr.isSolved("S3_hay_ignite") && !pr.isSolved("S3_hay_spread");
                 pr.drainEffects();
-                pr.onReaction("S3_hay", "ignite_downwind", "scene_beacon", false);
+                const bool windAfterFireOnlySways =
+                    (pr.onReaction("S3_hay", "sway", "scene_beacon", false), true) &&
+                    !pr.isSolved("S3_hay_spread");
+                pr.drainEffects();
+                const bool completedBySpread = pr.completeProgress("S3_hay_spread");
                 const std::vector<PuzzleEffect> evSpread = pr.drainEffects();
                 bool farC = false, farVine = false, wall4 = false, ropeHide = false, bridgeRaise = false;
                 bool chainFlag = false;
@@ -3267,12 +3276,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         bridgeRaise = true;
                     if (e.op == "flag" && e.target == "S3:bridge_open") chainFlag = true;
                 }
-                s3HayOk = windBeforeFire && igniteOk && pr.isSolved("S3_hay_spread") &&
+                s3HayOk = spreadNeedsIgnite && windBeforeFire && igniteOk && windAfterFireOnlySways &&
+                          completedBySpread && pr.isSolved("S3_hay_spread") &&
                           pr.isSolved("S3_path_open") && farC && farVine && wall4 && ropeHide &&
                           bridgeRaise && chainFlag;
             }
-            ch.check(s3BraziersOk, "puzzle: S3 layered braziers require order; hide crystals/vines + PART + COL");
-            ch.check(s3HayOk, "puzzle: S3 hay ignite then wind spread burns rope, lights far bowl, raises bridge + chain");
+            ch.check(s3BraziersOk, "G3 puzzle: S3 layered braziers keep order + hide crystals but do NOT auto-remove vines");
+            ch.check(s3HayOk, "G3 puzzle: S3 wind only sways; completeProgress(S3_hay_spread) needs ignite, burns rope, raises bridge + chain");
 
             const std::filesystem::path s3Path = m5Dir / "s3.json";
             SaveData fresh3 = defaultSave();
@@ -3282,36 +3292,134 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const bool s3Init = s3s.init(assetRoot, s3Path, true, false, 0.0f, 0.0f, gerr4);
             s3s.debugSetActiveScene("scene_beacon");
             s3s.debugRestoreActiveScene();
+
+            // G3 分层两步：未点火盆烧藤被拒；点火盆后藤蔓仍在；浇湿后火盆亮也烧不着；湿过期后火烧藤成功并持久化
+            ReactionEvent vineEv;
+            vineEv.targetId = "S3_vine_01";
+            vineEv.reactionId = "flammable_barrier";
+            vineEv.action = "burn";
+            vineEv.part = "PART_BeaconInt_Vine_01";
+            vineEv.element = Element::Fire;
+            vineEv.tier = CastTier::Basic;
+            s3s.debugHandleReaction(vineEv);
+            const bool vineBeforeBrazierSafe = !s3s.debugPartHidden("PART_BeaconInt_Vine_01");
+            ReactionEvent braz1Ev;
+            braz1Ev.targetId = "S3_brazier_01";
+            braz1Ev.reactionId = "brazier_lamp";
+            braz1Ev.action = "light";
+            braz1Ev.part = "PART_BeaconInt_Brazier_01";
+            braz1Ev.element = Element::Fire;
+            braz1Ev.tier = CastTier::Basic;
+            s3s.debugHandleReaction(braz1Ev);
+            const bool vineStillAfterBrazier = s3s.debugPuzzleSolved("S3_brazier_01") &&
+                                               !s3s.debugPartHidden("PART_BeaconInt_Vine_01");
+            ReactionEvent vineWet = vineEv;
+            vineWet.action = "wet";
+            vineWet.element = Element::Water;
+            s3s.debugHandleReaction(vineWet);
+            s3s.debugHandleReaction(vineEv);
+            const bool wetVineSafe = !s3s.debugPartHidden("PART_BeaconInt_Vine_01");
+            for (int i = 0; i < 85; ++i) s3s.debugTickEnvironment(0.1f);
+            s3s.debugHandleReaction(vineEv);
+            const bool vh1 = s3s.debugPartHidden("PART_BeaconInt_Vine_01");
+            const bool vf1 = s3s.hasFlag("S3:vineBurned1");
+            const bool vo1 = s3s.overlayHidden("OVERLAY_BeaconInt_Vines_Wall_01");
+            const bool vineBurnOk = vh1 && vf1 && vo1;
+            const std::string vineDetail = fmtv("vh=%.0f vf=%.0f vo=%.0f fuel=%.0f",
+                                                vh1 ? 1.0 : 0.0, vf1 ? 1.0 : 0.0, vo1 ? 1.0 : 0.0,
+                                                static_cast<double>(s3s.debugBeaconFuelCells()));
+            GameSession s3VineReload;
+            std::string gerrVr;
+            const bool s3VrInit = s3VineReload.init(assetRoot, s3Path, false, false, 0.0f, 0.0f, gerrVr);
+            s3VineReload.debugSetActiveScene("scene_beacon");
+            s3VineReload.debugRestoreActiveScene();
+            const bool vinePersist = s3VrInit && s3VineReload.debugPartHidden("PART_BeaconInt_Vine_01") &&
+                                     s3VineReload.overlayHidden("OVERLAY_BeaconInt_Vines_Wall_01");
+            ch.check(vineBeforeBrazierSafe && vineStillAfterBrazier && wetVineSafe && vineBurnOk && vinePersist,
+                     "G3 session: S3 vine needs lit brazier, wet blocks fire, burn hides PART/COL+overlay and persists",
+                     fmtv("pre=%.0f keep=%.0f wet=%.0f burn=%.0f persist=%.0f", vineBeforeBrazierSafe ? 1.0 : 0.0,
+                          vineStillAfterBrazier ? 1.0 : 0.0, wetVineSafe ? 1.0 : 0.0,
+                          vineBurnOk ? 1.0 : 0.0, vinePersist ? 1.0 : 0.0) + " " + vineDetail);
+
+            // G3 4 层：风只吹动局部风不直接解谜；火点燃 1m 网格后顺风蔓延到对岸火盆正规解开 spread + chain
+            const std::filesystem::path s3HayPath = m5Dir / "s3_hay_sim.json";
+            writeSaveAtomic(s3HayPath, defaultSave(), werr);
+            GameSession s3h;
+            std::string gerrH;
+            const bool s3hInit = s3h.init(assetRoot, s3HayPath, true, false, 0.0f, 0.0f, gerrH);
+            s3h.debugSetActiveScene("scene_beacon");
+            s3h.debugRestoreActiveScene();
             ReactionEvent hayEv;
             hayEv.targetId = "S3_hay";
             hayEv.reactionId = "hay_windfire";
-            hayEv.action = "ignite_downwind";
+            hayEv.action = "sway";
             hayEv.part = "PART_BeaconInt_HayStrip";
             hayEv.element = Element::Wind;
             hayEv.tier = CastTier::Basic;
-            s3s.debugHandleReaction(hayEv);
-            const bool windGateSession = !s3s.debugPuzzleSolved("S3_hay_spread") &&
-                                         !s3s.debugPartHidden("PART_BeaconInt_HayRope");
+            s3h.debugSetPosition(glm::vec3(7.6f, 7.6f, 32.8f));
+            s3h.debugHandleReaction(hayEv);
+            const bool windGateSession = !s3h.debugPuzzleSolved("S3_hay_spread") &&
+                                         !s3h.debugPuzzleSolved("S3_hay_ignite") &&
+                                         !s3h.debugPartHidden("PART_BeaconInt_HayRope");
             hayEv.action = "ignite_spread";
             hayEv.element = Element::Fire;
-            s3s.debugHandleReaction(hayEv);
-            hayEv.action = "ignite_downwind";
+            s3h.debugHandleReaction(hayEv);
+            const bool igniteBurning = s3h.debugPuzzleSolved("S3_hay_ignite") && s3h.debugBeaconFireBurning() > 0;
+            hayEv.action = "sway";
             hayEv.element = Element::Wind;
-            s3s.debugHandleReaction(hayEv);
+            for (int step = 0; step < 320 && !s3h.debugPuzzleSolved("S3_hay_spread"); ++step) {
+                if (step % 10 == 0) s3h.debugHandleReaction(hayEv);
+                s3h.debugTickEnvironment(0.1f);
+            }
             FrameState fsS3Live;
-            s3s.applyFrameState(fsS3Live);
+            s3h.applyFrameState(fsS3Live);
             bool hiddenVisual = false;
             for (const ItemVisual& iv : fsS3Live.itemVisuals)
                 if (iv.nodeName == "PART_BeaconInt_HayRope" && !iv.visible) hiddenVisual = true;
-            const bool liveOk = s3Init && windGateSession && s3s.debugPuzzleSolved("S3_hay_ignite") &&
-                                s3s.debugPuzzleSolved("S3_hay_spread") &&
-                                s3s.debugPartHidden("PART_BeaconInt_HayRope") &&
-                                s3s.overlayHidden("OVERLAY_BeaconInt_Crystals_Far") && hiddenVisual;
+            const bool liveOk = s3hInit && windGateSession && igniteBurning &&
+                                s3h.debugPuzzleSolved("S3_hay_spread") &&
+                                s3h.debugPartHidden("PART_BeaconInt_HayRope") &&
+                                s3h.overlayHidden("OVERLAY_BeaconInt_Crystals_Far") && hiddenVisual;
+
+            // 防死局：烧着后被水浇灭，自动复原干草燃料，湿阻到期后可再次点燃
+            const std::filesystem::path s3FailPath = m5Dir / "s3_hay_retry.json";
+            writeSaveAtomic(s3FailPath, defaultSave(), werr);
+            GameSession s3f;
+            std::string gerrF;
+            s3f.init(assetRoot, s3FailPath, true, false, 0.0f, 0.0f, gerrF);
+            s3f.debugSetActiveScene("scene_beacon");
+            s3f.debugRestoreActiveScene();
+            ReactionEvent fEv;
+            fEv.targetId = "S3_hay";
+            fEv.reactionId = "hay_windfire";
+            fEv.action = "ignite_spread";
+            fEv.part = "PART_BeaconInt_HayStrip";
+            fEv.element = Element::Fire;
+            fEv.tier = CastTier::Basic;
+            s3f.debugHandleReaction(fEv);
+            const bool fIgnited = s3f.debugBeaconFireBurning() > 0;
+            fEv.action = "wet";
+            fEv.element = Element::Water;
+            s3f.debugHandleReaction(fEv);
+            const bool fDoused = (s3f.debugBeaconFireBurning() == 0);
+            for (int i = 0; i < 90; ++i) s3f.debugTickEnvironment(0.1f);
+            fEv.action = "ignite_spread";
+            fEv.element = Element::Fire;
+            s3f.debugHandleReaction(fEv);
+            const bool fReignite = s3f.debugBeaconFireBurning() > 0 &&
+                                   !s3f.debugPuzzleSolved("S3_hay_spread");
+            ch.check(fIgnited && fDoused && fReignite,
+                     "G3 session: hay grid fire water-doused auto-recovers fuel and can be re-ignited without lock",
+                     fmtv("ign=%.0f douse=%.0f re=%.0f", fIgnited ? 1.0 : 0.0, fDoused ? 1.0 : 0.0,
+                          fReignite ? 1.0 : 0.0));
+
             const std::filesystem::path s3Saved = m5Dir / "s3_solved.json";
             SaveData sd3 = defaultSave();
             for (const char* id : {"S3_brazier_01", "S3_brazier_02", "S3_brazier_03",
                                    "S3_hay_ignite", "S3_hay_spread", "S3_path_open"})
                 sd3.solvedPuzzles.insert(id);
+            for (const char* fl : {"S3:vineBurned1", "S3:vineBurned2", "S3:vineBurned3"})
+                sd3.flags.insert(fl);
             writeSaveAtomic(s3Saved, sd3, werr);
             GameSession s3r;
             std::string gerr5;
@@ -3344,8 +3452,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                     std::fabs(s3r.partValue("PART_BeaconInt_Bridge_Beam") - 1.0f) < 1.0e-4f &&
                                     hiddenVisuals == 4 && s3Styles == 5;
             ch.check(liveOk && restore3Ok,
-                     "session: S3 hay wind gated; solved restore hides PART vines/rope + overlays, bridge=1.0, flames",
-                     fmt("live=%.0f restore=%.0f", liveOk ? 1.0 : 0.0, restore3Ok ? 1.0 : 0.0));
+                     "G3 session: S3 real grid fire spread + wind gust solves hay spread; flags restore vines/rope/bridge",
+                     fmtv("live=%.0f restore=%.0f spread=%.0f rope=%.0f",
+                          liveOk ? 1.0 : 0.0, restore3Ok ? 1.0 : 0.0,
+                          s3h.debugPuzzleSolved("S3_hay_spread") ? 1.0 : 0.0,
+                          s3h.debugPartHidden("PART_BeaconInt_HayRope") ? 1.0 : 0.0));
 
             // D. 真实动态碰撞：S6 门与 S3 藤蔓 / 石桥
             {
@@ -10296,7 +10407,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ch.check(textsLoaded && puzzlesLoaded &&
                      tdG2.has("toast.wet_blocks_fire") && tdG2.has("toast.thick_needs_charged_fire") &&
                      tdG2.has("toast.crate_burn_respawn") && tdG2.has("toast.fog_needs_charged_wind") &&
-                     tdG2.has("toast.practice_all_done"),
+                     tdG2.has("toast.practice_all_done") &&
+                     tdG2.has("toast.vine_needs_brazier") && tdG2.has("toast.vine_burned") &&
+                     tdG2.has("toast.hay_retry") && tdG2.has("toast.hay_wind_hint"),
                  "G2/data: gameplay reaction toast keys present and puzzles load cleanly", eG2);
 
         if (puzzlesLoaded) {

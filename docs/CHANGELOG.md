@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G3 1m 网格火蔓延、局部风向驱动与 S3 两步火盆烧藤/真火蔓延组合谜题
+
+- **1m 网格火蔓延接入会话**：`environment.json` 新增 `beaconFire` / `outdoorGrassFire` 配置；S3 四层沿干草带→斜跨干草绳→远端火盆燃料盘铺设真实燃料格（`FireGrid` Dry/Wet/Burning/Ash、0.5s 概率蔓延、固定种子），村庄南侧草地样区同步铺设可燃网格。火焰格进入远端火盆范围时通过新增的 `PuzzleRuntime::completeProgress` 正规完成 `S3_hay_spread` 并链式触发 `S3_path_open`（发 effects 与升桥 3m）；若中途火灭未烧到，2s 后自动复原干草燃料与提示，永不死局。浇水会浇湿/扑灭网格格。
+- **风魔法局部风向驱动**：`reactions.json` `hay_windfire.wind` 由旧的直接 `ignite_downwind` 改为 `sway`（`grass` notes 同步更新），风只向 `WindField` 注入局部阵风改变蔓延方向（含右键持续风通道与飞行风弹经过火场时节流续风），`WindField` 同权重阵风改为新吹出的优先。草地 shader 新增 `uGrassWindDir`/`uGrassGust` 与 `uGrassCharSpots` 焦化/余烬 uniform（默认值严格保持原公式，查看器 23 图不变）；燃烧区有火焰/烟雾粒子与燃烧簇点光。
+- **S3 1–3 层“先点火盆再火烧藤蔓”两步**：从 `S3_brazier_01..03` 的 effects 移除自动去藤，藤蔓以运行时目标 `S3_vine_01..03` 挂载（不进冻结白名单 `targets.json`）。未点亮本层火盆、火盆被水浇灭或藤蔓处于湿阻期时烧藤被拒并提示；点亮后火烧藤永久隐藏 `PART_BeaconInt_Vine_0x`、禁用碰撞与 `OVERLAY_` 并写 `S3:vineBurnedX` flag 持久化。G2 遗留的 S1 厚藤帘 `S1_thick_vine` 烧穿后也接上永久隐藏禁碰与 `S1:thickVineBurned` 持久化。
+- **配套**：`initGameplayEnvironment()` 从 `bind()` 移到 `init()`（修复无头会话 `envDataReady_` 一直为 false 的问题）；`agent.cpp` `targets` 快照对运行时目标用 `rt.reaction` 填充反应动作；`tools/full_clear.py` 更新为三层烧藤 + 环形 32.8m 地面站位 `(5.2,5.8)` 点火与风吹蔓延流程。
+- **验证**：MSVC/MinGW 双构建通过，各自 `--game-selftest` 0 failure(s)，查看器 `--selftest` 23 图 0 failure(s)；内置 `--agent` 实弹冒烟通过（未点火盆烧藤被拒、三层火盆→火球烧藤实弹全成、火球点燃干草→风魔法把火顺风吹到远端火盆并链式解开 `S3_path_open`），截图已人工看图核查。
+
 ## 2026-12-24 · asset: 独立卡通玩法道具包（Blender 程序化生成 4 个 GLB + manifest + CREDITS）
 
 - 新增 `资源/模型/Gameplay/`：`village_outdoor.glb`（7 栋木筋房与碰撞、6 套五部件 NPC 与笑脸、羊群货车、序章练习场三件套、4 宝箱与心之碎片、路牌旗帜、面粉面包、梯田水位与秧苗、5 个室外可燃点）、`extra_s1_props.glb`（二层厚藤帘与 `COL_PART`）、`extra_s4_wind.glb`（绕石柱导风铜管与进出风锚点）、`extra_s5_water.glb`（副水道阀 B、水位柱、吊桥式副桥与封闭奖励台），附 `manifest.json` 精确枢轴/锚点清单、`CREDITS.md` 原创版权说明与可复现脚本 `scripts/build_gameplay_assets.py`。全部原创代码几何、不触碰冻结 `ThreeTowers` 资产；Blender 5.1 无头构建成功并出 4 张预览图核查布局。尚未接入 C++（G7 接入）。

@@ -650,10 +650,43 @@ class FullClearRunner:
                     break
             assert solved, f"S3 brazier {tid} not lit"
             self.c.wait(0.4)
+        # G3：每层先点火盆再烧藤蔓（火盆不自动去藤；烧毁写入 flag S3:vineBurnedX）
+        for i in range(1, 4):
+            tid = f"S3_vine_0{i}"
+            flag_key = f"S3:vineBurned{i}"
+            fallback = [5.545, 3.2, 4.27 + (i - 1) * 9.0]
+            vine_ok = False
+            for attempt in range(5):
+                o = self.ensure_playing(preserve_ending=True)
+                if flag_key in o.get("progress", {}).get("flags", []):
+                    vine_ok = True
+                    break
+                if o["mode"] != "playing":
+                    continue
+                tmap = {t["id"]: t["center"] for t in o.get("targets", [])}
+                tp = tmap.get(tid, fallback)
+                # 藤蔓位于东侧螺旋踏步旁：从南侧踏步平视 +Y 射火视线无遮挡（西侧会被螺旋梯踏步挡住）
+                offsets = [(0.0, -2.8, -1.07), (-1.4, -2.5, -1.0), (0.8, -2.6, -0.9)]
+                ox, oy, oz = offsets[attempt % len(offsets)]
+                self.tp_point(tp[0] + ox, tp[1] + oy, tp[2] + oz)
+                o = self.ensure_playing(preserve_ending=True)
+                if o["mode"] != "playing":
+                    continue
+                try:
+                    r = self.c.cast("target:" + tid, element="fire", mode="basic", wait=2.5)
+                except AgentError as ex:
+                    if ex.code in ("WRONG_MODE", "DEAD"):
+                        continue
+                    raise
+                vine_ok = flag_key in r.get("progress", {}).get("flags", [])
+                if vine_ok:
+                    self.log(f"  [vine] {tid} burned (brazier lit first)")
+                    break
+            assert vine_ok, f"{tid} not burned after brazier lit"
         # 干草带：火点燃 → 风助燃
         hay_solved = False
         for attempt in range(4):
-            self.tp_point(6.0, 2.0, 32.8)
+            self.tp_point(5.2, 5.8, 32.8)
             o = self.ensure_playing(preserve_ending=True)
             if o["mode"] != "playing":
                 continue
@@ -672,12 +705,19 @@ class FullClearRunner:
                 break
         assert hay_solved, "S3_hay_ignite not solved"
         spread_solved = False
-        for attempt in range(4):
+        for attempt in range(14):
+            o = self.ensure_playing(preserve_ending=True)
+            if o["mode"] != "playing":
+                continue
+            # 站到干草东侧（火场→远端火盆连线反方向），风把球沿火蔓延路径吹向对岸远端火盆
+            self.tp_point(5.2, 5.8, 32.8)
             o = self.ensure_playing(preserve_ending=True)
             if o["mode"] != "playing":
                 continue
             try:
-                r = self.c.cast("target:S3_hay", element="wind", mode="basic", wait=3.0)
+                if attempt % 3 == 0:
+                    self.c.cast("target:S3_hay", element="fire", mode="basic", wait=0.8)
+                r = self.c.cast("target:S3_hay", element="wind", mode="basic", wait=2.2)
             except AgentError as ex:
                 if ex.code in ("WRONG_MODE", "DEAD"):
                     continue

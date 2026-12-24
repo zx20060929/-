@@ -24,6 +24,7 @@
 #include "game/combat_data.h"
 #include "game/corrupt_fog.h"
 #include "game/environment.h"
+#include "game/fire_grid.h"
 #include "game/reaction_world.h"
 #include "game/village_props.h"
 #include "game/input.h"
@@ -131,6 +132,22 @@ public:
     // ---- M3 puzzle / interaction debug + selftest hooks ----
     void debugApplyPuzzleEffect(const PuzzleEffect& e, bool restore = false);
     void debugHandleReaction(const ReactionEvent& e);
+    // G3 自检：无头推进环境与火蔓延 tick（不依赖 combat 通道状态）。
+    void debugTickEnvironment(float dt, glm::vec3 castOrigin = glm::vec3(0.0f), glm::vec3 castDir = glm::vec3(1.0f, 0.0f, 0.0f)) {
+        tickGameplayEnvironment(dt, castOrigin, castDir);
+    }
+    int debugBeaconFireBurning() const { return beaconFireGrid_.burningCount(); }
+    int debugBeaconFuelCells() const {
+        int n = 0;
+        for (int y = 0; y < beaconFireGrid_.height(); ++y)
+            for (int x = 0; x < beaconFireGrid_.width(); ++x)
+                if (beaconFireGrid_.hasFuel(x, y)) ++n;
+        return n;
+    }
+    bool debugBeaconTargetPresent(const std::string& id) const {
+        for (const ReactionTarget& rt : combat_.targets()) if (rt.id == id) return true;
+        return false;
+    }
     void debugSetActiveScene(const std::string& sceneId);
     void debugRestoreActiveScene();
     bool debugPuzzleSolved(const std::string& id) const { return puzzles_.isSolved(id); }
@@ -496,9 +513,26 @@ private:
     std::unordered_set<std::string> extinguishedBraziers_; // 被水浇灭的火盆覆盖显示（含已解序列火盆）
     std::unordered_map<std::string, glm::vec3> practiceTargetCenters_; // 练习目标 id -> 世界中心
 
+    // G3：1m 网格火蔓延（S3 四层干草带→干草绳→远端火盆 + 室外草地样区）与藤蔓两步门控
+    FireGrid beaconFireGrid_;
+    FireGrid outdoorFireGrid_;
+    bool beaconFireEverBurned_ = false;
+    float beaconFireOutTimer_ = 0.0f;
+    bool outdoorFireEverBurned_ = false;
+    float outdoorFireOutTimer_ = 0.0f;
+    float fireVisualTimer_ = 0.0f;
+    float windGustStreamTimer_ = 0.0f;
+    float vineToastCooldown_ = 0.0f;
+    std::unordered_set<std::string> burnedVines_;                  // 当前已烧毁的藤蔓 targetId 缓存
+    std::vector<glm::vec3> fireLightPositions_;                    // 当前燃烧簇点光（上限 3）
+
     void initGameplayEnvironment();
     void syncGameplayScene(const SceneDef& def);
     void tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir);
+    void tickFireSpread(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir, bool windStreamActive);
+    void applyBurnedVineVisual(const EnvironmentData::VineTargetDef& vd, bool persist);
+    void handleBeaconVineReaction(const EnvironmentData::VineTargetDef& vd, const ReactionEvent& e);
+    const EnvironmentData::VineTargetDef* findBeaconVineDef(const std::string& id) const;
     void handlePracticeReaction(const ReactionEvent& e);
     OverlayState overlays_;
     std::vector<NodeTint> nodeTints_;

@@ -920,7 +920,8 @@ struct PlaytestAgentImpl {
                     td = &t;
                     break;
                 }
-            const ReactionDef* rd = td ? s.magicData_.findReaction(td->reaction) : nullptr;
+            const ReactionDef* rd = s.magicData_.findReaction(rt.reaction);
+            (void)td;
             w.beginObject();
             w.writeKeyString("id", rt.id);
             w.writeKeyString("reaction", rt.reaction);

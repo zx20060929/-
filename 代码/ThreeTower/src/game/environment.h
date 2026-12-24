@@ -148,6 +148,43 @@ public:
         float dispelSeconds = 1.5f;
     };
     std::vector<FogZoneDef> fogZones;
+
+    // G3：S3 分层藤蔓目标（运行时装入战斗反应，不进静态 targets.json 冻结锚点白名单）与四层网格火蔓延配置。
+    struct VineTargetDef {
+        std::string id;
+        std::string part;
+        std::string overlay;
+        glm::vec3 center{0.0f};
+        glm::vec3 halfExtents{1.7f, 1.35f, 1.3f};
+        std::string brazierPuzzle;
+        std::string burnedFlag;
+    };
+    std::vector<VineTargetDef> beaconVines = {
+        {"S3_vine_01", "PART_BeaconInt_Vine_01", "OVERLAY_BeaconInt_Vines_Wall_01",
+         {5.545f, 3.2f, 4.27f}, {1.7f, 1.35f, 1.3f}, "S3_brazier_01", "S3:vineBurned1"},
+        {"S3_vine_02", "PART_BeaconInt_Vine_02", "OVERLAY_BeaconInt_Vines_Wall_02",
+         {5.545f, 3.2f, 13.27f}, {1.7f, 1.35f, 1.3f}, "S3_brazier_02", "S3:vineBurned2"},
+        {"S3_vine_03", "PART_BeaconInt_Vine_03", "OVERLAY_BeaconInt_Vines_Wall_03",
+         {5.545f, 3.2f, 22.27f}, {1.7f, 1.35f, 1.3f}, "S3_brazier_03", "S3:vineBurned3"},
+    };
+    glm::vec3 beaconHayOrigin{-7.5f, -1.5f, 32.9f};
+    int beaconHayGridW = 16;
+    int beaconHayGridH = 16;
+    glm::vec3 beaconHayCenter{3.34f, 5.13f, 32.9f};
+    float beaconHayRadius = 2.0f;
+    glm::vec3 beaconRopeFrom{2.2f, 6.0f, 32.9f};
+    glm::vec3 beaconRopeTo{-5.4f, 1.5f, 32.9f};
+    float beaconRopeHalfWidth = 0.95f;
+    glm::vec3 beaconFarBrazier{-5.59f, -0.29f, 32.9f};
+    float beaconFarIgniteRadius = 1.8f;
+    float beaconWindGustRadius = 13.0f;
+    float beaconWindGustDuration = 5.0f;
+    float beaconRetrySeconds = 2.0f;
+
+    // G3：室外一块可真实蔓延/焦化的草地样区（避开房屋、练习场与主路）。
+    glm::vec2 outdoorGrassCenter{-2.0f, -25.0f};
+    float outdoorGrassRadius = 6.0f;
+    float outdoorGrassRegrowSeconds = 14.0f;
 };
 
 struct SkyPalette {

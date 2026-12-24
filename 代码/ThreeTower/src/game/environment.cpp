@@ -110,7 +110,7 @@ WindSample WindField::sampleAt(const glm::vec3& worldPos) const
         const float lifeFrac = std::clamp(g.remaining / std::max(0.1f, g.duration), 0.0f, 1.0f);
         const float fade = std::min(1.0f, lifeFrac * 3.0f); // 末 1/3 渐弱但方向保持
         const float w = g.weight * fade;
-        if (w > bestWeight) {
+        if (w >= bestWeight) {   // 权重相同时新吹出的阵风优先（后添加的 g 覆盖同强度旧阵风方向）
             bestWeight = w;
             bestDir = g.dir;
         }
@@ -649,6 +649,94 @@ bool EnvironmentData::load(const std::filesystem::path& jsonPath, std::string& e
                 }
             fogZones.push_back(def);
         }
+    }
+
+    auto readVec3Field = [](const json::Value& obj, const char* key, glm::vec3& out) -> bool {
+        const json::Value* v = obj.find(key);
+        if (!v) return true;
+        if (!v->isArray() || v->array.size() != 3) return false;
+        for (int k = 0; k < 3; ++k) {
+            if (!v->array[static_cast<size_t>(k)].isNumber()) return false;
+            out[k] = static_cast<float>(v->array[static_cast<size_t>(k)].number);
+        }
+        return true;
+    };
+
+    if (const json::Value* bf = root.find("beaconFire")) {
+        if (!bf->isObject() || !readVec3Field(*bf, "gridOrigin", beaconHayOrigin) ||
+            !readVec3Field(*bf, "hayCenter", beaconHayCenter) ||
+            !readVec3Field(*bf, "ropeFrom", beaconRopeFrom) ||
+            !readVec3Field(*bf, "ropeTo", beaconRopeTo) ||
+            !readVec3Field(*bf, "farBrazier", beaconFarBrazier)) {
+            error = ctx + ": beaconFire vec3 fields must be [x,y,z]";
+            return false;
+        }
+        beaconHayGridW = static_cast<int>(readNum(*bf, "gridWidth", static_cast<float>(beaconHayGridW)));
+        beaconHayGridH = static_cast<int>(readNum(*bf, "gridHeight", static_cast<float>(beaconHayGridH)));
+        beaconHayRadius = readNum(*bf, "hayRadius", beaconHayRadius);
+        beaconRopeHalfWidth = readNum(*bf, "ropeHalfWidth", beaconRopeHalfWidth);
+        beaconFarIgniteRadius = readNum(*bf, "farIgniteRadius", beaconFarIgniteRadius);
+        beaconWindGustRadius = readNum(*bf, "windGustRadius", beaconWindGustRadius);
+        beaconWindGustDuration = readNum(*bf, "windGustDuration", beaconWindGustDuration);
+        beaconRetrySeconds = readNum(*bf, "retrySeconds", beaconRetrySeconds);
+        if (beaconHayGridW < 4 || beaconHayGridH < 4 || beaconHayRadius <= 0.3f ||
+            beaconRopeHalfWidth <= 0.2f || beaconFarIgniteRadius <= 0.3f || beaconWindGustRadius < 4.0f ||
+            beaconWindGustDuration <= 0.2f || beaconRetrySeconds <= 0.2f) {
+            error = ctx + ": beaconFire numeric ranges invalid";
+            return false;
+        }
+    }
+    if (const json::Value* og = root.find("outdoorGrassFire")) {
+        if (!og->isObject()) {
+            error = ctx + ": outdoorGrassFire must be an object";
+            return false;
+        }
+        if (const json::Value* c = og->find("center")) {
+            if (!c->isArray() || (c->array.size() != 2 && c->array.size() != 3)) {
+                error = ctx + ": outdoorGrassFire.center must be [x,y] or [x,y,z]";
+                return false;
+            }
+            outdoorGrassCenter.x = static_cast<float>(c->array[0].number);
+            outdoorGrassCenter.y = static_cast<float>(c->array[1].number);
+        }
+        outdoorGrassRadius = readNum(*og, "radius", outdoorGrassRadius);
+        outdoorGrassRegrowSeconds = readNum(*og, "regrowSeconds", outdoorGrassRegrowSeconds);
+        if (outdoorGrassRadius < 1.0f || outdoorGrassRegrowSeconds <= 1.0f) {
+            error = ctx + ": outdoorGrassFire radius/regrowSeconds invalid";
+            return false;
+        }
+    }
+    if (const json::Value* bv = root.find("beaconVines")) {
+        if (!bv->isArray()) {
+            error = ctx + ": beaconVines must be an array";
+            return false;
+        }
+        std::vector<VineTargetDef> parsed;
+        for (const json::Value& v : bv->array) {
+            VineTargetDef d;
+            const json::Value* idv = v.find("id");
+            const json::Value* pv = v.find("part");
+            const json::Value* ov = v.find("overlay");
+            const json::Value* bpv = v.find("brazierPuzzle");
+            const json::Value* fv = v.find("burnedFlag");
+            if (!v.isObject() || !idv || !idv->isString() || !pv || !pv->isString() ||
+                !ov || !ov->isString() || !bpv || !bpv->isString() || !fv || !fv->isString() ||
+                !readVec3Field(v, "center", d.center) || !readVec3Field(v, "halfExtents", d.halfExtents)) {
+                error = ctx + ": beaconVines item fields invalid";
+                return false;
+            }
+            d.id = idv->string;
+            d.part = pv->string;
+            d.overlay = ov->string;
+            d.brazierPuzzle = bpv->string;
+            d.burnedFlag = fv->string;
+            if (d.id.empty() || d.part.empty() || d.burnedFlag.empty()) {
+                error = ctx + ": beaconVines id/part/burnedFlag must be non-empty";
+                return false;
+            }
+            parsed.push_back(d);
+        }
+        beaconVines = parsed;
     }
     return true;
 }
