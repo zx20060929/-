@@ -3,6 +3,19 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · asset: 村庄房屋 / 道具 / 作物 / 环境点缀改用 majo-no-tabitabi CC0 资产
+
+- 新增 `资源/模型/Gameplay/third_party/majo/`（21 个 CC0 模型 + `SOURCES.json` 逐项记录作者 / 许可 / 原始来源 URL，约 1.8 MB）：经 `scripts/sync_majo_assets.py` 从 majo-no-tabitabi 仓库 `assets/models` 同步，全部 CC0（Quaternius / Kay Lousberg–KayKit）。
+- 新增 `scripts/majo_lib.py`（Blender 导入助手）：烘焙节点变换并合并为单对象、按高度 / footprint 归一化、`recolor` 兼容纯色材质（Principled Base Color）与顶点色材质（Mix 常量色 B）、`scatter` 批量复制合并、解析冻结 `terrain_preview.glb` 顶点色生成沙色道路 1m 栅格掩膜。
+- `scripts/build_gameplay_assets.py` 的 `build_village_outdoor()`：
+  - 7 栋房屋换为 `bld_house_fantasy` ×5 / `bld_mill_house` ×2（含静态风车叶片），按原设计换屋顶色（红 / 蓝 / 绿 / 金），缩放到 footprint 5.5 m；`COL_GP_House_0N` 按模型实际尺寸重建，门锚点沿用契约；
+  - 新增水井 `GP_Well`（村中心）、集市摊位 `GP_MarketStand`（商人旁）、木栅栏 `GP_Fence_01..08`（梯田北侧，无碰撞），各带对应 COL；
+  - 可燃物换为 `prop_barrel_large` / `prop_cart` / `prop_hay_sheaf` 草垛，商队货车换为 `prop_cart` + `prop_crate_large`（合并为 `GP_Caravan_Cart`，节点名与 COL 不变）；
+  - 梯田干 / 绿秧苗换为 `plant_wheat_1`（染麦黄）与 `plant_rice_1` 各 20 株；
+  - 环境点缀 35 件 `GP_Tree_*` / `GP_Bush_*` / `GP_Rock_*`（固定种子，避开道路 3m、坡度 > 18°、房屋 / 交互点 / 梯田 / 练习场与六座建筑堡垒 16–18m 排除区，无碰撞）。
+- `CREDITS.md` 由脚本重新生成：列出第三方 CC0 模型作者与来源（不再声明“未使用第三方资产”）。
+- **验证**：Blender 5.1 重建四个包（`[decor] placed=35/35`）；`--game-selftest` 0 failure(s)（含 BFS 可达性与贴地高度断言）；`--shot` 实机截图核对村庄全景 / 近景 / 梯田 / 可燃道具显色与新模型正确。
+
 ## 2026-12-24 · fix: 引擎读取 glTF 材质色并支持贴图 alpha 与多贴图图集
 
 - **根因修复**：独立玩法道具包（`资源/模型/Gameplay/*.glb`）的颜色写在材质 `baseColorFactor` 里、没有 `COLOR_0` 顶点色，而引擎此前只看顶点色，导致村庄房屋 / 村民 / 宝箱等整片纯白。

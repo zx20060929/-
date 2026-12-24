@@ -20,6 +20,7 @@
 import json
 import math
 import os
+import random
 import struct
 import tempfile
 import zlib
@@ -28,6 +29,10 @@ from pathlib import Path
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
+
+import sys as _sys
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+import majo_lib   # noqa: E402  majo-no-tabitabi CC0 静态模型导入助手（third_party/majo/）
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 OUT_DIR = REPO_ROOT / "资源" / "模型" / "Gameplay"
@@ -510,35 +515,41 @@ def build_chest(idx, cx, cy, yaw):
     }
 
 
+# majo 房屋模型正面朝局部 +Y（旧程序化房屋朝 -Y），额外旋转 180° 让门朝村中心。
+HOUSE_MODEL_YAW = math.pi
+
+
 def build_village_outdoor():
     clear_scene()
     npcs = {}
 
     # ---- 7 栋卡通房屋（互不重叠，不覆盖练习场与塔身） ----
+    # 视觉模型改为 majo-no-tabitabi CC0 的 bld_house_fantasy（木筋小屋）/ bld_mill_house（带风车叶片的磨坊屋），
+    # 每个实例按原设计换屋顶色；节点名、碰撞盒契约与门锚点位置沿用原脚本。
     house_specs = [
-        (-15.0, -6.0, "plaster", "roof_red", "House_01"),
-        (15.0, -13.0, "plaster_warm", "roof_red", "House_02"),
-        (18.0, 10.0, "plaster", "roof_blue", "House_03"),
-        (-17.0, -15.0, "plaster_warm", "roof_green", "House_04"),
-        (-6.0, 17.5, "plaster", "roof_gold", "House_05"),
-        (4.5, 19.5, "plaster_warm", "roof_red", "House_06"),
-        (-20.0, 7.5, "plaster", "roof_blue", "House_07"),
+        (-15.0, -6.0, "bld_house_fantasy", "roof_red", "House_01"),
+        (15.0, -13.0, "bld_house_fantasy", "roof_red", "House_02"),
+        (18.0, 10.0, "bld_mill_house", "roof_blue", "House_03"),
+        (-17.0, -15.0, "bld_house_fantasy", "roof_green", "House_04"),
+        (-6.0, 17.5, "bld_mill_house", "roof_gold", "House_05"),
+        (4.5, 19.5, "bld_house_fantasy", "roof_red", "House_06"),
+        (-20.0, 7.5, "bld_house_fantasy", "roof_blue", "House_07"),
     ]
     houses_manifest = []
-    for (hx, hy, wall, roof, hname) in house_specs:
-        b = MeshBuilder()
-        foot_c, door_c = build_house(b, hx, hy, 0.0, wall, roof)
-        # 门朝向村中心：local -Y 经 Rz(yaw) 变为 (sin yaw, -cos yaw) = (dx, dy) -> yaw = atan2(dx, -dy)
+    for (hx, hy, model, roof, hname) in house_specs:
+        # 门朝向村中心：局部 -Y 经 Rz(yaw) 变为 (sin yaw, -cos yaw) = (dx, dy) -> yaw = atan2(dx, -dy)
         dx, dy = -hx, -hy
         yaw = math.atan2(dx, -dy)
-        # 上面对象已按 yaw=0 建好 -> 不旋转重建以免复杂化：直接绕 (hx,hy) 旋转上面刚生成的对象顶点和碰撞
-        obj = b.build("GP_" + hname)
-        M = Matrix.Translation((hx, hy, 0)) @ Matrix.Rotation(yaw, 4, 'Z') @ Matrix.Translation((-hx, -hy, 0))
-        obj.data.transform(M)
-        # 碰撞盒也按相同 yaw 生成（local_box 旋转与矩阵旋转一致）
-        zc_min = HS.min_height_rect(hx, hy, 3.2, 3.2) - 0.25
-        add_col_box((hx, hy, zc_min + 1.65), (5.2, 5.2, 3.4), hname, yaw)
-        add_anchor(f"ANCHOR_GP_{hname}_Door", (hx + math.sin(yaw) * -3.4, hy - math.cos(yaw) * -3.4, door_c[2]))
+        ground_z = HS.min_height_rect(hx, hy, 2.4, 2.4) - 0.15
+        # majo 房屋的正面朝局部 +Y（与旧程序化房屋的 -Y 相反），额外转 180° 让门朝村中心
+        _obj, (sx, sy, sz) = majo_lib.make_majo_object(
+            model, hx, hy, ground_z, yaw=yaw + HOUSE_MODEL_YAW, max_footprint=5.5,
+            recolor_map={"RoofTiles": PALETTE_HEX[roof]}, name="GP_" + hname)
+        # 碰撞盒与门锚点：水平尺寸取自缩放后的模型包围盒（+0.25m 余量），高度保持 3.4m
+        add_col_box((hx, hy, ground_z + 1.7), (sx + 0.25, sy + 0.25, 3.4), hname, yaw)
+        front = max(sx, sy) * 0.5 + 0.6
+        add_anchor(f"ANCHOR_GP_{hname}_Door",
+                   (hx - math.sin(yaw) * front, hy + math.cos(yaw) * front, ground_z))
         houses_manifest.append({"id": hname, "node": "GP_" + hname, "center": [hx, hy], "yaw": round(yaw, 4)})
 
     # ---- NPC 6 位（前 4 为设计主要 NPC，后 2 烽火解放后随牧人商队出现） ----
@@ -570,15 +581,15 @@ def build_village_outdoor():
         b.build(f"GP_Sheep_0{i}")
 
     cart_pos = (12.2, 9.8, HS.height_at(12.2, 9.8))
-    b = MeshBuilder()
     cx, cy, cz = cart_pos
-    b.box((cx, cy, cz + 0.65), (1.8, 1.1, 0.45), "wood")
-    b.cyl((cx - 0.5, cy - 0.65, cz + 0.45), (cx - 0.5, cy + 0.65, cz + 0.45), 0.45, 0.45, "wood_dark", 14)
-    b.cyl((cx + 0.5, cy - 0.65, cz + 0.45), (cx + 0.5, cy + 0.65, cz + 0.45), 0.45, 0.45, "wood_dark", 14)
-    b.sphere((cx - 0.4, cy, cz + 1.05), 0.35, "flour")
-    b.sphere((cx + 0.35, cy + 0.1, cz + 1.02), 0.32, "straw")
-    b.box((cx + 1.35, cy, cz + 0.55), (0.9, 0.15, 0.12), "wood_dark")
-    b.build("GP_Caravan_Cart")
+    # 商队货车：majo CC0 精修小车（长轴转 90° 对齐 2.1m 碰撞盒）+ 两只货箱，合并为单节点 GP_Caravan_Cart
+    cart_parts = []
+    cart_obj, _cc = majo_lib.make_majo_object("prop_cart", cx, cy, cz, yaw=math.pi * 0.5, max_footprint=2.2)
+    cart_parts.append(cart_obj)
+    for (ox, oy, oyaw, oh) in ((cx - 0.42, cy, 0.25, 0.72), (cx + 0.42, cy + 0.04, 1.05, 0.62)):
+        crate_obj, _cr = majo_lib.make_majo_object("prop_crate_large", ox, oy, cz + 0.88, yaw=oyaw, height=oh)
+        cart_parts.append(crate_obj)
+    majo_lib.join_objects(cart_parts, "GP_Caravan_Cart")
     add_col_box((cx, cy, cz + 0.7), (2.1, 1.4, 1.4), "GP_Caravan_Cart")
 
     # ---- 序章练习场三件套（位置与 session.cpp syncCombatScene 默认偏移一致） ----
@@ -701,16 +712,19 @@ def build_village_outdoor():
 
         dry_name = f"GP_Seedling_Dry_0{idx}"
         green_name = f"GP_Seedling_Green_0{idx}"
-        bd = MeshBuilder()
-        bg = MeshBuilder()
-        for ix in range(6):
-            for iy in range(3):
-                px = tx - 1.95 + ix * 0.78
-                py = ty - 0.95 + iy * 0.95
-                bd.cyl((px, py, soil_top + 0.04), (px + 0.04, py, soil_top + 0.34), 0.045, 0.02, "seedling_dry", 6)
-                bg.cyl((px, py, soil_top + 0.18), (px + 0.06, py, soil_top + 0.52), 0.055, 0.025, "seedling_green", 6)
-        bd.build(dry_name)
-        bg.build(green_name)
+        # 干苗：majo CC0 小麦（leaves 染成麦秆黄）；绿苗：majo CC0 水稻（保持原绿）
+        dry_spots = []
+        green_spots = []
+        for ix in range(5):
+            for iy in range(4):
+                px = tx - 1.75 + ix * 0.88
+                py = ty - 1.05 + iy * 0.7
+                yaw = 0.7 * ix + 0.4 * iy
+                dry_spots.append((px, py, soil_top, yaw))
+                green_spots.append((px + 0.22, py + 0.08, soil_top, yaw + 1.1))
+        majo_lib.scatter("plant_wheat_1", dry_spots, dry_name, height=0.8,
+                         recolor_map={"leaves": (0.82, 0.63, 0.26, 1.0)})
+        majo_lib.scatter("plant_rice_1", green_spots, green_name, height=0.85)
         terrace_dry_nodes.append(dry_name)
         terrace_green_nodes.append(green_name)
         add_anchor(f"ANCHOR_GP_Terrace_0{idx}", (tx, ty, soil_top))
@@ -726,20 +740,16 @@ def build_village_outdoor():
     outdoor_ignitables = []
     for i, (kind, px, py, rad) in enumerate(ign_specs, start=1):
         pz = HS.height_at(px, py)
-        b = MeshBuilder()
         if kind == "barrel":
-            b.cyl((px, py, pz), (px, py, pz + 1.1), 0.48, 0.48, "wood", 14)
-            b.cyl((px, py, pz + 0.12), (px, py, pz + 0.22), 0.51, 0.51, "iron", 14)
-            b.cyl((px, py, pz + 0.88), (px, py, pz + 0.98), 0.51, 0.51, "iron", 14)
+            majo_lib.make_majo_object("prop_barrel_large", px, py, pz, yaw=0.35 * i, height=1.1,
+                                      name=f"GP_IgnOutdoor_0{i}")
         elif kind == "cart":
-            b.box((px, py, pz + 0.62), (1.9, 1.15, 0.45), "wood")
-            b.cyl((px - 0.55, py - 0.68, pz + 0.45), (px - 0.55, py + 0.68, pz + 0.45), 0.44, 0.44, "wood_dark", 14)
-            b.cyl((px + 0.55, py - 0.68, pz + 0.45), (px + 0.55, py + 0.68, pz + 0.45), 0.44, 0.44, "wood_dark", 14)
-            b.box((px, py, pz + 0.95), (1.5, 0.85, 0.35), "straw")
+            majo_lib.make_majo_object("prop_cart", px, py, pz, yaw=1.3, max_footprint=2.0,
+                                      name=f"GP_IgnOutdoor_0{i}")
         else:
-            b.sphere((px, py, pz + 0.8), rad * 0.78, "straw", scale=(1.15, 1.05, 1.05))
-            b.sphere((px, py, pz + 1.35), rad * 0.5, "wheat", scale=(1.1, 1.0, 0.8))
-        b.build(f"GP_IgnOutdoor_0{i}")
+            majo_lib.scatter("prop_hay_sheaf",
+                             [(px, py, pz, 0.2), (px + 0.34, py + 0.22, pz, 1.4), (px - 0.3, py + 0.28, pz, 2.6)],
+                             f"GP_IgnOutdoor_0{i}", height=1.15)
         add_col_box((px, py, pz + 0.6), (rad * 1.3, rad * 1.3, 1.2), f"GP_IgnOutdoor_0{i}")
         outdoor_ignitables.append({
             "id": f"out_ign_prop_{i:02d}",
@@ -748,6 +758,102 @@ def build_village_outdoor():
             "radius": rad,
             "node": f"GP_IgnOutdoor_0{i}",
         })
+
+    # ---- 村庄新景：水井 / 集市摊位 / 木栅栏（majo CC0 静态件，无玩法依赖） ----
+    well_x, well_y = 2.2, 1.2
+    well_z = HS.height_at(well_x, well_y)
+    majo_lib.make_majo_object("bld_well_roofed", well_x, well_y, well_z, yaw=0.4, height=2.0, name="GP_Well")
+    add_col_box((well_x, well_y, well_z + 0.6), (1.5, 1.5, 1.2), "GP_Well")
+
+    stand_x, stand_y = 12.8, 13.0
+    stand_z = HS.height_at(stand_x, stand_y)
+    _sobj, (ssx, ssy, ssz) = majo_lib.make_majo_object(
+        "bld_market_stand", stand_x, stand_y, stand_z, yaw=-0.6, height=2.6, name="GP_MarketStand")
+    add_col_box((stand_x, stand_y, stand_z + 1.2), (ssx + 0.2, ssy + 0.2, 2.4), "GP_MarketStand")
+
+    fence_spots = [(-21.5, -22.0, 0.35), (-17.0, -21.5, 0.25), (-12.5, -22.5, 0.2), (-8.0, -23.8, 0.15),
+                   (-25.5, -16.5, 1.25), (-24.5, -20.5, 1.05), (-3.0, -21.0, -0.12), (1.4, -19.8, -0.2)]
+    for i, (fxp, fyp, fyaw) in enumerate(fence_spots, start=1):
+        fz = HS.height_at(fxp, fyp)
+        majo_lib.make_majo_object("bld_fence_picket", fxp, fyp, fz, yaw=fyaw, max_footprint=3.4,
+                                  name=f"GP_Fence_{i:02d}")
+
+    # ---- 村庄外围环境点缀（树 / 灌木 / 石头，无碰撞；避开沙路、坡地、建筑与交互点） ----
+    road_cells = majo_lib.load_road_cells()
+
+    def slope_deg(px, py, step=1.5):
+        h0 = HS.height_at(px, py)
+        worst = 0.0
+        for ddx, ddy in ((step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)):
+            worst = max(worst, abs(HS.height_at(px + ddx, py + ddy) - h0) / step)
+        return math.degrees(math.atan(worst))
+
+    excl = []
+    def ex(px, py, r):
+        excl.append((px, py, r))
+    for (hx, hy, _m, _r, _n) in house_specs:
+        ex(hx, hy, 5.5)
+    for nd in npcs.values():
+        ex(nd["foot"][0], nd["foot"][1], 2.5)
+    for (_ci, cxx, cyy, _cyaw) in chest_specs:
+        ex(cxx, cyy, 3.0)
+    for (_k, pgx, pgy, _r) in ign_specs:
+        ex(pgx, pgy, 3.2)
+    for (pfx, pfy) in ((6.0, -10.0), (13.0, -5.0), (17.0, 2.0)):   # 练习场三件套
+        ex(pfx, pfy, 4.5)
+    for (tx, ty) in terrace_specs:
+        ex(tx, ty, 5.5)
+    for (sgx, sgy, _syaw) in sign_specs:
+        ex(sgx, sgy, 1.8)
+    for (fgx, fgy) in flag_spots:
+        ex(fgx, fgy, 1.8)
+    ex(-1.8, -6.8, 2.5)                     # 面粉面包摊
+    ex(well_x, well_y, 3.0)
+    ex(stand_x, stand_y, 4.0)
+    for (fxp, fyp, _fy) in fence_spots:
+        ex(fxp, fyp, 2.5)
+    ex(12.2, 9.8, 3.5)                      # 商队货车
+    for (shx, shy) in ((-10.8, 9.6), (-11.8, 7.8), (-9.2, 10.4)):
+        ex(shx, shy, 2.5)
+    for (bx, by, br) in ((-45.0, 25.0, 18.0), (32.0, -14.0, 16.0), (20.0, 115.0, 14.0),
+                         (-110.0, 80.0, 16.0), (78.0, -98.0, 16.0), (55.0, 95.0, 16.0)):
+        ex(bx, by, br)                      # 三座建筑与三座堡垒
+
+    rng = random.Random(20261224)
+    decor_kinds = (["tree_broadleaf_1"] * 11 + ["tree_broadleaf_3"] * 3 + ["tree_pine_1"] * 4 +
+                   ["plant_bush_1"] * 6 + ["plant_bush_3"] * 4 +
+                   ["rock_boulder_3"] * 3 + ["rock_moss_1"] * 2 + ["rock_boulder_1"] * 2)
+    chosen = []
+    attempts = 0
+    while len(chosen) < len(decor_kinds) and attempts < 4000:
+        attempts += 1
+        dx_, dy_ = rng.uniform(-55.0, 55.0), rng.uniform(-55.0, 55.0)
+        dist = math.hypot(dx_, dy_)
+        if dist < 14.0 or dist > 52.0:
+            continue
+        if majo_lib.near_road(road_cells, dx_, dy_, 2):
+            continue
+        if slope_deg(dx_, dy_) > 18.0:
+            continue
+        if any(math.hypot(dx_ - ex_, dy_ - ey_) < er for (ex_, ey_, er) in excl):
+            continue
+        if any(math.hypot(dx_ - cx_, dy_ - cy_) < 3.6 for (cx_, cy_) in chosen):
+            continue
+        chosen.append((dx_, dy_))
+    print(f"[decor] candidates attempts={attempts} placed={len(chosen)}/{len(decor_kinds)}")
+    assert len(chosen) >= 25, f"only {len(chosen)} decor spots"
+    counts = {"GP_Tree": 0, "GP_Bush": 0, "GP_Rock": 0}
+    for (dx_, dy_), kind in zip(chosen, decor_kinds):
+        dz_ = HS.height_at(dx_, dy_) - 0.05
+        yaw_ = rng.uniform(0.0, math.tau)
+        if kind.startswith("tree_"):
+            prefix, sc = "GP_Tree", rng.uniform(0.85, 1.1)
+        elif kind.startswith("plant_bush"):
+            prefix, sc = "GP_Bush", rng.uniform(0.9, 1.2)
+        else:
+            prefix, sc = "GP_Rock", rng.uniform(0.8, 1.3)
+        counts[prefix] += 1
+        majo_lib.make_majo_object(kind, dx_, dy_, dz_, yaw=yaw_, scale=sc, name=f"{prefix}_{counts[prefix]:02d}")
 
     path = OUT_DIR / "village_outdoor.glb"
     export_glb(path)
@@ -1076,8 +1182,8 @@ def main():
 
 ## 来源与生成方式
 
-- 本目录全部 `.glb`（`village_outdoor.glb`、`extra_s1_props.glb`、`extra_s4_wind.glb`、`extra_s5_water.glb`）均由本项目原创脚本 `scripts/build_gameplay_assets.py` 在 **Blender 5.1** 中程序化构建生成。
-- 所有模型、配色材质、碰撞盒（`COL_`）与锚点（`ANCHOR_`）均为本项目代码原创几何体，未使用任何第三方模型、贴图或受限制资产，无外部版权许可负担（CC0 / 项目自有原创资产，可自由用于课程设计与展示）。
+- 本目录全部 `.glb`（`village_outdoor.glb`、`extra_s1_props.glb`、`extra_s4_wind.glb`、`extra_s5_water.glb`）由本项目脚本 `scripts/build_gameplay_assets.py` 在 **Blender 5.1** 中构建生成；碰撞盒（`COL_`）、锚点（`ANCHOR_`）、练习场 / 宝箱 / 路牌 / 旗帜 / 梯田台面等几何为本项目原创。
+- 村庄房屋、水井、摊位、栅栏、可燃道具、商队货车、梯田作物、外围环境点缀使用 `third_party/majo/` 下的第三方 **CC0** 模型（来自 majo-no-tabitabi 仓库 `assets/models`，经 `scripts/sync_majo_assets.py` 复制、`scripts/majo_lib.py` 导入并重着色）；逐项作者 / 许可证 / 原始来源 URL 见 `third_party/majo/SOURCES.json`。
 - 构建命令：
 
 ```powershell
@@ -1085,12 +1191,22 @@ def main():
   --python "资源/模型/Gameplay/scripts/build_gameplay_assets.py"
 ```
 
+## 第三方 CC0 模型（经 majo-no-tabitabi 取得）
+
+| 作者 | 模型 |
+|---|---|
+| Quaternius（poly.pizza / quaternius.com） | `bld_house_fantasy`、`bld_mill_house`、`bld_well_roofed`、`bld_market_stand`、`bld_fence_picket`、`prop_cart`、`prop_hay_sheaf`、`plant_wheat_1`、`plant_wheat_2`、`plant_rice_1`、`rock_moss_1`、`ani_sheep` |
+| Kay Lousberg（KayKit，kaylousberg.itch.io） | `prop_barrel_large`、`prop_crate_large`、`tree_broadleaf_1`、`tree_broadleaf_3`、`tree_pine_1`、`plant_bush_1`、`plant_bush_3`、`rock_boulder_1`、`rock_boulder_3` |
+
+以上全部为 **CC0 1.0**（无署名要求，此处列出来源以备查）。
+
 ## 资产清单与落位
 
 1. `village_outdoor.glb`（`assetId = "GP:village_outdoor"`，sceneGroup 0）：
-   - 7 栋卡通木筋房 `GP_House_01..07` 与碰撞；4 位主要 NPC（`Chief` 村长、`Miller` 磨坊主、`Wheelwright` 水车匠、`Keeper` 守塔人）及解放后出现的 `Shepherd` 牧人、`Merchant1` 商人，每人 `PART_GP_NPC_*_{Body,Head,Hat,ArmL,ArmR}` 五可动件、关节锚点与笑脸 `GP_Smile_*`。
-   - 羊 `GP_Sheep_01..03` 与货车 `GP_Caravan_Cart`（烽火塔解放后可见）；序章练习场三件套（含 `PART_GP_PracticeMill_Blades` 与 `PART_GP_PracticeWater_Surface`）。
-   - 4 个宝箱（`GP_Chest_01..04_Base`、`PART_GP_Chest_0*_Lid` 铰链盖、`GP_Chest_0*_Shard` 心之碎片、铰链锚点）；路牌 `GP_RoadSign_*`、旗帜 `GP_Flag_*`；面粉面包 `GP_FlourBread_Group`；梯田 `GP_Terrace_Base_*`、水位 `PART_GP_Terrace_Water_*`、干/绿秧苗组；5 个室外可燃木桶/货车/草垛。
+   - 7 栋卡通木筋房 `GP_House_01..07` 与碰撞（`bld_house_fantasy` ×5、`bld_mill_house` ×2，屋顶按原设计改色）；水井 `GP_Well`、集市摊位 `GP_MarketStand`、木栅栏 `GP_Fence_01..08` 与碰撞；外围环境点缀 `GP_Tree_*` / `GP_Bush_*` / `GP_Rock_*`（无碰撞）。
+   - 4 位主要 NPC（`Chief` 村长、`Miller` 磨坊主、`Wheelwright` 水车匠、`Keeper` 守塔人）及解放后出现的 `Shepherd` 牧人、`Merchant1` 商人，每人 `PART_GP_NPC_*_{Body,Head,Hat,ArmL,ArmR}` 五可动件、关节锚点与笑脸 `GP_Smile_*`。
+   - 羊 `GP_Sheep_01..03` 与商队货车 `GP_Caravan_Cart`（`prop_cart` + `prop_crate_large`，烽火塔解放后可见）；序章练习场三件套（含 `PART_GP_PracticeMill_Blades` 与 `PART_GP_PracticeWater_Surface`）。
+   - 4 个宝箱（`GP_Chest_01..04_Base`、`PART_GP_Chest_0*_Lid` 铰链盖、`GP_Chest_0*_Shard` 心之碎片、铰链锚点）；路牌 `GP_RoadSign_*`、旗帜 `GP_Flag_*`；面粉面包 `GP_FlourBread_Group`；梯田 `GP_Terrace_Base_*`、水位 `PART_GP_Terrace_Water_*`、干/绿秧苗组（`plant_wheat_1` 染麦黄 / `plant_rice_1`）；5 个室外可燃木桶/货车/草垛（`prop_barrel_large` / `prop_cart` / `prop_hay_sheaf`）。
 2. `extra_s1_props.glb`（`GP:extra_s1_props`，sceneGroup 1）：S1 二层西侧厚藤帘 `PART_GP_ThickVine_S1` + `COL_PART_GP_ThickVine_S1` + `ANCHOR_GP_ThickVine_S1`。
 3. `extra_s4_wind.glb`（`GP:extra_s4_wind`，sceneGroup 4）：绕开风铃石柱的导风铜管 `GP_S4_WindDuct`、入口/出口锚点 `ANCHOR_GP_S4_DuctInlet` / `ANCHOR_GP_S4_DuctOutlet` 与 2 只木桶。
 4. `extra_s5_water.glb`（`GP:extra_s5_water`，sceneGroup 5）：副水道阀 B 填/排阀盘与锚点 `ANCHOR_S5_ValveB_Fill` / `ANCHOR_S5_ValveB_Drain`、水位 B 柱 `PART_GP_S5_LevelB_Column`、吊桥式副桥 `PART_GP_S5_SideBridge`（配 `COL_PART_GP_S5_SideBridge`）与封闭奖励台围栏。

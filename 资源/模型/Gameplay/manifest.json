@@ -457,15 +457,15 @@
       "waterRiseMeters": 0.8
     },
     "terraces": {
-      "baseNodes": [
-        "GP_Terrace_Base_01",
-        "GP_Terrace_Base_02",
-        "GP_Terrace_Base_03"
-      ],
       "anchorNodes": [
         "ANCHOR_GP_Terrace_01",
         "ANCHOR_GP_Terrace_02",
         "ANCHOR_GP_Terrace_03"
+      ],
+      "baseNodes": [
+        "GP_Terrace_Base_01",
+        "GP_Terrace_Base_02",
+        "GP_Terrace_Base_03"
       ],
       "waterNodes": [
         "PART_GP_Terrace_Water_01",
