@@ -10951,6 +10951,32 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                      npcGlbDetail);
         }
 
+        // 2b) P4：3 只蒙皮羊（beaconReliefSheep → ani_sheep.glb，含蒙皮 / 贴图 / Idle clip）。
+        {
+            bool sheepOk = vd.sheep.size() == 3 && g7.debugSheepCount() == 3;
+            std::string sheepDetail;
+            for (const VillageSheepDef& sh : vd.sheep) {
+                SkinnedGlbSummary sum;
+                const std::filesystem::path shPath = gameplayModelDir(exportDir) / sh.model;
+                if (!std::filesystem::exists(shPath) || !scanSkinnedGlbSummary(shPath, sum) ||
+                    sum.skinCount < 1 || sum.imageCount < 1) {
+                    sheepOk = false;
+                    sheepDetail += "bad:" + sh.model + " ";
+                    continue;
+                }
+                bool hasIdle = false;
+                for (const std::string& c : sum.clipNames)
+                    if (c == "Idle" || c.find("|Idle") != std::string::npos) hasIdle = true;
+                if (!hasIdle) {
+                    sheepOk = false;
+                    sheepDetail += "noidle ";
+                }
+            }
+            ch.check(sheepOk,
+                     "G7/asset: 3 skinned sheep (beaconReliefSheep) resolved from ani_sheep.glb with Idle clip",
+                     sheepDetail);
+        }
+
         // 2b) 清单里的道具高度必须与高度图一致（±0.6m），否则会浮空或陷进地形。
         const std::unique_ptr<Terrain> g7Heightmap = std::make_unique<Terrain>();
         Terrain& g7Terrain = *g7Heightmap;

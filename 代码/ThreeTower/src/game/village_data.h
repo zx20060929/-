@@ -34,6 +34,8 @@ struct VillageTerraceDef {
     float waterLowOffset = -0.28f;
 };
 struct VillageIgnitableDef { std::string id, type, node; glm::vec3 position{0.0f}; float radius = 1.0f; };
+// P4：烽火塔解放后出现的蒙皮羊（majo ani_sheep，动画由引擎 SkinnedInstance 播放）。
+struct VillageSheepDef { std::string model; glm::vec3 position{0.0f}; float yaw = 0.0f; };
 struct VillagePracticeDef {
     std::string fireAnchor, windAnchor, waterAnchor, fireNode, bladesNode, bladesHubAnchor, waterSurfaceNode;
     glm::vec3 bladesAxis{0.0f, 1.0f, 0.0f};
@@ -63,6 +65,7 @@ public:
     std::vector<VillageTerraceDef> terraces;
     std::vector<VillageIgnitableDef> ignitables;
     std::vector<std::string> flourBreadNodes, beaconReliefNodes, beaconReliefNpcIds, signpostNodes, flagNodes;
+    std::vector<VillageSheepDef> sheep;
     VillagePracticeDef practice;
     VillageS1Def s1;
 

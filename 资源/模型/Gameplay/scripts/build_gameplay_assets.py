@@ -589,17 +589,14 @@ def build_village_outdoor():
             "footAnchor": f"ANCHOR_GP_NPC_{stem}",
         }
 
-    # ---- 羊群与商队货车（烽火塔解放后显示） ----
-    for i, (sx, sy) in enumerate(((-10.8, 9.6), (-11.8, 7.8), (-9.2, 10.4)), start=1):
-        z = HS.height_at(sx, sy)
-        b = MeshBuilder()
-        b.sphere((sx, sy, z + 0.55), 0.52, "wool", scale=(1.25, 0.95, 0.92))
-        b.sphere((sx + 0.5, sy, z + 0.68), 0.24, "wool")
-        b.sphere((sx + 0.66, sy, z + 0.64), 0.12, "skin")
-        for lx in (-0.3, 0.3):
-            for ly in (-0.2, 0.2):
-                b.cyl((sx + lx, sy + ly, z + 0.02), (sx + lx, sy + ly, z + 0.36), 0.06, 0.06, "charcoal", 8)
-        b.build(f"GP_Sheep_0{i}")
+    # ---- 蒙皮羊群（P4：majo CC0 ani_sheep，烽火塔解放后随商队出现；模型在 third_party/majo/ani_sheep.glb） ----
+    sheep_manifest = []
+    for (sx, sy, syaw) in ((-10.8, 9.6, 2.6), (-11.8, 7.8, 0.9), (-9.2, 10.4, 4.2)):
+        sheep_manifest.append({
+            "model": "third_party/majo/ani_sheep.glb",
+            "position": [round(sx, 3), round(sy, 3), round(HS.height_at(sx, sy), 3)],
+            "yaw": syaw,
+        })
 
     cart_pos = (12.2, 9.8, HS.height_at(12.2, 9.8))
     cx, cy, cz = cart_pos
@@ -888,7 +885,8 @@ def build_village_outdoor():
         "npcs": npcs,
         "chests": chests_manifest,
         "flourBreadNodes": ["GP_FlourBread_Group"],
-        "beaconReliefNodes": ["GP_Caravan_Cart", "GP_Sheep_01", "GP_Sheep_02", "GP_Sheep_03"],
+        "beaconReliefNodes": ["GP_Caravan_Cart"],
+        "beaconReliefSheep": sheep_manifest,
         "beaconReliefNpcs": ["shepherd", "merchant1"],
         # 外景近距交互半径（宝箱 / 无 E 白名单交互走独立数据路径，见 代码/ThreeTower/src/game/session.cpp）。
         "interactRadius": 2.2,
@@ -1229,7 +1227,7 @@ def main():
 1. `village_outdoor.glb`（`assetId = "GP:village_outdoor"`，sceneGroup 0）：
    - 7 栋卡通木筋房 `GP_House_01..07` 与碰撞（`bld_house_fantasy` ×5、`bld_mill_house` ×2，屋顶按原设计改色）；水井 `GP_Well`、集市摊位 `GP_MarketStand`、木栅栏 `GP_Fence_01..08` 与碰撞；外围环境点缀 `GP_Tree_*` / `GP_Bush_*` / `GP_Rock_*`（无碰撞）。
    - 4 位主要 NPC（`Chief` 村长、`Miller` 磨坊主、`Wheelwright` 水车匠、`Keeper` 守塔人）及解放后出现的 `Shepherd` 牧人、`Merchant1` 商人：蒙皮 VRoid 模型在 `villagers/<id>.glb`（见 `merge_vroid_anim.py`），本包保留脚底锚点 `ANCHOR_GP_NPC_*` 与头顶笑脸标记 `GP_Smile_NPC_*`。
-   - 羊 `GP_Sheep_01..03` 与商队货车 `GP_Caravan_Cart`（`prop_cart` + `prop_crate_large`，烽火塔解放后可见）；序章练习场三件套（含 `PART_GP_PracticeMill_Blades` 与 `PART_GP_PracticeWater_Surface`）。
+   - 商队货车 `GP_Caravan_Cart`（`prop_cart` + `prop_crate_large`）与 3 只蒙皮羊（`beaconReliefSheep`，`third_party/majo/ani_sheep.glb`），烽火塔解放后可见；序章练习场三件套（含 `PART_GP_PracticeMill_Blades` 与 `PART_GP_PracticeWater_Surface`）。
    - 4 个宝箱（`GP_Chest_01..04_Base`、`PART_GP_Chest_0*_Lid` 铰链盖、`GP_Chest_0*_Shard` 心之碎片、铰链锚点）；路牌 `GP_RoadSign_*`、旗帜 `GP_Flag_*`；面粉面包 `GP_FlourBread_Group`；梯田 `GP_Terrace_Base_*`、水位 `PART_GP_Terrace_Water_*`、干/绿秧苗组（`plant_wheat_1` 染麦黄 / `plant_rice_1`）；5 个室外可燃木桶/货车/草垛（`prop_barrel_large` / `prop_cart` / `prop_hay_sheaf`）。
 2. `extra_s1_props.glb`（`GP:extra_s1_props`，sceneGroup 1）：S1 二层西侧厚藤帘 `PART_GP_ThickVine_S1` + `COL_PART_GP_ThickVine_S1` + `ANCHOR_GP_ThickVine_S1`。
 3. `extra_s4_wind.glb`（`GP:extra_s4_wind`，sceneGroup 4）：绕开风铃石柱的导风铜管 `GP_S4_WindDuct`、入口/出口锚点 `ANCHOR_GP_S4_DuctInlet` / `ANCHOR_GP_S4_DuctOutlet` 与 2 只木桶。

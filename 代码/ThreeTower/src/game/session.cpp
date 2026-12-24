@@ -2600,6 +2600,35 @@ void GameSession::loadVillageNpcSkins()
         renderer_->poseSkinned(in);
         npcSkins_[nd.id] = idx;
     }
+    // P4：蒙皮羊（烽火塔解放后随商队出现）；Idle clip 名来自 majo 导出（"AnimalArmature|...|Idle"）。
+    if (sheepSkins_.size() != villageData_.sheep.size()) {
+        sheepSkins_.assign(villageData_.sheep.size(), -1);
+        for (std::size_t i = 0; i < villageData_.sheep.size(); ++i) {
+            const VillageSheepDef& sh = villageData_.sheep[i];
+            if (sh.model.empty()) continue;
+            const std::filesystem::path p = gameplayModelDir(exportDir_) / sh.model;
+            std::string lerr;
+            const int idx = renderer_->loadSkinned(*scene_, "npc_sheep_" + std::to_string(i + 1),
+                                                   narrowPathAcp(p), sh.position, false, lerr, true);
+            if (idx < 0) {
+                std::fprintf(stderr, "[village] sheep %zu load failed: %s\n", i + 1, lerr.c_str());
+                continue;
+            }
+            SkinnedInstance& in = scene_->skins[idx];
+            in.sceneGroup = 0;
+            in.visible = false;
+            for (const AnimClip& c : in.animationClips()) {
+                if (c.name == "Idle" || c.name.find("|Idle") != std::string::npos) {
+                    SceneRenderer::play(in, c.name, true);
+                    break;
+                }
+            }
+            in.playing = true;
+            in.finished = false;
+            renderer_->poseSkinned(in);
+            sheepSkins_[i] = idx;
+        }
+    }
 }
 
 void GameSession::updateVillageNpcSkins(float dt)
@@ -2617,6 +2646,18 @@ void GameSession::updateVillageNpcSkins(float dt)
         const std::string want = a.desiredClip();
         const int clip = in.findClip(want);
         if (clip >= 0 && in.curClip != clip) SceneRenderer::play(in, want, false);
+        renderer_->updateSkinned(in, dt);
+    }
+    // P4：羊群在烽火塔解放（clean[2]）后出现，播 Idle 循环。
+    for (std::size_t i = 0; i < sheepSkins_.size() && i < villageData_.sheep.size(); ++i) {
+        const int idx = sheepSkins_[i];
+        if (idx < 0) continue;
+        SkinnedInstance& in = scene_->skins[idx];
+        const bool show = clean_[2];
+        in.visible = show;
+        if (!show) continue;
+        in.place = villageData_.sheep[i].position;
+        in.yaw = villageData_.sheep[i].yaw;
         renderer_->updateSkinned(in, dt);
     }
 }

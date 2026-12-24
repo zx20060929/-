@@ -297,6 +297,26 @@ bool VillageAssetData::load(const std::filesystem::path& manifestPath, std::stri
     } else if (!readNames(*village, "beaconReliefNpcIds", beaconReliefNpcIds, false, error, vctx)) {
         return false;
     }
+    // P4：烽火塔解放后随商队出现的蒙皮羊（可选段落；旧清单没有时为空）。
+    if (const json::Value* sheepVal = village->find("beaconReliefSheep")) {
+        if (!sheepVal->isArray()) {
+            error = tagged("village.beaconReliefSheep") + " must be an array";
+            return false;
+        }
+        for (std::size_t i = 0; i < sheepVal->array.size(); ++i) {
+            const json::Value& sv = sheepVal->array[i];
+            const std::string sctx = tagged("village.beaconReliefSheep[" + std::to_string(i) + "]");
+            if (!sv.isObject()) {
+                error = sctx + " must be an object";
+                return false;
+            }
+            VillageSheepDef d;
+            if (!readName(sv, "model", d.model, true, error, sctx)) return false;
+            if (!readVec3(sv, "position", d.position, true, error, sctx)) return false;
+            if (!readFloat(sv, "yaw", d.yaw, false, error, sctx)) return false;
+            sheep.push_back(std::move(d));
+        }
+    }
     // signpostNodes / flagNodes 当前清单没有，留空即视为无该组道具。
     if (!readNames(*village, "signpostNodes", signpostNodes, false, error, vctx)) return false;
     if (!readNames(*village, "flagNodes", flagNodes, false, error, vctx)) return false;

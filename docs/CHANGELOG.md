@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 羊群改为蒙皮动画羊（ani_sheep）
+
+- 资产：`village_outdoor.glb` 不再生成低模 `GP_Sheep_01..03`；`manifest.json` 的 `beaconReliefNodes` 只保留 `GP_Caravan_Cart`，新增 `village.beaconReliefSheep`（3 只 `third_party/majo/ani_sheep.glb`，位置沿用原三处、yaw 各异）；CREDITS 同步。
+- 数据：`VillageSheepDef { model, position, yaw }` 与 `VillageAssetData::sheep`（解析可选 `beaconReliefSheep`，缺省为空）；`GameSession::debugSheepCount()`。
+- 引擎：`session.cpp` 在 `loadVillageNpcSkins` 追加羊群 `loadSkinned(..., isNpc = true)`（`sceneGroup 0`，按 `|Idle` 选 Idle clip），`updateVillageNpcSkins` 室外按 `clean_[2]`（烽火塔解放）切换可见并写 `place / yaw` + `updateSkinned`（16 关节、2.5k 面、内嵌贴图）。
+- **验证**：MSVC `Release|x64` 与 MinGW 构建通过，双 `--game-selftest` 0 failure(s)（新增“3 只蒙皮羊解析自 ani_sheep.glb 且含 Idle clip”断言）；`tools/full_clear.py` 回归 S0–S5 全部 PASS（S1 磨盘 22.2s / S2 泥沼怪 22.4s，脚本修复见对应 `test:` 提交）；S3 灰烬守卫一阶段仍超时（**既有遗留**：G6 后 5.5s 周期灭灯与脚本单灯施法节奏不匹配，非本次改动引入）。
+
 ## 2026-12-24 · feat: 村民替换为 VRoid 蒙皮角色并接入待机 / 行走 / 对话动画
 
 - 新增 `资源/模型/Gameplay/villagers/{chief,miller,wheelwright,keeper,shepherd,merchant1}.glb`（6 个，共 15.5 MB，CC0）：由 `scripts/merge_vroid_anim.py` 从 majo-no-tabitabi 的 VRoid 角色（`char_town_a/b_v2`、`char_villager_a/b/c_v2`、`char_granny_v2`，pixiv VRoid 样例 + Moonveil Miko 服装）与共享动画库 `anim_ual` / `anim_miko` 离线合并：删除 morph targets 并重排 accessors / bufferViews；按节点名把动画通道重映射到角色节点；仅 `J_Bip_C_Hips.position` 按 `hipsHeight / 0.887` 缩放；clip 重命名 `idle_loop / idle_fold_loop / idle_lantern_loop / walk_loop / talk_loop / wave`。
