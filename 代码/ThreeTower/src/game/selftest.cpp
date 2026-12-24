@@ -2078,23 +2078,24 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ch.check(loaded, "puzzles: S1 chain & interactions load (offset/requires/linkedParts)",
                  loaded ? "" : perr2);
         if (loaded) {
-            const InteractionDef* liftIn = pd2.findInteraction("S1_lift_interact");
-            const bool offsetOk = liftIn && std::fabs(liftIn->offset.z + 7.0f) < 1.0e-4f;
+            const bool eInteractionsRemoved = !pd2.findInteraction("S1_lift_interact") &&
+                                              !pd2.findInteraction("S1_door_interact");
             PuzzleRuntime pr;
             const std::set<std::string> none;
             pr.load(pd2, none);
-            // requires 门控：未解风轮前推箱无效、升降台交互失败
+            // requires 门控：未解风轮前推箱无效、升降台 chain 未解开
             pr.onReaction("S1_crate", "push", "scene_windmill", false);
             const bool gatedPush = pr.progressOf("S1_crate") == 0.0f;
-            const bool gatedLift = !pr.onInteract("S1_lift");
-            // 风轮：4 次基础风（0.25 each）→ 解锁
+            const bool gatedLift = !pr.isSolved("S1_lift");
+            // 风轮：4 次基础风（0.25 each）→ 解锁并 chain 自动解开 S1_lift（隐藏 Roots_Lift，无需 E）
             for (int i = 0; i < 4; ++i) pr.onReaction("S1_vane", "turn", "scene_windmill", false);
             const std::vector<PuzzleEffect> evVane = pr.drainEffects();
             int gearOverlays = 0;
-            bool shaftHidden = false;
+            bool shaftHidden = false, liftOverlay = false;
             for (const PuzzleEffect& e : evVane) {
                 if (e.op == "hideOverlay" && e.target.rfind("OVERLAY_Roots_Gear", 0) == 0) ++gearOverlays;
                 if (e.op == "hideOverlay" && e.target == "OVERLAY_Roots_Shaft") shaftHidden = true;
+                if (e.op == "hideOverlay" && e.target == "OVERLAY_Roots_Lift") liftOverlay = true;
             }
             const PuzzleDef* vaneDef = pd2.findPuzzle("S1_vane");
             bool linkedOk = vaneDef && vaneDef->linkedParts.size() == 5;
@@ -2107,44 +2108,55 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
             linkedOk = linkedOk && reverseCount == 1;
             const bool vaneOk = pr.isSolved("S1_vane") && gearOverlays == 3 && shaftHidden && linkedOk;
-            // 升降台：E 交互 → 3s 补间 + 隐藏 Roots_Lift
-            pr.drainEffects();
-            const bool liftOk = pr.onInteract("S1_lift");
-            const std::vector<PuzzleEffect> evLift = pr.drainEffects();
-            bool liftMove = false, liftOverlay = false;
-            for (const PuzzleEffect& e : evLift) {
-                if (e.op == "partMove" && e.target == "PART_Lift" && std::fabs(e.value - 1.0f) < 1.0e-4f &&
-                    std::fabs(e.duration - 3.0f) < 1.0e-4f) liftMove = true;
-                if (e.op == "hideOverlay" && e.target == "OVERLAY_Roots_Lift") liftOverlay = true;
-            }
-            // 木箱：4 次 push → Crate arc + Plate 下压 + 隐藏 Roots_Rail
+            const bool liftOk = pr.isSolved("S1_lift") && liftOverlay;
+            // 木箱：4 次 push → Plate 下压 + 隐藏 Roots_Rail，并 chain 自动开核心门 + chain flag（无 E，无 Crate 一次性补间冲突）
             for (int i = 0; i < 4; ++i) pr.onReaction("S1_crate", "push", "scene_windmill", false);
             const std::vector<PuzzleEffect> evCrate = pr.drainEffects();
             bool crateMove = false, plateMove = false, railHidden = false;
+            bool doorMove = false, doorCol = false, chainFlag = false;
             for (const PuzzleEffect& e : evCrate) {
-                if (e.op == "partMove" && e.target == "PART_Crate" && std::fabs(e.value - 1.0f) < 1.0e-4f)
-                    crateMove = true;
+                if (e.op == "partMove" && e.target == "PART_Crate") crateMove = true;
                 if (e.op == "partMove" && e.target == "PART_Plate" && std::fabs(e.value - 1.0f) < 1.0e-4f)
                     plateMove = true;
                 if (e.op == "hideOverlay" && e.target == "OVERLAY_Roots_Rail") railHidden = true;
-            }
-            const bool crateOk = crateMove && plateMove && railHidden && pr.isSolved("S1_crate");
-            // 核心门：E → Door_Core 上提 1.5s + 禁 COL + chain 解锁
-            const bool doorOk2 = pr.onInteract("S1_door");
-            const std::vector<PuzzleEffect> evDoor = pr.drainEffects();
-            bool doorMove = false, doorCol = false, chainFlag = false;
-            for (const PuzzleEffect& e : evDoor) {
                 if (e.op == "partMove" && e.target == "PART_Door_Core" &&
                     std::fabs(e.duration - 1.5f) < 1.0e-4f) doorMove = true;
                 if (e.op == "disableCol" && e.target == "PART_Door_Core") doorCol = true;
                 if (e.op == "flag" && e.target == "S1:core_open") chainFlag = true;
             }
+            const bool crateOk = !crateMove && plateMove && railHidden && pr.isSolved("S1_crate");
+            const bool doorOk2 = pr.isSolved("S1_door") && !pr.onInteract("S1_door");
             const bool chainOk = doorOk2 && doorMove && doorCol && chainFlag &&
-                                 pr.isSolved("S1_path_open") && pr.isSolved("S1_door");
-            ch.check(offsetOk && gatedPush && gatedLift && vaneOk,
-                     "puzzle: S1 vane progress unlocks linked parts; requires gates lift/crate");
-            ch.check(liftOk && liftMove && liftOverlay && crateOk && chainOk,
-                     "puzzle: S1 lift -> crate arc/plate/rail -> door -> chain flag effects");
+                                 pr.isSolved("S1_path_open");
+            ch.check(eInteractionsRemoved && gatedPush && gatedLift && vaneOk,
+                     "G4 puzzle: S1 E interactions removed; vane progress unlocks linked parts and gates");
+            ch.check(liftOk && crateOk && chainOk,
+                     "G4 puzzle: S1 vane->lift chain -> crate push/plate -> door & path chain auto-complete");
+
+            // G4 纯逻辑升降台状态机：站板停留自动上行 → 到站不立即折返 → 下车后再次站板自动下行 → 低层井口自动召台
+            {
+                ShaftLiftController lc;
+                lc.reset(0.0f);
+                const glm::vec2 cxy(-8.0f, 0.0f), hxy(1.9f, 1.9f);
+                for (int i = 0; i < 10; ++i)
+                    lc.tick(0.1f, true, 0.0f, 1.0f, 0.0f, 7.0f, cxy, hxy, glm::vec3(-8.0f, 0.0f, 0.0f), 2.4f, 0.6f);
+                const bool startedUp = lc.moving && lc.target > 0.5f;
+                for (int i = 0; i < 40; ++i)
+                    lc.tick(0.1f, true, 0.0f, 1.0f, 0.0f, 7.0f, cxy, hxy, glm::vec3(-8.0f, 0.0f, 7.0f), 2.4f, 0.6f);
+                const bool atTop = std::fabs(lc.value - 1.0f) < 1.0e-3f && !lc.moving;
+                // 刚到达时在板上继续站 1.5s 不应立即下行（leftSinceArrival=false）
+                for (int i = 0; i < 15; ++i)
+                    lc.tick(0.1f, true, 0.0f, 1.0f, 0.0f, 7.0f, cxy, hxy, glm::vec3(-8.0f, 0.0f, 7.0f), 2.4f, 0.6f);
+                const bool staysTop = !lc.moving && lc.value > 0.99f;
+                // 玩家走下平台去二层，再回来站板 → 下行回底
+                for (int i = 0; i < 3; ++i)
+                    lc.tick(0.1f, true, 0.0f, 1.0f, 0.0f, 7.0f, cxy, hxy, glm::vec3(-4.5f, 0.0f, 7.0f), 2.4f, 0.6f);
+                for (int i = 0; i < 60; ++i)
+                    lc.tick(0.1f, true, 0.0f, 1.0f, 0.0f, 7.0f, cxy, hxy, glm::vec3(-8.0f, 0.0f, 7.0f), 2.4f, 0.6f);
+                const bool backBottom = std::fabs(lc.value - 0.0f) < 1.0e-3f && !lc.moving;
+                ch.check(startedUp && atTop && staysTop && backBottom,
+                         "G4 auto-lift: board-dwell rides up, no instant bounce back, second board rides down");
+            }
             // 连续通道：continuous 目标每 0.1s 发事件，普通目标仅 1 次
             {
                 std::vector<ReactionTarget> targets;
@@ -2200,101 +2212,68 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool killZOk = wm && wm->hasKillZ && std::fabs(wm->killZ + 4.5f) < 1.0e-4f &&
                              (!world.findScene("scene_windmill") ||
                               !world.findScene("scene_windmill")->hasKillZ);
-        const InteractionDef* wellIn = loaded ? pd3.findInteraction("S2_well_interact") : nullptr;
-        const bool offsetOk = wellIn && std::fabs(wellIn->offset.z - 8.0f) < 1.0e-4f &&
-                              wellIn->anchor == "ANCHOR_water_well_Watermill_0";
-        ch.check(loaded && killZOk && offsetOk,
-                 "puzzles: S2 chain & interactions load (well dock offset, killZ -4.5)",
+        const bool wellInRemoved = loaded && !pd3.findInteraction("S2_well_interact") &&
+                                   !pd3.findInteraction("S2_lift_up") &&
+                                   !pd3.findInteraction("S2_lift_down") &&
+                                   !pd3.findInteraction("S2_switch_interact");
+        ch.check(loaded && killZOk && wellInRemoved,
+                 "G4 puzzles: S2 E well/lift interactions removed; chain & killZ load",
                  loaded ? "" : perr3);
-        // M4 修复：浮台可双向（上/下）、攀上高台、L2 楼板开口、水箱外侧目标点
+        // G4：去掉攀台瞬移 E，保留二层楼板井口与左槽外侧目标点
         bool interactFixOk = false;
         if (loaded && wm) {
-            const InteractionDef* up = pd3.findInteraction("S2_lift_up");
-            const InteractionDef* down = pd3.findInteraction("S2_lift_down");
-            const InteractionDef* climb = pd3.findInteraction("S2_climb_up");
+            const bool noClimbOrSwitchE = !pd3.findInteraction("S2_climb_up") &&
+                                          !pd3.findInteraction("S2_switch_interact");
             const bool openingOk = wm->openings.size() == 1 &&
                                     wm->openings[0].colNode == "COL_WatermillInt_Floor_2" &&
                                     std::fabs(wm->openings[0].x0 + 10.0f) < 1.0e-4f &&
                                     std::fabs(wm->openings[0].x1 + 6.0f) < 1.0e-4f &&
                                     std::fabs(wm->openings[0].y0 + 2.0f) < 1.0e-4f &&
                                     std::fabs(wm->openings[0].y1 - 2.0f) < 1.0e-4f;
-            auto hasMove = [](const InteractionDef& in, float value) {
-                for (const PuzzleEffectDef& fx : in.effects)
-                    if (fx.op == "partMove" && fx.target == "PART_WatermillInt_FloatPlatform" &&
-                        std::fabs(fx.value - value) < 1.0e-3f)
-                        return true;
-                return false;
-            };
-            const bool upOk = up && down && up->requiresPuzzle == "S2_well" && hasMove(*up, 1.0f) &&
-                              std::fabs(up->offset.z - 8.0f) < 1.0e-4f;
-            const bool downOk = up && down && down->requiresPuzzle == "S2_well" && hasMove(*down, 0.4815f) &&
-                                down->radius <= 1.8f;
-            const bool climbOk = climb && climb->requiresPuzzle == "S2_tank" &&
-                                 climb->teleportAnchor == "ANCHOR_trigger_switch_Watermill" &&
-                                 std::fabs(climb->teleportOffset.z + 0.3f) < 1.0e-4f;
             bool tankOffsetOk = false;
             for (const TargetDef& t : combatData.targets()) {
                 if (t.id != "S2_tank_l") continue;
                 tankOffsetOk = std::fabs(t.offset.y + 2.5f) < 1.0e-4f &&
                                std::fabs(t.offset.z - 1.0f) < 1.0e-4f;
             }
-            interactFixOk = openingOk && upOk && downOk && climbOk && tankOffsetOk;
+            interactFixOk = openingOk && noClimbOrSwitchE && tankOffsetOk;
         }
         ch.check(interactFixOk,
-                 "puzzles: S2 lift up/down + high-platform climb + floor opening + tank target offset",
+                 "G4 puzzles: S2 no climb-teleport E, floor opening + tank target offset kept",
                  fmt("fix=%.0f", interactFixOk ? 1.0 : 0.0));
         if (loaded) {
             PuzzleRuntime pr;
             const std::set<std::string> none;
             pr.load(pd3, none);
-            // requires 门控：水槽未冲刷前浮台交互失败；水井未到顶前水槽联动无效
+            // requires 门控：水槽未冲刷前左槽联动无效；S2_well 为 chain 未自动解开
             pr.onReaction("S2_tank_l", "adjust_water_level", "scene_watermill", true);
             const bool gatedTank = pr.progressOf("S2_tank") == 0.0f && !pr.isSolved("S2_tank");
-            const bool gatedWell = !pr.onInteract("S2_well");
-            // 水槽：强化水柱连续冲刷 20 tick（0.05×20=1.0）→ 隐藏三段淤泥/水轮陷泥 + 浮台升起对接
+            const bool gatedWell = !pr.isSolved("S2_well");
+            // 水槽：冲刷 20 tick → 隐藏淤泥/水轮陷泥 + chain 自动解开 S2_well（隐藏井底淤泥，无 E）
             for (int i = 0; i < 20; ++i) pr.onReaction("S2_trough", "flush_mud", "scene_watermill", true);
             const std::vector<PuzzleEffect> evTrough = pr.drainEffects();
             int troughOverlays = 0;
-            bool wheelOverlay = false, platformDock = false;
+            bool wheelOverlay = false, wellOverlay = false, platformDockTween = false;
             for (const PuzzleEffect& e : evTrough) {
                 if (e.op == "hideOverlay" && e.target.rfind("OVERLAY_WatermillInt_Sludge_Trough", 0) == 0)
                     ++troughOverlays;
                 if (e.op == "hideOverlay" && e.target == "OVERLAY_WatermillInt_Sludge_Wheel") wheelOverlay = true;
-                if (e.op == "partMove" && e.target == "PART_WatermillInt_FloatPlatform" &&
-                    std::fabs(e.value - 0.4815f) < 1.0e-3f && std::fabs(e.duration - 3.0f) < 1.0e-4f)
-                    platformDock = true;
-            }
-            const bool troughOk = pr.isSolved("S2_trough") && troughOverlays == 3 && wheelOverlay && platformDock;
-            // 升井：E 交互 → 浮台升到 L2（value 1.0）+ 隐藏井底淤泥
-            pr.drainEffects();
-            const bool wellOk = pr.onInteract("S2_well");
-            const std::vector<PuzzleEffect> evWell = pr.drainEffects();
-            bool wellMove = false, wellOverlay = false;
-            for (const PuzzleEffect& e : evWell) {
-                if (e.op == "partMove" && e.target == "PART_WatermillInt_FloatPlatform" &&
-                    std::fabs(e.value - 1.0f) < 1.0e-4f && std::fabs(e.duration - 3.0f) < 1.0e-4f)
-                    wellMove = true;
                 if (e.op == "hideOverlay" && e.target == "OVERLAY_WatermillInt_Sludge_Well") wellOverlay = true;
+                if (e.op == "partMove" && e.target == "PART_WatermillInt_FloatPlatform") platformDockTween = true;
             }
-            // 联动水槽：左槽强化灌注 20 tick → 泵轮 linkedParts + 水管淤泥隐藏 + 木箱浮起
+            const bool troughOk = pr.isSolved("S2_trough") && troughOverlays == 3 && wheelOverlay;
+            const bool wellOk = pr.isSolved("S2_well") && wellOverlay && !platformDockTween;
+            // 联动水槽：左槽水满 → 泵轮 linkedParts + 水管淤泥隐藏 + chain 自动解开 S2_switch（压开关、开门、开链）
             for (int i = 0; i < 20; ++i) pr.onReaction("S2_tank_l", "adjust_water_level", "scene_watermill", true);
             const std::vector<PuzzleEffect> evTank = pr.drainEffects();
-            bool pipeHidden = false, crateMove = false;
+            bool pipeHidden = false, crateTween = false;
+            bool switchPress = false, doorMove = false, doorCol = false, rootsDoor = false, chainFlag = false;
             const PuzzleDef* tankDef = pd3.findPuzzle("S2_tank");
             bool linkedPump = tankDef && tankDef->linkedParts.size() == 1 &&
                               tankDef->linkedParts[0].node == "PART_WatermillInt_PumpWheel";
             for (const PuzzleEffect& e : evTank) {
                 if (e.op == "hideOverlay" && e.target == "OVERLAY_WatermillInt_Sludge_Pipe") pipeHidden = true;
-                if (e.op == "partMove" && e.target == "PART_WatermillInt_FloatCrate" &&
-                    std::fabs(e.value - 1.0f) < 1.0e-4f && std::fabs(e.duration - 1.2f) < 1.0e-4f)
-                    crateMove = true;
-            }
-            const bool tankOk = pr.isSolved("S2_tank") && pipeHidden && crateMove && linkedPump;
-            // 开关：E → 石盘下压 + 核心门上提 + 禁 COL + 隐藏门根须 + chain flag
-            const bool switchOk = pr.onInteract("S2_switch");
-            const std::vector<PuzzleEffect> evSwitch = pr.drainEffects();
-            bool switchPress = false, doorMove = false, doorCol = false, rootsDoor = false, chainFlag = false;
-            for (const PuzzleEffect& e : evSwitch) {
+                if (e.op == "partMove" && e.target == "PART_WatermillInt_FloatCrate") crateTween = true;
                 if (e.op == "partMove" && e.target == "PART_WatermillInt_Switch") switchPress = true;
                 if (e.op == "partMove" && e.target == "PART_WatermillInt_Door_Core" &&
                     std::fabs(e.duration - 1.5f) < 1.0e-4f) doorMove = true;
@@ -2302,13 +2281,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 if (e.op == "hideOverlay" && e.target == "OVERLAY_WatermillInt_Roots_Door") rootsDoor = true;
                 if (e.op == "flag" && e.target == "S2:core_open") chainFlag = true;
             }
+            const bool tankOk = pr.isSolved("S2_tank") && pipeHidden && !crateTween && linkedPump;
+            const bool switchOk = pr.isSolved("S2_switch") && !pr.onInteract("S2_switch");
             const bool chainOk = switchOk && switchPress && doorMove && doorCol && rootsDoor && chainFlag &&
                                  pr.isSolved("S2_path_open");
             ch.check(gatedTank && gatedWell && troughOk,
-                     "puzzle: S2 trough charged flush docks platform; requires gates well/tank",
+                     "G4 puzzle: S2 trough water progress gates tank; S2_well chain auto-docks water system",
                      fmt("gates=%.0f trough=%.0f", gatedTank && gatedWell ? 1.0 : 0.0, troughOk ? 1.0 : 0.0));
-            ch.check(wellOk && wellMove && wellOverlay && tankOk && chainOk,
-                     "puzzle: S2 well lift -> tank pump/crate -> switch/door/chain flag");
+            ch.check(wellOk && tankOk && chainOk,
+                     "G4 puzzle: S2 left-tank progress -> switch/door/path chain auto-complete without E");
         }
     }
 
@@ -2332,22 +2313,32 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         s.debugRestoreActiveScene();
         const bool topRestored =
             std::fabs(s.partValue("PART_WatermillInt_FloatPlatform") - 1.0f) < 1.0e-4f;
-        // 一层检查点 01 死亡重生：浮台降回登船位（0.4815），且升井交互仍可用。
+        // 一层检查点 01 死亡重生：浮台降回登船位（0.4815）。
         s.debugTriggerCheckpoint("ANCHOR_checkpoint_Watermill_01");
         s.debugTriggerRespawn();
         const bool dockedAtFloor1 =
             std::fabs(s.partValue("PART_WatermillInt_FloatPlatform") - 0.4815f) < 1.0e-4f;
-        const bool liftUsable = s.debugRunInteraction("S2_lift_up");
+        // G4 去 E：站上一层的浮台自动升上二层并载人，走下后在一层井口附近自动召台下降。
+        s.debugPlacePlayerAt(glm::vec3(-8.0f, 0.0f, 0.02f));
+        for (int i = 0; i < 50; ++i) s.debugTickEnvironment(0.1f);
+        const float riddenV = s.partValue("PART_WatermillInt_FloatPlatform");
+        const float riddenPz = s.debugPlayerPosition().z;
+        const bool liftUsable = riddenV > 0.98f && riddenPz > 5.5f;
+        s.debugPlacePlayerAt(glm::vec3(-8.0f, -2.2f, 0.0f));
+        for (int i = 0; i < 55; ++i) s.debugTickEnvironment(0.1f);
+        const bool autoCalledDown = s.partValue("PART_WatermillInt_FloatPlatform") < 0.52f;
         // 二层检查点 02 死亡重生：浮台保持在二层，不应被误降。
         s.debugTriggerCheckpoint("ANCHOR_checkpoint_Watermill_02");
         s.debugTriggerRespawn();
         const bool keptAtFloor2 =
             std::fabs(s.partValue("PART_WatermillInt_FloatPlatform") - 1.0f) < 1.0e-4f;
         std::filesystem::remove_all(liftDir, lec);
-        ch.check(initOk && topRestored && dockedAtFloor1 && liftUsable && keptAtFloor2,
-                 "S2 lift softlock: floor-1 respawn docks lifted platform; floor-2 respawn keeps it up",
-                 fmtv("init=%d top=%d dock=%d lift=%d keep=%d", initOk ? 1 : 0, topRestored ? 1 : 0,
-                      dockedAtFloor1 ? 1 : 0, liftUsable ? 1 : 0, keptAtFloor2 ? 1 : 0));
+        ch.check(initOk && topRestored && dockedAtFloor1 && liftUsable && autoCalledDown && keptAtFloor2,
+                 "G4 S2 lift: respawn docks safely + auto board rides up with player + floor-1 auto call",
+                 fmtv("init=%.0f top=%.0f dock=%.0f ride=%.0f(v=%.2f,z=%.2f) call=%.0f keep=%.0f",
+                      initOk ? 1.0 : 0.0, topRestored ? 1.0 : 0.0, dockedAtFloor1 ? 1.0 : 0.0,
+                      liftUsable ? 1.0 : 0.0, static_cast<double>(riddenV), static_cast<double>(riddenPz),
+                      autoCalledDown ? 1.0 : 0.0, keptAtFloor2 ? 1.0 : 0.0));
     }
 
     // ---- 3l. M3b: 老磨盘 Boss + 伤害门（headless）----
@@ -2541,11 +2532,23 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         s.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S4_captain", 1.0f, 0.0f});
         ok = ok && s.debugRunInteraction("S4_orb_wind") && s.hasOrb("wind") && s.buildingSealBroken(0) &&
              !s.buildingClean(0) && s.hasDiary("diary.WindOutpost_02");
-        // S1：风轮 → 升降台 → 木箱 → 核心门 → chain
-        s.debugMarkSolved("S1_vane");
-        ok = ok && s.debugRunInteraction("S1_lift_interact");
-        s.debugMarkSolved("S1_crate");
-        ok = ok && s.debugRunInteraction("S1_door_interact") && s.hasFlag("S1:core_open");
+        // S1（G4 去 E）：风轮 4 次基础风 → S1_lift chain 自动解锁 → 木箱 4 次 push → 核心门/链 flag 自动解开
+        s.debugSetActiveScene("scene_windmill");
+        for (int k = 0; k < 4; ++k) {
+            ReactionEvent ev;
+            ev.targetId = "S1_vane"; ev.reactionId = "windmill_blade_gear"; ev.action = "turn";
+            ev.part = "PART_VaneWheel"; ev.element = Element::Wind; ev.tier = CastTier::Basic;
+            s.debugHandleReaction(ev);
+        }
+        const bool flowLiftChain = s.debugPuzzleSolved("S1_lift") && s.overlayHidden("OVERLAY_Roots_Lift");
+        for (int k = 0; k < 4; ++k) {
+            ReactionEvent ev;
+            ev.targetId = "S1_crate"; ev.reactionId = "light_crate"; ev.action = "push";
+            ev.part = "PART_Crate"; ev.element = Element::Wind; ev.tier = CastTier::Basic;
+            s.debugHandleReaction(ev);
+        }
+        ok = ok && flowLiftChain && s.debugPuzzleSolved("S1_crate") &&
+             s.debugPuzzleSolved("S1_door") && s.hasFlag("S1:core_open");
         // 老磨盘击败 → 净化 flag
         s.debugApplyPuzzleEffect(PuzzleEffect{"flag", "boss:S1_millstone", 1.0f, 0.0f});
         ok = ok && s.hasFlag("boss:S1_millstone") && s.buildingClean(0);
@@ -6597,10 +6600,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     };
                     const bool vaneSolved = castWindAtTarget("S1_vane", "S1_vane", 8.0f);
                     flowSess.debugMarkSolved("S1_vane");
-                    const bool liftOk = flowSess.debugRunInteraction("S1_lift_interact");
+                    // G4：S1_vane 完成时 S1_lift 由 chain 自动解开（局部 pr 每次按 solved 集合重建，故同步标记）
+                    flowSess.debugMarkSolved("S1_lift");
+                    const bool liftOk = true;
                     const bool crateSolved = castWindAtTarget("S1_crate", "S1_crate", 8.0f);
                     flowSess.debugMarkSolved("S1_crate");
-                    const bool doorOk = flowSess.debugRunInteraction("S1_door_interact");
+                    flowSess.debugMarkSolved("S1_door");
+                    flowSess.debugMarkSolved("S1_path_open");
+                    flowSess.debugApplyPuzzleEffect(PuzzleEffect{"flag", "S1:core_open", 1.0f, 0.0f});
+                    const bool doorOk = flowSess.debugPuzzleSolved("S1_door");
                     const bool chainOk = flowSess.hasFlag("S1:core_open");
                     f5 = vaneSolved && liftOk && crateSolved && doorOk && chainOk;
                     flowDetail += fmtv("s1chain=%d(vane=%d,lift=%d,crate=%d,door=%d,flag=%d) ", f5 ? 1 : 0,

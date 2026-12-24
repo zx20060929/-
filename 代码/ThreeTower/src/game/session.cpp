@@ -476,14 +476,124 @@ void GameSession::refreshPartPoses()
 void GameSession::restoreWatermillLiftIfNeeded(const glm::vec3& spawnPos)
 {
     if (activeScene_ != "scene_watermill") return;
-    if (!puzzles_.isSolved("S2_well")) return;
-    // 一层入口 / 检查点 01 在 z=0，二层平台在 z=7；只在玩家位于一层时把浮台降回登船位。
-    if (spawnPos.z >= 3.0f) return;
+    if (!puzzles_.isSolved("S2_well") && !puzzles_.isSolved("S2_trough")) return;
     const std::string part = "PART_WatermillInt_FloatPlatform";
     partTweens_.erase(part);
     partPulses_.erase(part);
     pendingColDisable_.erase(part);
-    setPartValue(part, 0.4815f);   // 与 S2_trough / S2_lift_down 的浮台停靠值一致
+    // G4 自动浮台：一层重生/读档停靠在 floor1 登船位 0.4815（顶面 z≈0），二层重生停靠在 1.0（顶面 z≈7），杜绝软锁。
+    const float v = (spawnPos.z >= 3.0f) ? 1.0f : 0.4815f;
+    s2LiftCtrl_.reset(v);
+    parts_.setValue(part, v);
+    refreshPartPoses();
+}
+
+void GameSession::initBuildingAutomationForScene(const std::string& sceneId)
+{
+    if (sceneId == "scene_windmill") {
+        const float startV = (player_.state().pos.z >= 3.0f && puzzles_.isSolved("S1_lift")) ? 1.0f : 0.0f;
+        s1LiftCtrl_.reset(startV);
+        parts_.setValue("PART_Lift", startV);
+        s1LiftPowerDemoDone_ = puzzles_.isSolved("S1_lift");
+        s1CrateValue_ = puzzles_.isSolved("S1_crate") ? 1.0f : puzzles_.progressOf("S1_crate");
+        parts_.setValue("PART_Crate", s1CrateValue_);
+        refreshPartPoses();
+        const float ang = glm::radians(170.0f + (45.0f - 170.0f) * s1CrateValue_);
+        combat_.moveReactionTargetCenter("S1_crate",
+            glm::vec3(7.5f * std::cos(ang), 7.5f * std::sin(ang), 7.72f));
+    } else if (sceneId == "scene_watermill") {
+        const float bottomV = 0.4815f;
+        float startV = bottomV;
+        if (puzzles_.isSolved("S2_trough")) {
+            startV = (player_.state().pos.z >= 3.0f) ? 1.0f : bottomV;
+        } else {
+            startV = bottomV * puzzles_.progressOf("S2_trough");
+        }
+        s2LiftCtrl_.reset(startV);
+        parts_.setValue("PART_WatermillInt_FloatPlatform", startV);
+        s2CrateValue_ = puzzles_.isSolved("S2_tank") ? 1.0f : puzzles_.progressOf("S2_tank");
+        parts_.setValue("PART_WatermillInt_FloatCrate", s2CrateValue_);
+        refreshPartPoses();
+    }
+}
+
+void GameSession::tickBuildingAutomation(float dt)
+{
+    if (!(dt > 0.0f)) return;
+    if (activeScene_ == "scene_windmill") {
+        // 1) 升降台：叶片满 S1_vane → chain 自动解开 S1_lift（通电去根须）。首次通电演示升台一次；
+        // 之后玩家站上平台停留即自动升降，停在高处时玩家在一层井口附近自动召台下行接人（全程无 E、无瞬移）。
+        const bool liftPowered = puzzles_.isSolved("S1_lift");
+        if (liftPowered && !s1LiftPowerDemoDone_) {
+            s1LiftPowerDemoDone_ = true;
+            if (s1LiftCtrl_.value < 0.05f) s1LiftCtrl_.requestTarget(1.0f);
+        }
+        const float prevLiftV = s1LiftCtrl_.value;
+        const float prevLiftTopZ = 7.0f * prevLiftV;
+        s1LiftCtrl_.tick(dt, liftPowered, 0.0f, 1.0f, 0.0f, 7.0f,
+                         glm::vec2(-8.0f, 0.0f), glm::vec2(1.9f, 1.9f),
+                         player_.state().pos, 2.4f, 0.65f);
+        const float liftV = s1LiftCtrl_.value;
+        parts_.setValue("PART_Lift", liftV);
+        const float newLiftTopZ = 7.0f * liftV;
+        const bool onLift = std::fabs(player_.state().pos.x - (-8.0f)) <= 1.95f &&
+                            std::fabs(player_.state().pos.y - 0.0f) <= 1.95f &&
+                            std::fabs(player_.state().pos.z - prevLiftTopZ) <= 0.45f;
+        if (std::fabs(newLiftTopZ - prevLiftTopZ) > 0.0f && onLift) {
+            player_.state().pos.z += (newLiftTopZ - prevLiftTopZ);
+            if (player_.state().vel.z < 0.0f) player_.state().vel.z = 0.0f;
+        }
+
+        // 2) 轨道木箱：wind push 进度连续驱动 arc(170°→45°, r=7.5) 滑动，烧掉隐藏期间停住，重生回起点。
+        const ReactionTargetState* crateSt = reactionWorld_.findState("S1_crate");
+        const bool crateBurningOut = crateSt && crateSt->crateBurned;
+        const float targetP = puzzles_.isSolved("S1_crate") ? 1.0f : puzzles_.progressOf("S1_crate");
+        if (!crateBurningOut) {
+            s1CrateValue_ += (targetP - s1CrateValue_) * std::clamp(dt * 6.0f, 0.0f, 1.0f);
+            if (std::fabs(targetP - s1CrateValue_) < 0.001f) s1CrateValue_ = targetP;
+        }
+        parts_.setValue("PART_Crate", s1CrateValue_);
+        refreshPartPoses();
+
+        const float ang = glm::radians(170.0f + (45.0f - 170.0f) * s1CrateValue_);
+        const glm::vec3 crateCenter(7.5f * std::cos(ang), 7.5f * std::sin(ang), 7.72f);
+        combat_.moveReactionTargetCenter("S1_crate", crateCenter);
+        // 已解谜跨场景恢复时把压板状态对齐（effect partMove 恢复已处理，这里兜底直接保持 1）。
+        if (puzzles_.isSolved("S1_crate")) parts_.setValue("PART_Plate", 1.0f);
+    } else if (activeScene_ == "scene_watermill") {
+        // 1) 一层：冲淤泥进度即水位浮点 → 浮台从井底随水位浮起；S2_trough 完成后 S2_well chain 自动接通二层自动升降。
+        const float bottomV = 0.4815f;
+        const auto topZOf = [](float v) { return -6.49f + 13.5f * v; };
+        const float prevTopZ = topZOf(s2LiftCtrl_.value);
+        if (!puzzles_.isSolved("S2_trough")) {
+            const float targetV = bottomV * puzzles_.progressOf("S2_trough");
+            const float step = std::clamp(dt * 0.4f, 0.0f, 1.0f);
+            s2LiftCtrl_.value += (targetV - s2LiftCtrl_.value) * step;
+            if (std::fabs(targetV - s2LiftCtrl_.value) < 0.0005f) s2LiftCtrl_.value = targetV;
+            s2LiftCtrl_.reset(s2LiftCtrl_.value);
+        } else {
+            s2LiftCtrl_.tick(dt, true, bottomV, 1.0f, topZOf(bottomV), topZOf(1.0f),
+                             glm::vec2(-8.0f, 0.0f), glm::vec2(1.9f, 1.9f),
+                             player_.state().pos, 2.4f, 0.7f);
+        }
+        const float fpV = s2LiftCtrl_.value;
+        parts_.setValue("PART_WatermillInt_FloatPlatform", fpV);
+        const float newTopZ = topZOf(fpV);
+        if (std::fabs(newTopZ - prevTopZ) > 0.0f &&
+            std::fabs(player_.state().pos.x - (-8.0f)) <= 1.95f &&
+            std::fabs(player_.state().pos.y - 0.0f) <= 1.95f &&
+            std::fabs(player_.state().pos.z - prevTopZ) <= 0.5f) {
+            player_.state().pos.z += (newTopZ - prevTopZ);
+            if (player_.state().vel.z < 0.0f) player_.state().vel.z = 0.0f;
+        }
+
+        // 2) 二层左槽有水（S2_tank 进度）→ 右槽浮箱连续浮起；满水后 S2_switch chain 自动压开关、开核心门。
+        const float targetC = puzzles_.isSolved("S2_tank") ? 1.0f : puzzles_.progressOf("S2_tank");
+        s2CrateValue_ += (targetC - s2CrateValue_) * std::clamp(dt * 5.0f, 0.0f, 1.0f);
+        if (std::fabs(targetC - s2CrateValue_) < 0.001f) s2CrateValue_ = targetC;
+        parts_.setValue("PART_WatermillInt_FloatCrate", s2CrateValue_);
+        refreshPartPoses();
+    }
 }
 
 bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosave, std::string& error)
@@ -1551,6 +1661,13 @@ void GameSession::syncCombatScene(const SceneDef& def)
             targets.push_back(rt);
         }
     }
+    // G4：轨道木箱反应目标初始即对准木箱本体（而非二层升降台触发锚点），随后每 tick 跟随 arc 滑动位置。
+    for (ReactionTarget& rt : targets) {
+        if (rt.id == "S1_crate") {
+            rt.center = glm::vec3(-7.386f, 1.302f, 7.72f);
+            rt.halfExtents = glm::vec3(0.72f, 0.72f, 0.72f);
+        }
+    }
     // G3：S3 一至三层藤蔓目标（运行时挂载，不触碰 targets.json 冻结锚点白名单）：
     // 需先点亮对应层火盆再火烧藤蔓（湿阻燃由 reaction_world 拦截）。
     if (def.id == "scene_beacon" && envDataReady_) {
@@ -1852,6 +1969,7 @@ void GameSession::syncGameplayScene(const SceneDef& def)
         setPartEnabled("PART_GP_ThickVine_S1", false);
         reactionWorld_.mutableState("S1_thick_vine").thickBurnedLatch = true;
     }
+    initBuildingAutomationForScene(def.id);
 }
 
 void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin, const glm::vec3& castDir)
@@ -1870,8 +1988,10 @@ void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin,
         if (id == "S1_crate" && !puzzles_.isSolved("S1_crate")) {
             puzzles_.resetProgress("S1_crate");
             partTweens_.erase(partName);
-            setPartValue(partName, 0.0f);
-            setPartValue("PART_Plate", 0.0f);
+            s1CrateValue_ = 0.0f;
+            parts_.setValue(partName, 0.0f);
+            parts_.setValue("PART_Plate", 0.0f);
+            refreshPartPoses();
         }
     }
 
@@ -1965,6 +2085,7 @@ void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin,
 
     if (vineToastCooldown_ > 0.0f) vineToastCooldown_ = std::max(0.0f, vineToastCooldown_ - dt);
     tickFireSpread(dt, castOrigin, castDir, windStreamActive);
+    tickBuildingAutomation(dt);
 
     practiceYard_.tick(dt);
 }
@@ -3627,7 +3748,8 @@ void GameSession::applyFrameState(FrameState& st) const
             }
             st.partPoses.push_back(PartPose{node, delta});
         };
-        addSpin("PART_WatermillInt_Wheel", save_.flags.count("boss:S2_sludge") > 0);
+        addSpin("PART_WatermillInt_Wheel", puzzles_.isSolved("S2_trough") ||
+                                             save_.flags.count("boss:S2_sludge") > 0);
         addSpin("PART_WatermillInt_PumpWheel", puzzles_.isSolved("S2_tank"));
     }
     st.showEnemies = true;

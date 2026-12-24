@@ -25,6 +25,7 @@
 #include "game/corrupt_fog.h"
 #include "game/environment.h"
 #include "game/fire_grid.h"
+#include "game/prop_anim.h"
 #include "game/reaction_world.h"
 #include "game/village_props.h"
 #include "game/input.h"
@@ -155,6 +156,8 @@ public:
     bool debugPartHidden(const std::string& node) const { return hiddenParts_.count(node) > 0; }
     bool overlayHidden(const std::string& node) const;
     float partValue(const std::string& node) const { return parts_.value(node); }
+    glm::vec3 debugPlayerPosition() const { return player_.state().pos; }
+    void debugPlacePlayerAt(glm::vec3 p) { player_.state().pos = p; player_.state().vel = glm::vec3(0.0f); }
     bool debugRunInteraction(const std::string& id);
     void debugMarkSolved(const std::string& id);
     void debugDefeatCaptain(const std::string& name);
@@ -534,6 +537,15 @@ private:
     void handleBeaconVineReaction(const EnvironmentData::VineTargetDef& vd, const ReactionEvent& e);
     const EnvironmentData::VineTargetDef* findBeaconVineDef(const std::string& id) const;
     void handlePracticeReaction(const ReactionEvent& e);
+
+    // G4：S1/S2 去 E 自动联动（升降台状态机、轨道木箱连续滑动与目标跟随、右槽浮箱浮动、水车转动）
+    ShaftLiftController s1LiftCtrl_;
+    ShaftLiftController s2LiftCtrl_;
+    float s1CrateValue_ = 0.0f;
+    float s2CrateValue_ = 0.0f;
+    bool s1LiftPowerDemoDone_ = false;
+    void tickBuildingAutomation(float dt);
+    void initBuildingAutomationForScene(const std::string& sceneId);
     OverlayState overlays_;
     std::vector<NodeTint> nodeTints_;
 

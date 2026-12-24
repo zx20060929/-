@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G4 S1/S2 建筑谜题去 E 自动化与平台真实乘坐
+
+- **S1（风车磨坊）**：`S1_lift`、`S1_door` 改为 `chain`（分别 requires `S1_vane`、`S1_crate`），叶片满即自动解锁升降台动力（去根须），木箱被风吹推满进度后自动开核心门并链式触发 `S1:core_open`；删除 `S1_lift_interact`/`S1_door_interact` E 交互与 Lift/Crate 一次性补间冲突。`PART_Crate` 由 `progressOf("S1_crate")` 平滑驱动沿 arc（170°→45°, r=7.5）连续滑动到压板 `(5.3,5.3)`，新增 `CombatRuntime::moveReactionTargetCenter` 使木箱反应目标中心实时跟随当前位置（烧毁隐藏期停住，3s 起点重生归零）。
+- **S2（水车磨坊）**：`S2_well`（requires `S2_trough`）与 `S2_switch`（requires `S2_tank`）改为 `chain` 自动完成；删除 `S2_well_interact`/`S2_lift_up`/`S2_lift_down`/`S2_climb_up`（攀台瞬移）/`S2_switch_interact` 共 5 条 E 交互。冲淤泥水位浮点直接驱动浮台从井底浮到一层停靠位 `0.4815`（顶面 z≈0），之后浮台与 S1 升降台共用 `ShaftLiftController` 纯逻辑状态机（`prop_anim.h`）：站板停留自动上行/下行（到站防立即折返）、一层井口附近自动召台下降，平台顶面移动同步带动 `COL_` 碰撞并平稳载角色升降（穿过原楼板 `x[-10,-6] y[-2,2]` 开口）。二层左槽有水进度连续驱动右槽浮箱上浮，左槽满即自动压开关开核心门；水车在水槽贯通后即转动（解放时保持）。提示文案 `texts.json` 同步更新。
+- **`tools/full_clear.py`**：S1 改为验证 `S1_lift` 链自动解锁 + 追踪实时木箱坐标吹推压板自动开门；S2 改为冲泥后站上浮台真实乘上二层、左槽注水自动开核心门，去掉全部 E/瞬移步骤。
+- **验证**：MSVC/MinGW 双构建通过、双 `--game-selftest` 0 failure(s)，查看器 `--selftest` 23 图 0 failure(s)；新增 `ShaftLiftController` 纯逻辑上下往返与防立即折返断言及无头站板乘梯/召台断言。实机 `--agent` 冒烟实测：S1 玩家站升降台 Z 轨迹 `1.28→2.48→3.68→4.88→6.08→7.0` 平稳到位、木箱沿弧连续滑动并自动解开 `S1_crate`/`S1_door`/`S1_path_open`/`S1:core_open`；S2 强化水冲泥后 `S2_well` 自动解开、玩家乘浮台 Z 轨迹 `0→0.76→…→6.76+` 上二层、左槽注水自动解开 `S2_tank`/`S2_switch`/`S2_path_open`，全程无 E、无场景瞬移 hack，截图已看图核查。
+
 ## 2026-12-24 · feat: 全量玩法 G3 1m 网格火蔓延、局部风向驱动与 S3 两步火盆烧藤/真火蔓延组合谜题
 
 - **1m 网格火蔓延接入会话**：`environment.json` 新增 `beaconFire` / `outdoorGrassFire` 配置；S3 四层沿干草带→斜跨干草绳→远端火盆燃料盘铺设真实燃料格（`FireGrid` Dry/Wet/Burning/Ash、0.5s 概率蔓延、固定种子），村庄南侧草地样区同步铺设可燃网格。火焰格进入远端火盆范围时通过新增的 `PuzzleRuntime::completeProgress` 正规完成 `S3_hay_spread` 并链式触发 `S3_path_open`（发 effects 与升桥 3m）；若中途火灭未烧到，2s 后自动复原干草燃料与提示，永不死局。浇水会浇湿/扑灭网格格。

@@ -464,22 +464,34 @@ class FullClearRunner:
         self.enter_door("door_windmill", "scene_windmill")
         self.cast_until_solved("S1_vane", "target:S1_vane", "wind", "charged", [[0.0, -2.0, 0.0], [0.0, -3.0, 0.0]], "S1")
         self.c.wait(1.0)
-        self.ensure_playing()
-        # 升降台 E 交互
-        self.tp_point(-8.0, -2.0, 0.0)
-        self.ensure_playing()
-        r = self.c.interact("S1_lift_interact", approach=False)
-        assert r["result"]["puzzle_solved"], "S1_lift interact failed"
-        self.c.wait(3.3)
-        self.ensure_playing()
-        self.cast_until_solved("S1_crate", "target:S1_crate", "wind", "charged", [[-8.0, -3.0, 7.0], [-8.0, -4.0, 7.0]], "S1")
-        self.c.wait(1.6)
-        self.ensure_playing()
-        self.tp_point(0.0, 8.0, 7.0)
-        o = self.ensure_playing()  # 该位置水平接近 boss 触发点，会有 intro 演出
-        r = self.c.interact("S1_door_interact", approach=False)
-        assert r["result"]["puzzle_solved"], "S1_door interact failed"
-        self.c.wait(1.6)
+        o = self.ensure_playing()
+        assert next(p for p in o["puzzles"] if p["id"] == "S1_lift")["solved"], "S1_lift chain not solved"
+        # G4 去 E：追踪木箱实时 arc 位置，用风基础弹连续吹推压板 → S1_door / S1_path_open 自动 chain
+        crate_ok = False
+        for attempt in range(12):
+            o = self.ensure_playing(preserve_ending=True)
+            if next(p for p in o["puzzles"] if p["id"] == "S1_crate")["solved"]:
+                crate_ok = True
+                break
+            if o["mode"] != "playing":
+                continue
+            tmap = {t["id"]: t["center"] for t in o.get("targets", [])}
+            tc = tmap.get("S1_crate", [-7.39, 1.3, 7.72])
+            self.tp_point(tc[0] - 2.2, tc[1] - 1.4, 7.0)
+            o = self.ensure_playing(preserve_ending=True)
+            if o["mode"] != "playing":
+                continue
+            try:
+                r = self.c.cast("target:S1_crate", element="wind", mode="basic", wait=2.2)
+            except AgentError as ex:
+                if ex.code in ("WRONG_MODE", "DEAD"):
+                    continue
+                raise
+            if next(p for p in r["puzzles"] if p["id"] == "S1_crate")["solved"]:
+                crate_ok = True
+                break
+        assert crate_ok, "S1_crate not solved by wind push"
+        self.c.wait(1.8)
         o = self.ensure_playing()
         pz_ids = {p["id"]: p["solved"] for p in o["puzzles"]}
         assert pz_ids.get("S1_path_open"), f"S1_path_open missing: {pz_ids}"
@@ -528,37 +540,25 @@ class FullClearRunner:
         self.leave_indoor()
         self.enter_door("door_watermill", "scene_watermill")
         self.cast_until_solved("S2_trough", "target:S2_trough", "water", "charged", [[1.0, 2.0, 0.0], [1.0, 1.0, 0.0]], "S2")
-        self.c.wait(1.0)
-        self.ensure_playing()
-        # 水井 E 交互
-        self.tp_point(-8.0, -2.0, 0.0)
-        self.ensure_playing()
-        r = self.c.interact("S2_well_interact", approach=False)
-        assert r["result"]["puzzle_solved"], "S2_well interact failed"
-        self.c.wait(3.3)
-        self.ensure_playing()
-        # 可选：再次触发升降台交互（覆盖 S2_lift_up）
-        self.tp_point(-8.0, 0.0, 0.0)
+        self.c.wait(1.5)
         o = self.ensure_playing()
-        it = next((i for i in o["interactables"] if i["id"] == "S2_lift_up"), None)
-        if it and it["available"]:
-            self.c.interact("S2_lift_up", approach=False)
-            self.c.wait(3.3)
-            self.ensure_playing()
+        pz0 = {p["id"]: p["solved"] for p in o["puzzles"]}
+        assert pz0.get("S2_well"), "S2_well chain should auto-solve after S2_trough"
+        # G4 去 E：站上浮台自动乘上二层（停留 0.7s 后启动，~4.5s 到位）
+        rode_up = False
+        for _ in range(4):
+            self.tp_point(-8.0, 0.0, 0.05)
+            self.c.wait(5.5)
+            o = self.ensure_playing()
+            if o["player"]["pos"][2] > 6.3:
+                rode_up = True
+                break
+        assert rode_up, f"S2 float platform did not carry player to floor 2: {o['player']['pos']}"
+        self.shot("s2_float_platform_top")
         self.cast_until_solved("S2_tank", "target:S2_tank_l", "water", "charged", [[-2.5, -3.0, 7.0], [-2.5, -4.0, 7.0]], "S2")
         self.c.wait(1.6)
-        self.ensure_playing()
-        # 攀台 + 石盘开关
-        self.tp_point(9.5, 6.0, 7.0)
-        self.ensure_playing()
-        r = self.c.interact("S2_climb_up", approach=False)
-        assert r["result"]["position_changed"], "S2_climb_up did not move player"
         o = self.ensure_playing()
-        it = next((i for i in o["interactables"] if i["id"] == "S2_switch_interact"), None)
-        assert it and it["available"] and it["distance"] <= it["radius"] + 0.2, "S2_switch_interact not in range"
-        r = self.c.interact("S2_switch_interact", approach=False)
-        assert r["result"]["puzzle_solved"], "S2_switch interact failed"
-        o = self.ensure_playing()
+        assert next(p for p in o["puzzles"] if p["id"] == "S2_switch")["solved"], "S2_switch chain not solved"
         pz_ids = {p["id"]: p["solved"] for p in o["puzzles"]}
         assert pz_ids.get("S2_path_open"), f"S2_path_open missing: {pz_ids}"
         self.shot("s2_core_door_open")

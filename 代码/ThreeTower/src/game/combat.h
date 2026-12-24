@@ -144,6 +144,13 @@ public:
     const ActorRuntime& actors() const { return actors_; }
     ActorRuntime& actors() { return actors_; }
     const std::vector<ReactionTarget>& targets() const { return targets_; }
+    // G4：移动中的轨道木箱等反应目标位置实时跟随部件，保证后续风弹/风柱命中当前位置而非初始锚点。
+    bool moveReactionTargetCenter(const std::string& id, const glm::vec3& center) {
+        for (ReactionTarget& t : targets_) {
+            if (t.id == id) { t.center = center; return true; }
+        }
+        return false;
+    }
     const std::vector<Projectile>& projectiles() const { return projectiles_; }
     std::vector<ReactionEvent> drainReactionEvents();
     std::vector<EnemyHitEvent> drainEnemyHitEvents();
