@@ -893,6 +893,35 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
         const glm::vec3 a = p.pos;
         const glm::vec3 b = a + dir * step;
 
+        // G5 导风口：风弹线段进入入口球内且入口前无遮挡时，从弯管出口沿 outletDir 吹出。
+        if (p.element == Element::Wind && !query.ducts.empty()) {
+            bool warped = false;
+            for (const DuctRedirectDef& d : query.ducts) {
+                if (!d.enabled || d.inletRadius <= 0.1f) continue;
+                const glm::vec3 ab = b - a;
+                const float abLen2 = glm::dot(ab, ab);
+                float u = abLen2 > 1.0e-8f ? glm::dot(d.inlet - a, ab) / abLen2 : 0.0f;
+                u = std::clamp(u, 0.0f, 1.0f);
+                const glm::vec3 closest = a + ab * u;
+                if (glm::length(closest - d.inlet) > d.inletRadius) continue;
+                // 入口接触点（沿行进方向球面交点近似），用于检查入口前是否被墙/柱挡住
+                const glm::vec3 mouthPt = a + ab * std::max(0.0f, u - 0.15f);
+                if (query.worldSweep) {
+                    if (auto wh = query.worldSweep(a, mouthPt); wh.has_value()) continue;
+                }
+                const glm::vec3 outDir = glm::length(d.outletDir) > 1.0e-5f
+                    ? glm::normalize(d.outletDir) : glm::vec3(0.0f, 1.0f, 0.0f);
+                p.pos = d.outlet + outDir * 0.35f;
+                p.dir = outDir;
+                p.homing = false;   // 出管后沿弯管方向直飞，不被追踪拉回柱前
+                p.traveled = p.maxRange - std::max(0.0f, p.maxRange - p.traveled) * d.rangeEfficiency;
+                kept.push_back(std::move(p));
+                warped = true;
+                break;
+            }
+            if (warped) continue;
+        }
+
         struct BestHit {
             bool valid = false;
             int kind = 0;   // 1 world, 2 terrain, 3 enemy, 4 reaction target

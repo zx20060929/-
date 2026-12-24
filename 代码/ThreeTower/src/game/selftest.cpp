@@ -579,7 +579,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             if (it == scans.end()) {
                 GlbStaticInfo info;
                 std::string serr;
-                if (!scanStaticGlb(exportDir / def->file, def->id, def->sceneGroup, glm::vec3(0.0f), info, serr)) {
+                if (!scanSceneWithGameplayPacks(exportDir, *def, info, serr)) {
                     targetsValid = false;
                     detail = serr;
                     continue;
@@ -2733,12 +2733,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const PuzzleDef* tide = loadOk ? pd5.findPuzzle("S5_tide_valve") : nullptr;
             const bool defOk = tide && tide->type == "counter" && tide->drivesTide &&
                                tide->counterGoal == 2 && tide->counterMax == 4 &&
-                               tide->counterSteps.size() == 2 && tide->linkedParts.size() == 1 &&
+                               tide->counterSteps.size() == 2 && tide->lockAfterSolvedTargets.empty() &&
+                               tide->linkedParts.size() == 1 &&
                                tide->linkedParts[0].node == "PART_TideFortInt_Bridge" &&
                                std::fabs(tide->linkedParts[0].ratio - 2.0f) < 1.0e-4f;
+            const PuzzleDef* sideW = loadOk ? pd5.findPuzzle("S5_side_water") : nullptr;
+            const bool sideDefOk = sideW && sideW->type == "counter" && !sideW->drivesTide &&
+                                   sideW->counterGoal == 3 && sideW->counterMin == 0 &&
+                                   sideW->counterMax == 4 && sideW->counterSteps.size() == 2 &&
+                                   sideW->lockAfterSolvedTargets.empty();
             bool counterOk = false;
             std::string counterDetail;
-            if (defOk) {
+            if (defOk && sideDefOk) {
                 PuzzleRuntime pr;
                 const std::set<std::string> none;
                 pr.load(pd5, none);
@@ -2756,15 +2762,27 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     if (e.op == "disableCol" && e.target == "PART_TideFortInt_Gate_Inner") gateCol = true;
                     if (e.op == "toast" && e.target == "toast.tide_bridge_ready") toastOk = true;
                 }
-                // D7：已解后注水阀只能补回到目标水位 2（再注被忽略，不再淹桥）；排水后仍可补回 2。
+                // G5 去锁定：已解后可自由过注到 3/4、排水到 1/0 再调回 2。
                 pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
-                const bool overfillLocked = pr.counterOf("S5_tide_valve") == 2 && pr.isSolved("S5_tide_valve");
+                const bool overfillFree = pr.counterOf("S5_tide_valve") == 3 && pr.isSolved("S5_tide_valve");
+                pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
+                const bool over4 = pr.counterOf("S5_tide_valve") == 4;
                 pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
-                const bool drainedAfter = pr.counterOf("S5_tide_valve") == 1;
+                pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
+                pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
+                const bool drainedTo1 = pr.counterOf("S5_tide_valve") == 1;
                 pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
                 const bool refillToGoal = pr.counterOf("S5_tide_valve") == 2;
                 const bool drainOk = (up1 && down1 && solvedAt2 && gateMove && gateCol && toastOk &&
-                                      overfillLocked && drainedAfter && refillToGoal);
+                                      overfillFree && over4 && drainedTo1 && refillToGoal);
+                // 副水道 B：0→3 达 goal，继续到 4 再排回 3 与 2 均可自由调整。
+                for (int k = 0; k < 3; ++k)
+                    pr.onReaction("S5_valve_b_fill", "adjust_water_level", "scene_tide_fort", false);
+                const bool bAt3 = pr.counterOf("S5_side_water") == 3 && pr.isSolved("S5_side_water");
+                pr.onReaction("S5_valve_b_fill", "adjust_water_level", "scene_tide_fort", false);
+                const bool bOver = pr.counterOf("S5_side_water") == 4;
+                pr.onReaction("S5_valve_b_drain", "adjust_water_level", "scene_tide_fort", false);
+                const bool bBack3 = pr.counterOf("S5_side_water") == 3;
                 // counterInit：存档水位 3 → 计数恢复 3（≥goal 保持已解）
                 std::unordered_map<std::string, int> init{{"S5_tide_valve", 3}};
                 PuzzleRuntime pr2;
@@ -2784,13 +2802,16 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 const bool s5KillOk = tideScene && tideScene->hasKillZ &&
                                       std::fabs(tideScene->killZ + 2.6f) < 1.0e-4f;
                 const bool orbToastOk = td2.has("toast.orb_water") && td2.has("toast.orb_fire");
-                counterOk = drainOk && initOk && keepTideOk && diaryDedupeOk && s5KillOk && orbToastOk;
-                counterDetail = fmt("gate+toast=%.0f lock=%.0f init=%.0f",
+                counterOk = drainOk && bAt3 && bOver && bBack3 && initOk && keepTideOk &&
+                            diaryDedupeOk && s5KillOk && orbToastOk;
+                counterDetail = fmtv("gate+toast=%.0f free04=%.0f sideB=%.0f init=%.0f",
                                     (gateMove && gateCol && toastOk) ? 1.0 : 0.0,
-                                    (overfillLocked && drainedAfter && refillToGoal) ? 1.0 : 0.0,
+                                    (overfillFree && over4 && drainedTo1 && refillToGoal) ? 1.0 : 0.0,
+                                    (bAt3 && bOver && bBack3) ? 1.0 : 0.0,
                                     (initOk && keepTideOk && diaryDedupeOk && s5KillOk && orbToastOk) ? 1.0 : 0.0);
             }
-            ch.check(defOk && counterOk, "puzzle: S5 tide valve fills/drains, solves at 2, locks overfill after solved (refill to 2 allowed)",
+            ch.check(defOk && sideDefOk && counterOk,
+                     "G5 puzzle: S5 tide valve & side-water 0-4 free adjustment, goal 2 / 3 counters",
                      counterDetail);
         }
 
@@ -2841,6 +2862,45 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             std::string derr3;
             const bool persisted3 =
                 loadSave(tpath, onDisk3, derr3) == SaveLoadResult::Ok && onDisk3.tideLevel == 3;
+            // G5 会话级：A 调至 2、B 调至 3 → sideBridgePassable 且吊桥角度转 0；B 改 2 → 吊桥收起；存档恢复 A/B。
+            GameSession sb;
+            std::string sbErr;
+            const bool sbInit = sb.init(assetRoot, tdir / "side.json", true, false, 0.0f, 0.0f, sbErr);
+            sb.debugReloadPuzzles();
+            sb.debugSetActiveScene("scene_tide_fort");
+            auto fireValve = [&sb](const char* tid) {
+                ReactionEvent ev; ev.targetId = tid; ev.reactionId = "water_container_valve";
+                ev.action = "adjust_water_level"; ev.part = ""; ev.element = Element::Water;
+                ev.tier = CastTier::Basic;
+                sb.debugHandleReaction(ev);
+            };
+            fireValve("S5_valve_fill");
+            fireValve("S5_valve_fill");
+            for (int k = 0; k < 3; ++k) fireValve("S5_valve_b_fill");
+            for (int k = 0; k < 15; ++k) sb.debugForceTickSideWaterway(0.1f);
+            const bool sbOpen = sb.tideLevel() == 2 && sb.sideTideLevel() == 3 &&
+                                sb.sideBridgePassable() && sb.sideBridgeAngleDeg() < 1.0e-3f &&
+                                sb.hasFlag("S5:side_water_b3");
+            fireValve("S5_valve_b_fill");  // B 过调到 4
+            for (int k = 0; k < 15; ++k) sb.debugForceTickSideWaterway(0.1f);
+            const bool sbClosedByB4 = !sb.sideBridgePassable() && sb.sideBridgeAngleDeg() > 60.0f &&
+                                      sb.sideTideLevel() == 4 && sb.save().tideLevelB == 4;
+            fireValve("S5_valve_b_drain"); // B 调回 3
+            for (int k = 0; k < 15; ++k) sb.debugForceTickSideWaterway(0.1f);
+            const bool sbReopen = sb.sideBridgePassable() && sb.sideBridgeAngleDeg() < 1.0e-3f;
+            GameSession sb2;
+            std::string sbErr2;
+            const bool sbReload = sb2.init(assetRoot, tdir / "side.json", false, false, 0.0f, 0.0f, sbErr2);
+            sb2.debugReloadPuzzles();
+            sb2.debugSetActiveScene("scene_tide_fort");
+            sb2.debugSyncPuzzles("scene_tide_fort");
+            const bool sbPersist = sbReload && sb2.tideLevel() == 2 && sb2.sideTideLevel() == 3 &&
+                                   sb2.sideBridgePassable() && sb2.save().tideLevelB == 3;
+            ch.check(sbInit && sbOpen && sbClosedByB4 && sbReopen && sbPersist,
+                     "G5 session: side water B 0-4 free counter, side bridge opens at A2B3 and persists in save",
+                     fmtv("open=%.0f closed4=%.0f reopen=%.0f persist=%.0f",
+                         sbOpen ? 1.0 : 0.0, sbClosedByB4 ? 1.0 : 0.0,
+                         sbReopen ? 1.0 : 0.0, sbPersist ? 1.0 : 0.0));
             ch.check(syncOk && persisted && restoreOk && tide3Ok && persisted3,
                      "session: tide counter drives bridge part + save.tideLevel (2 & 3) persists across reload",
                      fmt("sync=%.0f persisted=%.0f restore=%.0f", syncOk ? 1.0 : 0.0,
@@ -5133,36 +5193,231 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("two=%d window=%d", channelTwoOk ? 1 : 0, windowAttackOk ? 1 : 0));
     }
 
-    // ---- D7: S5 已解后注水阀锁定（不超目标水位；排水后仍可补回 2） ----
+    // ---- G5: S5 解锁 0–4 自由调水、A==2 主桥可通、南岸排水阀 14m 内无遮挡、副桥 A==2&&B==3 通行 ----
     {
-        TextData tD7;
-        std::string eD7;
-        PuzzleData pdD7;
-        std::string epD7;
-        const bool loadOk = tD7.load(dataDir, eD7) &&
-                            pdD7.load(dataDir, exportDir, world, combatData, magic, &tD7, epD7);
-        const PuzzleDef* tide = loadOk ? pdD7.findPuzzle("S5_tide_valve") : nullptr;
-        const bool dataOk = tide && std::find(tide->lockAfterSolvedTargets.begin(),
-                                              tide->lockAfterSolvedTargets.end(), "S5_valve_fill") !=
-                                         tide->lockAfterSolvedTargets.end();
-        bool lockOk = false;
+        TextData tG5;
+        std::string eG5;
+        PuzzleData pdG5;
+        std::string epG5;
+        const bool loadOk = tG5.load(dataDir, eG5) &&
+                            pdG5.load(dataDir, exportDir, world, combatData, magic, &tG5, epG5);
+        const PuzzleDef* tide = loadOk ? pdG5.findPuzzle("S5_tide_valve") : nullptr;
+        const bool dataOk = tide && tide->lockAfterSolvedTargets.empty() &&
+                            tideBridgePassable(2) && !tideBridgePassable(0) &&
+                            !tideBridgePassable(1) && !tideBridgePassable(3) && !tideBridgePassable(4) &&
+                            sideBridgePassableFor(2, 3) && !sideBridgePassableFor(2, 2) &&
+                            !sideBridgePassableFor(1, 3) && !sideBridgePassableFor(3, 3);
+        bool freeOk = false;
         if (dataOk) {
             PuzzleRuntime pr;
-            pr.load(pdD7, {});
+            pr.load(pdG5, {});
             pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
             pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
             const bool solved = pr.isSolved("S5_tide_valve") && pr.counterOf("S5_tide_valve") == 2;
             pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
-            const bool noOverfill = pr.counterOf("S5_tide_valve") == 2;
+            const bool over3 = pr.counterOf("S5_tide_valve") == 3;
             pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
-            const bool drained = pr.counterOf("S5_tide_valve") == 1;
-            pr.onReaction("S5_valve_fill", "adjust_water_level", "scene_tide_fort", false);
-            const bool refilled = pr.counterOf("S5_tide_valve") == 2;
-            lockOk = solved && noOverfill && drained && refilled;
+            pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
+            const bool low1 = pr.counterOf("S5_tide_valve") == 1;
+            pr.onReaction("S5_valve_drain", "adjust_water_level", "scene_tide_fort", false);
+            const bool low0 = pr.counterOf("S5_tide_valve") == 0;
+            freeOk = solved && over3 && low1 && low0;
         }
-        ch.check(loadOk && dataOk && lockOk,
-                 "D7: S5 tide valve locks overfill after solved (stays at 2; drain then refill to 2 allowed)",
-                 fmtv("data=%d lock=%d", dataOk ? 1 : 0, lockOk ? 1 : 0));
+        ch.check(loadOk && dataOk && freeOk,
+                 "G5: S5 tide valve unlocked 0-4 after solve; A==2 passable rule and A==2&&B==3 side bridge rule",
+                 fmtv("data=%d free=%d", (loadOk && dataOk) ? 1 : 0, freeOk ? 1 : 0));
+
+        const SceneDef* s5Def = world.findScene("scene_tide_fort");
+        GlbStaticInfo scanS5g;
+        std::string s5gs;
+        const bool scanOk = s5Def && scanSceneWithGameplayPacks(exportDir, *s5Def, scanS5g, s5gs);
+        bool losOk = false, mainBridgeOk = false, sideBridgeGeoOk = false;
+        std::string s5GeoDetail;
+        if (scanOk) {
+            CollisionWorld w;
+            w.build(scanS5g.colMeshes, s5Def->sceneGroup, s5Def->openings, s5Def->colPatches);
+            const glm::vec3 drainSouth(-5.5f, 42.8f, 2.05f);
+            const glm::vec2 stands[5] = {{0.0f, 38.0f}, {-3.0f, 40.0f}, {-8.0f, 40.0f},
+                                         {0.0f, 42.0f}, {-5.0f, 39.0f}};
+            losOk = true;
+            for (const glm::vec2& st : stands) {
+                RayHit hit;
+                const glm::vec3 eye(st.x, st.y, 2.4f);
+                const float dist = glm::length(glm::vec3(st.x, st.y, 0.9f) - drainSouth);
+                if (w.segmentHit(eye, drainSouth, hit) || dist > 12.0f) losOk = false;
+            }
+            // 核对 targets.json 的排水阀 offset 与南岸位置一致
+            glm::vec3 nativeDrain(9.58f, 52.9f, 2.05f);
+            for (const GlbAnchorInfo& a : scanS5g.anchors)
+                if (a.name == "ANCHOR_trigger_valve_drain_TideFort") nativeDrain = a.world;
+            bool offsetMatch = false;
+            for (const TargetDef& t : combatData.targets())
+                if (t.id == "S5_valve_drain") offsetMatch = (glm::length(nativeDrain + t.offset - drainSouth) < 0.05f);
+            losOk = losOk && offsetMatch;
+
+            const PartDef* bridge = world.findPart("PART_TideFortInt_Bridge");
+            auto bridgeDeltaFor = [](const glm::vec3& hinge, float deg) {
+                return glm::translate(glm::mat4(1.0f), hinge) *
+                       glm::rotate(glm::mat4(1.0f), glm::radians(deg), glm::vec3(1.0f, 0.0f, 0.0f)) *
+                       glm::translate(glm::mat4(1.0f), -hinge);
+            };
+            if (bridge) {
+                w.setPartDelta("PART_TideFortInt_Bridge", PartStates::computeDelta(*bridge, glm::vec3(0.0f), 1.0f));
+                // 主桥：A==2（开启）玩家直行过主桥不落水；A==1（关闭桥面碰撞）落水触发检查点复活。
+                auto walkMain = [&](bool enabledBridge, int levelA) {
+                    CollisionWorld ww;
+                    ww.build(scanS5g.colMeshes, s5Def->sceneGroup, s5Def->openings, s5Def->colPatches);
+                    ww.setPartDelta("PART_TideFortInt_Bridge", PartStates::computeDelta(*bridge, glm::vec3(0.0f), 1.0f));
+                    ww.setPartEnabled("PART_TideFortInt_Bridge", enabledBridge);
+                    PlayerController pc;
+                    pc.init(terrain, glm::vec3(0.0f, 38.0f, 0.9f), eG5);
+                    pc.setCollision(&ww, true);
+                    pc.resetAt(glm::vec3(0.0f, 38.0f, 0.9f), 0.9f, 3.14159265f);
+                    bool hz = false;
+                    for (int i = 0; i < 300; ++i) {
+                        PlayerInput in; in.move = glm::vec2(0.0f, 1.0f);
+                        pc.step(1.0f / 60.0f, in);
+                        if (waterHazardContains(*s5Def, pc.state().pos, levelA)) { hz = true; break; }
+                    }
+                    return std::make_pair(hz, pc.state().pos.y);
+                };
+                const auto m2 = walkMain(true, 2);
+                const auto m1 = walkMain(false, 1);
+                mainBridgeOk = (!m2.first && m2.second > 53.0f) && m1.first;
+            }
+            // 副吊桥：A!=2 或 B!=3 抬起 65° → 不可走通；A==2&&B==3 放下 0° → 可走到奖励台且不掉水。
+            auto walkSide = [&](float angleDeg, int levelA) {
+                CollisionWorld ww;
+                ww.build(scanS5g.colMeshes, s5Def->sceneGroup, s5Def->openings, s5Def->colPatches);
+                ww.setPartDelta("PART_GP_S5_SideBridge", bridgeDeltaFor(glm::vec3(6.6f, 43.8f, 0.88f), angleDeg));
+                PlayerController pc;
+                pc.init(terrain, glm::vec3(6.6f, 38.0f, 0.9f), eG5);
+                pc.setCollision(&ww, true);
+                pc.resetAt(glm::vec3(6.6f, 38.0f, 0.9f), 0.9f, 3.14159265f);
+                bool hz = false;
+                for (int i = 0; i < 300; ++i) {
+                    PlayerInput in; in.move = glm::vec2(0.0f, 1.0f);
+                    pc.step(1.0f / 60.0f, in);
+                    if (waterHazardContains(*s5Def, pc.state().pos, levelA)) { hz = true; break; }
+                }
+                return std::make_pair(hz, pc.state().pos.y);
+            };
+            const auto sClosed = walkSide(65.0f, 2);
+            const auto sOpen = walkSide(0.0f, 2);
+            sideBridgeGeoOk = (sClosed.first || sClosed.second < 53.0f) && (!sOpen.first && sOpen.second > 53.0f);
+            s5GeoDetail = fmtv("sideClosed(y=%.1f hz=%.0f) sideOpen(y=%.1f hz=%.0f) los=%.0f",
+                              sClosed.second, sClosed.first ? 1.0 : 0.0,
+                              sOpen.second, sOpen.first ? 1.0 : 0.0, losOk ? 1.0 : 0.0);
+        }
+        ch.check(scanOk && losOk && mainBridgeOk && sideBridgeGeoOk,
+                 "G5 physics: drain valve on south bank unobstructed <14m, A=2 main bridge crosses, side bridge open crosses",
+                 s5GeoDetail);
+    }
+
+    // ---- G5: S4 导风口弯管绕石柱把风弹重定向到第 3 铃，1→2→3 序列开闸且错序仍复位 ----
+    {
+        const SceneDef* s4Def = world.findScene("scene_wind_outpost");
+        GlbStaticInfo scanS4d;
+        std::string s4s;
+        EnvironmentData envDuct;
+        const bool envOk = envDuct.load(dataDir / "environment.json", s4s) && envDuct.s4WindDuct.enabled;
+        const bool scanOk = s4Def && scanSceneWithGameplayPacks(exportDir, *s4Def, scanS4d, s4s);
+        bool geoOk = false, gpPackOk = false, ductBallOk = false, seqOk = false;
+        std::string dDetail;
+        if (envOk && scanOk) {
+            bool hasInletA = false, hasDuctCol = false;
+            for (const GlbAnchorInfo& a : scanS4d.anchors)
+                if (a.name == "ANCHOR_GP_S4_DuctInlet") hasInletA = true;
+            for (const ColMesh& cm : scanS4d.colMeshes)
+                if (cm.nodeName == "COL_GP_S4_DuctBody") hasDuctCol = true;
+            gpPackOk = hasInletA && hasDuctCol;
+            CollisionWorld w4;
+            w4.build(scanS4d.colMeshes, s4Def->sceneGroup, s4Def->openings, s4Def->colPatches);
+            const DuctRedirectDef& d = envDuct.s4WindDuct;
+            RayHit h;
+            // 石柱挡住正面直吹第 3 铃；导风口出口到第 3 铃无遮挡；入口从南岸直瞄无遮挡。
+            const bool pillarBlocksDirect = w4.segmentHit(glm::vec3(0.0f, 45.0f, 5.0f),
+                                                         glm::vec3(0.0f, 56.0f, 5.0f), h);
+            const bool outletClear = !w4.segmentHit(d.outlet, glm::vec3(0.0f, 56.0f, 5.0f), h);
+            const bool inletClear = !w4.segmentHit(glm::vec3(-2.8f, 44.0f, 2.0f), d.inlet, h);
+            geoOk = pillarBlocksDirect && outletClear && inletClear;
+
+            ReactionTarget b3;
+            bool foundB3 = false;
+            for (const GlbAnchorInfo& a : scanS4d.anchors)
+                if (a.name == "ANCHOR_trigger_bell_03") {
+                    b3.id = "S4_bell_03"; b3.reaction = "wind_bell"; b3.part = "PART_Bell_03";
+                    b3.center = a.world;
+                    b3.halfExtents = a.hasSize ? glm::max(a.size * 0.5f, glm::vec3(0.2f)) : glm::vec3(0.6f);
+                    foundB3 = true;
+                    break;
+                }
+            CombatRuntime c;
+            c.loadScene(foundB3 ? std::vector<ReactionTarget>{b3} : std::vector<ReactionTarget>{}, {}, combatData, magic);
+            c.debugGrantOrbs(7);
+            CombatQuery q;
+            q.worldSweep = [&w4](const glm::vec3& a, const glm::vec3& b) -> std::optional<CombatHit> {
+                RayHit rh;
+                if (!w4.segmentHit(a, b, rh)) return std::nullopt;
+                return CombatHit{rh.t, rh.point, rh.normal};
+            };
+            q.ducts.push_back(d);
+            const glm::vec3 shotOrigin(-2.8f, 44.0f, 2.0f);
+            const glm::vec3 dirToInlet = glm::normalize(d.inlet - shotOrigin);
+            c.debugCastBasicWithQuery(Element::Wind, shotOrigin, dirToInlet, q);
+            CombatTickInput cin;
+            cin.aimOrigin = shotOrigin; cin.aimDir = dirToInlet; cin.orbMask = 7u;
+            bool hitAfterOutlet = false;
+            glm::vec3 lastPos = shotOrigin;
+            for (int i = 0; i < 120; ++i) {
+                c.tick(1.0f / 60.0f, cin, q);
+                for (const Projectile& pr : c.snapshot().projectiles) {
+                    if (pr.pos.y > 54.5f) hitAfterOutlet = true;
+                    lastPos = pr.pos;
+                }
+                if (!c.drainReactionEvents().empty()) { ductBallOk = true; break; }
+            }
+            // 上面 drainReactionEvents 取到事件即成功；若未命中收集详细位置用于诊断。
+            // 重新独立跑一发用 drain 后的向量判定，避免上面循环消费事件：
+            CombatRuntime c2;
+            c2.loadScene({b3}, {}, combatData, magic);
+            c2.debugGrantOrbs(7);
+            c2.debugCastBasicWithQuery(Element::Wind, shotOrigin, dirToInlet, q);
+            bool ductRangBell3 = false;
+            for (int i = 0; i < 120; ++i) {
+                c2.tick(1.0f / 60.0f, cin, q);
+                const std::vector<ReactionEvent> rev = c2.drainReactionEvents();
+                for (const ReactionEvent& ev : rev)
+                    if (ev.targetId == "S4_bell_03" && ev.action == "ring") ductRangBell3 = true;
+            }
+            ductBallOk = ductBallOk && ductRangBell3;
+
+            // 序列：先敲 3 错序仍 seq=0；再 1→2 顺序推进；导风口吹出的铃 3 ring 事件推进第 3 步解开闸门。
+            TextData tS4; std::string eS4;
+            PuzzleData pdS4; std::string epS4;
+            const bool pdOk = tS4.load(dataDir, eS4) &&
+                              pdS4.load(dataDir, exportDir, world, combatData, magic, &tS4, epS4);
+            PuzzleRuntime pr;
+            if (pdOk) pr.load(pdS4, {});
+            pr.onReaction("S4_bell_03", "ring", "scene_wind_outpost", false);
+            const bool wrongReset = pr.sequenceIndex("S4_bell_gate") == 0 && !pr.isSolved("S4_bell_gate");
+            pr.onReaction("S4_bell_01", "ring", "scene_wind_outpost", false);
+            pr.onReaction("S4_bell_02", "ring", "scene_wind_outpost", false);
+            const bool atTwo = pr.sequenceIndex("S4_bell_gate") == 2;
+            pr.onReaction("S4_bell_03", "ring", "scene_wind_outpost", false);
+            const std::vector<PuzzleEffect> ev = pr.drainEffects();
+            bool gateOpenFx = false;
+            for (const PuzzleEffect& e : ev)
+                if (e.op == "disableCol" && e.target == "PART_Gate_Inner") gateOpenFx = true;
+            seqOk = pdOk && wrongReset && atTwo && pr.isSolved("S4_bell_gate") && gateOpenFx;
+            dDetail = fmtv("geo(p=%.0f out=%.0f in=%.0f) gp=%.0f ball=%.0f b3def=%.0f",
+                          pillarBlocksDirect ? 1.0 : 0.0, outletClear ? 1.0 : 0.0, inletClear ? 1.0 : 0.0,
+                          gpPackOk ? 1.0 : 0.0, ductBallOk ? 1.0 : 0.0, foundB3 ? 1.0 : 0.0);
+            (void)lastPos;
+        }
+        ch.check(envOk && scanOk && geoOk && gpPackOk && ductBallOk && seqOk,
+                 "G5 S4 duct: pillar blocks direct line, wind ball into duct emerges at outlet to ring bell 3, seq & wrong reset kept",
+                 dDetail);
     }
 
     // ---- B8: G1 基础魔法（左键按住自动连发、无近战硬直×2、风基础 0.5 伤害击杀 3 HP 背身 Knight） ----

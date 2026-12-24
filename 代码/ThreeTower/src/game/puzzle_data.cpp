@@ -205,8 +205,7 @@ bool PuzzleData::load(const std::filesystem::path& dataDir, const std::filesyste
         }
         SceneScan s;
         std::string serr;
-        if (!scanStaticGlb(exportDir / def->file, def->id, def->sceneGroup, glm::vec3(0.0f), s.info,
-                           serr)) {
+        if (!scanSceneWithGameplayPacks(exportDir, *def, s.info, serr)) {
             error = "puzzles.json: scan " + def->file + " failed: " + serr;
             return false;
         }

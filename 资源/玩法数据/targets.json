@@ -74,8 +74,25 @@
       "id": "S5_valve_drain",
       "scene": "scene_tide_fort",
       "anchor": "ANCHOR_trigger_valve_drain_TideFort",
+      "offset": [-15.08, -10.1, 0.0],
       "reaction": "water_container_valve",
       "part": "PART_TideFortInt_Valve_Drain"
+    },
+    {
+      "id": "S5_valve_b_fill",
+      "scene": "scene_tide_fort",
+      "anchor": "ANCHOR_S5_ValveB_Fill",
+      "offset": [0.0, 0.35, -0.3],
+      "reaction": "water_container_valve",
+      "part": ""
+    },
+    {
+      "id": "S5_valve_b_drain",
+      "scene": "scene_tide_fort",
+      "anchor": "ANCHOR_S5_ValveB_Drain",
+      "offset": [0.0, 0.35, -0.3],
+      "reaction": "water_container_valve",
+      "part": ""
     },
     {
       "id": "S2_trough",

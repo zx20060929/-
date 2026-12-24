@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · feat: 全量玩法 G5 S5 自由调水与第二水道双水位联动、S4 导风口绕柱
+
+- **独立玩法道具包接入框架（S4/S5 先行落地）**：`world.h/.cpp` 新增 `gameplayPacks()` / `gameplayPacksForScene()` / `gameplayModelDir()` / `scanSceneWithGameplayPacks()`（原生 GLB 与 `资源/模型/Gameplay/*.glb` 合并扫描锚点/PART/OVERLAY/COL），`ensureSceneLoaded` 加载场景时自动追加加载其独立道具包渲染、碰撞与锚点；`puzzle_data` 与自检目标扫描同步使用合并扫描。冻结 ThreeTowers 资产未改动。
+- **S5 潮闸堡解锁 0–4 自由调水**：移除 `S5_tide_valve` 的 `lockAfterSolvedTargets`，注/排水阀在解开后仍可任意过注或排干。主浮桥通行规则改为仅 `A==2` 可通行（0/1 格浮桥未升到岸面浸水、≥3 格桥头淹水，均关闭 `PART_TideFortInt_Bridge` 碰撞，落水走既有水位危险区回检查点，不丢进度不锁死），并补低水位提示 `toast.tide_low`。
+- **S5 排水阀迁至出发南岸可达**：原生排水阀 `(9.58,52.9,2.05)` 位于北岸且距南岸超 14m；`S5_valve_drain` 目标加 `offset [-15.08,-10.1,0]`、`refreshPartPoses` 对 `PART_TideFortInt_Valve_Drain` 叠加平移+原位旋转矩阵，将转轮视觉与反应目标共同放到南岸 `(-5.5,42.8,2.05)`，5 个南岸站位射线全部无遮挡且距离 <12m，并更新守闸人日记文案。
+- **S5 第二水道（副水道水位 B）**：新增 counter 谜题 `S5_side_water`（目标 `S5_valve_b_fill`/`S5_valve_b_drain`，0–4、目标 3）与 GP 包阀门目标；存档 `SaveData` 新增 `tideLevelB` 读写恢复。副吊桥 `PART_GP_S5_SideBridge` 绕铰链 `(6.6,43.8,0.88)` 平滑在 65° 抬起与 0° 放下间切换（碰撞矩阵与渲染同步），仅在 `A==2 && B==3` 放下开放通往奖励围院 `bonusRewardPos` 的路；`PART_GP_S5_LevelB_Column` 按 B/4 缩放显示刻度。首次抵达秘宝台记录 `S5:side_bonus_reached` flag 并回满生命（4 宝箱实体在 G7 统一放置）。
+- **S4 导风口**：`environment.json` 新增 `s4WindDuct`（入口 `(-2.8,49,3.4)` 半径 1.15、出口 `(-2.6,55,4.8)`、`outletDir` 指向铃 3 `(0,56,5)`、rangeEfficiency 0.9）。`CombatQuery` 新增 `ducts`：风弹线段进入入口球且入口前无遮挡时从出口沿 `outletDir` 射出（关闭追踪避免拐回石柱，保留射程效率与速度），绕过 `(0,52)` 的 `COL_Pillar_Bell` 石柱；入口/出口持续显示风的流线提示方向。风铃 1→2→3 序列与错序三铃复位完全保留。
+- **验证**：MSVC/MinGW 双构建通过，双 `--game-selftest` 0 failure(s)，查看器 `--selftest` 23 图 0 failure(s)。新增自检覆盖：S5 0–4 自由 counter、副水道 counter、主/副桥在真实 `CollisionWorld`（含 GP COL）上的步行跨桥与落水对比、排水阀南岸 LOS 与 offset 一致、导风口几何遮挡/出口通畅/入口可射、风弹入管出管命中铃 3 并发 `ring`、序列错序复位与正序开闸、会话 B 水位联动及 `tideLevelB` 存档重载。实机 `--agent` 冒烟 PASS：风弹吹入导风口入口在 1→2 后吹响铃 3 解开 `S4_bell_gate`（直吹第 3 铃在错误顺序下触发复位）；基础水球从南岸打出 A `2→4→3→1→2` 自由调水；B=3 且 A=2 后玩家真实步行穿过副吊桥抵达奖励台（`y≈54.5`、`S5:side_bonus_reached` 置位），截图已看图核查。
+
 ## 2026-12-24 · feat: 全量玩法 G4 S1/S2 建筑谜题去 E 自动化与平台真实乘坐
 
 - **S1（风车磨坊）**：`S1_lift`、`S1_door` 改为 `chain`（分别 requires `S1_vane`、`S1_crate`），叶片满即自动解锁升降台动力（去根须），木箱被风吹推满进度后自动开核心门并链式触发 `S1:core_open`；删除 `S1_lift_interact`/`S1_door_interact` E 交互与 Lift/Crate 一次性补间冲突。`PART_Crate` 由 `progressOf("S1_crate")` 平滑驱动沿 arc（170°→45°, r=7.5）连续滑动到压板 `(5.3,5.3)`，新增 `CombatRuntime::moveReactionTargetCenter` 使木箱反应目标中心实时跟随当前位置（烧毁隐藏期停住，3s 起点重生归零）。

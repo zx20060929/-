@@ -222,6 +222,9 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     invertY_ = save_.invertY;
     // 潮闸堡水位（S5）：init 即从存档恢复（headless 自检不走 bind / applySceneSwitch）。
     tideLevel_ = std::clamp(save_.tideLevel, 0, 4);
+    sideTideLevel_ = std::clamp(save_.tideLevelB, 0, 4);
+    s5SideBridgeAngleDeg_ = sideBridgePassableFor(tideLevel_, sideTideLevel_) ? 0.0f : 65.0f;
+    s5SideBridgeLastOpen_ = sideBridgePassableFor(tideLevel_, sideTideLevel_);
 
     // B1 修复：--new / --spawn 立即原子覆盖旧存档。否则玩家在户外直接退出（不进门、不踩
     // checkpoint）时旧存档仍在，下次普通启动会读回旧进度，"新游戏"失效。
@@ -423,7 +426,7 @@ bool GameSession::ensureSceneLoaded(const std::string& sceneId, std::string& err
     // 先 load 后校验会把同一场景的 items/anchors/COL/GPU 缓冲重复追加）。
     GlbStaticInfo scan;
     std::string serr;
-    if (!scanStaticGlb(glb, def->id, def->sceneGroup, glm::vec3(0.0f), scan, serr)) {
+    if (!scanSceneWithGameplayPacks(exportDir_, *def, scan, serr)) {
         sceneLoadFailures_[sceneId] = 5.0f;
         error = "scan " + def->file + " failed: " + serr;
         return false;
@@ -449,6 +452,17 @@ bool GameSession::ensureSceneLoaded(const std::string& sceneId, std::string& err
         error = "load " + def->file + " failed: " + lerr;
         return false;
     }
+    // G5：追加加载该场景的独立玩法道具包（S4 导风口弯管 / S5 第二水道吊桥与阀门）。
+    // loadGlb 只追加不卸载，loadedScenes_ 保证每场景只进一次。
+    for (const GameplayPackDef& gp : gameplayPacksForScene(def->id)) {
+        const std::filesystem::path gpGlb = gameplayModelDir(exportDir_) / gp.file;
+        if (!renderer_->loadGlb(*scene_, gp.assetId, gp.display, narrowPathAcp(gpGlb), glm::vec3(0.0f),
+                                glm::vec3(0.0f), gp.sceneGroup, lerr)) {
+            sceneLoadFailures_[sceneId] = 5.0f;
+            error = "load gameplay pack " + std::string(gp.file) + " failed: " + lerr;
+            return false;
+        }
+    }
     collectPartPivots(def->sceneGroup);
     spawnActorsForScene(*def);
     loadedScenes_[def->id] = true;
@@ -461,15 +475,40 @@ void GameSession::refreshPartPoses()
     partPoses_.clear();
     const SceneDef* def = world_.findScene(activeScene_);
     if (!def || def->isOutdoor()) return;
+    const bool tideScene = (activeScene_ == "scene_tide_fort");
     for (const PartDef* pd : world_.partsForScene(activeScene_)) {
         float v = parts_.value(pd->node);
         if (reverseParts_.find(pd->node) != reverseParts_.end()) v = -v;
         glm::vec3 pivot(0.0f);
         auto pit = partPivots_.find(pd->node);
         if (pit != partPivots_.end()) pivot = pit->second;
-        const glm::mat4 delta = PartStates::computeDelta(*pd, pivot, v);
-        if (std::fabs(v) > 1.0e-6f) partPoses_.push_back(PartPose{pd->node, delta});
+        glm::mat4 delta = PartStates::computeDelta(*pd, pivot, v);
+        // G5：排水阀从北岸 (9.58,52.9) 迁至出发南岸 (-5.5,42.8) 保证 14m 内无遮挡可达（视觉与 target offset 一致）。
+        if (tideScene && pd->node == "PART_TideFortInt_Valve_Drain") {
+            const glm::mat4 r = glm::rotate(glm::mat4(1.0f), glm::radians(360.0f * v),
+                                           glm::vec3(1.0f, 0.0f, 0.0f));
+            delta = glm::translate(glm::mat4(1.0f), envData_.s5DrainSouthPos) * r *
+                    glm::translate(glm::mat4(1.0f), -envData_.s5DrainNativePos);
+            partPoses_.push_back(PartPose{pd->node, delta});
+        } else if (std::fabs(v) > 1.0e-6f) {
+            partPoses_.push_back(PartPose{pd->node, delta});
+        }
         if (!pd->col.empty()) collision_.setPartDelta(pd->node, delta);
+    }
+    if (tideScene) {
+        // G5 副吊桥：绕南岸铰链抬起（65°）或放平（0°，通行）——渲染与 COL_PART_ 碰撞同矩阵。
+        const glm::mat4 hinge = glm::translate(glm::mat4(1.0f), envData_.s5SideBridgeHinge);
+        const glm::mat4 bridgeDelta = hinge *
+            glm::rotate(glm::mat4(1.0f), glm::radians(s5SideBridgeAngleDeg_), glm::vec3(1.0f, 0.0f, 0.0f)) *
+            glm::translate(glm::mat4(1.0f), -envData_.s5SideBridgeHinge);
+        partPoses_.push_back(PartPose{"PART_GP_S5_SideBridge", bridgeDelta});
+        collision_.setPartDelta("PART_GP_S5_SideBridge", bridgeDelta);
+        // 副水道水位刻度柱：绕底枢轴按 B/4 伸缩。
+        const float sz = 0.12f + 0.88f * static_cast<float>(std::clamp(sideTideLevel_, 0, 4)) / 4.0f;
+        const glm::mat4 piv = glm::translate(glm::mat4(1.0f), envData_.s5LevelBPivot);
+        const glm::mat4 colDelta = piv * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 1.0f, sz)) *
+                                   glm::translate(glm::mat4(1.0f), -envData_.s5LevelBPivot);
+        partPoses_.push_back(PartPose{"PART_GP_S5_LevelB_Column", colDelta});
     }
 }
 
@@ -737,10 +776,15 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
     // M3 谜题：载入已解集合 + 幂等重放已解谜题效果（门保持开启 / OVERLAY 保持隐藏）。
     // counter 谜题（S5 水位）以存档 tideLevel 作为计数初值恢复。
     std::unordered_map<std::string, int> counterInit;
-    for (const PuzzleDef& p : puzzleData_.puzzles())
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
         if (p.drivesTide && p.scene == activeScene_) counterInit[p.id] = save_.tideLevel;
+        if (p.id == "S5_side_water" && p.scene == activeScene_) counterInit[p.id] = save_.tideLevelB;
+    }
     puzzles_.load(puzzleData_, save_.solvedPuzzles, counterInit.empty() ? nullptr : &counterInit);
     tideLevel_ = std::clamp(save_.tideLevel, 0, 4);
+    sideTideLevel_ = std::clamp(save_.tideLevelB, 0, 4);
+    s5SideBridgeAngleDeg_ = sideBridgePassableFor(tideLevel_, sideTideLevel_) ? 0.0f : envData_.s5SideBridgeRaisedDeg;
+    s5SideBridgeLastOpen_ = sideBridgePassableFor(tideLevel_, sideTideLevel_);
     puzzles_.restoreScene(activeScene_);
     applyPuzzleEffects(true);
     syncLinkedParts();
@@ -2086,6 +2130,14 @@ void GameSession::tickGameplayEnvironment(float dt, const glm::vec3& castOrigin,
     if (vineToastCooldown_ > 0.0f) vineToastCooldown_ = std::max(0.0f, vineToastCooldown_ - dt);
     tickFireSpread(dt, castOrigin, castDir, windStreamActive);
     tickBuildingAutomation(dt);
+    tickSideWaterway(dt);
+    // G5 S4 导风口：入口/出口持续显示风的流线（环境线索，提示风弹可被弯管导流）。
+    if (activeScene_ == "scene_wind_outpost" && envData_.s4WindDuct.enabled) {
+        const DuctRedirectDef& d = envData_.s4WindDuct;
+        vfx_.projectileTrail(Element::Wind, d.inlet + glm::vec3(0.0f, -0.35f, 0.0f),
+                             glm::vec3(0.0f, 1.0f, 0.0f), dt);
+        vfx_.projectileTrail(Element::Wind, d.outlet, glm::normalize(d.outletDir), dt);
+    }
 
     practiceYard_.tick(dt);
 }
@@ -3493,6 +3545,8 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 const glm::vec3 p = a + (d / len) * t;
                 return CombatHit{t, p, terrain_.normalAt(p.x, p.y)};
             };
+            if (activeScene_ == "scene_wind_outpost" && envData_.s4WindDuct.enabled)
+                cquery.ducts.push_back(envData_.s4WindDuct);
             if (hitStopFrozen_) {
                 // 命中停顿：冻结固定步长（输入边沿保持锁存，恢复后不丢操作），相机继续跟随。
                 updateCamera(dt);
@@ -4450,17 +4504,62 @@ void GameSession::syncTideLevel()
 {
     if (!puzzles_.loaded()) return;   // 谜题状态未载入（headless / 异常路径）时不动水位
     for (const PuzzleDef& p : puzzleData_.puzzles()) {
-        if (!p.drivesTide || p.scene != activeScene_) continue;
-        const int level = std::clamp(puzzles_.counterOf(p.id), 0, 4);
-        // ≥3 格桥头被淹：禁用浮桥碰撞，玩家踩上去会落入深沟（由 killZ 触发重生）。
-        if (activeScene_ == "scene_tide_fort") collision_.setPartEnabled("PART_TideFortInt_Bridge", level <= 2);
-        if (level == tideLevel_) continue;
-        const bool rising = level > tideLevel_;
-        tideLevel_ = level;
-        save_.tideLevel = level;
-        if (rising && level >= 3) showToast(texts_.get("toast.tide_high"), 2.2f, 1);
-        std::string werr;
-        saveNow(werr);
+        if (p.scene != activeScene_) continue;
+        if (p.drivesTide) {
+            const int level = std::clamp(puzzles_.counterOf(p.id), 0, 4);
+            // G5 解锁 0–4 自由调水：仅 A==2 浮桥可通行（0/1 浸水未升到位、≥3 桥头淹水均关闭桥面碰撞）。
+            if (activeScene_ == "scene_tide_fort")
+                collision_.setPartEnabled("PART_TideFortInt_Bridge", tideBridgePassable(level));
+            if (level == tideLevel_) continue;
+            tideLevel_ = level;
+            save_.tideLevel = level;
+            if (level >= 3) showToast(texts_.get("toast.tide_high"), 2.2f, 1);
+            else if (level < 2) showToast(texts_.get("toast.tide_low"), 2.0f, 1);
+            std::string werr;
+            saveNow(werr);
+        } else if (p.id == "S5_side_water") {
+            const int b = std::clamp(puzzles_.counterOf(p.id), 0, 4);
+            if (b == sideTideLevel_) continue;
+            sideTideLevel_ = b;
+            save_.tideLevelB = b;
+            std::string werr;
+            saveNow(werr);
+        }
+    }
+}
+
+void GameSession::tickSideWaterway(float dt)
+{
+    if (!(dt > 0.0f) || activeScene_ != "scene_tide_fort") return;
+    syncTideLevel();
+    const bool open = sideBridgePassable();
+    const float targetDeg = open ? 0.0f : envData_.s5SideBridgeRaisedDeg;
+    const float prevDeg = s5SideBridgeAngleDeg_;
+    const float maxStep = 120.0f * dt;
+    if (s5SideBridgeAngleDeg_ < targetDeg)
+        s5SideBridgeAngleDeg_ = std::min(targetDeg, s5SideBridgeAngleDeg_ + maxStep);
+    else if (s5SideBridgeAngleDeg_ > targetDeg)
+        s5SideBridgeAngleDeg_ = std::max(targetDeg, s5SideBridgeAngleDeg_ - maxStep);
+    if (std::fabs(s5SideBridgeAngleDeg_ - prevDeg) > 1.0e-4f || open != s5SideBridgeLastOpen_) {
+        if (open && !s5SideBridgeLastOpen_) showToast(texts_.get("toast.s5_side_open"), 2.2f, 1);
+        s5SideBridgeLastOpen_ = open;
+        refreshPartPoses();
+    }
+    // 副水道奖励台：首次抵达记录探索 flag 并给出反馈（4 宝箱与心之碎片在 G7 统一落位于此台）。
+    if (open) {
+        const glm::vec3 p = player_.state().pos;
+        const glm::vec3 r = envData_.s5BonusRewardPos;
+        const glm::vec3 d = p - r;
+        const float rr = envData_.s5BonusRewardRadius + 0.8f;
+        if (glm::dot(d, d) <= rr * rr && save_.flags.count("S5:side_bonus_reached") == 0) {
+            applyPuzzleEffect(PuzzleEffect{"flag", "S5:side_bonus_reached", 1.0f, 0.0f}, false);
+            hpHalf_ = maxHpHalf_;
+            save_.hpHalf = hpHalf_;
+            combat_.debugSetHp(hpHalf_);
+            showToast(texts_.get("toast.s5_bonus_reward"), 3.0f, 1);
+            vfx_.ring(r, envData_.s5BonusRewardRadius, 0.9f, 0.9f,
+                      glm::vec4(1.0f, 0.85f, 0.3f, 0.65f), VfxTex::Ring);
+        }
     }
 }
 
@@ -4641,9 +4740,12 @@ void GameSession::debugReloadPuzzles()
 {
     // 与 applySceneSwitch 一致：counter 谜题（S5 水位）以存档 tideLevel 作为计数初值恢复。
     std::unordered_map<std::string, int> counterInit;
-    for (const PuzzleDef& p : puzzleData_.puzzles())
+    for (const PuzzleDef& p : puzzleData_.puzzles()) {
         if (p.drivesTide) counterInit[p.id] = save_.tideLevel;
+        if (p.id == "S5_side_water") counterInit[p.id] = save_.tideLevelB;
+    }
     puzzles_.load(puzzleData_, save_.solvedPuzzles, counterInit.empty() ? nullptr : &counterInit);
+    sideTideLevel_ = std::clamp(save_.tideLevelB, 0, 4);
 }
 
 void GameSession::debugSyncPuzzles(const std::string& sceneId)
@@ -5052,6 +5154,10 @@ void GameSession::resetProgressForNewGame()
     hpHalf_ = maxHpHalf_;
     save_.hpHalf = hpHalf_;
     tideLevel_ = 0;
+    sideTideLevel_ = 0;
+    save_.tideLevelB = 0;
+    s5SideBridgeAngleDeg_ = 65.0f;
+    s5SideBridgeLastOpen_ = false;
     for (int i = 0; i < kBuildings; ++i) {
         clean_[i] = false;
         sealBroken_[i] = false;

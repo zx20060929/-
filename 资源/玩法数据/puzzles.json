@@ -175,7 +175,6 @@
       "counterMax": 4,
       "counterGoal": 2,
       "drivesTide": true,
-      "lockAfterSolvedTargets": ["S5_valve_fill"],
       "completeTextKey": "toast.tide_bridge_ready",
       "linkedParts": [
         {"node": "PART_TideFortInt_Bridge", "ratio": 2.0}
@@ -183,6 +182,23 @@
       "effects": [
         {"op": "partMove", "target": "PART_TideFortInt_Gate_Inner", "value": 1.0, "duration": 1.5},
         {"op": "disableCol", "target": "PART_TideFortInt_Gate_Inner"}
+      ]
+    },
+    {
+      "id": "S5_side_water",
+      "scene": "scene_tide_fort",
+      "type": "counter",
+      "stepAction": "adjust_water_level",
+      "counterSteps": [
+        {"target": "S5_valve_b_fill", "value": 1},
+        {"target": "S5_valve_b_drain", "value": -1}
+      ],
+      "counterMin": 0,
+      "counterMax": 4,
+      "counterGoal": 3,
+      "completeTextKey": "toast.s5_side_ready",
+      "effects": [
+        {"op": "flag", "target": "S5:side_water_b3", "value": 1}
       ]
     },
     {

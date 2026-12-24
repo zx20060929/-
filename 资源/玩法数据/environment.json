@@ -78,6 +78,24 @@
     "radius": 6.0,
     "regrowSeconds": 14.0
   },
+  "s4WindDuct": {
+    "enabled": true,
+    "inlet": [-2.8, 49.0, 3.4],
+    "outlet": [-2.6, 55.0, 4.8],
+    "outletDir": [0.92798, 0.356915, 0.107074],
+    "inletRadius": 1.15,
+    "rangeEfficiency": 0.9
+  },
+  "s5SideWater": {
+    "enabled": true,
+    "bridgeHinge": [6.6, 43.8, 0.88],
+    "bridgeRaisedDeg": 65.0,
+    "columnPivot": [9.4, 41.6, 0.9],
+    "drainNativePos": [9.58, 52.9, 2.05],
+    "drainSouthPos": [-5.5, 42.8, 2.05],
+    "bonusRewardPos": [6.6, 56.0, 1.8],
+    "bonusRewardRadius": 2.0
+  },
   "beaconVines": [
     {
       "id": "S3_vine_01",

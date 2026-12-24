@@ -167,6 +167,13 @@ public:
     void debugSyncPuzzles(const std::string& sceneId = {});
     // 当前潮闸堡水位（S5 水位谜题 drivesTide 计数；自检断言用）。
     int tideLevel() const { return tideLevel_; }
+    // G5：副水道水位 B（0..4）与副吊桥角度（0=放下通行，65°=收起关闭；A==2 && B==3 可通行）。
+    int sideTideLevel() const { return sideTideLevel_; }
+    float sideBridgeAngleDeg() const { return s5SideBridgeAngleDeg_; }
+    bool sideBridgePassable() const { return tideLevel_ == 2 && sideTideLevel_ == 3; }
+    glm::vec3 s5DrainSouthPos() const { return envData_.s5DrainSouthPos; }
+    bool debugBridgeCollisionEnabled() const { return collision_.isPartEnabled("PART_TideFortInt_Bridge"); }
+    void debugForceTickSideWaterway(float dt) { tickSideWaterway(dt); }
     bool hasDiary(const std::string& key) const { return save_.diaries.count(key) > 0; }
     bool hasFlag(const std::string& flag) const { return save_.flags.count(flag) > 0; }
     bool diaryOpen() const { return diaryOpen_; }
@@ -307,6 +314,8 @@ private:
     void syncLinkedParts();
     // drivesTide 的 counter 谜题（S5 水位）：计数同步到 tideLevel_ / 存档，≥3 淹桥提示。
     void syncTideLevel();
+    // G5：副水道吊桥角度平滑联动（A==2 && B==3 放下）、秘宝台抵达标记与导风口环境气流粒子。
+    void tickSideWaterway(float dt);
     // 该部件是否由当前场景进度谜题的 linkedParts 驱动（M2 演示写入需让位）。
     bool isLinkedPart(const std::string& node) const;
     // M3 E 交互：可用性判定 / 执行 / 当前提示文本。
@@ -563,6 +572,9 @@ private:
     bool sealBroken_[kBuildings] = {false, false, false};   // D4：宝珠已取（封印已破）
     bool corrupt_[kFortresses] = {true, true, true};
     int tideLevel_ = 0;   // 潮闸堡水位 0..4（S5 水位谜题 drivesTide 计数同步；存档恢复）
+    int sideTideLevel_ = 0;           // G5：副水道水位 B（0..4，save.tideLevelB）
+    float s5SideBridgeAngleDeg_ = 65.0f;  // 副吊桥当前抬起角度（0=放下通行，65=关闭）
+    bool s5SideBridgeLastOpen_ = false;
     float angleWindmill_ = 0.0f;
     float angleWatermill_ = 0.0f;
     float angleWatermillIndoor_ = 0.0f;   // S2 室内水轮 / 泵轮（数据化部件绕 X 持续转动）

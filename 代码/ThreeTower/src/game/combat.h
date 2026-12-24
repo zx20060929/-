@@ -64,9 +64,20 @@ struct CombatHit {
     glm::vec3 point{0.0f};
     glm::vec3 normal{0.0f, 0.0f, 1.0f};
 };
+// G5 S4 导风口：风弹进入弯管入口半径时从出口沿 outletDir 重定向射出（绕过石柱遮挡）。
+struct DuctRedirectDef {
+    glm::vec3 inlet{0.0f};
+    glm::vec3 outlet{0.0f};
+    glm::vec3 outletDir{0.0f, 1.0f, 0.0f};
+    float inletRadius = 1.15f;
+    float rangeEfficiency = 0.9f;
+    bool enabled = false;
+};
+
 struct CombatQuery {
     std::function<std::optional<CombatHit>(const glm::vec3& a, const glm::vec3& b)> worldSweep;
     std::function<std::optional<CombatHit>(const glm::vec3& a, const glm::vec3& b)> terrainSweep;
+    std::vector<DuctRedirectDef> ducts;
 };
 
 struct ReactionTarget {

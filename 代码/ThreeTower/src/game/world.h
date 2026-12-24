@@ -18,6 +18,23 @@
 namespace game {
 
 struct SceneDef;
+struct GlbStaticInfo;
+
+// G5/G7：独立玩法道具包（资源/模型/Gameplay，非冻结资产）与所属场景的映射。
+struct GameplayPackDef {
+    const char* assetId;
+    const char* file;
+    const char* scene;
+    int sceneGroup;
+    const char* display;
+};
+const std::vector<GameplayPackDef>& gameplayPacks();
+std::vector<GameplayPackDef> gameplayPacksForScene(const std::string& sceneId);
+// exportDir = 资源/模型/ThreeTowers/export → 资源/模型/Gameplay
+std::filesystem::path gameplayModelDir(const std::filesystem::path& exportDir);
+// 扫描场景原生 GLB + 该场景全部独立玩法道具包（锚点 / PART / OVERLAY / COL 合并到同一 GlbStaticInfo）。
+bool scanSceneWithGameplayPacks(const std::filesystem::path& exportDir, const SceneDef& def,
+                                GlbStaticInfo& out, std::string& error);
 
 struct DoorDef {
     std::string id;
@@ -42,6 +59,10 @@ struct DoorTriggerHit {
 };
 // 堡垒场景 id → 对应宝珠（scene_wind_outpost→wind / scene_tide_fort→water / scene_cinder_ridge→fire）；其他返回空。
 std::string orbForFortressScene(const std::string& toScene);
+
+// G5：S5 主浮桥仅在主水位 A==2 时可通行（0/1 未升到桥面浸水、≥3 淹桥头均不可通行）；副吊桥需 A==2 && B==3。
+inline bool tideBridgePassable(int tideLevelA) { return tideLevelA == 2; }
+inline bool sideBridgePassableFor(int tideLevelA, int tideLevelB) { return tideLevelA == 2 && tideLevelB == 3; }
 
 DoorTriggerHit resolveOutdoorDoorTrigger(
     const SceneDef& outdoor, const glm::vec3& pos, const std::string& disarmDoorId, bool hasWind,

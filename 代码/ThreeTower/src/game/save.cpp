@@ -184,6 +184,14 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
         }
         data.tideLevel = static_cast<int>(tide->number);
     }
+    if (const json::Value* tideB = root.find("tideLevelB")) {
+        if (!tideB->isNumber() || !std::isfinite(tideB->number) || tideB->number < 0.0 ||
+            tideB->number > 4.0 || std::floor(tideB->number) != tideB->number) {
+            error = "save tideLevelB out of range";
+            return SaveLoadResult::Invalid;
+        }
+        data.tideLevelB = static_cast<int>(tideB->number);
+    }
     // C7：可选 settings 对象（旧档缺失时用默认值）。
     if (const json::Value* st = root.find("settings")) {
         if (!st->isObject()) {
@@ -251,6 +259,7 @@ bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, st
     os << "  \"checkpointId\": \"" << escapeJson(data.checkpointId) << "\",\n";
     os << "  \"hpHalf\": " << data.hpHalf << ",\n";
     os << "  \"tideLevel\": " << std::min(std::max(data.tideLevel, 0), 4) << ",\n";
+    os << "  \"tideLevelB\": " << std::min(std::max(data.tideLevelB, 0), 4) << ",\n";
     os << "  \"settings\": {\"sensitivity\": " << data.sensitivity
        << ", \"masterVolume\": " << data.masterVolume << ", \"fovDeg\": " << data.fovDeg
        << ", \"invertY\": " << (data.invertY ? "true" : "false") << "},\n";

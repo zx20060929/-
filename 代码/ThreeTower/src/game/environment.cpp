@@ -706,6 +706,39 @@ bool EnvironmentData::load(const std::filesystem::path& jsonPath, std::string& e
             return false;
         }
     }
+    if (const json::Value* wd = root.find("s4WindDuct")) {
+        if (!wd->isObject() || !readVec3Field(*wd, "inlet", s4WindDuct.inlet) ||
+            !readVec3Field(*wd, "outlet", s4WindDuct.outlet) ||
+            !readVec3Field(*wd, "outletDir", s4WindDuct.outletDir)) {
+            error = ctx + ": s4WindDuct vec3 fields must be [x,y,z]";
+            return false;
+        }
+        s4WindDuct.enabled = readNum(*wd, "enabled", 1.0f) > 0.5f;
+        s4WindDuct.inletRadius = readNum(*wd, "inletRadius", s4WindDuct.inletRadius);
+        s4WindDuct.rangeEfficiency = readNum(*wd, "rangeEfficiency", s4WindDuct.rangeEfficiency);
+        if (s4WindDuct.inletRadius <= 0.2f || s4WindDuct.rangeEfficiency <= 0.1f ||
+            s4WindDuct.rangeEfficiency > 1.0f || glm::length(s4WindDuct.outletDir) < 1.0e-4f) {
+            error = ctx + ": s4WindDuct numeric ranges invalid";
+            return false;
+        }
+    }
+    if (const json::Value* sw = root.find("s5SideWater")) {
+        if (!sw->isObject() || !readVec3Field(*sw, "bridgeHinge", s5SideBridgeHinge) ||
+            !readVec3Field(*sw, "columnPivot", s5LevelBPivot) ||
+            !readVec3Field(*sw, "drainNativePos", s5DrainNativePos) ||
+            !readVec3Field(*sw, "drainSouthPos", s5DrainSouthPos) ||
+            !readVec3Field(*sw, "bonusRewardPos", s5BonusRewardPos)) {
+            error = ctx + ": s5SideWater vec3 fields must be [x,y,z]";
+            return false;
+        }
+        s5SideWaterEnabled = readNum(*sw, "enabled", 1.0f) > 0.5f;
+        s5SideBridgeRaisedDeg = readNum(*sw, "bridgeRaisedDeg", s5SideBridgeRaisedDeg);
+        s5BonusRewardRadius = readNum(*sw, "bonusRewardRadius", s5BonusRewardRadius);
+        if (s5SideBridgeRaisedDeg < 15.0f || s5SideBridgeRaisedDeg > 85.0f || s5BonusRewardRadius < 0.5f) {
+            error = ctx + ": s5SideWater numeric ranges invalid";
+            return false;
+        }
+    }
     if (const json::Value* bv = root.find("beaconVines")) {
         if (!bv->isArray()) {
             error = ctx + ": beaconVines must be an array";

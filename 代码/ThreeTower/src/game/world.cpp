@@ -1,6 +1,7 @@
 #include "game/world.h"
 
 #include "game/json.h"
+#include "game/glbscan.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -10,6 +11,56 @@
 #include <unordered_set>
 
 namespace game {
+
+const std::vector<GameplayPackDef>& gameplayPacks()
+{
+    static const std::vector<GameplayPackDef> kPacks = {
+        {"GP:village_outdoor", "village_outdoor.glb", "outdoor", 0, "GP_VillageOutdoor"},
+        {"GP:extra_s1_props", "extra_s1_props.glb", "scene_windmill", 1, "GP_ExtraS1"},
+        {"GP:extra_s4_wind", "extra_s4_wind.glb", "scene_wind_outpost", 4, "GP_ExtraS4Wind"},
+        {"GP:extra_s5_water", "extra_s5_water.glb", "scene_tide_fort", 5, "GP_ExtraS5Water"},
+    };
+    return kPacks;
+}
+
+std::vector<GameplayPackDef> gameplayPacksForScene(const std::string& sceneId)
+{
+    std::vector<GameplayPackDef> out;
+    for (const GameplayPackDef& p : gameplayPacks())
+        if (sceneId == p.scene) out.push_back(p);
+    return out;
+}
+
+std::filesystem::path gameplayModelDir(const std::filesystem::path& exportDir)
+{
+    return exportDir.parent_path().parent_path() / "Gameplay";
+}
+
+bool scanSceneWithGameplayPacks(const std::filesystem::path& exportDir, const SceneDef& def,
+                                GlbStaticInfo& out, std::string& error)
+{
+    GlbStaticInfo base;
+    if (!scanStaticGlb(exportDir / def.file, def.id, def.sceneGroup, glm::vec3(0.0f), base, error))
+        return false;
+    for (const GameplayPackDef& gp : gameplayPacksForScene(def.id)) {
+        GlbStaticInfo extra;
+        const std::filesystem::path gpPath = gameplayModelDir(exportDir) / gp.file;
+        std::error_code ec;
+        if (!std::filesystem::exists(gpPath, ec)) {
+            error = std::string("gameplay pack missing: ") + gp.file;
+            return false;
+        }
+        if (!scanStaticGlb(gpPath, gp.assetId, gp.sceneGroup, glm::vec3(0.0f), extra, error)) return false;
+        base.anchors.insert(base.anchors.end(), extra.anchors.begin(), extra.anchors.end());
+        base.colMeshes.insert(base.colMeshes.end(), extra.colMeshes.begin(), extra.colMeshes.end());
+        base.partNodes.insert(base.partNodes.end(), extra.partNodes.begin(), extra.partNodes.end());
+        base.overlayNodes.insert(base.overlayNodes.end(), extra.overlayNodes.begin(), extra.overlayNodes.end());
+        base.blendNodes += extra.blendNodes;
+        base.blendOverlayNodes += extra.blendOverlayNodes;
+    }
+    out = std::move(base);
+    return true;
+}
 
 namespace {
 

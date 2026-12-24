@@ -9,6 +9,8 @@
 
 #include <glm/glm.hpp>
 
+#include "game/combat.h"
+
 namespace game {
 
 enum class WeatherKind : unsigned char { Clear = 0, Rain = 1, Fog = 2 };
@@ -185,6 +187,19 @@ public:
     glm::vec2 outdoorGrassCenter{-2.0f, -25.0f};
     float outdoorGrassRadius = 6.0f;
     float outdoorGrassRegrowSeconds = 14.0f;
+
+    // G5：S4 导风口弯管（与 Gameplay manifest.json s4 坐标一致，引擎 Z-up）。
+    DuctRedirectDef s4WindDuct{{-2.8f, 49.0f, 3.4f}, {-2.6f, 55.0f, 4.8f},
+                               {0.92798f, 0.356915f, 0.107074f}, 1.15f, 0.9f, true};
+    // G5：S5 副水道 / 排水阀迁到出发南岸 / 奖励区（与 manifest.json s5 一致，引擎 Z-up）。
+    bool s5SideWaterEnabled = true;
+    glm::vec3 s5SideBridgeHinge{6.6f, 43.8f, 0.88f};
+    float s5SideBridgeRaisedDeg = 65.0f;
+    glm::vec3 s5LevelBPivot{9.4f, 41.6f, 0.9f};
+    glm::vec3 s5DrainNativePos{9.58f, 52.9f, 2.05f};
+    glm::vec3 s5DrainSouthPos{-5.5f, 42.8f, 2.05f};
+    glm::vec3 s5BonusRewardPos{6.6f, 56.0f, 1.8f};
+    float s5BonusRewardRadius = 2.0f;
 };
 
 struct SkyPalette {
