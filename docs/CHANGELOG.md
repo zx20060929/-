@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-24 · fix: 引擎读取 glTF 材质色并支持贴图 alpha 与多贴图图集
+
+- **根因修复**：独立玩法道具包（`资源/模型/Gameplay/*.glb`）的颜色写在材质 `baseColorFactor` 里、没有 `COLOR_0` 顶点色，而引擎此前只看顶点色，导致村庄房屋 / 村民 / 宝箱等整片纯白。
+- `scene.h/.cpp`：`DrawItem` / `SkinnedAssetItem` 新增 `baseColor`（`baseColorFactor`，线性 RGB）；不透明、阴影、透明 pass 在 `resolveNodeStyle` 之后执行 `tint *= it.baseColor`（复用 `uTint`，不改着色器主路径）。cgltf 对未设置材质默认填 1.0，冻结资产 `export/*.glb`（全部 `COLOR_0`）输出逐像素不变。
+- **贴图 alpha**：主片元着色器在 Lit 且 `uUseTex == 1` 时取 `texel.a`，MASK 裁剪 / BLEND 混合改为 `vColor.a * texAlpha * uOverlayAlpha`；BLEND 且带贴图的项进入透明 pass 且不投不透明阴影；透明排序同距离时以 DrawItem 顺序做 tie-break（供 VRoid 面部层使用）。
+- **多贴图图集**（蒙皮路径）：内嵌图多于 1 张时以最大图为 cell、`grid = ceil(sqrt(n))` 拼成单张 `GL_SRGB8_ALPHA8`（cell 内边缘延展、CLAMP_TO_EDGE、`GL_TEXTURE_MAX_LEVEL = 5`），按材质 `baseColorTexture` 把 UV 重映射进各自 cell，无贴图材质 `texture = 0`；单图资产（Nexo）与无图资产走原路径不变。
+- `glbscan` 新增 `countNonWhiteBaseColorMaterials`；`--game-selftest` 新增断言“四个道具包非白材质 > 0”（village_outdoor=248 / extra_s1_props=3 / extra_s4_wind=6 / extra_s5_water=17）。
+- **验证**：MSVC `Release|x64` 构建通过；`--game-selftest` 0 failure(s)；查看器 `--selftest` 23 图 0 failure(s) 且与 `selftest_shots_baseline` 23/23 逐像素一致；`--shot` 实机截图确认房屋红 / 蓝屋顶、村民衣帽、旗帜路牌均恢复配色。
+
 ## 2026-12-24 · docs: 全量玩法 G10（下）最终文档同步（README 键位 / Agent 说明 / 接入规范 26.6）
 
 - `README.md`：当前状态更新为 G0–G10 上完成（`--game-selftest` 292 项 / 查看器 23 图 109 项）；快速开始补 `--shot` 与 `--puzzle-check`；新增「操作与调试热键」一节（移动/魔法/锁定/提示/手柄 + F1–F6/F12 调试键位）。

@@ -42,6 +42,9 @@ struct GlbStaticInfo {
 bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId, int sceneGroup,
                    glm::vec3 place, GlbStaticInfo& out, std::string& error);
 
+// 统计 glTF 中带非白 baseColorFactor 的材质数量（道具包颜色写在材质色里，引擎按此着色）。
+int countNonWhiteBaseColorMaterials(const std::filesystem::path& path);
+
 // filesystem::path → 窄字符串（Windows 按 CP_ACP 转换，供 fopen/cgltf 等窄字符 API 使用；
 // libstdc++ 的 path::string() 在 "C" locale 下无法转换中文路径，MSVC STL 则走 CP_ACP——
 // 本助手统一两种工具链的行为，cgltf 加载路径一律经此转换）。

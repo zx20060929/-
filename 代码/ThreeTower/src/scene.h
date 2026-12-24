@@ -71,6 +71,7 @@ struct DrawItem {
 
     int skinIndex = -1;         // >= 0: skinned by Scene::skins[skinIndex]
     bool hasVColor = false;     // COLOR_0 present -> vertex color drives albedo
+    glm::vec3 baseColor{1.0f};  // glTF material baseColorFactor (linear RGB, multiplied into uTint)
     int enemyIndex = -1;        // 0..N-1 for enemy skins, -1 otherwise (viewer preview / legacy)
     glm::vec3 sealColor{1.0f};  // linear RGB, only for SEAL_* items
     int sceneGroup = 0;         // 0 = outdoor, 1..6 = indoor scenes (see scenes.json)
@@ -188,6 +189,8 @@ struct SkinnedAssetItem {
     glm::mat4 localModel{1.0f};     // non-skinned: C * Mg (without place); skinned: C
     bool isOverlay = false, isPart = false, isSeal = false, isProp = false;
     bool hasVColor = false;
+    glm::vec3 baseColor{1.0f};      // glTF material baseColorFactor (linear RGB)
+    bool hasTexture = false;        // multi-image atlas: this material references a baseColor texture
     AlphaMode alphaMode = AlphaMode::Opaque;
     bool blendHasAlpha = false;
     bool skinned = false;

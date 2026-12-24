@@ -237,4 +237,22 @@ bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId
     return true;
 }
 
+int countNonWhiteBaseColorMaterials(const std::filesystem::path& path)
+{
+    cgltf_options options = {};
+    cgltf_data* data = nullptr;
+    const std::string narrowPath = narrowPathAcp(path);
+    if (cgltf_parse_file(&options, narrowPath.c_str(), &data) != cgltf_result_success || !data) return 0;
+    int count = 0;
+    for (cgltf_size mi = 0; mi < data->materials_count; ++mi) {
+        const cgltf_material& m = data->materials[mi];
+        if (!m.has_pbr_metallic_roughness) continue;
+        const float* c = m.pbr_metallic_roughness.base_color_factor;
+        if (std::fabs(c[0] - 1.0f) > 1.0e-3f || std::fabs(c[1] - 1.0f) > 1.0e-3f || std::fabs(c[2] - 1.0f) > 1.0e-3f)
+            ++count;
+    }
+    cgltf_free(data);
+    return count;
+}
+
 } // namespace game

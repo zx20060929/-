@@ -10884,6 +10884,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  fmtv("outdoor=%d cps=%d", g7Outdoor ? 1 : 0,
                       g7Outdoor ? static_cast<int>(g7Outdoor->checkpoints.size()) : 0));
 
+        // 1b) 道具包颜色写在 glTF 材质 baseColorFactor（无 COLOR_0）：四个包都必须带非白材质色，引擎按材质色着色。
+        bool packColors = true;
+        std::string packColorDetail;
+        for (const GameplayPackDef& gp : gameplayPacks()) {
+            const int n = countNonWhiteBaseColorMaterials(gameplayModelDir(exportDir) / gp.file);
+            if (n <= 0) packColors = false;
+            packColorDetail += std::string(gp.file ? gp.file : "") + "=" + std::to_string(n) + " ";
+        }
+        ch.check(packColors,
+                 "G7/asset: gameplay packs carry non-white baseColorFactor materials (engine reads material colour)",
+                 packColorDetail);
+
         // 2) 无头会话：清单校验通过（数量）+ 节点归属真实 glb 的 assetId。
         //    GameSession / Terrain 体积大（VfxSystem 粒子池 + 高度图），一律放堆上，
         //    否则 runSelfTest 的栈帧会超过 1MB 触发栈探测崩溃。

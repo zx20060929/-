@@ -227,6 +227,7 @@ void main()
     vec3 N = normalize(vNormal);
     if (!gl_FrontFacing) N = -N;
     vec3 color;
+    float texAlpha = 1.0;                    // only sampled in the lit path (MASK/BLEND cutout uses it)
 
     if (uMode == 2) {
         // ---- river water: two scrolling detail layers + foam ----
@@ -272,8 +273,11 @@ void main()
         // ---- seal: engine-driven emission (glb has Emission Strength = 0) ----
         color = shade(albedo, N, vWorld, 0.9) * 0.55 + uSealColor * uSealIntensity;
     } else {
-        if (uUseTex == 1)
-            albedo *= texture(uTex, vUV0).rgb;   // sRGB texture decoded to linear by GL
+        if (uUseTex == 1) {
+            vec4 texel = texture(uTex, vUV0);    // sRGB texture decoded to linear by GL
+            albedo *= texel.rgb;
+            texAlpha = texel.a;
+        }
         color = shade(albedo, N, vWorld, uRough);
     }
 
@@ -287,9 +291,9 @@ void main()
 
     float outAlpha = 1.0;
     if (uAlphaMode == 1) {
-        if (vColor.a * uOverlayAlpha < 0.5) discard;
+        if (vColor.a * texAlpha * uOverlayAlpha < 0.5) discard;
     } else if (uAlphaMode == 2) {
-        outAlpha = clamp(vColor.a * uOverlayAlpha, 0.0, 1.0);
+        outAlpha = clamp(vColor.a * texAlpha * uOverlayAlpha, 0.0, 1.0);
     }
     fragColor = vec4(color, outAlpha);
 }
@@ -620,6 +624,119 @@ static AlphaMode alphaModeFromMaterial(const cgltf_material* mat)
     if (mat->alpha_mode == cgltf_alpha_mode_blend) return AlphaMode::Blend;
     if (mat->alpha_mode == cgltf_alpha_mode_mask) return AlphaMode::Mask;
     return AlphaMode::Opaque;
+}
+
+// glTF material baseColorFactor (linear RGB). cgltf fills the default 1.0 when the material leaves it
+// unset, which keeps every asset that relies on COLOR_0 vertex colours (frozen ThreeTowers exports) unchanged.
+static glm::vec3 baseColorFromMaterial(const cgltf_material* mat)
+{
+    if (!mat || !mat->has_pbr_metallic_roughness) return glm::vec3(1.0f);
+    const cgltf_pbr_metallic_roughness& pbr = mat->pbr_metallic_roughness;
+    return glm::vec3(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2]);
+}
+
+// Index of the embedded image referenced as baseColorTexture by a material (-1 when untinted / untextured).
+static int baseColorImageIndex(const cgltf_data* data, const cgltf_material* mat)
+{
+    if (!data || !mat || !mat->has_pbr_metallic_roughness) return -1;
+    const cgltf_texture_view& tv = mat->pbr_metallic_roughness.base_color_texture;
+    if (!tv.texture) return -1;
+    const cgltf_texture* tex = tv.texture;
+    if (!tex->image) return -1;
+    const ptrdiff_t idx = tex->image - data->images;
+    if (idx < 0 || static_cast<cgltf_size>(idx) >= data->images_count) return -1;
+    return static_cast<int>(idx);
+}
+
+// Multi-image embedded textures packed into one atlas (VRoid characters ship 15 small 512px maps).
+// The largest image defines the square cell; every image is placed at the top-left of its cell and
+// edge-clamped across the rest of the cell so mipmaps never bleed into a neighbour.
+struct EmbeddedAtlas {
+    GLuint texture = 0;
+    int size = 0;
+    std::vector<glm::ivec4> rects;   // per image: x, y, w, h in pixels (origin = top-left, v down)
+};
+
+static EmbeddedAtlas createAtlasFromEmbedded(const cgltf_data* data)
+{
+    EmbeddedAtlas atlas;
+    if (!data || data->images_count <= 1) return atlas;
+    const size_t n = static_cast<size_t>(data->images_count);
+    std::vector<std::vector<unsigned char>> pixels(n);
+    std::vector<int> pw(n, 0), ph(n, 0);
+    int cell = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const cgltf_image* img = &data->images[i];
+        if (!img->buffer_view) return EmbeddedAtlas{};
+        const unsigned char* bytes = (const unsigned char*)cgltf_buffer_view_data(img->buffer_view);
+        if (!bytes) return EmbeddedAtlas{};
+        int w = 0, h = 0, comp = 0;
+        stbi_uc* px = stbi_load_from_memory(bytes, (int)img->buffer_view->size, &w, &h, &comp, 4);
+        if (!px) return EmbeddedAtlas{};
+        pixels[i].assign(px, px + (size_t)w * (size_t)h * 4);
+        stbi_image_free(px);
+        pw[i] = w;
+        ph[i] = h;
+        cell = std::max(cell, std::max(w, h));
+    }
+    if (cell <= 0) return EmbeddedAtlas{};
+    // 4-pixel alignment keeps power-of-two layouts (512 -> grid 4 -> 2048).
+    cell = (cell + 3) & ~3;
+    int grid = 1;
+    while (grid * grid < (int)n) ++grid;
+    const int size = cell * grid;
+    std::vector<unsigned char> packed((size_t)size * (size_t)size * 4, 0);
+    atlas.rects.assign(n, glm::ivec4(0));
+    for (size_t i = 0; i < n; ++i) {
+        const int cx = (int)(i % (size_t)grid) * cell;
+        const int cy = (int)(i / (size_t)grid) * cell;
+        const int w = pw[i], h = ph[i];
+        atlas.rects[i] = glm::ivec4(cx, cy, w, h);
+        const unsigned char* src = pixels[i].data();
+        for (int y = 0; y < cell; ++y) {
+            const int sy = std::min(y, h - 1);
+            unsigned char* row = &packed[((size_t)(cy + y) * (size_t)size + (size_t)cx) * 4];
+            for (int x = 0; x < cell; ++x) {
+                const int sx = std::min(x, w - 1);
+                const unsigned char* s = src + ((size_t)sy * (size_t)w + (size_t)sx) * 4;
+                row[x * 4 + 0] = s[0];
+                row[x * 4 + 1] = s[1];
+                row[x * 4 + 2] = s[2];
+                row[x * 4 + 3] = s[3];
+            }
+        }
+    }
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, packed.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    // Dense 512px maps only need mip levels down to 64px; capping the chain stops cell bleed.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 5);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    atlas.texture = tex;
+    atlas.size = size;
+    std::printf("             embedded texture atlas: %zu images, cell %d, %dx%d\n", n, cell, size, size);
+    return atlas;
+}
+
+// Remaps primitive UVs from (0..1 over the source image) into its atlas cell.
+static void remapUvToAtlas(std::vector<Vertex>& verts, const glm::ivec4& rect, int atlasSize)
+{
+    if (atlasSize <= 0 || rect.z <= 0 || rect.w <= 0) return;
+    const float inv = 1.0f / static_cast<float>(atlasSize);
+    const float u0 = static_cast<float>(rect.x) * inv;
+    const float v0 = static_cast<float>(rect.y) * inv;
+    const float su = static_cast<float>(rect.z) * inv;
+    const float sv = static_cast<float>(rect.w) * inv;
+    for (Vertex& v : verts) {
+        v.uv0.x = u0 + v.uv0.x * su;
+        v.uv0.y = v0 + v.uv0.y * sv;
+    }
 }
 
 static bool hasTranslucentAlpha(const std::vector<Vertex>& verts)
@@ -1443,6 +1560,7 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
             item.isSeal = isSeal || kind == Kind::Seal;
             item.isProp = isProp;
             item.hasVColor = hasColor;
+            item.baseColor = baseColorFromMaterial(prim->material);
             item.sealColor = sealColor;
             item.sceneGroup = group;
             item.alphaMode = alphaModeFromMaterial(prim->material);
@@ -1600,7 +1718,14 @@ const SkinnedAsset* SceneRenderer::getSkinnedAsset(const std::string& path, std:
     }
 
     // 共享纹理由 renderer 持有（cachedTextures_），实例只引用不重复创建。
-    out.texture = createTextureFromEmbedded(data);
+    // 多图资产（VRoid 村民 15 张 512px 贴图）打包为图集，下面按材质把 UV 重映射进各自 cell。
+    EmbeddedAtlas atlas;
+    if (data->images_count > 1) atlas = createAtlasFromEmbedded(data);
+    if (atlas.texture) {
+        out.texture = atlas.texture;
+    } else {
+        out.texture = createTextureFromEmbedded(data);
+    }
     if (out.texture) cachedTextures_.push_back(out.texture);
 
     // ---- mesh nodes ----
@@ -1660,8 +1785,14 @@ const SkinnedAsset* SceneRenderer::getSkinnedAsset(const std::string& path, std:
                 ci.isSeal = isSeal;
                 ci.isProp = isProp;
                 ci.hasVColor = hasColor;
+                ci.baseColor = baseColorFromMaterial(node->mesh->primitives[pi].material);
                 ci.alphaMode = alphaModeFromMaterial(node->mesh->primitives[pi].material);
                 ci.blendHasAlpha = hasTranslucentAlpha(ci.verts);
+                {
+                    const int img = baseColorImageIndex(data, node->mesh->primitives[pi].material);
+                    ci.hasTexture = img >= 0;
+                    if (atlas.size > 0 && img >= 0) remapUvToAtlas(ci.verts, atlas.rects[(size_t)img], atlas.size);
+                }
                 ci.skinned = false;
                 out.vertCount += (int)ci.verts.size();
                 out.triCount += (int)(ci.indices.size() / 3);
@@ -1714,8 +1845,14 @@ const SkinnedAsset* SceneRenderer::getSkinnedAsset(const std::string& path, std:
             ci.isSeal = isSeal;
             ci.isProp = isProp;
             ci.hasVColor = hasColor;
+            ci.baseColor = baseColorFromMaterial(prim->material);
             ci.alphaMode = alphaModeFromMaterial(prim->material);
             ci.blendHasAlpha = hasTranslucentAlpha(ci.verts);
+            {
+                const int img = baseColorImageIndex(data, prim->material);
+                ci.hasTexture = img >= 0;
+                if (atlas.size > 0 && img >= 0) remapUvToAtlas(ci.verts, atlas.rects[(size_t)img], atlas.size);
+            }
             ci.skinned = true;
             out.skinnedItems++;
             out.items.push_back(std::move(ci));
@@ -1838,11 +1975,12 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
         item.isProp = ci.isProp;
         item.skinIndex = ci.skinned ? skinIndex : -1;
         item.hasVColor = ci.hasVColor;
+        item.baseColor = ci.baseColor;
         if (ci.skinned) item.enemyIndex = isCharacter ? -1 : enemyIndex;
         item.sealColor = glm::vec3(1.0f);
         item.alphaMode = ci.alphaMode;
         item.blendHasAlpha = ci.blendHasAlpha;
-        item.texture = tex;
+        item.texture = ci.hasTexture ? tex : 0;
         item.rough = roughFor(item);
         buildInterleavedMesh(ci.verts, ci.indices, item, buffers_);
         if (ci.skinned) {
@@ -2143,7 +2281,7 @@ void SceneRenderer::drawShadowPass(Scene& scene, const FrameState& st)
         glm::mat4 model;
         float overlayAlpha = 1.0f;
         if (!resolveItem(scene, it, st, model, overlayAlpha)) continue;
-        if (it.alphaMode == AlphaMode::Blend && (it.blendHasAlpha || overlayAlpha < 0.999f))
+        if (it.alphaMode == AlphaMode::Blend && (it.blendHasAlpha || it.texture != 0 || overlayAlpha < 0.999f))
             continue; // translucent or faded items do not cast opaque shadows
         glUniformMatrix4fv(shadowU_.model, 1, GL_FALSE, &model[0][0]);
         glUniform1i(shadowU_.skinned, it.skinIndex >= 0 ? 1 : 0);
@@ -2221,11 +2359,12 @@ void SceneRenderer::drawScenePass(Scene& scene, const FrameState& st, bool shado
         glm::mat4 model;
         float overlayAlpha = 1.0f;
         if (!resolveItem(scene, it, st, model, overlayAlpha)) continue;
-        // True translucent BLEND items (vertex alpha < 1, or overlay faded below 1) go to the
-        // transparent pass; BLEND materials with alpha = 1 stay in the opaque pass (depth + shadows).
-        if (it.alphaMode == AlphaMode::Blend && (it.blendHasAlpha || overlayAlpha < 0.999f)) continue;
+        // True translucent BLEND items (vertex alpha < 1, textured alpha cut-out, or overlay faded below 1)
+        // go to the transparent pass; BLEND materials with alpha = 1 stay in the opaque pass (depth + shadows).
+        if (it.alphaMode == AlphaMode::Blend && (it.blendHasAlpha || it.texture != 0 || overlayAlpha < 0.999f)) continue;
         glm::vec3 tint(1.0f), emissive(0.0f);
         resolveNodeStyle(scene, it, st, tint, emissive);
+        tint *= it.baseColor;
 
         glUniformMatrix4fv(mainU_.model, 1, GL_FALSE, &model[0][0]);
         glUniform1i(mainU_.mode, (int)it.kind);
@@ -2271,14 +2410,18 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
         glm::mat4 model{1.0f};
         float overlayAlpha = 1.0f;
         float dist2 = 0.0f;
+        int order = 0;   // stable tie-break for layers at the same distance (VRoid face layers)
     };
     std::vector<TransparentDraw> draws;
+    int drawOrder = 0;
     for (const DrawItem& it : scene.items) {
+        const int thisOrder = drawOrder++;
         if (it.alphaMode != AlphaMode::Blend) continue;
         glm::mat4 model;
         float overlayAlpha = 1.0f;
         if (!resolveItem(scene, it, st, model, overlayAlpha)) continue;
-        if (!(it.blendHasAlpha || overlayAlpha < 0.999f)) continue;   // visually opaque -> opaque pass
+        // visually opaque -> opaque pass（贴图 alpha 的 BLEND 材质也属于真透明）
+        if (!(it.blendHasAlpha || it.texture != 0 || overlayAlpha < 0.999f)) continue;
         // Static glTF meshes bake positions into vertices and keep node origins at zero, so sort
         // them by the primitive's local AABB center. Skinned primitives use joint-space vertices;
         // retain their root-origin approximation until posed bounds are available.
@@ -2289,11 +2432,13 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
         d.model = model;
         d.overlayAlpha = overlayAlpha;
         d.dist2 = glm::length2(st.camPos - center);
+        d.order = thisOrder;
         draws.push_back(d);
     }
     if (draws.empty() && st.waterPlanes.empty()) return;
     std::sort(draws.begin(), draws.end(), [](const TransparentDraw& a, const TransparentDraw& b) {
-        return a.dist2 > b.dist2;   // farthest first
+        if (a.dist2 != b.dist2) return a.dist2 > b.dist2;   // farthest first
+        return a.order < b.order;
     });
 
     const GLuint prog = programs_[0];
@@ -2336,6 +2481,7 @@ void SceneRenderer::drawTransparentPass(Scene& scene, const FrameState& st, bool
         const DrawItem& it = *d.item;
         glm::vec3 tint(1.0f), emissive(0.0f);
         resolveNodeStyle(scene, it, st, tint, emissive);
+        tint *= it.baseColor;
         glUniformMatrix4fv(mainU_.model, 1, GL_FALSE, &d.model[0][0]);
         glUniform1i(mainU_.mode, (int)it.kind);
         glUniform1i(mainU_.skinned, it.skinIndex >= 0 ? 1 : 0);
