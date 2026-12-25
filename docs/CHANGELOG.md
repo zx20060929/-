@@ -3,6 +3,12 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-25 · asset: 主角替换为 Akari（majo CC0 旅行魔女装）并移植女主姿态修正
+
+- **资产**：新增 `资源/角色/Akari/akari.glb`（约 4.7 MB，239 节点 / 201 骨骼 / 74 primitive / 15 材质 / 11 贴图 / 0 morph，14 clip 固定顺序：`Idle / Walk / Run / jump_start / jump_loop / land / hit / death / cast_fire / cast_water / cast_wind / charge_loop / charge_release / idle_fidget`）、生成脚本 `资源/角色/Akari/scripts/merge_akari_anim.py`（纯 stdlib、可重复运行：剥离 78 个 morph targets 并重排 accessor / bufferView；按节点名重映射 `anim_ual` / `anim_miko` 通道；按 majo `heroine-motion.js` 的 `heroineRotationTrack` 逐关键帧移植女主姿态修正；`J_Bip_C_Hips.position` 按 `hipsHeight / 0.887` 缩放）与 `资源/角色/Akari/CREDITS.md`（模型 / 骨架 / 动作库 / 布料纹样来源与许可）。保留 `资源/角色/NexoITCH/` 旧文件不删除。
+- **引擎**：`main.cpp` 主角加载路径切到 `资源/角色/Akari/akari.glb`（去掉 Nexo 回退，缺失时明确失败）；查看器面板标题改为「角色 Akari（骨骼动画）」；`--selftest` 角色断言更新为 Akari 统计（51028 verts / 84332 tris / 14 clips / Idle 2.5s·Walk 0.933s·Run 0.667s，断言数仍为 109）。
+- **验证**：MinGW g++ 构建通过；`--selftest selftest_shots` 23 张截图 / 109 项 PASS / `0 failure(s)`，`view_character` 截图确认为 Akari 模型且 Idle 姿态正常。
+
 ## 2026-12-25 · fix: 室内相机防穿墙 + Shift 冲刺替换翻滚
 
 - **室内相机防穿墙**：新增 `代码/ThreeTower/src/game/camera_collision.h/.cpp`（`CameraCollision`：室内静态不透明可见结构三角形 + AABB BVH，支持 `raycastHit` / `overlapSphere`）；`scene.h/.cpp` 与 `glbscan.h/.cpp` 提取室内可见结构相机遮挡网格（排除 `COL_*` / `OVERLAY_*` / `PROP_*` / `SEAL_*` / 动态 `PART_*` / 透明材质，覆盖墙 / 地板 / 屋顶 / 楼梯 / 扶手）；`GameSession` 室内场景切换时构建 `cameraCollision_`，`updateCamera` 改为 `CameraProbe`（`CollisionWorld` COL/动态 `COL_PART` + `CameraCollision` 可见结构）联合查询：肩部偏移用 `cameraShoulderBeforeHit` 球体探测、平滑后的目标点用 `cameraSafeSphereDistance` 再夹紧、吊臂 `cameraSphereDistance` 结果不再被 `kCameraMinDistance` 强行抬高越过安全距离，空间不足时隐藏角色（`kCameraProbeRadius 0.38 / kCameraTargetMargin 0.40 / kCameraMinDistance 0.03`）；修正 origin 已重叠回退。`ThreeTower.vcxproj` / `.filters` / `x64/cmake_build/CMakeLists.txt` 登记新源文件。

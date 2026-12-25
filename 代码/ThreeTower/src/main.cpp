@@ -419,7 +419,7 @@ static void buildUiPanel(ViewerState& v, Scene& scene, int drawnItems, int drawn
     ImGui::Checkbox("潮闸堡", &v.corrupt[1]); ImGui::SameLine();
     ImGui::Checkbox("余烬岗", &v.corrupt[2]);
 
-    ImGui::SeparatorText("角色 Nexo（骨骼动画）");
+    ImGui::SeparatorText("角色 Akari（骨骼动画）");
     ImGui::Checkbox("显示角色", &v.showCharacter); ImGui::SameLine();
     ImGui::Checkbox("WASD 控制", &v.charAuto); ImGui::SameLine();
     ImGui::Checkbox("镜头跟随", &v.charFollow);
@@ -991,10 +991,8 @@ int main(int argc, char** argv)
             ++g_failures;
         }
     }
-    // skinned character (Nexo): prefer the Blender-prepared game-ready file, fall back to the source glb
-    fs::path charPath = root / L"资源" / L"角色" / L"NexoITCH" / L"game" / L"Nexo_game.glb";
-    if (!fs::exists(charPath))
-        charPath = root / L"资源" / L"角色" / L"NexoITCH" / L"game" / L"NexoITCH.glb";
+    // skinned character (Akari, majo CC0 旅行魔女装)：由 资源/角色/Akari/scripts/merge_akari_anim.py 生成
+    fs::path charPath = root / L"资源" / L"角色" / L"Akari" / L"akari.glb";
     std::printf("character file: %s\n", charPath.filename().string().c_str());
     if (fs::exists(charPath)) {
         if (!renderer.loadCharacter(scene, game::narrowPathAcp(charPath), loadErr)) {
@@ -1002,7 +1000,7 @@ int main(int argc, char** argv)
             ++g_failures;
         }
     } else {
-        std::printf("character glb not found: %s\n", charPath.string().c_str());
+        std::fprintf(stderr, "character glb not found: %s\n", charPath.string().c_str());
         ++g_failures;
     }
     // stage B enemies: skinned glb, each one its own skeleton + joint palette.
@@ -1097,17 +1095,17 @@ int main(int argc, char** argv)
             std::printf("joints=%d verts=%d tris=%d morphTargets=%d clips=%zu\n",
                         c.jointCount, c.vertCount, c.triCount, c.morphTargets, clips.size());
             check(c.jointCount > 0 && c.jointCount <= 1024, "character: joints in GPU-friendly range");
-            check(c.vertCount == 8615 && c.triCount == 9886, "character: 8615 verts / 9886 tris");
-            check(clips.size() == 3, "character: 3 animation clips");
+            check(c.vertCount == 51028 && c.triCount == 84332, "character: 51028 verts / 84332 tris");
+            check(clips.size() == 14, "character: 14 animation clips");
             const char* expectNames[3] = {"Idle", "Walk", "Run"};
-            const float expectDur[3] = {4.167f, 1.035f, 0.667f};   // Walk 1.033~1.042 depending on export
+            const float expectDur[3] = {2.500f, 0.933f, 0.667f};   // Akari: Idle_Loop 2.5s / Jog_Fwd_Loop 0.933s / Sprint_Loop 0.667s
             for (int i = 0; i < 3 && i < (int)clips.size(); ++i) {
                 bool nameOk = clips[i].name == expectNames[i];
-                bool chOk = (int)clips[i].channels.size() == c.jointCount * 3;
+                bool chOk = clips[i].channels.size() >= 40;   // 共享动画库只驱动约 53 根骨骼（含 36 根 J_Sec_）
                 bool durOk = std::fabs(clips[i].duration - expectDur[i]) < 0.02f;
-                std::printf("[%s] clip[%d] '%s' duration=%.3fs channels=%zu (expect %s / %.3fs / %d = joints*3)\n",
+                std::printf("[%s] clip[%d] '%s' duration=%.3fs channels=%zu (expect %s / %.3fs / >=40 channels)\n",
                             (nameOk && chOk && durOk) ? "PASS" : "FAIL", i, clips[i].name.c_str(), clips[i].duration,
-                            clips[i].channels.size(), expectNames[i], expectDur[i], c.jointCount * 3);
+                            clips[i].channels.size(), expectNames[i], expectDur[i]);
                 if (!nameOk || !chOk || !durOk) ++g_failures;
             }
             // sample all clips at a few times to ensure the sampler never produces NaNs
