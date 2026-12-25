@@ -8,6 +8,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -34,6 +35,7 @@
 #include "game/lock_on.h"
 #include "game/magic.h"
 #include "game/player.h"
+#include "game/player_anim.h"
 #include "game/puzzle.h"
 #include "game/puzzle_data.h"
 #include "game/save.h"
@@ -578,6 +580,11 @@ private:
     PuzzleData puzzleData_;
     PuzzleRuntime puzzles_;
     CombatRuntime combat_;
+    // 阶段 B：主角分层动画（player_anim.json + PlayerAnimator；bind 后有效，无场景的 headless 测试为空）
+    PlayerAnimConfig playerAnimCfg_;
+    std::unique_ptr<PlayerAnimator> playerAnim_;
+    bool landedPending_ = false;    // 固定步长内捕获的落地边沿（供每帧动画消费）
+    bool prevPlayerDead_ = false;   // 死亡边沿（onDied）
     AiRuntime ai_;
     BossRuntime boss_;
     InputState input_;

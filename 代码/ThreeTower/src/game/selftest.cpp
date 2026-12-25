@@ -12,6 +12,7 @@
 #include "game/input.h"
 #include "game/magic.h"
 #include "game/player.h"
+#include "game/player_anim.h"
 #include "game/puzzle.h"
 #include "game/puzzle_data.h"
 #include "game/save.h"
@@ -48,6 +49,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 namespace game {
 
@@ -11409,6 +11411,338 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       reloadOk ? 1 : 0, invOk ? 1 : 0, vizOk ? 1 : 0));
         g8.debugRestoreActiveScene();
         std::filesystem::remove_all(g8Dir, ec);
+    }
+
+    // =====================================================================
+    // 阶段 B：Akari 主角分层动画（player_anim 数据 / glb 摘要 / 状态机 / 次级摆动）
+    // =====================================================================
+    {
+        const std::filesystem::path dataDir = assetRoot / L"资源" / L"玩法数据";
+        PlayerAnimConfig cfg;
+        std::string perr;
+        const bool cfgLoadOk = loadPlayerAnimConfig(dataDir / "player_anim.json", cfg, perr);
+        float basicMaxDiff = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            basicMaxDiff = std::max(basicMaxDiff,
+                                    std::fabs(cfg.basicWindup(static_cast<Element>(i)) - 0.096f));
+        }
+        const bool derivedOk = cfgLoadOk && basicMaxDiff < 0.003f &&
+                               std::fabs(cfg.chargedWindup(Element::Fire) - 0.33f) < 0.005f &&
+                               std::fabs(cfg.chargedWindup(Element::Wind) - 0.45f) < 0.005f &&
+                               std::fabs(cfg.chargedWindup(Element::Water) - 0.50f) < 0.005f;
+        // 坏配置拒绝：缺字段 / 未知元素 / 负时长
+        bool badRejected = false;
+        std::string badDetail;
+        {
+            std::ifstream in(dataDir / "player_anim.json", std::ios::binary);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            const std::string base = ss.str();
+            const std::filesystem::path badDir = std::filesystem::temp_directory_path() / "tt_anim_bad";
+            std::error_code bec;
+            std::filesystem::create_directories(badDir, bec);
+            auto tryBad = [&](const char* label, const std::string& from, const std::string& to) {
+                const size_t pos = base.find(from);
+                if (pos == std::string::npos) {
+                    badDetail += std::string(label) + ":pattern-missing ";
+                    return false;
+                }
+                std::string text = base;
+                text.replace(pos, from.size(), to);
+                const std::filesystem::path p = badDir / (std::string(label) + ".json");
+                std::ofstream out(p, std::ios::binary);
+                out << text;
+                out.close();
+                PlayerAnimConfig tmp;
+                std::string terr;
+                const bool loaded = loadPlayerAnimConfig(p, tmp, terr);
+                std::filesystem::remove(p, bec);
+                if (loaded) badDetail += std::string(label) + ":accepted ";
+                return !loaded;
+            };
+            const bool missOk = tryBad("missing", "\"idleDelay\": 9.0,", "");
+            const bool elemOk = tryBad("unknown_element", "\"water\":", "\"ice\":");
+            const bool negOk = tryBad("negative", "\"basicStart\": 0.21", "\"basicStart\": -0.5");
+            badRejected = cfgLoadOk && missOk && elemOk && negOk;
+            std::filesystem::remove_all(badDir, bec);
+        }
+        ch.check(cfgLoadOk && derivedOk && badRejected,
+                 "B/data: player_anim.json loads, windups 0.096s basic / 0.33-0.45-0.50s charged, bad configs rejected",
+                 fmtv("load=%d derived=%d bad=%d %s", cfgLoadOk ? 1 : 0, derivedOk ? 1 : 0,
+                      badRejected ? 1 : 0, badDetail.c_str()));
+
+        // B/glb：Akari 合并 glb 摘要
+        {
+            SkinnedGlbSummary sum;
+            const std::filesystem::path akariGlb = assetRoot / L"资源" / L"角色" / L"Akari" / L"akari.glb";
+            const bool ok = std::filesystem::exists(akariGlb) && scanSkinnedGlbSummary(akariGlb, sum);
+            const std::vector<std::string> want = {
+                "Idle", "Walk", "Run", "jump_start", "jump_loop", "land", "hit", "death",
+                "cast_fire", "cast_water", "cast_wind", "charge_loop", "charge_release", "idle_fidget"};
+            bool clipsOk = ok && sum.clipNames.size() == want.size();
+            for (size_t i = 0; clipsOk && i < want.size(); ++i)
+                if (sum.clipNames[i] != want[i]) clipsOk = false;
+            const bool glbOk = ok && sum.jointCount == 201 && sum.skinCount == 1 && sum.morphPrimitives == 0 &&
+                               clipsOk && sum.clipNames.size() >= 3 && sum.clipNames[0] == "Idle" &&
+                               sum.clipNames[1] == "Walk" && sum.clipNames[2] == "Run";
+            ch.check(glbOk,
+                     "B/glb: akari.glb joints=201 skin=1 morph=0, 14 clips with Idle/Walk/Run first",
+                     fmtv("ok=%d joints=%d skins=%d morph=%d clips=%d", ok ? 1 : 0, sum.jointCount,
+                          sum.skinCount, sum.morphPrimitives, static_cast<int>(sum.clipNames.size())));
+        }
+
+        // 动画状态机（纯逻辑）
+        const std::vector<std::string> clipNames = {
+            "Idle", "Walk", "Run", "jump_start", "jump_loop", "land", "hit", "death",
+            "cast_fire", "cast_water", "cast_wind", "charge_loop", "charge_release", "idle_fidget"};
+        const std::vector<float> clipDurs = {2.5f, 0.933f, 0.667f, 1.333f, 2.5f, 1.267f, 0.333f, 2.4f,
+                                             0.85f, 1.0f, 0.95f, 1.6f, 0.95f, 2.6f};
+        const float dt = 1.0f / 60.0f;
+        const int idxCastFire = 8, idxCastWater = 9, idxCastWind = 10;
+        const int idxChargeLoop = 11, idxChargeRelease = 12, idxFidget = 13, idxDeath = 7;
+        const int idxJumpLoop = 4;
+        PlayerAnimator anim;
+        std::string aerr;
+        const bool initOk = cfgLoadOk && anim.init(cfg, clipNames, clipDurs, aerr);
+        PlayerAnimFrame fr;
+        PlayerAnimInput st;
+        // A) Idle → Walk → Run → Idle 交叉淡入
+        bool locoOk = initOk;
+        if (initOk) {
+            st = PlayerAnimInput{};
+            anim.update(dt, st, fr);   // idle
+            locoOk = locoOk && fr.baseClip == 0 && fr.prevClip == -1;
+            st.speed = 5.0f;
+            anim.update(dt, st, fr);
+            const bool prevCaptured = fr.baseClip == 1 && fr.prevClip == 0 && fr.fade01 < 0.5f;
+            for (int i = 0; i < 15; ++i) anim.update(dt, st, fr);
+            const bool fadeDone = fr.prevClip == -1 && fr.fade01 >= 1.0f - 1e-5f;
+            st.speed = 9.0f;
+            st.sprinting = true;
+            anim.update(dt, st, fr);
+            const bool sprintPrev = fr.baseClip == 2 && fr.prevClip == 1;
+            for (int i = 0; i < 15; ++i) anim.update(dt, st, fr);
+            st.speed = 0.0f;
+            st.sprinting = false;
+            anim.update(dt, st, fr);
+            const bool backIdle = fr.baseClip == 0 && fr.prevClip == 2 && anim.baseTag()[0] == 'i';
+            locoOk = locoOk && prevCaptured && fadeDone && sprintPrev && backIdle;
+            if (!locoOk) std::printf("[B/dbg] loco prevCap=%d fade=%d sprintPrev=%d backIdle=%d\n",
+                                     prevCaptured ? 1 : 0, fadeDone ? 1 : 0, sprintPrev ? 1 : 0, backIdle ? 1 : 0);
+        }
+        ch.check(locoOk, "B/anim: Idle->Walk->Run->Idle crossfade captures prev clip and clears after fade",
+                 fmtv("ok=%d err=%s", locoOk ? 1 : 0, aerr.c_str()));
+
+        // B) 起跳 / 滞空 / 落地 → Idle
+        bool jumpOk = initOk;
+        if (initOk) {
+            anim.onRespawn();
+            st = PlayerAnimInput{};
+            anim.update(dt, st, fr);
+            st.grounded = false;
+            anim.update(dt, st, fr);
+            const bool started = fr.baseClip == 3;   // jump_start
+            for (int i = 0; i < 55; ++i) anim.update(dt, st, fr);
+            const bool fallOk = fr.baseClip == idxJumpLoop;
+            st.grounded = true;
+            st.landed = true;
+            anim.update(dt, st, fr);
+            const bool landedClip = fr.baseClip == 5;   // land
+            st.landed = false;
+            for (int i = 0; i < 30; ++i) anim.update(dt, st, fr);
+            const bool backIdle = fr.baseClip == 0;
+            jumpOk = started && fallOk && landedClip && backIdle;
+            if (!jumpOk) std::printf("[B/dbg] jump started=%d fall=%d land=%d idle=%d\n",
+                                     started ? 1 : 0, fallOk ? 1 : 0, landedClip ? 1 : 0, backIdle ? 1 : 0);
+        }
+        ch.check(jumpOk, "B/anim: jump_start -> jump_loop -> land -> Idle", fmtv("ok=%d", jumpOk ? 1 : 0));
+
+        // C) 移动中基础施法 → 基础层保持 Walk，叠加层 cast_fire
+        bool basicCastOk = initOk;
+        if (initOk) {
+            anim.onRespawn();
+            st = PlayerAnimInput{};
+            st.speed = 5.0f;
+            anim.update(dt, st, fr);
+            anim.onBasicCast(Element::Fire);
+            anim.update(dt, st, fr);
+            const bool castStarted = fr.overlayClip == idxCastFire && anim.overlayTag() == std::string("cast_basic") &&
+                                     fr.baseClip == 1 && fr.overlayWeight > 0.0f;
+            for (int i = 0; i < 12; ++i) anim.update(dt, st, fr);
+            const bool baseKept = fr.baseClip == 1 && fr.overlayWeight > 0.9f;
+            for (int i = 0; i < 60; ++i) anim.update(dt, st, fr);
+            const bool finished = fr.overlayClip == -1;
+            basicCastOk = castStarted && baseKept && finished;
+            if (!basicCastOk) std::printf("[B/dbg] basic started=%d kept=%d fin=%d\n", castStarted ? 1 : 0,
+                                          baseKept ? 1 : 0, finished ? 1 : 0);
+        }
+        ch.check(basicCastOk, "B/anim: moving basic cast keeps Walk base and layers cast_fire, then fades out",
+                 fmtv("ok=%d", basicCastOk ? 1 : 0));
+
+        // D) 蓄力 → 强化前摇 → Channeling → 结束：charge_loop → cast_* → charge_loop → charge_release
+        bool chargeSeqOk = initOk;
+        if (initOk) {
+            anim.onRespawn();
+            st = PlayerAnimInput{};
+            anim.update(dt, st, fr);
+            anim.onChargeStarted(Element::Fire);
+            anim.update(dt, st, fr);
+            const bool s1 = anim.overlayTag() == std::string("charge_loop") && fr.overlayClip == idxChargeLoop;
+            for (int i = 0; i < 30; ++i) anim.update(dt, st, fr);
+            anim.onChargedReleaseStarted(Element::Fire);
+            anim.update(dt, st, fr);
+            const bool s2 = anim.overlayTag() == std::string("cast_charged") && fr.overlayClip == idxCastFire &&
+                            fr.overlayTime < 0.1f;
+            for (int i = 0; i < 20; ++i) anim.update(dt, st, fr);   // ~0.35s 释放帧
+            anim.onChannelStarted();
+            anim.update(dt, st, fr);
+            const bool s3 = anim.overlayTag() == std::string("cast_charged");
+            for (int i = 0; i < 40; ++i) anim.update(dt, st, fr);   // 播完自动回退 charge_loop
+            const bool s4 = anim.overlayTag() == std::string("charge_loop") &&
+                            fr.overlayClip == idxChargeLoop && fr.overlayWeight > 0.9f;
+            anim.onChannelEnded();
+            anim.update(dt, st, fr);
+            const bool s5 = anim.overlayTag() == std::string("charge_release") && fr.overlayClip == idxChargeRelease;
+            for (int i = 0; i < 80; ++i) anim.update(dt, st, fr);
+            const bool s6 = anim.overlayClip() == -1;
+            chargeSeqOk = s1 && s2 && s3 && s4 && s5 && s6;
+            if (!chargeSeqOk) std::printf("[B/dbg] charge s1=%d s2=%d s3=%d s4=%d s5=%d s6=%d\n",
+                                          s1 ? 1 : 0, s2 ? 1 : 0, s3 ? 1 : 0, s4 ? 1 : 0, s5 ? 1 : 0, s6 ? 1 : 0);
+        }
+        ch.check(chargeSeqOk, "B/anim: charge_loop -> cast_charged -> charge_loop -> charge_release sequence",
+                 fmtv("ok=%d", chargeSeqOk ? 1 : 0));
+
+        // E) 死亡停止叠加层并保持 death 末帧；重生回 Idle；叠加层优先级
+        bool deathPriOk = initOk;
+        if (initOk) {
+            anim.onRespawn();
+            st = PlayerAnimInput{};
+            anim.update(dt, st, fr);
+            anim.onBasicCast(Element::Wind);
+            anim.update(dt, st, fr);
+            const bool cast = anim.overlayTag() == std::string("cast_basic") && fr.overlayClip == idxCastWind;
+            anim.onHurt();
+            anim.update(dt, st, fr);
+            const bool hitOverrides = anim.overlayTag() == std::string("hit");
+            anim.onBasicCast(Element::Fire);
+            anim.update(dt, st, fr);
+            const bool hitGuards = anim.overlayTag() == std::string("hit");
+            anim.onDied();
+            anim.update(dt, st, fr);
+            const bool deadHold = fr.baseClip == idxDeath && fr.overlayClip == -1 &&
+                                  anim.overlayWeight() < 1e-6f && anim.baseTag() == std::string("death");
+            for (int i = 0; i < 200; ++i) anim.update(dt, st, fr);   // 3.3s
+            const bool lastFrame = fr.baseClip == idxDeath &&
+                                   std::fabs(fr.baseTime - clipDurs[idxDeath]) < 1e-3f;
+            anim.onRespawn();
+            anim.update(dt, st, fr);
+            const bool revived = fr.baseClip == 0 && fr.overlayClip == -1 && anim.baseTag() == std::string("idle");
+            deathPriOk = cast && hitOverrides && hitGuards && deadHold && lastFrame && revived;
+            if (!deathPriOk) std::printf("[B/dbg] death cast=%d hitOvr=%d hitGuard=%d hold=%d last=%d rev=%d\n",
+                                         cast ? 1 : 0, hitOverrides ? 1 : 0, hitGuards ? 1 : 0,
+                                         deadHold ? 1 : 0, lastFrame ? 1 : 0, revived ? 1 : 0);
+        }
+        ch.check(deathPriOk,
+                 "B/anim: overlay priority (hit > cast), death clears overlay and holds last frame, respawn -> Idle",
+                 fmtv("ok=%d", deathPriOk ? 1 : 0));
+
+        // F) 久站小动作 + 冷却
+        bool fidgetOk = initOk;
+        if (initOk) {
+            anim.onRespawn();
+            st = PlayerAnimInput{};
+            bool seen = false;
+            for (int i = 0; i < 600; ++i) {   // 10s 静止
+                anim.update(dt, st, fr);
+                if (fr.overlayClip == idxFidget) seen = true;
+            }
+            for (int i = 0; i < 200; ++i) anim.update(dt, st, fr);   // 等小动作播完
+            const bool cooled = anim.fidgetCooldown() > 0.0f;
+            bool again = false;
+            for (int i = 0; i < 300; ++i) {   // 冷却期内 5s 不应再触发
+                anim.update(dt, st, fr);
+                if (fr.overlayClip == idxFidget) again = true;
+            }
+            fidgetOk = seen && cooled && !again;
+            if (!fidgetOk) std::printf("[B/dbg] fidget seen=%d cooled=%d again=%d cd=%.2f\n", seen ? 1 : 0,
+                                       cooled ? 1 : 0, again ? 1 : 0, static_cast<double>(anim.fidgetCooldown()));
+        }
+        ch.check(fidgetOk, "B/anim: idle_fidget triggers after idleDelay and respects cooldown", fmtv("ok=%d", fidgetOk ? 1 : 0));
+
+        // G) 次级摆动（纯 CPU 推进）：运动产生摆动、限幅内、静止收敛、reset 归零
+        {
+            bool secOk = cfgLoadOk;
+            float maxSway = 0.0f, restVel = 0.0f, restSway = 0.0f;
+            std::string clsErr;
+            const bool classifyOk =
+                classifySecondaryBone("J_Sec_HairBack_1_01") == SecondaryGroup::Hair &&
+                classifySecondaryBone("J_Sec_HairSideL_1_01") == SecondaryGroup::Hair &&
+                classifySecondaryBone("J_Sec_SleeveL_1_01") == SecondaryGroup::Sleeve &&
+                classifySecondaryBone("J_Sec_L_LowerSleeve") == SecondaryGroup::Sleeve &&
+                classifySecondaryBone("J_Sec_R_TipSleeve") == SecondaryGroup::Sleeve &&
+                classifySecondaryBone("J_Sec_Hakama_1_01") == SecondaryGroup::Hakama &&
+                classifySecondaryBone("J_Sec_L_SkirtFront0") == SecondaryGroup::Skirt &&
+                classifySecondaryBone("J_Sec_R_SkirtBack2") == SecondaryGroup::Skirt &&
+                classifySecondaryBone("J_Sec_SashTailL_1_01") == SecondaryGroup::SashTail &&
+                classifySecondaryBone("J_Sec_RibbonL_1_01") == SecondaryGroup::Ribbon &&
+                classifySecondaryBone("J_Sec_Charm_1_01") == SecondaryGroup::Charm &&
+                classifySecondaryBone("J_Sec_L_Bust1") == SecondaryGroup::Default;
+            if (classifyOk) {
+                ::SkinnedInstance inst;
+                const int n = 4;
+                inst.nodeCount = n;
+                inst.parent = {-1, 0, 1, 2};
+                inst.topoOrder = {0, 1, 2, 3};
+                inst.defT.assign(n, glm::vec3(0.0f));
+                inst.defR.assign(n, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                inst.defS.assign(n, glm::vec3(1.0f));
+                inst.curT = inst.defT;
+                inst.curR = inst.defR;
+                inst.curS = inst.defS;
+                inst.global.assign(n, glm::mat4(1.0f));
+                inst.secGroup = {-1, -1, -1, static_cast<int>(SecondaryGroup::Hair)};
+                inst.secSway.assign(n, glm::vec3(0.0f));
+                inst.secSwayVel.assign(n, glm::vec3(0.0f));
+                inst.secPrevRot.assign(n, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                inst.secCurRot.assign(n, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                inst.secPrevPos.assign(n, glm::vec3(0.0f));
+                inst.secondaryCfg = cfg.secondary;
+                inst.secondaryEnabled = true;
+                inst.secReset = true;
+                inst.place = glm::vec3(0.0f);
+                inst.yaw = 0.0f;
+                advanceSecondarySway(inst, dt);   // reset 帧：对齐且不摆动
+                const bool resetZero = glm::length(inst.secSway[3]) < 1e-6f && !inst.secReset;
+                for (int f = 0; f < 24; ++f) {   // 0 → 6 m/s 起步加速
+                    inst.place.x += 6.0f * dt;
+                    advanceSecondarySway(inst, dt);
+                }
+                maxSway = glm::length(inst.secSway[3]);
+                const float maxRad =
+                    glm::radians(cfg.secondary.groups[static_cast<int>(SecondaryGroup::Hair)].maxAngleDeg);
+                const bool movedSway = maxSway > 1e-3f && maxSway <= maxRad + 1e-4f && std::isfinite(maxSway);
+                // 静止多帧：减速后收敛到稳态（重力下垂），速度趋零且仍在限幅内
+                for (int f = 0; f < 240; ++f) {
+                    advanceSecondarySway(inst, dt);
+                    maxSway = std::max(maxSway, glm::length(inst.secSway[3]));
+                }
+                restSway = glm::length(inst.secSway[3]);
+                restVel = glm::length(inst.secSwayVel[3]);
+                const bool settled = restVel < 2e-2f && restSway <= maxRad + 1e-4f && std::isfinite(restSway);
+                inst.secReset = true;
+                advanceSecondarySway(inst, dt);
+                const bool resetAgain = glm::length(inst.secSway[3]) < 1e-6f &&
+                                        glm::length(inst.secSwayVel[3]) < 1e-6f;
+                secOk = resetZero && movedSway && settled && resetAgain && maxSway <= maxRad + 1e-4f;
+                clsErr = fmtv("max=%.3f rest=%.3f vel=%.3f lim=%.3f", static_cast<double>(maxSway),
+                              static_cast<double>(restSway), static_cast<double>(restVel),
+                              static_cast<double>(maxRad));
+            } else {
+                clsErr = "classify-mismatch";
+            }
+            ch.check(secOk, "B/secondary: J_Sec_ group classify, spring sway nonzero/bounded, settles, reset zeroes",
+                     fmtv("ok=%d %s", secOk ? 1 : 0, clsErr.c_str()));
+        }
     }
 
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);

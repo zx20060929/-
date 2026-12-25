@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "game/collision.h"
+#include "game/player_anim.h"
 #include "game/vfx.h"
 
 enum class Kind : int { Lit = 0, Grass = 1, Water = 2, Seal = 3 };
@@ -141,6 +142,30 @@ struct SkinnedInstance {
     float speed = 1.0f;
     bool playing = true;
     bool finished = false;            // one-shot clip reached its last frame
+    // 阶段 B：交叉淡入（默认 prevClip=-1 / fade01=1 = 关闭，旧行为完全不变）
+    int prevClip = -1;
+    float prevTime = 0.0f;
+    float prevSpeed = 1.0f;
+    float fade01 = 1.0f;              // 1 = 无淡入
+    // 阶段 B：上半身叠加层（默认 overlayClip=-1 / weight=0 = 关闭）
+    int overlayClip = -1;
+    float overlayTime = 0.0f;
+    float overlaySpeed = 1.0f;
+    float overlayWeight = 0.0f;       // 0 = 关闭
+    std::vector<float> upperMask;     // 每节点 0/1；由 J_Bip_C_Spine 子树自动生成
+    // 阶段 B：次级摆动（J_Sec_* 轻量弹簧；默认关闭，不影响敌人 / 村民 / 截图）
+    bool secondaryEnabled = false;
+    game::SecondarySwayCfg secondaryCfg;   // 参数来自 player_anim.json（会话写入）
+    std::vector<int> secGroup;             // 每节点：-1 = 非 J_Sec_；否则 SecondaryGroup 索引
+    glm::vec3 secPrevPlace{0.0f};
+    float secPrevYaw = 0.0f;
+    glm::vec3 secPrevVel{0.0f};
+    float secPrevYawVel = 0.0f;
+    bool secReset = true;
+    std::vector<glm::vec3> secSway;     // 每节点弹簧位移（弧度向量，局部轴）
+    std::vector<glm::vec3> secSwayVel;
+    std::vector<glm::quat> secPrevRot;  // 上一帧世界旋转（Blender 轴）
+    std::vector<glm::vec3> secPrevPos;
     // C1：程序化附加姿态（主角翻滚/跳跃/受击/死亡/施法；默认单位变换不影响查看器与截图）
     glm::vec3 animOffset{0.0f};       // 本地偏移（米，Blender 世界轴）
     glm::vec3 animScale{1.0f};        // 本地缩放（绕脚底）
@@ -171,6 +196,13 @@ struct SkinnedInstance {
     std::vector<glm::vec3> curS;
     std::vector<glm::mat4> global;
     std::vector<float> jointBuf;
+    std::vector<glm::vec3> blendT;
+    std::vector<glm::quat> blendR;
+    std::vector<glm::vec3> blendS;
+    std::vector<glm::vec3> blendT2;
+    std::vector<glm::quat> blendR2;
+    std::vector<glm::vec3> blendS2;
+    std::vector<glm::quat> secCurRot;
 
     const std::vector<AnimClip>& animationClips() const
     {
@@ -211,6 +243,7 @@ struct SkinnedAssetAnchor {
 };
 struct SkinnedAsset {
     int nodeCount = 0;
+    std::vector<std::string> nodeNames;   // 阶段 B：按节点索引记录名字（upperMask / J_Sec_ 分组）
     std::vector<int> parent, topoOrder;
     std::vector<glm::vec3> defT;
     std::vector<glm::quat> defR;
@@ -444,6 +477,8 @@ public:
     static void play(SkinnedInstance& in, const std::string& clipName, bool restart = false);
     void poseSkinned(SkinnedInstance& in);              // sample curClip @ curTime -> joint palette + anchors
     void updateSkinned(SkinnedInstance& in, float dt);  // advance curTime, then poseSkinned
+    // 阶段 B：清空次级摆动状态（重生 / 切场景 / 传送时调用，避免甩飞）。
+    void resetSecondary(SkinnedInstance& in);
 
     // Samples clip `clipIndex` at `time` (wrapped) for the character, computes joint matrices, uploads to GPU.
     void updateCharacter(Scene& scene, int clipIndex, float time);
@@ -508,3 +543,7 @@ private:
 };
 
 glm::mat4 gltfToWorldMatrix();
+
+// 阶段 B：纯 CPU 的次级摆动单步推进（不触碰 GL）。poseSkinnedInternal 与无窗口自检共用；
+// 调用前 in.global 须已完成基础姿态，in.place / in.yaw 为本帧根位姿。
+void advanceSecondarySway(SkinnedInstance& in, float dt);

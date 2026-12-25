@@ -131,6 +131,7 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     if (!magicData_.load(dataDir, error)) return false;
     if (!ignitableData_.load(dataDir, magicData_, error)) return false;
     if (!combatData_.load(dataDir, magicData_, error)) return false;
+    if (!loadPlayerAnimConfig(dataDir / "player_anim.json", playerAnimCfg_, error)) return false;
     if (!texts_.load(dataDir, error)) return false;
     if (!puzzleData_.load(dataDir, exportDir_, world_, combatData_, magicData_, &texts_, error)) return false;
     maxHpHalf_ = combatData_.player().maxHpHalf;
@@ -281,6 +282,25 @@ bool GameSession::bind(Scene& scene, SceneRenderer& renderer, int charSkinIndex,
     }
     scene_->skins[charSkin_].sceneGroup = -1;   // player is visible in every scene group
     scene_->skins[charSkin_].visible = true;
+
+    // 阶段 B：初始化主角分层动画运行时（clip 名解析自角色 glb，配置来自 player_anim.json）。
+    {
+        SkinnedInstance& playerSkin = scene_->skins[charSkin_];
+        std::vector<std::string> names;
+        std::vector<float> durations;
+        for (const AnimClip& clip : playerSkin.animationClips()) {
+            names.push_back(clip.name);
+            durations.push_back(clip.duration);
+        }
+        playerAnim_ = std::make_unique<PlayerAnimator>();
+        std::string aerr;
+        if (!playerAnim_->init(playerAnimCfg_, names, durations, aerr)) {
+            error = "player animation: " + aerr;
+            return false;
+        }
+        playerSkin.secondaryCfg = playerAnimCfg_.secondary;
+        renderer_->resetSecondary(playerSkin);
+    }
 
     // Startup reference check for outdoor doors / gates (indoor scenes validate when lazily loaded).
     std::string verr;
@@ -3994,6 +4014,12 @@ void GameSession::resetCombatFeedbackState()
     hasQueuedElement_ = false;
     landSquashTimer_ = 0.0f;
     deadTime_ = 0.0f;
+    landedPending_ = false;
+    prevPlayerDead_ = false;
+    // 阶段 B：重生 / 读档 / 切场景 → 动画回 Idle 并清空次级摆动，避免甩飞。
+    if (playerAnim_) playerAnim_->onRespawn();
+    if (scene_ && renderer_ && charSkin_ >= 0 && charSkin_ < static_cast<int>(scene_->skins.size()))
+        renderer_->resetSecondary(scene_->skins[charSkin_]);
     fallSpeed_ = 0.0f;
     reactionPunchTimer_ = 0.0f;
     reactionPunchStrength_ = 0.0f;
@@ -4190,6 +4216,7 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
     const bool wasChanneling = prevCastPhase_ == CastPhase::Channeling;
     const glm::vec4 elemCol = VfxSystem::elementColor(pcs.element, 1.0f);
     if (!wasCharging && pcs.castPhase == CastPhase::Charging) {
+        if (playerAnim_) playerAnim_->onChargeStarted(pcs.element);
         audio_.play(Sfx::Charge, 0.75f, 1.0f);
         vfx_.ring(player_.state().pos, 0.4f, 1.1f, 0.3f, VfxSystem::elementColor(pcs.element, 0.5f));
         VfxGlyph g;
@@ -4203,6 +4230,7 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
         vfx_.glint(origin, VfxSystem::elementColor(pcs.element, 0.75f), 0.32f);
     }
     if (!wasChanneling && pcs.castPhase == CastPhase::Channeling) {
+        if (playerAnim_) playerAnim_->onChannelStarted();
         vfx_.channelRelease(pcs.element, origin, aimDir, range);
         audio_.play(elementCastSfx(pcs.element), 0.95f, 0.9f);
         VfxGlyph g;
@@ -4217,6 +4245,9 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
         g2.layer = 0;
         g2.size = 0.95f;
         vfx_.glyph(g2, 0.26f, -4.0f);
+    }
+    if (wasChanneling && pcs.castPhase != CastPhase::Channeling) {
+        if (playerAnim_) playerAnim_->onChannelEnded();
     }
     if (pcs.castPhase == CastPhase::Charging) {
         vfx_.channelCharge(pcs.element, origin, pcs.chargeTime, step);
@@ -4234,6 +4265,7 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
     // 基础施法：冷却从 0 变为 >0 且不在通道结束帧 → 枪口闪光 + 音效
     if (pcs.castPhase == CastPhase::Idle && prevCastPhase_ == CastPhase::Idle &&
         prevCooldown_ <= 1.0e-3f && pcs.cooldown > 1.0e-3f) {
+        if (playerAnim_) playerAnim_->onBasicCast(pcs.element);
         vfx_.muzzle(pcs.element, origin, aimDir);
         audio_.play(elementCastSfx(pcs.element), 0.8f, 1.02f);
         vfx_.addShake(0.012f, 0.1f);
@@ -4254,10 +4286,19 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
         vfx_.playerHurt(pp, player_.state().yaw);
         audio_.play(Sfx::PlayerHurt, 0.95f, 1.0f);
         vfx_.addHitstop(0.05f);
+        if (!pcs.dead && playerAnim_) playerAnim_->onHurt();
     }
+    // 死亡边沿（阶段 B：全身死亡 clip 保持末帧）
+    if (pcs.dead && !prevPlayerDead_) {
+        if (playerAnim_) playerAnim_->onDied();
+    }
+    prevPlayerDead_ = pcs.dead;
     // 落地尘土 + 音效
     const PlayerState& psNow = player_.state();
-    if (!prevGrounded_ && psNow.grounded) landSquashTimer_ = 0.12f;   // C1：落地压缩
+    if (!prevGrounded_ && psNow.grounded) {
+        landSquashTimer_ = 0.12f;   // C1：落地压缩
+        landedPending_ = true;      // 阶段 B：落地动作边沿
+    }
     if (!psNow.grounded) {
         fallSpeed_ = std::max(fallSpeed_, std::max(0.0f, -psNow.vel.z));
     } else if (!prevGrounded_ && fallSpeed_ > 2.5f) {
@@ -4886,7 +4927,7 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         input_.consumeEdges();   // 暂停期间丢弃输入边沿，恢复时不会误触发
     }
 
-    // ---- character rendering state (Nexo) ----
+    // ---- character rendering state (Akari；阶段 B 分层动画由 PlayerAnimator 驱动) ----
     SkinnedInstance& player = scene_->skins[charSkin_];
     const PlayerState& ps = player_.state();
     const PlayerCombatState& pcsR = combat_.snapshot().player;
@@ -4896,43 +4937,41 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         else deadTime_ = 0.0f;
         if (landSquashTimer_ > 0.0f) landSquashTimer_ = std::max(0.0f, landSquashTimer_ - dt);
     }
-    // C1：程序化姿态（跳跃拉伸 / 落地压缩 / 受击后仰 / 死亡倒地 / 蓄力通道轻微倾斜）。
-    const PlayerPoseDelta pose = computePlayerPoseDelta(
-        ps.grounded, ps.airTime, ps.vel.z,
-        landSquashTimer_ > 0.0f ? landSquashTimer_ / 0.12f : 0.0f, pcsR.hurtFlash, 0.25f, pcsR.dead,
-        deadTime_, static_cast<int>(pcsR.castPhase));
-    player.animPitch = pose.pitch;
-    player.animRoll = pose.roll;
-    player.animScale = pose.scale;
-    player.animOffset = pose.offset;
+    // 阶段 B：跳跃 / 落地 / 受击 / 死亡 / 施法改由 clip 表现，不再叠加程序化姿态。
+    player.animPitch = 0.0f;
+    player.animRoll = 0.0f;
+    player.animScale = glm::vec3(1.0f);
+    player.animOffset = glm::vec3(0.0f);
     player.place = ps.pos;
-    // C1：施法期间角色面向相机瞄准方向（避免倒着跑施法）。
+    // C1：施法 / 蓄力 / 前摇期间角色面向相机瞄准方向（避免倒着跑施法）。
     const bool castingFace = pcsR.castPhase != CastPhase::Idle || combat_.magicGesturePending();
     player.yaw = (castingFace && !pcsR.dead) ? std::atan2(-std::cos(camYaw_), std::sin(camYaw_)) : ps.yaw;
-    // C2：按实际移速缩放动画播放速度；普通移动 Walk，按住 Shift 冲刺 Run，静止 Idle。
-    const bool sprinting = pcsR.sprinting && !pcsR.dead;
-    player.speed = playerAnimRate(ps.speed, sprinting, combatData_.player().moveSpeed,
-                                  combatData_.player().sprintSpeed);
-    int wantClip = player.findClip(playerMoveClipName(sprinting, ps.speed));
-    if (wantClip < 0) wantClip = player.findClip(ps.speed > 0.1f ? "Run" : "Idle");
-    if (wantClip < 0) wantClip = 0;
-    if (wantClip != player.curClip) {
-        player.curClip = wantClip;
-        // 保留 curTime 以减轻硬切（不重置到 0 帧）。
+    if (playerAnim_) {
+        const bool landedEvt = landedPending_ && !animFrozen;
+        if (!animFrozen) landedPending_ = false;
+        PlayerAnimInput ain;
+        ain.speed = ps.speed;
+        ain.sprinting = pcsR.sprinting && !pcsR.dead;
+        ain.grounded = ps.grounded;
+        ain.velZ = ps.vel.z;
+        ain.landed = landedEvt;
+        PlayerAnimFrame frame;
+        playerAnim_->update(animFrozen ? 0.0f : dt, ain, frame);
+        player.curClip = frame.baseClip;
+        player.curTime = frame.baseTime;
+        player.speed = frame.baseSpeed;
+        player.playing = false;
         player.finished = false;
+        player.prevClip = frame.prevClip;
+        player.prevTime = frame.prevTime;
+        player.prevSpeed = frame.prevSpeed;
+        player.fade01 = frame.fade01;
+        player.overlayClip = frame.overlayClip;
+        player.overlayTime = frame.overlayTime;
+        player.overlaySpeed = frame.overlaySpeed;
+        player.overlayWeight = frame.overlayWeight;
     }
-    player.playing = true;
-    player.finished = false;
     renderer_->updateSkinned(player, animFrozen ? 0.0f : dt);
-    if (!animFrozen && player.curClip >= 0 &&
-        player.curClip < static_cast<int>(player.animationClips().size()) &&
-        player.finished) {
-        const float dur = player.animationClips()[static_cast<size_t>(player.curClip)].duration;
-        player.curTime = dur > 1.0e-5f ? std::fmod(player.curTime, dur) : 0.0f;
-        player.playing = true;
-        player.finished = false;
-        renderer_->poseSkinned(player);
-    }
 
     // ---- 受击闪白：逐 actor nodeTint（key = skin id / Shade assetId "actor_<id>"） ----
     for (auto it = actorHitFlash_.begin(); it != actorHitFlash_.end();) {

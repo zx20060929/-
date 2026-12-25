@@ -95,6 +95,9 @@
     <ClCompile Include="src\game\reaction_world.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\player_anim.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="third_party\glad\src\gl.c">
       <Filter>third_party\glad</Filter>
     </ClCompile>
@@ -149,6 +152,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\game\player.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\player_anim.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\game\save.h">

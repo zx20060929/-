@@ -1675,6 +1675,9 @@ const SkinnedAsset* SceneRenderer::getSkinnedAsset(const std::string& path, std:
 
     SkinnedAsset out;
     out.nodeCount = (int)data->nodes_count;
+    out.nodeNames.assign((size_t)out.nodeCount, std::string());
+    for (int i = 0; i < out.nodeCount; ++i)
+        if (data->nodes[i].name) out.nodeNames[(size_t)i] = data->nodes[i].name;
 
     // ---- node hierarchy + default local TRS ----
     out.parent.assign(out.nodeCount, -1);
@@ -1963,6 +1966,39 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
     in.joints = asset->joints;
     in.ibm = asset->ibm;
     in.jointCount = asset->jointCount;
+
+    // 阶段 B：上半身遮罩（J_Bip_C_Spine 子树）与 J_Sec_* 次级摆动分组。
+    int spineNode = -1;
+    bool hasSecBones = false;
+    in.secGroup.assign((size_t)in.nodeCount, -1);
+    for (int i = 0; i < in.nodeCount; ++i) {
+        const std::string& nm = i < (int)asset->nodeNames.size() ? asset->nodeNames[(size_t)i] : std::string();
+        if (nm == "J_Bip_C_Spine") spineNode = i;
+        if (nm.rfind("J_Sec_", 0) == 0) {
+            in.secGroup[(size_t)i] = static_cast<int>(game::classifySecondaryBone(nm));
+            hasSecBones = true;
+        }
+    }
+    if (spineNode >= 0) {
+        in.upperMask.assign((size_t)in.nodeCount, 0.0f);
+        for (int idx : in.topoOrder) {
+            if (idx == spineNode) {
+                in.upperMask[(size_t)idx] = 1.0f;
+                continue;
+            }
+            const int p = in.parent[(size_t)idx];
+            if (p >= 0 && in.upperMask[(size_t)p] > 0.5f) in.upperMask[(size_t)idx] = 1.0f;
+        }
+    }
+    if (hasSecBones && spineNode >= 0) {
+        in.secondaryEnabled = true;
+        in.secSway.assign((size_t)in.nodeCount, glm::vec3(0.0f));
+        in.secSwayVel.assign((size_t)in.nodeCount, glm::vec3(0.0f));
+        in.secPrevRot.assign((size_t)in.nodeCount, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        in.secPrevPos.assign((size_t)in.nodeCount, glm::vec3(0.0f));
+        in.secCurRot.assign((size_t)in.nodeCount, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        in.secReset = true;
+    }
     in.anchors.reserve(asset->anchors.size());
     for (const SkinnedAssetAnchor& ba : asset->anchors) {
         BoundAnchor b;
@@ -2060,6 +2096,12 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
     in.curT = in.defT;
     in.curR = in.defR;
     in.curS = in.defS;
+    in.blendT.assign((size_t)in.nodeCount, glm::vec3(0.0f));
+    in.blendR.assign((size_t)in.nodeCount, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    in.blendS.assign((size_t)in.nodeCount, glm::vec3(1.0f));
+    in.blendT2.assign((size_t)in.nodeCount, glm::vec3(0.0f));
+    in.blendR2.assign((size_t)in.nodeCount, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    in.blendS2.assign((size_t)in.nodeCount, glm::vec3(1.0f));
     in.global.assign(in.nodeCount, glm::mat4(1.0f));
 
     AssetSummary sum;
@@ -2105,23 +2147,17 @@ int SceneRenderer::loadSkinned(Scene& scene, const std::string& id, const std::s
 // ---------------------------------------------------------------------------
 // Posing: sample the current clip, build joint matrices, upload the palette, update anchors
 // ---------------------------------------------------------------------------
-void SceneRenderer::poseSkinned(SkinnedInstance& in)
+static void sampleClipPose(const AnimClip& clip, float time, std::vector<glm::vec3>& T,
+                           std::vector<glm::quat>& R, std::vector<glm::vec3>& S)
 {
-    if (in.nodeCount == 0) return;
+    const float dur = clip.duration > 1e-5f ? clip.duration : 1.0f;
+    float tt = clip.loop ? std::fmod(time, dur) : glm::clamp(time, 0.0f, dur);
+    if (tt < 0.0f) tt += dur;
+    for (const AnimChannel& c : clip.channels) applyChannel(c, tt, T, R, S);
+}
 
-    in.curT = in.defT;
-    in.curR = in.defR;
-    in.curS = in.defS;
-
-    if (in.curClip >= 0 && in.curClip < (int)in.animationClips().size()) {
-        const AnimClip& clip = in.animationClips()[in.curClip];
-        float dur = clip.duration > 1e-5f ? clip.duration : 1.0f;
-        float tt = clip.loop ? std::fmod(in.curTime, dur) : glm::clamp(in.curTime, 0.0f, dur);
-        if (tt < 0.0f) tt += dur;
-        for (const AnimChannel& c : clip.channels)
-            applyChannel(c, tt, in.curT, in.curR, in.curS);
-    }
-
+static void computeSkinGlobal(SkinnedInstance& in)
+{
     for (int idx : in.topoOrder) {
         glm::quat r = in.curR[idx];
         float rl = glm::length(r);
@@ -2132,6 +2168,184 @@ void SceneRenderer::poseSkinned(SkinnedInstance& in)
         int p = in.parent[idx];
         in.global[idx] = (p >= 0 ? in.global[p] : glm::mat4(1.0f)) * local;
     }
+}
+
+static glm::quat matRotationQuat(const glm::mat4& m)
+{
+    glm::mat3 r(m);
+    for (int i = 0; i < 3; ++i) {
+        const float l = glm::length(r[i]);
+        if (l > 1e-8f) r[i] /= l;
+    }
+    const glm::quat q = glm::quat_cast(r);
+    const float ql = glm::length(q);
+    return ql > 1e-8f ? q / ql : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+}
+
+static glm::quat rotationVecQuat(const glm::vec3& v)
+{
+    const float len = glm::length(v);
+    if (len < 1e-8f) return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    return glm::angleAxis(len, v / len);
+}
+
+static glm::vec3 quatDeltaAxisAngle(glm::quat q)
+{
+    q = glm::normalize(q);
+    if (q.w < 0.0f) q = -q;
+    const float w = glm::clamp(q.w, -1.0f, 1.0f);
+    const float s = std::sqrt(std::max(0.0f, 1.0f - w * w));
+    if (s < 1e-5f) return glm::vec3(0.0f);
+    return glm::vec3(q.x, q.y, q.z) / s * (2.0f * std::acos(w));
+}
+
+// 阶段 B：J_Sec_* 轻量弹簧（根加速度 + 父骨骼角速度 + 重力下垂 → 局部旋转偏移）。
+void advanceSecondarySway(SkinnedInstance& in, float dt)
+{
+    if (!in.secondaryEnabled || in.nodeCount <= 0) return;
+    if ((int)in.secGroup.size() != in.nodeCount || (int)in.secSway.size() != in.nodeCount) return;
+    const glm::quat qC = matRotationQuat(gltfToWorldMatrix());
+    const glm::quat qYaw = glm::angleAxis(in.yaw, glm::vec3(0.0f, 0.0f, 1.0f));
+    in.secCurRot.resize((size_t)in.nodeCount);
+    for (int i = 0; i < in.nodeCount; ++i)
+        in.secCurRot[(size_t)i] = qYaw * qC * matRotationQuat(in.global[(size_t)i]);
+
+    if (in.secReset || (int)in.secPrevRot.size() != in.nodeCount) {
+        in.secPrevRot = in.secCurRot;
+        in.secPrevPlace = in.place;
+        in.secPrevYaw = in.yaw;
+        in.secPrevVel = glm::vec3(0.0f);
+        in.secPrevYawVel = 0.0f;
+        for (int i = 0; i < in.nodeCount; ++i) {
+            in.secSway[(size_t)i] = glm::vec3(0.0f);
+            in.secSwayVel[(size_t)i] = glm::vec3(0.0f);
+        }
+        in.secReset = false;
+        return;
+    }
+    if (dt > 1e-5f) {
+        const glm::vec3 v = (in.place - in.secPrevPlace) / dt;
+        glm::vec3 a = (v - in.secPrevVel) / dt;
+        const float al = glm::length(a);
+        if (al > 60.0f) a = a / al * 60.0f;
+        float dyaw = in.yaw - in.secPrevYaw;
+        while (dyaw > 3.14159265f) dyaw -= 6.2831853f;
+        while (dyaw < -3.14159265f) dyaw += 6.2831853f;
+        const float yawRate = glm::clamp(dyaw / dt, -12.0f, 12.0f);
+        in.secPrevPlace = in.place;
+        in.secPrevYaw = in.yaw;
+        in.secPrevVel = v;
+        in.secPrevYawVel = yawRate;
+        const glm::vec3 effWorld = glm::vec3(0.0f, 0.0f, -9.81f) - a;
+        const int subs = std::max(1, std::min(4, (int)std::ceil(dt / (1.0f / 120.0f))));
+        const float h = dt / (float)subs;
+        for (int i = 0; i < in.nodeCount; ++i) {
+            const int gi = in.secGroup[(size_t)i];
+            if (gi < 0 || gi >= (int)game::SecondaryGroup::Count) continue;
+            const game::SecondaryGroupCfg& gc = in.secondaryCfg.groups[gi];
+            const glm::quat qInv = glm::conjugate(in.secCurRot[(size_t)i]);
+            glm::vec3 omegaParent(0.0f);
+            const int p = in.parent[(size_t)i];
+            if (p >= 0) {
+                const glm::quat qd = in.secCurRot[(size_t)p] * glm::conjugate(in.secPrevRot[(size_t)p]);
+                omegaParent = quatDeltaAxisAngle(qd) / dt;
+                const float ol = glm::length(omegaParent);
+                if (ol > 20.0f) omegaParent = omegaParent / ol * 20.0f;
+            }
+            const glm::vec3 omegaWorld = omegaParent + glm::vec3(0.0f, 0.0f, yawRate);
+            const glm::vec3 effLocal = glm::rotate(qInv, effWorld);
+            const glm::vec3 omegaLocal = glm::rotate(qInv, omegaWorld);
+            const float maxRad = glm::radians(gc.maxAngleDeg);
+            glm::vec3 target(effLocal.z, 0.0f, -effLocal.x);
+            target *= 0.010f;
+            target += glm::vec3(-omegaLocal.z, 0.0f, omegaLocal.x) * 0.05f;
+            const float tl = glm::length(target);
+            if (tl > maxRad) target = target / tl * maxRad;
+            glm::vec3 sway = in.secSway[(size_t)i];
+            glm::vec3 vel = in.secSwayVel[(size_t)i];
+            for (int s = 0; s < subs; ++s) {
+                vel += (gc.stiffness * (target - sway) - gc.damping * vel) * h;
+                sway += vel * h;
+            }
+            const float sl = glm::length(sway);
+            if (sl > maxRad) {
+                sway = sway / sl * maxRad;
+                vel *= 0.5f;
+            }
+            in.secSway[(size_t)i] = sway;
+            in.secSwayVel[(size_t)i] = vel;
+        }
+        in.secPrevRot = in.secCurRot;
+    }
+
+    bool any = false;
+    for (int i = 0; i < in.nodeCount; ++i) {
+        if (in.secGroup[(size_t)i] < 0) continue;
+        const glm::vec3& sw = in.secSway[(size_t)i];
+        if (glm::length(sw) > 1e-7f) {
+            in.curR[(size_t)i] = glm::normalize(in.curR[(size_t)i] * rotationVecQuat(sw));
+            any = true;
+        }
+    }
+    if (any) computeSkinGlobal(in);
+}
+
+static void poseSkinnedInternal(SkinnedInstance& in, float secDt)
+{
+    if (in.nodeCount == 0) return;
+    const std::vector<AnimClip>& clips = in.animationClips();
+    in.curT = in.defT;
+    in.curR = in.defR;
+    in.curS = in.defS;
+
+    if (in.curClip >= 0 && in.curClip < (int)clips.size())
+        sampleClipPose(clips[(size_t)in.curClip], in.curTime, in.curT, in.curR, in.curS);
+
+    // 阶段 B：交叉淡入（prevClip < 0 或 fade01 >= 1 时完全不走）。
+    if (in.prevClip >= 0 && in.prevClip < (int)clips.size() && in.fade01 < 0.9999f) {
+        in.blendT = in.defT;
+        in.blendR = in.defR;
+        in.blendS = in.defS;
+        sampleClipPose(clips[(size_t)in.prevClip], in.prevTime, in.blendT, in.blendR, in.blendS);
+        const float t = glm::clamp(in.fade01, 0.0f, 1.0f);
+        for (int i = 0; i < in.nodeCount; ++i) {
+            in.curT[(size_t)i] = glm::mix(in.blendT[(size_t)i], in.curT[(size_t)i], t);
+            in.curS[(size_t)i] = glm::mix(in.blendS[(size_t)i], in.curS[(size_t)i], t);
+            glm::quat qa = in.blendR[(size_t)i];
+            glm::quat qb = in.curR[(size_t)i];
+            const float la = glm::length(qa), lb = glm::length(qb);
+            qa = la > 1e-8f ? qa / la : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            qb = lb > 1e-8f ? qb / lb : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            in.curR[(size_t)i] = glm::normalize(glm::slerp(qa, qb, t));
+        }
+    }
+
+    // 阶段 B：上半身叠加层（按 upperMask 只混合脊柱及以上节点）。
+    if (in.overlayClip >= 0 && in.overlayClip < (int)clips.size() && in.overlayWeight > 1e-4f &&
+        !in.upperMask.empty()) {
+        in.blendT2 = in.defT;
+        in.blendR2 = in.defR;
+        in.blendS2 = in.defS;
+        sampleClipPose(clips[(size_t)in.overlayClip], in.overlayTime, in.blendT2, in.blendR2, in.blendS2);
+        for (int i = 0; i < in.nodeCount; ++i) {
+            const float mask = i < (int)in.upperMask.size() ? in.upperMask[(size_t)i] : 0.0f;
+            const float w = glm::clamp(in.overlayWeight * mask, 0.0f, 1.0f);
+            if (w <= 1e-4f) continue;
+            in.curT[(size_t)i] = glm::mix(in.curT[(size_t)i], in.blendT2[(size_t)i], w);
+            in.curS[(size_t)i] = glm::mix(in.curS[(size_t)i], in.blendS2[(size_t)i], w);
+            glm::quat qa = in.curR[(size_t)i];
+            glm::quat qb = in.blendR2[(size_t)i];
+            const float la = glm::length(qa), lb = glm::length(qb);
+            qa = la > 1e-8f ? qa / la : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            qb = lb > 1e-8f ? qb / lb : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            in.curR[(size_t)i] = glm::normalize(glm::slerp(qa, qb, w));
+        }
+    }
+
+    computeSkinGlobal(in);
+
+    // 阶段 B：次级摆动（dt=0 时冻结积分但仍保留已有摆幅，避免暂停 / 顿帧瞬间弹回）。
+    if (in.secondaryEnabled && in.secondaryCfg.enabled) advanceSecondarySway(in, secDt);
 
     for (int j = 0; j < in.jointCount; ++j) {
         glm::mat4 m = in.global[in.joints[j]] * in.ibm[j];
@@ -2149,6 +2363,22 @@ void SceneRenderer::poseSkinned(SkinnedInstance& in)
     }
 }
 
+void SceneRenderer::poseSkinned(SkinnedInstance& in)
+{
+    poseSkinnedInternal(in, 0.0f);
+}
+
+void SceneRenderer::resetSecondary(SkinnedInstance& in)
+{
+    in.secReset = true;
+    for (glm::vec3& v : in.secSway) v = glm::vec3(0.0f);
+    for (glm::vec3& v : in.secSwayVel) v = glm::vec3(0.0f);
+    in.secPrevPlace = in.place;
+    in.secPrevYaw = in.yaw;
+    in.secPrevVel = glm::vec3(0.0f);
+    in.secPrevYawVel = 0.0f;
+}
+
 void SceneRenderer::updateSkinned(SkinnedInstance& in, float dt)
 {
     if (in.curClip >= 0 && in.curClip < (int)in.animationClips().size()) {
@@ -2162,7 +2392,7 @@ void SceneRenderer::updateSkinned(SkinnedInstance& in, float dt)
             }
         }
     }
-    poseSkinned(in);
+    poseSkinnedInternal(in, dt);
 }
 
 void SceneRenderer::updateCharacter(Scene& scene, int clipIndex, float time)

@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "clips": {
+    "idle":         { "clip": "Idle",     "loop": true },
+    "jog":          { "clip": "Walk",     "loop": true, "refSpeed": 4.97 },
+    "sprint":       { "clip": "Run",      "loop": true, "refSpeed": 7.55 },
+    "jump_start":   { "clip": "jump_start",  "loop": false, "speed": 1.6 },
+    "fall":         { "clip": "jump_loop",   "loop": true },
+    "land":         { "clip": "land",        "loop": false, "speed": 1.25, "start": 0.5, "end": 0.85 },
+    "hit":          { "clip": "hit",         "loop": false },
+    "death":        { "clip": "death",       "loop": false },
+    "charge":       { "clip": "charge_loop", "loop": true },
+    "charge_end":   { "clip": "charge_release", "loop": false },
+    "idle_fidget":  { "clip": "idle_fidget", "loop": false }
+  },
+  "elements": {
+    "fire":  { "castClip": "cast_fire",  "basicStart": 0.21, "releaseMark": 0.33, "quickSpeed": 1.25, "castSpeed": 1.0 },
+    "water": { "castClip": "cast_water", "basicStart": 0.38, "releaseMark": 0.50, "quickSpeed": 1.25, "castSpeed": 1.0 },
+    "wind":  { "castClip": "cast_wind",  "basicStart": 0.33, "releaseMark": 0.45, "quickSpeed": 1.25, "castSpeed": 1.0 }
+  },
+  "fade":    { "locomotion": 0.20, "oneshot": 0.08, "castIn": 0.06, "castOut": 0.12 },
+  "fidget":  { "idleDelay": 9.0, "cooldown": 14.0 },
+  "secondary": {
+    "enabled": true, "maxAngleDeg": 20.0, "stiffness": 70.0, "damping": 11.0,
+    "groups": {
+      "Hair":   { "stiffness": 55.0, "damping": 9.0,  "maxAngleDeg": 24.0 },
+      "Sleeve": { "stiffness": 75.0, "damping": 12.0, "maxAngleDeg": 18.0 },
+      "Hakama": { "stiffness": 95.0, "damping": 14.0, "maxAngleDeg": 14.0 },
+      "Skirt":  { "stiffness": 85.0, "damping": 13.0, "maxAngleDeg": 16.0 },
+      "SashTail": { "stiffness": 60.0, "damping": 10.0, "maxAngleDeg": 22.0 },
+      "Ribbon": { "stiffness": 50.0, "damping": 8.0,  "maxAngleDeg": 26.0 },
+      "Charm":  { "stiffness": 45.0, "damping": 7.0,  "maxAngleDeg": 28.0 }
+    }
+  }
+}

@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-25 · feat: 主角分层动画与次级摆动
+
+- **数据**：新增 `资源/玩法数据/player_anim.json`（clip 映射 / 三系 basic·charged 前摇派生 / 交叉淡入 / 久站小动作 / 次级摆动分组参数）；`loadPlayerAnimConfig` 校验字段、类型、元素齐全性与时长（缺字段 / 未知元素 / 负时长拒绝），并统一计算派生时间（基础 0.096s、强化火 0.33s / 风 0.45s / 水 0.50s）。
+- **运行时**：新增 `代码/ThreeTower/src/game/player_anim.h/.cpp`（纯逻辑 `PlayerAnimator`：基础层 Idle/Walk/Run + 起跳 → 滞空 → 落地 → 死亡；上半身叠加层 `cast_*` / `charge_loop` / `charge_release` / `hit` / `idle_fidget` 与优先级 死亡 > 受击 > 施法 > 小动作；事件入口与每帧 `update` 输出 `PlayerAnimFrame`）。`scene.h/.cpp` 的 `SkinnedInstance` 增加 `prev*/fade01`、`overlay*/upperMask`、`secondary*` 字段；`loadSkinned` 从 `J_Bip_C_Spine` 子树生成 `upperMask` 并记录 `J_Sec_*` 分组；`poseSkinned` 拆出 `sampleClipPose` / `computeSkinGlobal` 支持交叉淡入与上半身遮罩混合；新增纯 CPU `advanceSecondarySway`（根加速度 + 父骨骼角速度 + 重力下垂 → 局部旋转偏移的轻量弹簧，分组刚度/阻尼/限幅）与 `SceneRenderer::resetSecondary`；`updateSkinned` 用同一 dt 推进弹簧（dt=0 冻结）。旧默认值保持查看器 / 敌人 / 旧截图不变。
+- **会话接入**：`init` 加载 `player_anim.json`；`bind` 用主角 14 clip 初始化 `PlayerAnimator` 并写入 `secondaryCfg`；每帧把 `PlayerAnimFrame` 写入 `SkinnedInstance`（`playing=false`，程序化附加姿态置零）；蓄力开始 / 进入 Channeling / 离开 Channeling / 基础施法冷却上升沿 / 受击 / 死亡 / 落地边沿驱动动画事件；重生 / 切场景 / 读档 `onRespawn()` + `resetSecondary()`。`ThreeTower.vcxproj` / `.filters` 登记新源文件。
+- **自检**：`selftest.cpp` 末尾新增 B 组 9 项（配置与派生时间、坏配置拒绝；`akari.glb` 摘要与 clip 顺序；Idle→Walk→Run→Idle 淡入；起跳/滞空/落地；移动中基础施法叠加；蓄力→强化前摇→Channeling→收束序列；受击/死亡优先级与 death 末帧；久站小动作与冷却；次级摆动分组分类/非零/限幅/收敛/重置）。
+- **验证**：MinGW g++ 构建通过；`--game-selftest` 306 项 PASS / `0 failure(s)`；`--selftest selftest_shots` 23 张截图 / 109 项 PASS / `0 failure(s)`。
+
 ## 2026-12-25 · asset: 主角替换为 Akari（majo CC0 旅行魔女装）并移植女主姿态修正
 
 - **资产**：新增 `资源/角色/Akari/akari.glb`（约 4.7 MB，239 节点 / 201 骨骼 / 74 primitive / 15 材质 / 11 贴图 / 0 morph，14 clip 固定顺序：`Idle / Walk / Run / jump_start / jump_loop / land / hit / death / cast_fire / cast_water / cast_wind / charge_loop / charge_release / idle_fidget`）、生成脚本 `资源/角色/Akari/scripts/merge_akari_anim.py`（纯 stdlib、可重复运行：剥离 78 个 morph targets 并重排 accessor / bufferView；按节点名重映射 `anim_ual` / `anim_miko` 通道；按 majo `heroine-motion.js` 的 `heroineRotationTrack` 逐关键帧移植女主姿态修正；`J_Bip_C_Hips.position` 按 `hipsHeight / 0.887` 缩放）与 `资源/角色/Akari/CREDITS.md`（模型 / 骨架 / 动作库 / 布料纹样来源与许可）。保留 `资源/角色/NexoITCH/` 旧文件不删除。
