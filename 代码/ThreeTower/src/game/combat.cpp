@@ -286,9 +286,32 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
                             glm::length(in.moveDir) > 1.0e-4f;
 
         // 左键基础魔法：按下或按住均可连发（受 Idle 与冷却限制）。
+        // 阶段 C：开启前摇后，按压只启动前摇，达到释放帧才生成弹体并开始冷却；松开不取消。
         if (input != nullptr && input->held(Action::BasicMagic) &&
             player_.castPhase == CastPhase::Idle) {
-            tryBasicCast(player_.element, in.aimOrigin, in.aimDir, query);
+            const int ei = static_cast<int>(player_.element);
+            const bool windupOn = windupCfg_.enabled && ei >= 0 && ei < 3 && windupCfg_.basic[ei] > 0.0f;
+            if (windupOn) {
+                if (windupKind_ == WindupKind::None && player_.cooldown <= 1.0e-4f) {
+                    windupKind_ = WindupKind::Basic;
+                    windupTime_ = 0.0f;
+                    windupDuration_ = windupCfg_.basic[ei];
+                    windupElement_ = player_.element;
+                    player_.element = windupElement_;
+                }
+            } else if (windupKind_ == WindupKind::None) {
+                tryBasicCast(player_.element, in.aimOrigin, in.aimDir, query);
+            }
+        }
+        // 基础前摇推进：达到时长后在释放帧生成弹体（冷却从此刻开始计时）。
+        if (windupKind_ == WindupKind::Basic) {
+            windupTime_ += dt;
+            if (windupTime_ + 1.0e-5f >= windupDuration_) {
+                const Element el = windupElement_;
+                clearWindup();
+                if (!player_.dead && player_.castPhase == CastPhase::Idle)
+                    tryBasicCast(el, in.aimOrigin, in.aimDir, query);
+            }
         }
 
         // 右键手势：按住蓄力 1.2s → 保持按住持续强化喷射 → 松开结束并进入 3s 冷却。
@@ -619,10 +642,12 @@ void CombatRuntime::cancelCasting()
     channelTickAccum_ = 0.0f;
     channelTriggered_.clear();
     debugChargeHold_ = false;
+    clearWindup();
 }
 
 void CombatRuntime::cancelPendingGesture()
 {
+    clearWindup();
     if (player_.castPhase == CastPhase::Channeling) finishChannelStream();
     else if (player_.castPhase == CastPhase::Charging) cancelCasting();
     syncSnapshot();
@@ -664,8 +689,30 @@ void CombatRuntime::processMagicGesture(float dt, const CombatTickInput& in, con
             cancelCasting();
             return;
         }
+        // 阶段 C：满蓄后先进入强化前摇（保持 Charging，蓄力条夹在满值），
+        // 期间仍须按住右键；松开 / 死亡 / 取消则不喷射且无冷却；到释放帧才进入 Channeling。
+        if (windupKind_ == WindupKind::Charged) {
+            windupTime_ += dt;
+            if (windupTime_ + 1.0e-5f >= windupDuration_) {
+                clearWindup();
+                beginStreamFromCharge();
+            }
+            return;
+        }
         player_.chargeTime += dt;
-        if (player_.chargeTime + kChargeEps >= sp->charged.chargeTime) beginStreamFromCharge();
+        if (player_.chargeTime + kChargeEps >= sp->charged.chargeTime) {
+            const int ei = static_cast<int>(player_.element);
+            const bool windupOn = windupCfg_.enabled && ei >= 0 && ei < 3 && windupCfg_.charged[ei] > 0.0f;
+            if (windupOn) {
+                player_.chargeTime = sp->charged.chargeTime;   // 蓄力条保持满值
+                windupKind_ = WindupKind::Charged;
+                windupTime_ = 0.0f;
+                windupDuration_ = windupCfg_.charged[ei];
+                windupElement_ = player_.element;
+            } else {
+                beginStreamFromCharge();
+            }
+        }
         return;
     }
     if (player_.castPhase == CastPhase::Channeling) {
@@ -1199,7 +1246,9 @@ bool elementFromHotkeySlot(int slot, Element& out)
 
 bool CombatRuntime::selectElement(Element element)
 {
-    if (player_.dead || player_.castPhase != CastPhase::Idle) return false;
+    if (player_.dead || player_.castPhase != CastPhase::Idle ||
+        windupKind_ != WindupKind::None)
+        return false;
     player_.element = element;
     syncSnapshot();
     return true;
@@ -1286,6 +1335,11 @@ std::vector<ProjectileImpactEvent> CombatRuntime::drainProjectileImpactEvents()
 void CombatRuntime::syncSnapshot()
 {
     player_.invulnerable = hurtInvuln_;
+    player_.windingUp = windupKind_ != WindupKind::None;
+    player_.windupTime = windupTime_;
+    player_.windupDuration = windupDuration_;
+    player_.windupTier = windupKind_ == WindupKind::Charged ? 1 : 0;
+    player_.windupElement = static_cast<std::uint8_t>(windupElement_);
     snapshot_.player = player_;
     snapshot_.projectiles = projectiles_;
 }

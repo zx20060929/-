@@ -132,6 +132,18 @@ bool GameSession::init(const std::filesystem::path& assetRoot, const std::filesy
     if (!ignitableData_.load(dataDir, magicData_, error)) return false;
     if (!combatData_.load(dataDir, magicData_, error)) return false;
     if (!loadPlayerAnimConfig(dataDir / "player_anim.json", playerAnimCfg_, error)) return false;
+    {
+        // 阶段 C：从 player_anim.json 派生三系基础 / 强化前摇，启用真实玩法前摇
+        // （headless CombatRuntime 测试不设置，保持默认关闭的原行为）。
+        CastWindupConfig wcfg;
+        wcfg.enabled = true;
+        for (int i = 0; i < 3; ++i) {
+            const Element el = static_cast<Element>(i);
+            wcfg.basic[i] = playerAnimCfg_.basicWindup(el);
+            wcfg.charged[i] = playerAnimCfg_.chargedWindup(el);
+        }
+        combat_.setCastWindupConfig(wcfg);
+    }
     if (!texts_.load(dataDir, error)) return false;
     if (!puzzleData_.load(dataDir, exportDir_, world_, combatData_, magicData_, &texts_, error)) return false;
     maxHpHalf_ = combatData_.player().maxHpHalf;
@@ -2729,7 +2741,7 @@ void GameSession::triggerCameraFocus(const glm::vec3& point)
 {
     // 施法 / 通道中不抢玩家瞄准；5s 冷却避免连续触发时镜头乱晃。
     if (focusCooldown_ > 0.0f) return;
-    if (combat_.snapshot().player.castPhase != CastPhase::Idle) return;
+    if (combat_.magicGesturePending()) return;
     focusPoint_ = point;
     focusTimer_ = 0.6f;
     focusCooldown_ = 5.0f;
@@ -4008,6 +4020,8 @@ void GameSession::resetCombatFeedbackState()
     gatedTextTime_.clear();
     aiPrevState_.clear();
     prevCastPhase_ = CastPhase::Idle;
+    prevWindingUp_ = false;
+    prevWindupTier_ = 0;
     prevCooldown_ = 0.0f;
     prevHpHalf_ = hpHalf_;
     prevGrounded_ = true;
@@ -4215,6 +4229,15 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
     const bool wasCharging = prevCastPhase_ == CastPhase::Charging;
     const bool wasChanneling = prevCastPhase_ == CastPhase::Channeling;
     const glm::vec4 elemCol = VfxSystem::elementColor(pcs.element, 1.0f);
+    // 阶段 C：施法前摇上升沿驱动上半身施法动作（基础从 basicStart 起 quickSpeed；强化从 0 起 castSpeed，
+    // 动作到达 releaseMark 的时刻与 CombatRuntime 释放帧一致）。
+    if (pcs.windingUp && !prevWindingUp_ && playerAnim_) {
+        const Element wel = static_cast<Element>(std::clamp<int>(pcs.windupElement, 0, 2));
+        if (pcs.windupTier == 0) playerAnim_->onBasicCast(wel);
+        else playerAnim_->onChargedReleaseStarted(wel);
+    }
+    prevWindingUp_ = pcs.windingUp;
+    prevWindupTier_ = pcs.windupTier;
     if (!wasCharging && pcs.castPhase == CastPhase::Charging) {
         if (playerAnim_) playerAnim_->onChargeStarted(pcs.element);
         audio_.play(Sfx::Charge, 0.75f, 1.0f);
@@ -4265,7 +4288,6 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
     // 基础施法：冷却从 0 变为 >0 且不在通道结束帧 → 枪口闪光 + 音效
     if (pcs.castPhase == CastPhase::Idle && prevCastPhase_ == CastPhase::Idle &&
         prevCooldown_ <= 1.0e-3f && pcs.cooldown > 1.0e-3f) {
-        if (playerAnim_) playerAnim_->onBasicCast(pcs.element);
         vfx_.muzzle(pcs.element, origin, aimDir);
         audio_.play(elementCastSfx(pcs.element), 0.8f, 1.02f);
         vfx_.addShake(0.012f, 0.1f);
@@ -4770,9 +4792,9 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 cin.input = &input_;
                 cin.orbMask = orbMask;
                 combat_.tick(kStep, cin, cquery);
-                // C4：施法中排队的数字键元素在回到 Idle 后立即生效。
+                // C4：施法中排队的数字键元素在回到 Idle 后立即生效（阶段 C：前摇期间同样不切元素）。
                 if (hasQueuedElement_ && combat_.snapshot().player.castPhase == CastPhase::Idle &&
-                    !combat_.snapshot().player.dead) {
+                    !combat_.snapshot().player.dead && !combat_.magicGesturePending()) {
                     if (combat_.selectElement(queuedElement_)) hasQueuedElement_ = false;
                 }
                 // ---- VFX：弹体拖尾 + 基础弹体命中/消散事件 ----
@@ -6744,8 +6766,8 @@ bool GameSession::handleElementHotkey(int slot)
         audio_.play(Sfx::UiConfirm, 0.55f);
         return true;
     }
-    // 施法（Charging / Channeling）期间：记录为下一次施法元素，施法结束（回到 Idle）立即切换。
-    if (combat_.snapshot().player.castPhase != CastPhase::Idle) {
+    // 施法（前摇 / Charging / Channeling）期间：记录为下一次施法元素，施法结束（回到 Idle）立即切换。
+    if (combat_.magicGesturePending()) {
         queuedElement_ = el;
         hasQueuedElement_ = true;
         audio_.play(Sfx::UiConfirm, 0.45f);

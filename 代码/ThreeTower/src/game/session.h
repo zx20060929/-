@@ -648,6 +648,8 @@ private:
     bool hitStopFrozen_ = false;   // 本帧因命中停顿冻结固定步长
     // 固定步长内边沿检测（触发 VFX / 音效）
     CastPhase prevCastPhase_ = CastPhase::Idle;
+    bool prevWindingUp_ = false;       // 阶段 C：施法前摇上升沿（触发 cast_* 动作）
+    int prevWindupTier_ = 0;
     float prevCooldown_ = 0.0f;
     int prevHpHalf_ = 10;
     bool prevGrounded_ = true;

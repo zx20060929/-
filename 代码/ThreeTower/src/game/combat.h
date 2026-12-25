@@ -2,6 +2,7 @@
 // charged channel, elemental statuses and reaction dispatch. No rendering or GL dependencies.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -33,6 +34,19 @@ struct PlayerCombatState {
     float cooldown = 0.0f;             // 剩余冷却（基础冷却或强化 3s）
     float cooldownTotal = 0.0f;        // 本次冷却总时长（HUD 冷却环）
     float hurtFlash = 0.0f;            // 受击闪白/红边剩余时间（0.25s）
+    // 阶段 C：施法前摇只读快照（未开启 CastWindupConfig 时恒为 false / 0；castPhase 枚举与取值不变）。
+    bool windingUp = false;
+    float windupTime = 0.0f;
+    float windupDuration = 0.0f;
+    std::uint8_t windupTier = 0;       // 0 基础 / 1 强化
+    std::uint8_t windupElement = 0;    // Element 索引
+};
+
+// 阶段 C：可选施法前摇（默认关闭，旧 headless 断言保持原行为；GameSession 从 player_anim.json 派生后开启）。
+struct CastWindupConfig {
+    bool enabled = false;
+    float basic[3] = {0.0f, 0.0f, 0.0f};     // 索引 = Element（Wind / Water / Fire）
+    float charged[3] = {0.0f, 0.0f, 0.0f};
 };
 
 struct Projectile {
@@ -166,8 +180,13 @@ public:
     IgnitableRuntime& ignitables() { return ignitables_; }
     const IgnitableRuntime& ignitables() const { return ignitables_; }
     std::vector<IgnitableEvent> drainIgnitableEvents() { return ignitables_.drainEvents(); }
-    // 是否正处于蓄力或强化喷射中（轮盘 / 表情朝向据此判断）。
-    bool magicGesturePending() const { return player_.castPhase != CastPhase::Idle; }
+    // 是否正处于蓄力、强化喷射或施法前摇中（轮盘 / 排队元素 / 朝向据此判断）。
+    bool magicGesturePending() const {
+        return player_.castPhase != CastPhase::Idle || windupKind_ != WindupKind::None;
+    }
+    // 阶段 C：施法前摇配置（默认关闭；只影响真实输入路径，debug 接口永远绕过前摇）。
+    void setCastWindupConfig(const CastWindupConfig& cfg) { windupCfg_ = cfg; }
+    const CastWindupConfig& castWindupConfig() const { return windupCfg_; }
     // 中断当前施法：蓄力中直接取消，喷射中结束喷射并进入强化冷却。
     void cancelPendingGesture();
 
@@ -207,6 +226,13 @@ public:
     void debugReleaseCharge();
 
 private:
+    enum class WindupKind : unsigned char { None, Basic, Charged };
+    void clearWindup() {
+        windupKind_ = WindupKind::None;
+        windupTime_ = 0.0f;
+        windupDuration_ = 0.0f;
+        windupElement_ = Element::Wind;
+    }
     void syncSnapshot();
     const SpellDef* currentSpell() const;
     bool orbUnlocked(Element element) const;
@@ -264,6 +290,13 @@ private:
     // headless debugBeginCharge 的持续按住标记（真实输入路径看 input->held(ChargedMagic)）。
     bool debugChargeHold_ = false;
     bool invincible_ = false;   // F1 调试无敌（damagePlayer 统一拦截）
+
+    // 阶段 C：施法前摇状态（默认关闭；真实输入路径在释放帧才生成弹体 / 进入 Channeling）。
+    CastWindupConfig windupCfg_;
+    WindupKind windupKind_ = WindupKind::None;
+    float windupTime_ = 0.0f;
+    float windupDuration_ = 0.0f;
+    Element windupElement_ = Element::Wind;
 };
 
 } // namespace game

@@ -3,6 +3,13 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-25 · feat: 施法前摇对齐 majo 释放帧
+
+- **战斗核心**：`combat.h/.cpp` 新增 `CastWindupConfig{enabled, basic[3], charged[3]}` 与 `setCastWindupConfig`（默认关闭，旧 headless 断言逐行保持原行为）；`PlayerCombatState` 增加只读 `windingUp / windupTime / windupDuration / windupTier / windupElement`（`syncSnapshot` 填充，`castPhase` 枚举不变）。开启后：左键按压只启动基础前摇（松开不取消，到释放帧才生成弹体并开始冷却；冷却后按住自动开始下一发）；右键满蓄后保持 `Charging`、蓄力条夹在满值并启动强化前摇（期间松开 / 死亡 / 取消不喷射且无冷却，到释放帧才进入 `Channeling`）；`magicGesturePending()` 包含前摇、`selectElement` 前摇中拒绝；`cancelCasting / onPlayerDied / loadScene / resetAfterRespawn / cancelPendingGesture` 清空前摇；`debugCastBasic / debugBeginCharge / debugReleaseCharge` 永远绕过前摇。
+- **会话接入**：`GameSession::init` 从 `player_anim.json` 派生三系 `basic/charged` 前摇并 `setCastWindupConfig(enabled=true)`；排队元素消费增加 `!magicGesturePending()`，元素热键 / 相机聚焦 / 轮盘门控统一用 `magicGesturePending()`；动画触发改为 `windingUp` 上升沿（基础 → `onBasicCast`，强化 → `onChargedReleaseStarted`，移除原冷却边沿触发）。
+- **自检**：`selftest.cpp` 新增 C 组 4 项（火基础第 6 tick 出弹 / 冷却 0.8s / 提前松开仍出弹 / 死亡取消 / 前摇锁元素；火水风强化前摇 20·30·27 tick 且不立即 Channeling；前摇中途松手取消无冷却；debug 入口绕过前摇）。
+- **验证**：MinGW g++ 构建通过；`--game-selftest` 310 项 PASS / `0 failure(s)`；`--selftest selftest_shots` 23 张截图 / 109 项 / `0 failure(s)`。
+
 ## 2026-12-25 · feat: 主角分层动画与次级摆动
 
 - **数据**：新增 `资源/玩法数据/player_anim.json`（clip 映射 / 三系 basic·charged 前摇派生 / 交叉淡入 / 久站小动作 / 次级摆动分组参数）；`loadPlayerAnimConfig` 校验字段、类型、元素齐全性与时长（缺字段 / 未知元素 / 负时长拒绝），并统一计算派生时间（基础 0.096s、强化火 0.33s / 风 0.45s / 水 0.50s）。

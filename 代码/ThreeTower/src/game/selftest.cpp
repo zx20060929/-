@@ -11745,6 +11745,254 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
     }
 
+    // =====================================================================
+    // 阶段 C：施法前摇对齐 majo 释放帧（CastWindupConfig 开启；旧测试默认关闭）
+    // =====================================================================
+    {
+        const std::filesystem::path dataDir = assetRoot / L"资源" / L"玩法数据";
+        PlayerAnimConfig pcfg;
+        std::string pcerr;
+        const bool pcfgOk = loadPlayerAnimConfig(dataDir / "player_anim.json", pcfg, pcerr);
+        CastWindupConfig wcfg;
+        if (pcfgOk) {
+            wcfg.enabled = true;
+            for (int i = 0; i < 3; ++i) {
+                const Element el = static_cast<Element>(i);
+                wcfg.basic[i] = pcfg.basicWindup(el);
+                wcfg.charged[i] = pcfg.chargedWindup(el);
+            }
+        }
+        const float dt = 1.0f / 60.0f;
+        const glm::vec3 origin(0.0f, 0.0f, 1.0f);
+        const glm::vec3 dir(0.0f, 1.0f, 0.0f);
+        CombatTickInput base;
+        base.playerPos = glm::vec3(0.0f);
+        base.aimOrigin = origin;
+        base.aimDir = dir;
+        base.orbMask = 7u;
+        CombatQuery noQuery;
+
+        // 1) 火基础：前 5 tick 无弹体，第 6 tick 出弹并进入冷却；提前松开仍出弹；死亡取消；前摇期间拒绝切元素
+        {
+            bool step1Ok = pcfgOk;
+            int firstShotTick = -1;
+            float fireCd = 0.0f;
+            bool selectRejected = false;
+            if (pcfgOk) {
+                CombatRuntime c;
+                c.loadScene({}, {}, combatData, magic);
+                c.debugGrantOrbs(7);
+                c.setCastWindupConfig(wcfg);
+                c.selectElement(Element::Fire);
+                InputState in;
+                std::array<bool, kActionCount> raw{};
+                raw[static_cast<std::size_t>(Action::BasicMagic)] = true;
+                CombatTickInput ci = base;
+                ci.input = &in;
+                for (int i = 0; i < 12; ++i) {
+                    in.update(raw);
+                    c.tick(dt, ci, noQuery);
+                    in.consumeEdges();
+                    if (i == 2) selectRejected = !c.selectElement(Element::Water) && c.magicGesturePending();
+                    if (firstShotTick < 0 && !c.snapshot().projectiles.empty()) {
+                        firstShotTick = i;
+                        fireCd = c.snapshot().player.cooldown;
+                        break;
+                    }
+                }
+                step1Ok = firstShotTick == 5 && fireCd > 0.7f && selectRejected;
+                // 提前松开：按下 1 tick 后松开，前摇不取消
+                CombatRuntime ce;
+                ce.loadScene({}, {}, combatData, magic);
+                ce.debugGrantOrbs(7);
+                ce.setCastWindupConfig(wcfg);
+                ce.selectElement(Element::Fire);
+                InputState ine;
+                std::array<bool, kActionCount> rawe{};
+                rawe[static_cast<std::size_t>(Action::BasicMagic)] = true;
+                CombatTickInput cie = base;
+                cie.input = &ine;
+                ine.update(rawe);
+                ce.tick(dt, cie, noQuery);
+                ine.consumeEdges();
+                rawe[static_cast<std::size_t>(Action::BasicMagic)] = false;
+                bool firedAfterRelease = false;
+                for (int i = 0; i < 10; ++i) {
+                    ine.update(rawe);
+                    ce.tick(dt, cie, noQuery);
+                    ine.consumeEdges();
+                    if (!ce.snapshot().projectiles.empty()) firedAfterRelease = true;
+                }
+                // 死亡取消
+                CombatRuntime cdead;
+                cdead.loadScene({}, {}, combatData, magic);
+                cdead.debugGrantOrbs(7);
+                cdead.setCastWindupConfig(wcfg);
+                cdead.selectElement(Element::Fire);
+                InputState ind;
+                std::array<bool, kActionCount> rawd{};
+                rawd[static_cast<std::size_t>(Action::BasicMagic)] = true;
+                CombatTickInput cid = base;
+                cid.input = &ind;
+                ind.update(rawd);
+                cdead.tick(dt, cid, noQuery);
+                ind.consumeEdges();
+                const bool windupStarted = cdead.magicGesturePending();
+                cdead.debugSetHp(0);
+                bool noShotWhileDead = true;
+                for (int i = 0; i < 12; ++i) {
+                    ind.update(rawd);
+                    cdead.tick(dt, cid, noQuery);
+                    ind.consumeEdges();
+                    if (!cdead.snapshot().projectiles.empty()) noShotWhileDead = false;
+                }
+                const bool deathCancel = windupStarted && noShotWhileDead && !cdead.magicGesturePending();
+                step1Ok = step1Ok && firedAfterRelease && deathCancel;
+                ch.check(step1Ok,
+                         "C/windup: fire basic fires on 6th tick (cd 0.8s), early release still fires, death cancels, element locked",
+                         fmtv("ok=%d shotTick=%d cd=%.2f release=%d death=%d lock=%d", step1Ok ? 1 : 0,
+                              firstShotTick, static_cast<double>(fireCd), firedAfterRelease ? 1 : 0,
+                              deathCancel ? 1 : 0, selectRejected ? 1 : 0));
+            } else {
+                ch.check(false, "C/windup: player_anim config missing", pcerr);
+            }
+        }
+
+        // 2) 强化前摇：火 / 水 / 风分别约 0.33 / 0.50 / 0.45s（20 / 30 / 27 tick），满蓄不立即 Channeling
+        {
+            bool chargeOk = pcfgOk;
+            const Element els[3] = {Element::Fire, Element::Water, Element::Wind};
+            const int expectTicks[3] = {20, 30, 27};
+            int gotTicks[3] = {0, 0, 0};
+            bool windupSeen[3] = {false, false, false};
+            bool barFull[3] = {false, false, false};
+            if (pcfgOk) {
+                for (int k = 0; k < 3; ++k) {
+                    const Element el = els[k];
+                    CombatRuntime c;
+                    c.loadScene({}, {}, combatData, magic);
+                    c.debugGrantOrbs(7);
+                    c.setCastWindupConfig(wcfg);
+                    c.selectElement(el);
+                    const SpellDef* sp = magic.findSpell(elementName(el));
+                    const float chargeTime = sp ? sp->charged.chargeTime : 1.2f;
+                    InputState in;
+                    std::array<bool, kActionCount> raw{};
+                    raw[static_cast<std::size_t>(Action::ChargedMagic)] = true;
+                    CombatTickInput ci = base;
+                    ci.input = &in;
+                    in.update(raw);
+                    c.tick(dt, ci, noQuery);
+                    in.consumeEdges();
+                    int guard = 0;
+                    while (!c.snapshot().player.windingUp && c.snapshot().player.castPhase != CastPhase::Channeling &&
+                           guard++ < 200) {
+                        in.update(raw);
+                        c.tick(dt, ci, noQuery);
+                        in.consumeEdges();
+                    }
+                    const PlayerCombatState& s = c.snapshot().player;
+                    windupSeen[k] = s.windingUp && s.windupTier == 1 && s.windupElement == static_cast<std::uint8_t>(el) &&
+                                    s.castPhase == CastPhase::Charging;
+                    barFull[k] = std::fabs(s.chargeTime - chargeTime) < 1e-3f &&
+                                 std::fabs(s.windupDuration - wcfg.charged[static_cast<int>(el)]) < 1e-4f;
+                    int ticks = 0;
+                    while (c.snapshot().player.castPhase != CastPhase::Channeling && ticks < 120) {
+                        in.update(raw);
+                        c.tick(dt, ci, noQuery);
+                        in.consumeEdges();
+                        ++ticks;
+                    }
+                    gotTicks[k] = ticks;
+                    const bool chOk = c.snapshot().player.castPhase == CastPhase::Channeling;
+                    chargeOk = chargeOk && windupSeen[k] && barFull[k] && chOk &&
+                               std::abs(ticks - expectTicks[k]) <= 2;
+                }
+            }
+            ch.check(chargeOk,
+                     "C/windup: charged windups fire/water/wind = 0.33/0.50/0.45s (20/30/27 ticks), no immediate Channeling",
+                     fmtv("ok=%d ticks=%d/%d/%d seen=%d%d%d full=%d%d%d", chargeOk ? 1 : 0, gotTicks[0], gotTicks[1],
+                          gotTicks[2], windupSeen[0] ? 1 : 0, windupSeen[1] ? 1 : 0, windupSeen[2] ? 1 : 0,
+                          barFull[0] ? 1 : 0, barFull[1] ? 1 : 0, barFull[2] ? 1 : 0));
+        }
+
+        // 3) 强化前摇中途松开：取消、无冷却、不进入 Channeling
+        {
+            bool cancelOk = pcfgOk;
+            if (pcfgOk) {
+                CombatRuntime c;
+                c.loadScene({}, {}, combatData, magic);
+                c.debugGrantOrbs(7);
+                c.setCastWindupConfig(wcfg);
+                c.selectElement(Element::Fire);
+                InputState in;
+                std::array<bool, kActionCount> raw{};
+                raw[static_cast<std::size_t>(Action::ChargedMagic)] = true;
+                CombatTickInput ci = base;
+                ci.input = &in;
+                in.update(raw);
+                c.tick(dt, ci, noQuery);
+                in.consumeEdges();
+                int guard = 0;
+                while (!c.snapshot().player.windingUp && guard++ < 200) {
+                    in.update(raw);
+                    c.tick(dt, ci, noQuery);
+                    in.consumeEdges();
+                }
+                const bool wasWindup = c.snapshot().player.windingUp && c.snapshot().player.windupTier == 1;
+                raw[static_cast<std::size_t>(Action::ChargedMagic)] = false;
+                in.update(raw);
+                c.tick(dt, ci, noQuery);
+                in.consumeEdges();
+                const bool canceled = c.snapshot().player.castPhase == CastPhase::Idle &&
+                                      c.snapshot().player.cooldown <= 1e-4f && !c.magicGesturePending() &&
+                                      !c.snapshot().player.windingUp;
+                bool stayedIdle = true;
+                for (int i = 0; i < 10; ++i) {
+                    in.update(raw);
+                    c.tick(dt, ci, noQuery);
+                    in.consumeEdges();
+                    if (c.snapshot().player.castPhase != CastPhase::Idle || c.snapshot().player.cooldown > 1e-4f)
+                        stayedIdle = false;
+                }
+                cancelOk = wasWindup && canceled && stayedIdle;
+            }
+            ch.check(cancelOk, "C/windup: releasing during charged windup cancels with no cooldown (no Channeling)",
+                     fmtv("ok=%d", cancelOk ? 1 : 0));
+        }
+
+        // 4) debug 入口始终绕过前摇
+        {
+            bool dbgOk = pcfgOk;
+            if (pcfgOk) {
+                CombatRuntime c;
+                c.loadScene({}, {}, combatData, magic);
+                c.debugGrantOrbs(7);
+                c.setCastWindupConfig(wcfg);
+                c.debugCastBasic(Element::Fire, origin, dir);
+                const bool immediate = c.snapshot().projectiles.size() == 1 && !c.snapshot().player.windingUp;
+                CombatRuntime c2;
+                c2.loadScene({}, {}, combatData, magic);
+                c2.debugGrantOrbs(7);
+                c2.setCastWindupConfig(wcfg);
+                c2.debugBeginCharge(Element::Fire);
+                CombatTickInput cnull = base;
+                cnull.input = nullptr;
+                bool everWindup = false;
+                for (int i = 0; i < 80; ++i) {
+                    c2.tick(dt, cnull, noQuery);
+                    if (c2.snapshot().player.windingUp) everWindup = true;
+                }
+                const bool debugChannel = c2.snapshot().player.castPhase == CastPhase::Channeling;
+                c2.debugReleaseCharge();
+                const bool released = c2.snapshot().player.castPhase == CastPhase::Idle && c2.snapshot().player.cooldown > 0.1f;
+                dbgOk = immediate && !everWindup && debugChannel && released;
+            }
+            ch.check(dbgOk, "C/windup: debugCastBasic/debugBeginCharge/debugReleaseCharge bypass windup",
+                     fmtv("ok=%d", dbgOk ? 1 : 0));
+        }
+    }
+
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
     return ch.failures;
 }
