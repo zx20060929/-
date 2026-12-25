@@ -3,6 +3,14 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-25 · fix: 室内相机防穿墙 + Shift 冲刺替换翻滚
+
+- **室内相机防穿墙**：新增 `代码/ThreeTower/src/game/camera_collision.h/.cpp`（`CameraCollision`：室内静态不透明可见结构三角形 + AABB BVH，支持 `raycastHit` / `overlapSphere`）；`scene.h/.cpp` 与 `glbscan.h/.cpp` 提取室内可见结构相机遮挡网格（排除 `COL_*` / `OVERLAY_*` / `PROP_*` / `SEAL_*` / 动态 `PART_*` / 透明材质，覆盖墙 / 地板 / 屋顶 / 楼梯 / 扶手）；`GameSession` 室内场景切换时构建 `cameraCollision_`，`updateCamera` 改为 `CameraProbe`（`CollisionWorld` COL/动态 `COL_PART` + `CameraCollision` 可见结构）联合查询：肩部偏移用 `cameraShoulderBeforeHit` 球体探测、平滑后的目标点用 `cameraSafeSphereDistance` 再夹紧、吊臂 `cameraSphereDistance` 结果不再被 `kCameraMinDistance` 强行抬高越过安全距离，空间不足时隐藏角色（`kCameraProbeRadius 0.38 / kCameraTargetMargin 0.40 / kCameraMinDistance 0.03`）；修正 origin 已重叠回退。`ThreeTower.vcxproj` / `.filters` / `x64/cmake_build/CMakeLists.txt` 登记新源文件。
+- **Shift 冲刺替换翻滚**：`资源/玩法数据/player.json` 删除 `roll` 块、新增 `sprint.speed = 9.0`；`combat_data.h/.cpp` 解析并校验 `sprint.speed` 有限、正值且大于 `moveSpeed`；`input.h/.cpp` 的 `Action::Roll → Action::Sprint`（左 Shift / 手柄 B 按住；`gamepad_map.h` 字段 `sprintHeld/sprintPressed`）；`combat.h/.cpp` 移除 `rollTime/rollCooldown/rollDir/rollSpeed/rolling/rollInvuln_` 与翻滚触发 / 无敌逻辑，新增 `sprinting`；`player.h/.cpp` 删除 `computePlayerPoseDelta` 的翻滚 360° 旋转并新增 `playerStepSpeedOverride`（9.0 m/s 与泥 / 水减速乘法叠加）、`playerMoveClipName`（Idle/Walk/Run）、`playerAnimRate`；`session.h/.cpp` 移速 / 动画切换（静止 `Idle`、普通 `Walk`、冲刺 `Run`）、移除翻滚尘土与风声音效，Boss 扩散环波仅跳跃离地 ≥0.35m / 受击无敌 / 死亡免伤。
+- **UI / 文本 / Agent / 文档**：`hud.cpp` 操作提示与暂停菜单改为「Shift 冲刺」；`texts.json` 情境提示 `roll_dodge / hint.roll_dodge` → `sprint / hint.sprint`；`agent.cpp` 动作 `roll` → `sprint`、观测 `rolling` → `sprinting`；同步 `代码/ThreeTower/README.md`、`docs/Agent自动化测试说明.md`、`docs/玩法开发说明.md`、`docs/项目现状.md`。
+- **自检**：`selftest.cpp` / `selftest_full.cpp` 迁移翻滚相关旧断言为冲刺语义，新增冲刺移速 / 减速叠加 / 动画选择与速率断言、无 COL 的可见墙 / 屋顶遮罩与 6 室内场景 1440 次相机采样回归断言（同时校验不把距离抬高到危险值）。
+- **验证**：MSVC `Release|x64` 与 MinGW g++ 构建通过；`--game-selftest` 297 项 PASS / `0 failure(s)`（MSVC 与 MinGW 各一次）；`--selftest selftest_shots` 23 张截图 / `0 failure(s)`。
+
 ## 2026-12-24 · feat: 羊群改为蒙皮动画羊（ani_sheep）
 
 - 资产：`village_outdoor.glb` 不再生成低模 `GP_Sheep_01..03`；`manifest.json` 的 `beaconReliefNodes` 只保留 `GP_Caravan_Cart`，新增 `village.beaconReliefSheep`（3 只 `third_party/majo/ani_sheep.glb`，位置沿用原三处、yaw 各异）；CREDITS 同步。

@@ -449,16 +449,16 @@ int runFullDesignSelftests(const std::filesystem::path& dataDir, std::vector<std
         }
         c.expect(hitsJump == 0, "ringwave: jumping over expanding water/fire ring avoids damage");
 
-        // 翻滚无敌玩家不被命中
-        RingWave rollW = w;
-        int hitsRoll = 0;
+        // 受击无敌窗口（替代原翻滚无敌帧）不被命中
+        RingWave invulnW = w;
+        int hitsInvuln = 0;
         for (int i = 0; i < 40; ++i) {
             const float t = static_cast<float>(i) * 0.05f;
-            const bool rollingIframe = (t > 0.55f && t < 1.05f); // 覆盖环带与玩家相交全程（0.665~0.935s）
-            if (stepRingWave(rollW, 0.05f, glm::vec3(4.5f, 0.0f, 10.0f), 0.35f, 10.0f, rollingIframe))
-                ++hitsRoll;
+            const bool invulnerable = (t > 0.55f && t < 1.05f); // 覆盖环带与玩家相交全程（0.665~0.935s）
+            if (stepRingWave(invulnW, 0.05f, glm::vec3(4.5f, 0.0f, 10.0f), 0.35f, 10.0f, invulnerable))
+                ++hitsInvuln;
         }
-        c.expect(hitsRoll == 0, "ringwave: rolling i-frames through ring avoid damage");
+        c.expect(hitsInvuln == 0, "ringwave: hurt-invulnerable window through ring avoids damage");
     }
 
     // ------------------------------------------------------------------

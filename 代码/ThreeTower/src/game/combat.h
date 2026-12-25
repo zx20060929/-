@@ -22,13 +22,9 @@ enum class CastPhase : unsigned char { Idle, Charging, Channeling };
 struct PlayerCombatState {
     int hpHalf = 10;
     int maxHpHalf = 10;
-    float invulnerable = 0.0f;     // 剩余无敌时间（受击无敌 / 翻滚无敌取较大者）
-    float rollTime = 0.0f;         // 剩余翻滚时间
-    float rollCooldown = 0.0f;     // 剩余翻滚冷却
-    glm::vec3 rollDir{0.0f};       // 翻滚方向（世界空间单位向量，含 Z=0）
-    float rollSpeed = 0.0f;        // 翻滚速度 m/s（= rollDistance / rollDuration）
+    float invulnerable = 0.0f;     // 剩余受击无敌时间
     glm::vec3 knockbackVel{0.0f};  // 当前击退速度（会话叠加到玩家位移）
-    bool rolling = false;
+    bool sprinting = false;        // 按住 Shift 且存在移动输入（无无敌帧）
     bool dead = false;
     Element element = Element::Wind;   // 当前选中元素
     CastPhase castPhase = CastPhase::Idle;
@@ -138,7 +134,7 @@ struct CombatTickInput {
     float playerYaw = 0.0f;             // yaw: 0 朝 -Y；朝向向量 (sin(yaw), -cos(yaw), 0)
     glm::vec3 aimOrigin{0.0f};          // 施法起点
     glm::vec3 aimDir{0.0f, 1.0f, 0.0f}; // 单位瞄准方向
-    glm::vec2 moveDir{0.0f};            // 世界 XY 移动意图（未归一化；翻滚方向）
+    glm::vec2 moveDir{0.0f};            // 世界 XY 移动意图（未归一化）
     const InputState* input = nullptr;  // 可为空（headless 测试时用 debug 接口）
     unsigned orbMask = 0;               // bit0 wind, bit1 water, bit2 fire
 };
@@ -185,7 +181,7 @@ public:
     float damageGateRemaining() const { return damageGateRemaining_; }
 
     // 调试 / 自检入口（不经过 InputState）：
-    // 走完整受击逻辑（受受击/翻滚无敌帧限制）；测试死亡请用 debugSetHp，或多次间隔调用。
+    // 走完整受击逻辑（受受击无敌帧限制）；测试死亡请用 debugSetHp，或多次间隔调用。
     void debugDamagePlayerHalf(int half);   // 直接扣半心（走受击无敌/死亡判定，可测受击与死亡）
     // F1 调试无敌：开启后所有玩家伤害（接触 / 技能 / 环波 / 燃烧地面）一律不生效。
     void setInvincible(bool on) { invincible_ = on; }
@@ -254,7 +250,7 @@ private:
     CombatSnapshot snapshot_;
 
     float hurtInvuln_ = 0.0f;
-    float rollInvuln_ = 0.0f;
+
     float knockbackTime_ = 0.0f;
     float channelTickAccum_ = 0.0f;
     std::vector<std::string> channelTriggered_;   // 本次通道已触发过的反应目标 id

@@ -1,4 +1,4 @@
-# ThreeTower — 《三塔之村》OpenGL 场景查看器 + 玩法底层
+﻿# ThreeTower — 《三塔之村》OpenGL 场景查看器 + 玩法底层
 
 C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都在 `third_party/`（无需 vcpkg）。
 已加载并渲染：`资源/模型/ThreeTowers/export/` 的 9 个外部 glb、主角 Nexo、7 个敌人蒙皮 glb（`*_anim.glb`，44 clip）。
@@ -12,7 +12,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 1. VS 打开 `ThreeTower.slnx`，平台选 **x64**（工具集 v145），F5 运行（1280×720 + ImGui 面板）；或 MSBuild `ThreeTower.slnx /p:Configuration=Release /p:Platform=x64`。MinGW 可用 `powershell -ExecutionPolicy Bypass -File 代码\ThreeTower\x64\build_gcc.ps1`（glob 收集新增 `src/game/*.cpp`）。注意 `x64/` 被 `.gitignore` 忽略，clone 后需先构建，仓库里没有现成 exe。
 2. 自检：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`，应全部 PASS，结尾 `0 failure(s)`，109 项断言并输出 23 张截图到 `selftest_shots/`。exe 需在仓库目录树内运行（程序会向上查找 `资源/模型/ThreeTowers/export`）。
 3. 游戏模式（M1c）：`ThreeTower.exe --game`（显示标题主菜单：新游戏 / 继续；若存在 `saves/save.json` 可继续恢复存档；`--new` 跳过主菜单从开场叙事开始新游戏、`--spawn` 直接出生）；`--save <path>` 指定存档路径；`--spawn -45 20` 指定外景出生点 X Y（坐标夹取到 ±149m 安全边界，Z 自动采样）。走向三座建筑正门 / 三座堡垒入口触发 0.35s 渐黑进入室内；室内按原路出口返回。Esc 暂停并打开正式菜单（继续 / 回到最近检查点 / 鼠标灵敏度 / 主音量（音效 + 配乐） / 退出）；H 开关底部操作提示；F3 切换调试信息面板（默认隐藏）。
-4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，271 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性 / 程序化配乐合成与选择），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
+4. 玩法自检（无窗口）：`ThreeTower.exe --game-selftest`，297 项实际执行断言（含 PT-01/03/04/05/06 回归与 VfxSystem / 弹体终结事件 / 资源完整性 / 程序化配乐合成与选择），结尾应为 `0 failure(s)`。PT-02（输入法）与 PT-07（HUD / 暂停菜单）属系统与 UI 层，无 headless 断言，靠真实运行验证（见 `docs/游戏测试问题汇总.md` §10）。
 5. 试听配乐（无窗口）：`ThreeTower.exe --bgm-export bgm_preview`，生成 6 首 WAV（`01_title.wav` … `06_ending.wav`，16-bit 单声道 22050Hz PCM）到 `bgm_preview/`，可直接用系统播放器打开；也可带目录参数指定输出位置。
 6. Agent 自动化测试（隐藏窗口 + 虚拟时间 + 本地 JSON 协议）：`ThreeTower.exe --agent --port 8765 --save <path>` 启动（默认 `saves/agent_save.json`，不覆盖玩家存档），通过 `127.0.0.1:<port>` 的 JSON Lines 发送 `observe / step / move_to / cast / interact / ui / wait / screenshot / debug / quit`。协议细节与快照字段见 `docs/Agent自动化测试说明.md`。
 7. 全流程自动通关：`python 代码\ThreeTower\tools\full_clear.py --out <dir>`（仅 Python 标准库；自动启动全新进程与临时存档，从标题一路打到终章/摘要/返回标题，输出 `report.json`、截图与日志；`--verbose` 查看逐动作过程）。客户端库为 `代码/ThreeTower/tools/agent_client.py`。
@@ -31,7 +31,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
   - `magic`：加载并校验 `spells.json` / `reactions.json`（三元素施法数值、强化宝珠 / 时序、状态、动作词表、两元素组合与状态引用、连携 `bonusDamage` / `spreadRadius`）；本身是数据层，实际施法由 `combat` 执行。
   - `save`：版本化 JSON 存档（`saves/save.json`，`--save` 可覆盖；临时文件 + 原子替换；坏档/版本不符回退新游戏；Windows 覆盖旧档时失败不删旧文件）。
   - `glbscan`：无 GL 的 glb 元数据/锚点 extras/`COL_*` 扫描（`--game-selftest` 校验真实的 6 室内 + 6 外景入口与碰撞）。
-  - `vfx`：世界空间 VFX 运行时（纯逻辑，可 headless 自检）——带纹理粒子、贴地冲击环、带状光束、伤害飘字、屏幕震动 / 命中停顿 / 全屏闪光；三系施法预设（枪口闪光、弹体拖尾、命中冲击、蓄力汇聚、强化通道流、受击 / 翻滚尘土 / 落地 / 拾取 / 蒸汽 / 水花）。
+  - `vfx`：世界空间 VFX 运行时（纯逻辑，可 headless 自检）——带纹理粒子、贴地冲击环、带状光束、伤害飘字、屏幕震动 / 命中停顿 / 全屏闪光；三系施法预设（枪口闪光、弹体拖尾、命中冲击、蓄力汇聚、强化通道流、受击 / 落地 / 拾取 / 蒸汽 / 水花）。
   - `wheel`：P2 元素轮盘纯逻辑（Tab 门控 / 1–3 提交 / 4·Esc·松开取消）。
   - `ignitable`：P3 环境可燃点规则与纯逻辑状态机（`Unlit→Burning→Ember→Scorched→Unlit`、水熄、风单跳扩散、燃烧区敌人 burn 刷新、瞬时状态不入档）。
   - `vfx`（P6 扩展）：死亡爆散/焦痕贴花（20s）、状态环境粒子、破盾碎片；会话反应 FOV/Bloom 瞬态通道。
@@ -39,10 +39,10 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
   - `audio`：轻量音效（WinMM `waveOut` 声部池 + 22kHz 单声道 WAV 自解码；22 个音效，未初始化 / 无音频设备时安全 no-op；CC0 + 1 个 CC BY 4.0，见 `资源/音效/CREDITS.md`）与程序化配乐流式播放（独立 waveOut 设备、8×1536 缓冲轮转、1.2s 交叉淡化、分级压低）。
   - `bgm`：C++ 代码合成 6 首 22050Hz 单声道循环曲目（Title 雾中三塔 / Overworld 麦溪晨风 / Ruins 尘封回廊 / Combat 蚀影来袭 / Boss 塔心守卫 / Ending 三塔重明，15.2–26.7s），多音色/鼓组合成、尾音回绕无缝循环、峰值归一；`selectBgmTrack` 纯逻辑按标题/叙事/场景/Boss/战斗/解放进度选曲。
   - `hud`：正式 HUD——生命心 / 元素宝珠 + 冷却环 / 蓄力通道条 / Boss 顶部血条与阶段提示 / 敌人头顶血条与状态点 / 伤害与状态飘字 / 全屏闪光 / 受击红边 / 操作提示（约 30s 后淡出）/ 暂停菜单（可交互，含设置）；F3 调试信息面板默认隐藏。
-  - `session`：60Hz 固定步长；懒加载室内场景与 0.35s 渐黑往返；checkpoint 自动存读档、坠落回最近 checkpoint；室内 7 锚点点光与光照预设、`OverlayState`/`nodeTints` 写入 `FrameState`、按场景更新 Actor（`Idle_loop`）；越肩第三人称跟随相机（目标=头顶 1.35m 向右肩偏移，室外 1.15m / 室内 0.65m，距离 4.6m 可滚轮 3–12m，室外高度图避障 / 室内 `raycast` 避墙）；施法从角色右手前方发出并收敛到屏幕准星世界瞄准点；`GLFW_CURSOR_DISABLED` 捕获鼠标；切场景 / 重生后移动锁直到松开方向键；门 / 出口触发锁存；切场景与重获焦点时解绑窗口 IME（中文输入法不再吞键）；元素连携（水火蒸发 +0.5 心清状态 / 风助火势把灼烧蔓延到 4m 内干燥敌人）与普通敌人近战前摇收缩红环预警；Esc 暂停菜单；复用 Nexo 蒙皮（`Idle`/`Walk`/`Run` 均为循环 clip，会话中按移动切换 `Run` 或 `Idle`）。
-  - `selftest`：`--game-selftest` 无窗口自检（271 项，含 M5 火线序列 / 动态 COL / AshGuard / 元素连携 / M6 菜单叙事对话 / P1 手势与近战 / P2 轮盘 / P3 环境点燃 / P4 追踪 / P5/P6 视觉与 FOV-Bloom / 程序化配乐 / PT-01/03/04/05/06 回归）。
+  - `session`：60Hz 固定步长；懒加载室内场景与 0.35s 渐黑往返；checkpoint 自动存读档、坠落回最近 checkpoint；室内 7 锚点点光与光照预设、`OverlayState`/`nodeTints` 写入 `FrameState`、按场景更新 Actor（`Idle_loop`）；越肩第三人称跟随相机（目标=头顶 1.35m 向右肩偏移，室外 1.15m / 室内 0.65m，距离 4.6m 可滚轮 3–12m，室外高度图避障；室内用 `CameraCollision` BVH 可见结构遮挡（墙 / 地板 / 屋顶 / 楼梯）+ `COL_*` / 动态 `COL_PART_*` 联合球体扫掠，肩部偏移与吊臂均球体夹紧，不再被最小距离顶进墙体或穿出屋顶）；施法从角色右手前方发出并收敛到屏幕准星世界瞄准点；`GLFW_CURSOR_DISABLED` 捕获鼠标；切场景 / 重生后移动锁直到松开方向键；门 / 出口触发锁存；切场景与重获焦点时解绑窗口 IME（中文输入法不再吞键）；元素连携（水火蒸发 +0.5 心清状态 / 风助火势把灼烧蔓延到 4m 内干燥敌人）与普通敌人近战前摇收缩红环预警；Esc 暂停菜单；复用 Nexo 蒙皮（`Idle`/`Walk`/`Run` 均为循环 clip；静止 `Idle`、普通移动 `Walk`、按住 Shift 冲刺 `Run` 并加速到 9.0 m/s）。
+  - `selftest`：`--game-selftest` 无窗口自检（297 项，含 M5 火线序列 / 动态 COL / AshGuard / 元素连携 / M6 菜单叙事对话 / P1 手势与近战 / P2 轮盘 / P3 环境点燃 / P4 追踪 / P5/P6 视觉与 FOV-Bloom / 程序化配乐 / PT-01/03/04/05/06 回归）。
   - `agent`（2026-12-24）：`PlaytestAgent` 内置测试协议——`--agent --port <port>` 以隐藏 GL 窗口启动完整 `GameSession`，虚拟时间逐帧步进；`InputState::update(raw, moveAxis)` + 会话虚拟相机角替代 GLFW 轮询；支持 `observe` 完整快照、`step / look_at / move_to / cast / interact / ui / wait / screenshot` 语义动作与显式 `debug` 捷径（teleport/grant_orbs/set_flag/solve_puzzle/set_hp），全部走真实玩法与渲染管线。
-- **主角 Nexo**：GPU 蒙皮 `Idle / Walk / Run`（加载时统一标记为循环，避免移动超过 clip 时长后停在末帧）；查看器模式下 WASD 在固定 z=10 平面移动；`--game` 模式由 `PlayerController` 驱动贴地 / 跳跃 / 相机。
+- **主角 Nexo**：GPU 蒙皮 `Idle / Walk / Run`（加载时统一标记为循环，避免移动超过 clip 时长后停在末帧）；查看器模式下 WASD 在固定 z=10 平面移动；`--game` 模式由 `PlayerController` 驱动贴地 / 跳跃 / 相机，普通移动播放 `Walk`、按住 Shift 冲刺（9.0 m/s）播放 `Run`；翻滚动作与无敌帧已移除。
 - **敌人（阶段 B 多蒙皮）**：`SkinnedInstance` 每实例独立骨架 / TBO / 播放状态；`loadSkinned()` 加载全部蒙皮网格与顶点色；`play()` 按名切 clip；`updateSkinned()` 循环 `*_loop`、一次性 clip 停末帧置 `finished`；`ANCHOR_*` 每帧随骨骼重算。
 - **ImGui 面板**：机位、显隐、建筑 / 堡垒状态、水位、光照、角色、敌人动画与覆盖层开关。
 
@@ -54,7 +54,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 | 数字键 1–9 | 预设机位（查看器模式） |
 | 左侧面板 | 切换状态、播放敌人 clip、调光照等（查看器模式） |
 | `--game`：W A S D / 空格 | 相对相机方向移动 / 跳跃 |
-| `--game`：Shift | 翻滚（0.4s 无敌帧） |
+| `--game`：Shift（按住） | 冲刺：移动速度提升到 9.0 m/s 并播放 Run 动画（无无敌帧；跳跃躲避冲击波） |
 | `--game`：鼠标左键 | 三段无元素近战普攻（单击一次；连续点击 1→2→3，第三段增伤与强击退） |
 | `--game`：鼠标右键 | 元素魔法：轻按释放基础弹体；按住达到蓄力时间且有对应宝珠 → 松开进入强化通道（无宝珠长按只发基础） |
 | `--game`：按住 Tab（轮盘） | 冻结世界；1/2/3 选择风/水/火并立即切换、关闭；4 / Esc / 松开 Tab 取消（保持当前元素）；轮盘内不派发其他 gameplay 输入 |
@@ -71,14 +71,14 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 - 角色与 7 个敌人：关节数、网格数、clip 名与时长、采样无 NaN、`Idle/Walk/Run` 循环标志与超过两个周期仍持续播放、`Idle_loop` 首尾一致、一次性 clip 停末帧、锚点随骨骼位移
 - 无 GL 错误；输出 23 张 1280×720 截图（共 109 项 PASS）
 
-## 玩法自检（`--game-selftest`，无窗口，271 项）
+## 玩法自检（`--game-selftest`，无窗口，297 项）
 
 覆盖 M1a 地形与角色控制、M1b 碰撞/场景/存档、M1c 渲染补齐、M2–M6 战斗与三线谜题/Boss/叙事对话、P1–P6 轮盘/近战/环境点燃/追踪/扩展 VFX，以及 PT-01/03/04/05/06 试玩问题回归：
 
 - **地形与角色**：高度图尺寸 / z 范围 / 地标 / 已知点高程、出生贴地、1 秒行走 ≈ 6m、跳跃顶点 1.001m、>42° 上坡阻挡、越界夹紧
 - **碰撞与场景**：合成平地/斜坡/墙、真实 S1/S4/S5/S6 `COL_*`、动态 `COL_PART_*`、`openings` 楼板开口、`colPatches` 台地支撑、`hazards` 落水、6 室内 + 6 外景锚点与入口可达、0.35s 渐黑
 - **数据校验**：`scenes` / `parts` / `spells` / `reactions` / `enemies` / `player` / `targets` / `puzzles` / `texts` 的 schema、数值、引用与动作词表
-- **战斗**：弹体扫掠三态命中（世界 / 地形 / 敌人）、蓄力通道、元素状态与灼烧 DoT、蒸发与扩散连携、翻滚无敌 / 受击 / 死亡重生
+- **战斗**：弹体扫掠三态命中（世界 / 地形 / 敌人）、蓄力通道、元素状态与灼烧 DoT、蒸发与扩散连携、冲刺（9.0 m/s、无无敌帧） / 受击无敌 / 死亡重生
 - **Boss 与谜题**：敌人 FSM、Knight 盾挡、队长战、守护者破盾→输出窗口→二轮→Liberate、S1–S6 谜题链与动态 COL 对齐
 - **存档**：v1→v2 迁移、原子写、坏档 / 版本不匹配回退、Windows 锁档不丢旧档
 - **P6**：`enemyDeath`（元素爆散+外扩/内收环+20s 焦痕上限16）、`statusAmbient`（燃烧火苗/红脉冲、水湿水滴/高光）、`shieldFragments`；反应 FOV +3°/Bloom ×1.5 瞬态平滑回落精确回用户基准（main/hud 同 FOV）、暂停不推进 `simTime_`、重生清零
@@ -90,6 +90,7 @@ C++20 + OpenGL 4.5 Core + GLSL 450 的 Visual Studio 工程，第三方依赖都
 - **M6**：对话框 / 叙事句 / 4 个户外 NPC 交互 / 11 条日记覆盖与校验；无存档主菜单禁继续 + 新游戏写档与开场 3 句；存档检测与继续；对话 1/2 选项、reply 与关闭；H 提示开关；目标提示进度；三塔解放只触发一次终章并写 `m6:finale`
 - **PT 回归**：S6 台地支撑与侧向阻挡、S5 落水与浮桥通行、`MoveGate` 移动锁与重生锁、`VfxSystem` 生命周期与确定性、`ProjectileImpactEvent` 三态、20 贴图 + 22 音效资源完整性、音频未初始化 no-op
 - **BGM**：6 首代码合成配乐确定性 / 非静音 / 峰值归一 / 循环接缝 / 校验和互异；场景选择优先级（标题 > 终章 > 开场 > Boss > 战斗 > 全解放外景 > 外景 > 室内）；未初始化 BGM API 安全 no-op；会话开场/外景/室内/返回标题映射
+- **冲刺与室内相机**：冲刺 9.0 m/s 与泥 / 水减速叠加、Idle / Walk / Run 动画选择与速率、`player.json` 移除 `roll` 并校验 `sprint.speed > moveSpeed`、冲刺无无敌帧；室内可见结构遮挡（仅渲染墙 / 屋顶也能挡住相机）+ 6 室内场景检查点 / 出入口点位 × 12 水平角 × 4 俯仰角球体扫掠采样（1440 次）视点不穿墙；`--game-selftest` 现共 297 项 PASS
 
 > 断言清单以 `--game-selftest` 实际输出为准；模块职责与各项状态见 `docs/项目现状.md`。
 
@@ -109,6 +110,7 @@ ThreeTower/
 │       ├── collision.h/.cpp ColMesh / CollisionWorld（地面查询 / 胶囊推离 / 动态 COL）
 │       ├── player.h/.cpp   胶囊角色控制器（室外地形+COL 墙体 / 室内网格地面）
 │       ├── world.h/.cpp    scenes.json/parts.json、Actor 列表、PartStates、FadeController、OverlayState
+│       ├── camera_collision.h/.cpp 室内相机可见结构遮挡 BVH（墙 / 屋顶 / 楼梯，与 COL 联合球体扫掠）
 │       ├── magic.h/.cpp    spells.json/reactions.json 数据加载与校验（M2 参数基线）
 │       ├── save.h/.cpp     版本化 JSON 存档（原子写 / 坏档回退）
 │       ├── glbscan.h/.cpp  无 GL glb 元数据/锚点 extras/COL/alphaMode 扫描（自检）
@@ -118,7 +120,7 @@ ThreeTower/
 │       ├── hud.h/.cpp      正式 HUD（血条 / 飘字 / 冷却环 / 暂停菜单 / F3 调试面板）
 │       ├── session.h/.cpp  游戏会话：输入、固定步长、场景切换、存档、OverlayState/tint、光照预设、越肩跟随相机、VFX/音效、Nexo 动画、HUD
 │       ├── agent.h/.cpp  --agent 测试协议：JSONL 服务 / 虚拟输入 / 快照 / 高层动作 / debug 捷径
-│       └── selftest.h/.cpp --game-selftest 无窗口自检（271 项）
+│       └── selftest.h/.cpp --game-selftest 无窗口自检（297 项）
 ├── tools/
 │   ├── agent_client.py  AgentClient 客户端与启动/等待/日志封装（仅标准库）
 │   └── full_clear.py    全流程通关脚本（风/水/火三线 + 终章，report.json + 截图）

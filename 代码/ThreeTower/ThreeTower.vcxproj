@@ -161,6 +161,7 @@
     <ClCompile Include="src\game\json.cpp" />
     <ClCompile Include="src\game\terrain.cpp" />
     <ClCompile Include="src\game\collision.cpp" />
+    <ClCompile Include="src\game\camera_collision.cpp" />
     <ClCompile Include="src\game\player.cpp" />
     <ClCompile Include="src\game\save.cpp" />
     <ClCompile Include="src\game\world.cpp" />
@@ -220,6 +221,7 @@
     <ClInclude Include="src\game\json.h" />
     <ClInclude Include="src\game\terrain.h" />
     <ClInclude Include="src\game\collision.h" />
+    <ClInclude Include="src\game\camera_collision.h" />
     <ClInclude Include="src\game\player.h" />
     <ClInclude Include="src\game\save.h" />
     <ClInclude Include="src\game\world.h" />

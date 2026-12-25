@@ -177,6 +177,58 @@ bool scanStaticGlb(const std::filesystem::path& path, const std::string& assetId
         }
         if (startsWith(name, "PART_")) out.partNodes.push_back(name);
         if (startsWith(name, "OVERLAY_")) out.overlayNodes.push_back(name);
+        // 室内相机遮挡：静态不透明可见结构网格（墙 / 地板 / 屋顶 / 楼梯等）。
+        if (node->mesh && sceneGroup != 0 && !startsWith(name, "COL_") && !startsWith(name, "OVERLAY_") &&
+            !startsWith(name, "PROP_") && !startsWith(name, "SEAL_") && !startsWith(name, "PART_")) {
+            float cgm[16];
+            cgltf_node_transform_world(node, cgm);
+            const glm::mat4 cMg = glm::make_mat4(cgm);
+            const glm::mat4 cmodel = Tplace * C * cMg;
+            ColMesh cam;
+            cam.nodeName = name;
+            cam.assetId = assetId;
+            cam.sceneGroup = sceneGroup;
+            cam.pivot = glm::vec3(cmodel * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
+                const cgltf_primitive* prim = &node->mesh->primitives[pi];
+                if (prim->material) {
+                    const cgltf_size mi = static_cast<cgltf_size>(prim->material - data->materials);
+                    if (mi < matAlpha.size() && matAlpha[mi] == 2) continue;   // 跳过半透明件
+                }
+                const cgltf_accessor* aPos = findAttr(prim, cgltf_attribute_type_position, 0);
+                if (!aPos || aPos->count == 0) continue;
+                std::vector<glm::vec3> verts(static_cast<size_t>(aPos->count));
+                for (cgltf_size vi = 0; vi < aPos->count; ++vi) {
+                    float p[3] = {0, 0, 0};
+                    cgltf_accessor_read_float(aPos, vi, p, 3);
+                    const glm::vec4 w = cmodel * glm::vec4(p[0], p[1], p[2], 1.0f);
+                    verts[static_cast<size_t>(vi)] = glm::vec3(w);
+                }
+                std::vector<uint32_t> indices;
+                if (prim->indices) {
+                    indices.resize(static_cast<size_t>(prim->indices->count));
+                    for (cgltf_size ii = 0; ii < prim->indices->count; ++ii)
+                        indices[static_cast<size_t>(ii)] =
+                            static_cast<uint32_t>(cgltf_accessor_read_index(prim->indices, ii));
+                } else {
+                    indices.resize(static_cast<size_t>(aPos->count));
+                    for (cgltf_size ii = 0; ii < aPos->count; ++ii)
+                        indices[static_cast<size_t>(ii)] = static_cast<uint32_t>(ii);
+                }
+                const size_t triCount = indices.size() / 3;
+                cam.tris.reserve(cam.tris.size() + triCount * 3);
+                for (size_t ti = 0; ti < triCount; ++ti) {
+                    const uint32_t i0 = indices[ti * 3 + 0];
+                    const uint32_t i1 = indices[ti * 3 + 1];
+                    const uint32_t i2 = indices[ti * 3 + 2];
+                    if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
+                    cam.tris.push_back(verts[i0]);
+                    cam.tris.push_back(verts[i1]);
+                    cam.tris.push_back(verts[i2]);
+                }
+            }
+            if (!cam.tris.empty()) out.cameraMeshes.push_back(std::move(cam));
+        }
         if (!startsWith(name, "COL_") || !node->mesh) continue;
 
         float gm[16];

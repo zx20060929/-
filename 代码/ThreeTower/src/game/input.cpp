@@ -17,7 +17,7 @@ bool readRaw(GLFWwindow* window, Action action)
     switch (action) {
     case Action::Jump:
         return glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
-    case Action::Roll:
+    case Action::Sprint:
         return glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS;
     case Action::Interact:
         return glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;

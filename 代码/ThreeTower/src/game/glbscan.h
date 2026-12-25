@@ -27,6 +27,9 @@ struct GlbAnchorInfo {
 struct GlbStaticInfo {
     std::vector<GlbAnchorInfo> anchors;
     std::vector<ColMesh> colMeshes;
+    // 室内相机遮挡几何：静态不透明可见结构（排除 COL_/OVERLAY_/PROP_/SEAL_/PART_ 与透明材质），
+    // 供无窗口自检复现 GameSession 的相机避障数据。
+    std::vector<ColMesh> cameraMeshes;
     std::vector<std::string> partNodes;
     std::vector<std::string> overlayNodes;
     // G7：全部可渲染网格节点名（含 PART_ / OVERLAY_ / 普通装饰节点，排除 COL_ 与 ANCHOR_）。

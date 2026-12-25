@@ -503,7 +503,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                   shade->sameElementHits == 1 && shade->otherElementHits == 2 &&
                   !shade->variantWind.empty() && !shade->variantWater.empty() &&
                   !shade->variantFire.empty() && captain->hp > knight->hp && pd.maxHpHalf == 10 &&
-                  pd.maxHpHalf % 2 == 0 && pd.rollDistance > 0.0f && pd.rollCooldown > 0.0f &&
+                  pd.maxHpHalf % 2 == 0 && pd.sprintSpeed > pd.moveSpeed && pd.moveSpeed > 0.0f &&
                   !combatData.targets().empty();
         for (const TargetDef& t : combatData.targets())
             ok = ok && magic.findReaction(t.reaction) != nullptr && !t.scene.empty() && !t.anchor.empty();
@@ -1130,7 +1130,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                          "combat: charged channel hits visible targets and respects static/dynamic world occlusion");
             }
             {
-                // 场景 D：翻滚无敌 0.4s / 受击无敌 1s / 死亡禁止施法
+                // 场景 D：按住 Shift 冲刺（无无敌帧）/ 受击无敌 1s / 死亡禁止施法
                 CombatRuntime solo;
                 solo.loadScene({}, {}, combatData, magic);
                 InputState is;
@@ -1140,29 +1140,24 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 in2.moveDir = glm::vec2(1.0f, 0.0f);
                 in2.input = &is;
                 std::array<bool, kActionCount> raw{};
-                raw[static_cast<std::size_t>(Action::Roll)] = true;
+                raw[static_cast<std::size_t>(Action::Sprint)] = true;
                 is.update(raw);
                 solo.tick(kStep, in2, query);
                 is.consumeEdges();
                 const PlayerCombatState& p0 = solo.snapshot().player;
-                const bool rolling = p0.rolling && std::fabs(p0.rollTime - 0.4f) < 0.03f &&
-                                     std::fabs(p0.rollDir.x - 1.0f) < 1.0e-3f &&
-                                     std::fabs(p0.rollSpeed - 10.0f) < 1.0e-3f &&
-                                     std::fabs(p0.rollCooldown - 0.8f) < 0.03f;
-                solo.debugDamagePlayerHalf(2);   // 翻滚无敌：忽略
-                const bool dodge = solo.snapshot().player.hpHalf == 10;
-                raw[static_cast<std::size_t>(Action::Roll)] = false;
-                is.update(raw);
-                for (int i = 0; i < 24; ++i) {
-                    solo.tick(kStep, in2, query);
-                    is.consumeEdges();
-                }
-                solo.debugDamagePlayerHalf(2);
-                const bool hurt = solo.snapshot().player.hpHalf == 8 &&
-                                  solo.snapshot().player.hurtFlash > 0.0f &&
+                const bool sprinting = p0.sprinting && p0.invulnerable <= 0.0f;
+                solo.debugDamagePlayerHalf(2);   // 冲刺没有无敌帧：正常受伤
+                const bool sprintNotImmune = solo.snapshot().player.hpHalf == 8;
+                const bool hurt = solo.snapshot().player.hurtFlash > 0.0f &&
                                   solo.snapshot().player.invulnerable > 0.9f;
                 solo.debugDamagePlayerHalf(2);   // 受击无敌：忽略
                 const bool hurtGuard = solo.snapshot().player.hpHalf == 8;
+                raw[static_cast<std::size_t>(Action::Sprint)] = false;
+                is.update(raw);
+                in2.moveDir = glm::vec2(0.0f);
+                solo.tick(kStep, in2, query);
+                is.consumeEdges();
+                const bool notSprinting = !solo.snapshot().player.sprinting;
                 for (int i = 0; i < 62; ++i) {
                     solo.tick(kStep, in2, query);
                     is.consumeEdges();
@@ -1172,8 +1167,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 solo.debugSetHp(0);
                 solo.debugCastBasic(Element::Wind, in2.aimOrigin, in2.aimDir);
                 const bool deadOk = solo.snapshot().player.dead && solo.snapshot().projectiles.empty();
-                ch.check(rolling && dodge && hurt && hurtGuard && hurtAgain && deadOk,
-                         "combat: roll grants 0.4s i-frames; hurt 1s i-frames; death blocks casting");
+                ch.check(sprinting && sprintNotImmune && hurt && hurtGuard && notSprinting && hurtAgain && deadOk,
+                         "combat: sprint has no i-frames; hurt 1s i-frames; death blocks casting");
             }
             {
                 // 场景 E：Shade 接触伤害 0.5 心 + 击退 + 冷却
@@ -2730,7 +2725,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             // G6：治水官水波改为地面扩散水圈（会话按跳起 / 翻滚判定躲避），BossRuntime 不再瞬发扣血。
             const bool ringOk = ringEvent && waveEv && waveText == "water" && waveMaxR > 5.0f &&
                                 sawRingClip && minDist > 1.5f;
-            ch.check(ringOk, "boss: Warden casts expanding water ring wave in place (no dash, jump/roll dodgeable)",
+            ch.check(ringOk, "boss: Warden casts expanding water ring wave in place (no dash, jumpable / outrun with sprint)",
                      fmt("minDist=%.2f hp=%.0f", static_cast<double>(minDist),
                          static_cast<double>(combat.snapshot().player.hpHalf)));
         }
@@ -4232,30 +4227,31 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool hitIn = gotEv && meleeHitTest(ev.pos, ev.facing, playerPos, ev.range, ev.arcDeg, 0.35f, 1.8f);
         const bool missOut = gotEv && !meleeHitTest(ev.pos, ev.facing, glm::vec3(0.0f, 4.0f, 0.0f), ev.range,
                                                     ev.arcDeg, 0.35f, 1.8f);
-        // 翻滚无敌帧：敌人命中请求被无敌帧免疫。
+        // 冲刺不提供无敌帧：敌人命中请求在冲刺期间正常结算。
         CombatRuntime rc;
         rc.loadScene({}, {}, combatData, magic);
         InputState in;
         std::array<bool, kActionCount> raw{};
-        raw[static_cast<size_t>(Action::Roll)] = true;
+        raw[static_cast<size_t>(Action::Sprint)] = true;
         in.update(raw);
         CombatTickInput ci;
-        ci.playerPos = glm::vec3(0.0f, 0.0f, 0.0f);
-        ci.playerYaw = 0.0f;
+        ci.playerPos = glm::vec3(0.0f, 0.0f, 1.0f);
         ci.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
         ci.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
         ci.moveDir = glm::vec2(0.0f, 1.0f);
         ci.input = &in;
         rc.tick(1.0f / 60.0f, ci, cq);
         in.consumeEdges();
-        const bool rollInvuln = rc.snapshot().player.rolling && rc.snapshot().player.invulnerable > 0.0f;
-        const bool hitBlocked = !rc.tryEnemyHitPlayer(2.0f, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
-        const bool immuneOk = rollInvuln && hitBlocked && rc.snapshot().player.hpHalf == 10;
-        ch.check(inRange && outRange && outArc && heightReject && evFieldsOk && hitIn && missOut && immuneOk,
-                 "B1: minion melee uses range+arc hit test (out-of-range/out-of-arc miss, event carries range/arc/facing, roll i-frames immune)",
-                 fmtv("in=%d out=%d arc=%d h=%d ev=%d hit=%d miss=%d roll=%d",
+        const bool sprintingNow = rc.snapshot().player.sprinting && rc.snapshot().player.invulnerable <= 0.0f;
+        const bool hitLands = rc.tryEnemyHitPlayer(2.0f, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f) &&
+                              rc.snapshot().player.hpHalf == 8;
+        ch.check(inRange && outRange && outArc && heightReject && evFieldsOk && hitIn && missOut &&
+                     sprintingNow && hitLands,
+                 "B1: minion melee uses range+arc hit test (out-of-range/out-of-arc miss, event carries range/arc/facing, sprint has no i-frames)",
+                 fmtv("in=%d out=%d arc=%d h=%d ev=%d hit=%d miss=%d sprint=%d",
                       inRange ? 1 : 0, outRange ? 1 : 0, outArc ? 1 : 0, heightReject ? 1 : 0,
-                      evFieldsOk ? 1 : 0, hitIn ? 1 : 0, missOut ? 1 : 0, immuneOk ? 1 : 0));
+                      evFieldsOk ? 1 : 0, hitIn ? 1 : 0, missOut ? 1 : 0,
+                      (sprintingNow && hitLands) ? 1 : 0));
     }
 
     // ---- B2 / B4: 敌人遇障碍滑动+绕行、无地面拒绝（飞行例外）、Boss 冲刺撞墙硬直 ----
@@ -4633,7 +4629,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         TextData tA5;
         std::string eA5;
         const bool tA5Ok = tA5.load(dataDir, eA5);
-        const char* ids[] = {"magic_basic", "roll_dodge", "knight_shield", "orb_charged",
+        const char* ids[] = {"magic_basic", "sprint", "knight_shield", "orb_charged",
                              "indoor_magic", "guardian_shield", "interact"};
         bool allHints = tA5Ok && tA5.hints().size() >= 7;
         for (const char* id : ids) {
@@ -4822,34 +4818,53 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       cfgOk ? 1 : 0));
     }
 
-    // ---- C1: 程序化主角姿态（翻滚 / 跳跃 / 受击 / 死亡 / 施法） ----
+    // ---- C1: 程序化主角姿态（跳跃 / 受击 / 死亡 / 施法；翻滚旋转已移除） ----
     {
-        const PlayerPoseDelta idle = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+        const PlayerPoseDelta idle = computePlayerPoseDelta(true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
                                                             false, 0.0f, 0);
-        const PlayerPoseDelta roll = computePlayerPoseDelta(0.2f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+        const PlayerPoseDelta jump = computePlayerPoseDelta(false, 0.1f, 3.0f, 0.0f, 0.0f, 0.25f,
                                                             false, 0.0f, 0);
-        const PlayerPoseDelta jump = computePlayerPoseDelta(0.0f, 0.4f, false, 0.1f, 3.0f, 0.0f, 0.0f, 0.25f,
+        const PlayerPoseDelta hurt = computePlayerPoseDelta(true, 0.0f, 0.0f, 0.0f, 0.2f, 0.25f,
                                                             false, 0.0f, 0);
-        const PlayerPoseDelta hurt = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.2f, 0.25f,
-                                                            false, 0.0f, 0);
-        const PlayerPoseDelta dead = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+        const PlayerPoseDelta dead = computePlayerPoseDelta(true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
                                                             true, 0.8f, 0);
-        const PlayerPoseDelta cast = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+        const PlayerPoseDelta cast = computePlayerPoseDelta(true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
                                                             false, 0.0f, 1);
         const bool idleOk = std::fabs(idle.pitch) < 1.0e-5f && std::fabs(idle.roll) < 1.0e-5f &&
                             glm::length(idle.scale - glm::vec3(1.0f)) < 1.0e-5f &&
                             glm::length(idle.offset) < 1.0e-5f;
-        const bool rollOk = std::fabs(roll.roll) > 1.0f && roll.offset.z < -0.05f;
+        const bool noRollSpin = std::fabs(jump.roll) < 1.0e-5f && std::fabs(hurt.roll) < 1.0e-5f &&
+                                std::fabs(dead.roll) < 1.0e-5f && std::fabs(cast.roll) < 1.0e-5f;
         const bool jumpOk = jump.scale.z > 1.03f && jump.pitch > 0.01f;
         const bool hurtOk = hurt.pitch < -0.05f && hurt.offset.z < 0.0f;
         const bool deadOk = dead.pitch < -1.0f && dead.offset.z < -0.05f;
-        const PlayerPoseDelta channel = computePlayerPoseDelta(0.0f, 0.4f, true, 0.0f, 0.0f, 0.0f, 0.0f,
-                                                               0.25f, false, 0.0f, 2);
+        const PlayerPoseDelta channel = computePlayerPoseDelta(true, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f,
+                                                               false, 0.0f, 2);
         const bool castOk = cast.pitch < -0.02f && channel.pitch > 0.02f;
-        ch.check(idleOk && rollOk && jumpOk && hurtOk && deadOk && castOk,
-                 "C1: procedural player poses distinct (roll spin 360, jump stretch, hurt lean, death fall, cast tilt)",
-                 fmtv("idle=%d roll=%d jump=%d hurt=%d dead=%d cast=%d", idleOk ? 1 : 0, rollOk ? 1 : 0,
+        ch.check(idleOk && noRollSpin && jumpOk && hurtOk && deadOk && castOk,
+                 "C1: procedural player poses distinct (jump stretch, hurt lean, death fall, cast tilt; no roll spin)",
+                 fmtv("idle=%d spin=%d jump=%d hurt=%d dead=%d cast=%d", idleOk ? 1 : 0, noRollSpin ? 1 : 0,
                       jumpOk ? 1 : 0, hurtOk ? 1 : 0, deadOk ? 1 : 0, castOk ? 1 : 0));
+    }
+
+    // ---- 冲刺：9.0 m/s 与场地减速叠加；Idle / Walk / Run 动画选择与播放速率 ----
+    {
+        const float base = 6.0f, sprintSpd = 9.0f;
+        const float normal = playerStepSpeedOverride(base, sprintSpd, false, 1.0f);
+        const float sprintOv = playerStepSpeedOverride(base, sprintSpd, true, 1.0f);
+        const float sprintMul = playerStepSpeedOverride(base, sprintSpd, true, 0.5f);
+        const float slowOnly = playerStepSpeedOverride(base, sprintSpd, false, 0.5f);
+        const bool speedOk = normal == 0.0f && std::fabs(sprintOv - 9.0f) < 1.0e-5f &&
+                             std::fabs(sprintMul - 4.5f) < 1.0e-5f && std::fabs(slowOnly - 3.0f) < 1.0e-5f;
+        const bool clipOk = std::string(playerMoveClipName(false, 0.0f)) == "Idle" &&
+                            std::string(playerMoveClipName(false, 6.0f)) == "Walk" &&
+                            std::string(playerMoveClipName(true, 9.0f)) == "Run";
+        const bool rateOk = std::fabs(playerAnimRate(6.0f, false, base, sprintSpd) - 1.0f) < 1.0e-5f &&
+                            std::fabs(playerAnimRate(9.0f, true, base, sprintSpd) - 1.0f) < 1.0e-5f &&
+                            std::fabs(playerAnimRate(4.5f, true, base, sprintSpd) - 0.5f) < 1.0e-5f;
+        ch.check(speedOk && clipOk && rateOk,
+                 "sprint: 9.0 m/s with surface slow stacking; Idle/Walk/Run selection and animation rate",
+                 fmtv("speed=%d clip=%d rate=%d", speedOk ? 1 : 0, clipOk ? 1 : 0, rateOk ? 1 : 0));
     }
 
     // ---- C2: 移动加减速与朝向角速度 ----
@@ -5144,7 +5159,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool enemyOk = kd && md && sd && ad && kd->hp == 3.0f &&
                              std::fabs(kd->ai.attackWindup - 0.7f) < 1.0e-5f &&
                              std::fabs(kd->ai.detectRadius - 12.0f) < 1.0e-5f &&
-                             std::fabs(pd.rollCooldown - 0.8f) < 1.0e-5f &&
+                             std::fabs(pd.sprintSpeed - 9.0f) < 1.0e-5f &&
                              std::fabs(pd.moveSpeed - 6.0f) < 1.0e-5f &&
                              md->hp == 20.0f && sd->hp == 20.0f && ad->hp == 20.0f &&
                              std::fabs(md->boss.rootExposureNeeded - 2.0f) < 1.0e-5f &&
@@ -5188,7 +5203,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                               ttkSane(kniW) && ttkSane(kniWa) && ttkSane(kniF) &&
                               capW > capWa && kniW > kniWa;
         ch.check(dpsOk && valuesOk && enemyOk && actualOk,
-                 "B6: G1 basic values (wind 0.5/0.5, water 1/0.6, fire 1/0.8), roll cd 0.8, all TTK <35s and wind pure-damage TTK > water",
+                 "B6: G1 basic values (wind 0.5/0.5, water 1/0.6, fire 1/0.8), sprint 9.0, all TTK <35s and wind pure-damage TTK > water",
                  fmtv("dps=%.2f/%.2f/%.2f cap=%.2f/%.2f/%.2f kni=%.2f/%.2f/%.2f ok=%d",
                       static_cast<double>(windDps), static_cast<double>(waterDps), static_cast<double>(fireDps),
                       static_cast<double>(capW), static_cast<double>(capWa), static_cast<double>(capF),
@@ -7581,6 +7596,110 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                       lowRailHit.nodeName.c_str(), overRailHit.nodeName.c_str()));
     }
 
+    // ---- 室内相机：可见结构遮挡（BVH）联合 COL / 动态 COL_PART 的球体避障回归 ----
+    {
+        auto addQuad = [](ColMesh& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d) {
+            m.tris = {a, b, c, a, c, d};
+        };
+        // 1) 只有渲染墙（无 COL 代理）时也必须能挡住相机：肩部球体收窄、吊臂不越过安全距离。
+        ColMesh visualWall;
+        visualWall.nodeName = "VIS_Wall";
+        visualWall.assetId = "test";
+        visualWall.sceneGroup = 1;
+        addQuad(visualWall, {0.8f, -3.0f, 0.0f}, {0.8f, 3.0f, 0.0f}, {0.8f, 3.0f, 3.0f}, {0.8f, -3.0f, 3.0f});
+        CameraCollision camWall;
+        camWall.build({visualWall}, 1);
+        CollisionWorld emptyCol;
+        CameraProbe probeWall;
+        probeWall.col = &emptyCol;
+        probeWall.visual = &camWall;
+        const glm::vec3 wallHead(0.0f, 0.0f, 1.35f);
+        const glm::vec3 wallRight(1.0f, 0.0f, 0.0f);
+        const float shoulder = cameraShoulderBeforeHit(probeWall, wallHead, wallRight, 0.65f, 0.40f);
+        const glm::vec3 wallTarget = wallHead + wallRight * shoulder;
+        const bool shoulderClear = shoulder > 0.28f && shoulder < 0.45f &&
+                                   !camWall.overlapSphere(wallTarget, 0.38f);
+        const float boom = cameraSphereDistance(probeWall, wallTarget, wallRight, 4.6f, 0.38f);
+        const glm::vec3 wallEye = wallTarget + wallRight * std::max(boom, 0.03f);
+        const bool boomClear = boom < 0.06f && !camWall.overlapSphere(wallEye, 0.25f);
+        const float shoulderAtWall =
+            cameraShoulderBeforeHit(probeWall, glm::vec3(0.4f, 0.0f, 1.35f), wallRight, 0.65f, 0.40f);
+        const bool wallHugOk = shoulderAtWall <= 0.01f;
+
+        // 2) 天花板 / 屋顶遮挡：仰视时吊臂在屋顶前缩短，视点不穿出屋顶。
+        ColMesh roof;
+        roof.nodeName = "VIS_Roof";
+        roof.assetId = "test";
+        roof.sceneGroup = 1;
+        addQuad(roof, {-3.0f, -3.0f, 2.5f}, {3.0f, -3.0f, 2.5f}, {3.0f, 3.0f, 2.5f}, {-3.0f, 3.0f, 2.5f});
+        CameraCollision camRoof;
+        camRoof.build({roof}, 1);
+        CameraProbe probeRoof;
+        probeRoof.col = &emptyCol;
+        probeRoof.visual = &camRoof;
+        const glm::vec3 roofHead(0.0f, 0.0f, 1.35f);
+        const glm::vec3 upDir(0.0f, std::cos(0.9f), std::sin(0.9f));
+        const float roofBoom = cameraSphereDistance(probeRoof, roofHead, upDir, 4.6f, 0.38f);
+        const glm::vec3 roofEye = roofHead + upDir * std::max(roofBoom, 0.03f);
+        const bool roofClear = roofBoom < 1.6f && roofEye.z < 2.5f - 0.35f &&
+                               !camRoof.overlapSphere(roofEye, 0.30f);
+
+        // 3) 6 个室内场景：检查点 / 出入口点位 × 12 水平角 × 4 俯仰角采样。
+        const char* indoorIds[] = {"scene_windmill", "scene_watermill", "scene_beacon",
+                                   "scene_wind_outpost", "scene_tide_fort", "scene_cinder_ridge"};
+        int samples = 0;
+        int blockedSamples = 0;
+        int badSamples = 0;
+        for (const char* id : indoorIds) {
+            const SceneDef* def = world.findScene(id);
+            auto it = scans.find(id);
+            if (!def || it == scans.end() || it->second.cameraMeshes.empty() ||
+                it->second.cameraMeshes.front().sceneGroup != def->sceneGroup) {
+                ++badSamples;
+                continue;
+            }
+            CollisionWorld colW;
+            colW.build(it->second.colMeshes, def->sceneGroup);
+            CameraCollision camW;
+            camW.build(it->second.cameraMeshes, def->sceneGroup);
+            CameraProbe probe;
+            probe.col = &colW;
+            probe.visual = &camW;
+            for (const GlbAnchorInfo& a : it->second.anchors) {
+                if (a.name.find("checkpoint") == std::string::npos &&
+                    a.name.find("entry") == std::string::npos &&
+                    a.name.find("exit_trigger") == std::string::npos)
+                    continue;
+                const glm::vec3 head = a.world + glm::vec3(0.0f, 0.0f, 1.35f);
+                // 玩家胶囊半径 0.4m 会把角色推离墙体：锚点本身嵌在几何体内（如门口触发区）不属于可站立点位。
+                if (cameraProbeOverlapSphere(probe, head, 0.35f)) continue;
+                for (int yi = 0; yi < 12; ++yi) {
+                    const float yaw = glm::two_pi<float>() * static_cast<float>(yi) / 12.0f;
+                    const glm::vec3 right2(-std::sin(yaw), std::cos(yaw), 0.0f);
+                    const float sh = cameraShoulderBeforeHit(probe, head, right2, 0.65f, 0.40f);
+                    const glm::vec3 tgt = head + right2 * sh;
+                    if (cameraProbeOverlapSphere(probe, tgt, 0.25f)) ++badSamples;
+                    const float pitches[] = {-0.6f, -0.1f, 0.25f, 0.9f};
+                    for (float pitch : pitches) {
+                        const glm::vec3 dirv(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw),
+                                             std::sin(pitch));
+                        const float d = cameraSphereDistance(probe, tgt, dirv, 4.6f, 0.38f);
+                        const glm::vec3 eye = tgt + dirv * std::max(d, 0.03f);
+                        ++samples;
+                        if (d < 4.5f) ++blockedSamples;
+                        if (camW.overlapSphere(eye, 0.25f) || colW.overlapSphere(eye, 0.25f)) ++badSamples;
+                    }
+                }
+            }
+        }
+        ch.check(shoulderClear && boomClear && wallHugOk && roofClear && samples > 1000 &&
+                     blockedSamples > 0 && badSamples == 0,
+                 "camera: indoor visible-structure occlusion (walls/roof) + COL sphere sweep keeps eye clear (6 scenes sweep)",
+                 fmtv("sh=%d boom=%d hug=%d roof=%d samples=%d blocked=%d bad=%d", shoulderClear ? 1 : 0,
+                      boomClear ? 1 : 0, wallHugOk ? 1 : 0, roofClear ? 1 : 0, samples, blockedSamples,
+                      badSamples));
+    }
+
     // real S1 COL: concatenated triangle count + spawn floor
     {
         const GlbStaticInfo& s1 = scans.at("scene_windmill");
@@ -8549,18 +8668,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
     {
         const PlayerDef& pd = combatData.player();
         const bool playerValuesOk =
-            std::fabs(pd.moveSpeed - 6.0f) < 1.0e-5f && std::fabs(pd.rollCooldown - 0.8f) < 1.0e-5f &&
-            pd.maxHpHalf == 10 && std::fabs(pd.hurtInvulnerable - 1.0f) < 1.0e-5f &&
-            std::fabs(pd.rollDistance - 4.0f) < 1.0e-5f && std::fabs(pd.rollDuration - 0.4f) < 1.0e-5f &&
-            std::fabs(pd.rollInvulnerable - 0.4f) < 1.0e-5f;
+            std::fabs(pd.moveSpeed - 6.0f) < 1.0e-5f && std::fabs(pd.sprintSpeed - 9.0f) < 1.0e-5f &&
+            pd.maxHpHalf == 10 && std::fabs(pd.hurtInvulnerable - 1.0f) < 1.0e-5f;
         std::ifstream playerRawIn(dataDir / "player.json");
         std::ostringstream playerRawSs;
         playerRawSs << playerRawIn.rdbuf();
         const std::string playerRaw = playerRawSs.str();
         const bool meleeRemovedFromJson =
             !playerRaw.empty() && playerRaw.find("\"melee\"") == std::string::npos;
+        const bool rollRemovedFromJson =
+            !playerRaw.empty() && playerRaw.find("\"roll\"") == std::string::npos;
 
-        // 负向数据校验：moveSpeed <= 0 / roll.cooldown <= 0 / maxHpHalf 奇数 / 缺失 moveSpeed 必须拒绝。
+        // 负向数据校验：moveSpeed <= 0 / sprint.speed <= moveSpeed 或缺失 / maxHpHalf 奇数 / 缺失 moveSpeed 必须拒绝。
         const std::filesystem::path p1Dir = std::filesystem::temp_directory_path() /
                                             "threetower_p1_selftest";
         std::error_code p1ec;
@@ -8581,16 +8700,19 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             return !bad.load(p1Dir, magic, berr) && !berr.empty();
         };
         const bool badMoveSpeedRejected = badPlayerJson("\"moveSpeed\": 6.0", "\"moveSpeed\": 0.0");
-        const bool badRollCdRejected = badPlayerJson("\"cooldown\": 0.8", "\"cooldown\": -0.5");
+        const bool badSprintSpeedRejected = badPlayerJson("\"speed\": 9.0", "\"speed\": -1.0");
+        const bool slowSprintRejected = badPlayerJson("\"speed\": 9.0", "\"speed\": 6.0");
         const bool badHalfHpRejected = badPlayerJson("\"maxHpHalf\": 10", "\"maxHpHalf\": 9");
         const bool missingMoveSpeedRejected = badPlayerJson("\"moveSpeed\": 6.0,", "");
         std::filesystem::remove_all(p1Dir, p1ec);
-        ch.check(playerValuesOk && meleeRemovedFromJson && badMoveSpeedRejected && badRollCdRejected &&
-                     badHalfHpRejected && missingMoveSpeedRejected,
-                 "P1/G1: player.json removes melee and validates moveSpeed=6, rollCooldown=0.8, maxHpHalf=10 and bad values",
-                 fmtv("vals=%d noMelee=%d ms=%d rcd=%d half=%d miss=%d", playerValuesOk ? 1 : 0,
-                      meleeRemovedFromJson ? 1 : 0, badMoveSpeedRejected ? 1 : 0, badRollCdRejected ? 1 : 0,
-                      badHalfHpRejected ? 1 : 0, missingMoveSpeedRejected ? 1 : 0));
+        ch.check(playerValuesOk && meleeRemovedFromJson && rollRemovedFromJson && badMoveSpeedRejected &&
+                     badSprintSpeedRejected && slowSprintRejected && badHalfHpRejected &&
+                     missingMoveSpeedRejected,
+                 "P1/G1: player.json removes melee/roll, validates moveSpeed=6, sprint.speed=9 (> moveSpeed), maxHpHalf=10 and bad values",
+                 fmtv("vals=%d noMelee=%d noRoll=%d ms=%d sp=%d slow=%d half=%d miss=%d", playerValuesOk ? 1 : 0,
+                      meleeRemovedFromJson ? 1 : 0, rollRemovedFromJson ? 1 : 0, badMoveSpeedRejected ? 1 : 0,
+                      badSprintSpeedRejected ? 1 : 0, slowSprintRejected ? 1 : 0, badHalfHpRejected ? 1 : 0,
+                      missingMoveSpeedRejected ? 1 : 0));
 
         auto makeBase = []() {
             CombatTickInput b;
@@ -11148,7 +11270,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 kraw[static_cast<size_t>(Action::LockOn)] &&
                                 kraw[static_cast<size_t>(Action::Jump)] &&
                                 !kraw[static_cast<size_t>(Action::Interact)] &&
-                                !kraw[static_cast<size_t>(Action::Roll)];
+                                !kraw[static_cast<size_t>(Action::Sprint)];
         ch.check(padMap && padActions,
                  "G8/input: gamepad axes/buttons merge into Action raw (LT/RT/R3/A/LB + deadzone)",
                  fmtv("map=%d actions=%d moveY=%.2f", padMap ? 1 : 0, padActions ? 1 : 0,

@@ -56,7 +56,7 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 | `debug` | `op` 与参数 | 显式调试捷径（§4），响应 `result` 带 `debug: true` |
 | `quit` | 无 | 返回 `{"bye":true}` 后进程以 0 退出 |
 
-`step.actions` 可用动作名（小写）：`jump, roll, interact, basic_magic, charged_magic, magic`（`magic` 为 `charged_magic` 别名）、`wheel, wheel_slot_1..4, pause, debug_hud, help`。玩家近战已按玩法设计移除，`melee` 不再是合法动作。`debug_orbs` 不开放给普通 `step`，仅通过 `debug` 命令组使用。
+`step.actions` 可用动作名（小写）：`jump, sprint, interact, basic_magic, charged_magic, magic`（`magic` 为 `charged_magic` 别名）、`wheel, wheel_slot_1..4, pause, debug_hud, help, lock_on`。冲刺 `sprint` 为按住语义（配合 `move` 轴加速奔跑，无无敌帧）；玩家近战已按玩法设计移除，`melee` 不再是合法动作；原 `roll` 已随翻滚移除。`debug_orbs` 不开放给普通 `step`，仅通过 `debug` 命令组使用。
 
 ### 2.2 目标引用（`target` / `waypoints`）
 
@@ -80,7 +80,7 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 |---|---|
 | 会话 | `frame`、`sim_time`、`play_time`、`mode`、`paused`、`fade_active/alpha`、`death_sequence_active`、`wheel_open`、`world_frozen`、`last_toast`、`toast_remaining`、`save_notice` |
 | `scene` | `id / name / kind / group` |
-| `player` | `pos / yaw / speed / grounded / hp_half / max_hp_half / dead / move_locked / element / cooldown / cooldown_total / rolling / invulnerable / death_count`；`cast {phase, charge_time, channel_time}`、`orbs {wind,water,fire}`、`camera {yaw,pitch,dist,effective_dist}` |
+| `player` | `pos / yaw / speed / grounded / hp_half / max_hp_half / dead / move_locked / element / cooldown / cooldown_total / sprinting / invulnerable / death_count`；`cast {phase, charge_time, channel_time}`、`orbs {wind,water,fire}`、`camera {yaw,pitch,dist,effective_dist}` |
 | `progress` | `flags[] / solved_puzzles[] / orbs[] / defeated_captains[] / diaries[] / tide_level / checkpoint / clean[3] / seal_broken[3] / corrupt[3]` |
 | 提示 | `objective`、`prompt`、`hint_queue_len` |
 | 模态 | `story {active,name,line,line_count,skippable}`、`dialogue {open,id,reply_option,option_count}`、`diary {open,key}`、`cinematic {active,id,skippable}`、`ending_summary {active,time,play_time,death_count,diary_count,diary_total}` |
@@ -159,7 +159,7 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 
 > 本节只追加说明；前 8 节的协议结构不变。
 
-- **动作名**：`step.actions` 现支持 `jump / roll / interact / basic_magic / charged_magic / wheel / wheel_slot_1..4 / pause / debug_hud / help / lock_on`（`magic` 作为 `charged_magic` 别名保留；玩家近战已移除，`melee` 不再存在）。`basic_magic`＝左键基础魔法，`charged_magic`＝右键按住满 1.2s 后持续喷射（松手结束进 3s 冷却）。
+- **动作名**：`step.actions` 现支持 `jump / sprint / interact / basic_magic / charged_magic / wheel / wheel_slot_1..4 / pause / debug_hud / help / lock_on`（`magic` 作为 `charged_magic` 别名保留；`roll` 已随翻滚移除，`melee` 不再存在）。`basic_magic`＝左键基础魔法，`charged_magic`＝右键按住满 1.2s 后持续喷射（松手结束进 3s 冷却）；`sprint`＝按住 Shift 冲刺（9.0 m/s，无无敌帧，观测字段 `player.sprinting`）。
 - **`observe` 新增字段**：
   - `player.lock_active / lock_target / lock_distance / gamepad`（Q 锁定状态、锁定目标 id 与距离、手柄是否连接）。
   - `progress.chests / heart_shards`（已开宝箱集合与心之碎片累计）、`progress.causal_links`（当前因果光线：`{puzzle, from[3], to[3]}` 世界坐标）。

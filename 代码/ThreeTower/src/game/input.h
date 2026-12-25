@@ -40,7 +40,7 @@ struct MoveGate {
 
 enum class Action : unsigned char {
     Jump = 0,      // Space
-    Roll,          // Left Shift
+    Sprint,        // Left Shift（按住冲刺）
     Interact,      // E
     BasicMagic,    // Mouse left button：基础魔法（按下/按住连发，受冷却限制）
     ChargedMagic,  // Mouse right button：按住蓄力 1.2s 后持续强化喷射，松开结束并进入冷却
@@ -64,7 +64,7 @@ inline constexpr std::size_t kActionCount = static_cast<std::size_t>(Action::Cou
 inline void applyGamepadToRaw(std::array<bool, kActionCount>& raw, const PadMappedInput& pad)
 {
     raw[static_cast<std::size_t>(Action::Jump)] = raw[static_cast<std::size_t>(Action::Jump)] || pad.jumpHeld;
-    raw[static_cast<std::size_t>(Action::Roll)] = raw[static_cast<std::size_t>(Action::Roll)] || pad.rollHeld;
+    raw[static_cast<std::size_t>(Action::Sprint)] = raw[static_cast<std::size_t>(Action::Sprint)] || pad.sprintHeld;
     raw[static_cast<std::size_t>(Action::Interact)] = raw[static_cast<std::size_t>(Action::Interact)] || pad.interactHeld;
     raw[static_cast<std::size_t>(Action::Help)] = raw[static_cast<std::size_t>(Action::Help)] || pad.helpHeld;
     raw[static_cast<std::size_t>(Action::BasicMagic)] = raw[static_cast<std::size_t>(Action::BasicMagic)] || pad.basicMagicHeld;

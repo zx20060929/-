@@ -264,6 +264,8 @@ struct Scene {
     std::vector<DrawItem> items;
     std::vector<Anchor> anchors;            // static glb anchors (fixed world positions)
     std::vector<game::ColMesh> colMeshes;   // COL_* collision proxies (world space)
+    // 室内相机遮挡几何：静态不透明可见结构（墙 / 地板 / 屋顶 / 楼梯等，排除覆盖层 / 道具 / 部件 / 透明件）
+    std::vector<game::ColMesh> cameraMeshes;
     std::vector<std::string> overlayNodes;  // unique OVERLAY_* node names (static glb assets)
     std::unordered_map<std::string, int> overlayNodeIndex;
     std::vector<AssetSummary> assets;

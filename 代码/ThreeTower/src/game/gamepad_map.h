@@ -1,5 +1,5 @@
 // 手柄纯映射逻辑（GLFW 标准 gamepad 布局 GLFWgamepadstate 的纯数据副本，便于无硬件自检）：
-// 左摇杆移动、右摇杆视角、A 跳跃、B 翻滚、X 互动、Y 提示、Start 暂停、LB/RB/十字切元素、
+// 左摇杆移动、右摇杆视角、A 跳跃、B 冲刺、X 互动、Y 提示、Start 暂停、LB/RB/十字切元素、
 // RT 基础魔法、LT 蓄力强化、右摇杆按下(Q 等价)锁定。
 #pragma once
 
@@ -34,11 +34,11 @@ struct PadMappedInput {
     float lookDeltaX = 0.0f;     // 本帧鼠标等效横向位移
     float lookDeltaY = 0.0f;
     // 按下保持态：
-    bool jumpHeld = false, rollHeld = false, interactHeld = false, helpHeld = false, pauseHeld = false;
+    bool jumpHeld = false, sprintHeld = false, interactHeld = false, helpHeld = false, pauseHeld = false;
     bool lockHeld = false, basicMagicHeld = false, chargedMagicHeld = false;
     bool cycleLeftHeld = false, cycleRightHeld = false;
     // 按下边沿（相对上一次 PadMappedInput 由 diff 计算）：
-    bool jumpPressed = false, rollPressed = false, interactPressed = false, helpPressed = false, pausePressed = false;
+    bool jumpPressed = false, sprintPressed = false, interactPressed = false, helpPressed = false, pausePressed = false;
     bool lockPressed = false, basicMagicPressed = false, chargedMagicPressed = false;
     bool cycleLeftPressed = false, cycleRightPressed = false;
 };
@@ -77,7 +77,7 @@ inline PadMappedInput mapGamepadInput(const PadRawState& raw, float dt, float lo
     out.lookDeltaY = ry * lookSensitivityPxPerSec * dt;
 
     out.jumpHeld = raw.buttons[0] != 0;          // GLFW_GAMEPAD_BUTTON_A = 0
-    out.rollHeld = raw.buttons[1] != 0;          // B = 1
+    out.sprintHeld = raw.buttons[1] != 0;        // B = 1（按住冲刺）
     out.interactHeld = raw.buttons[2] != 0;      // X = 2
     out.helpHeld = raw.buttons[3] != 0;          // Y = 3
     out.cycleLeftHeld = raw.buttons[4] != 0;     // LB = 4
@@ -99,7 +99,7 @@ inline PadMappedInput withGamepadEdges(const PadMappedInput& cur, const PadMappe
 {
     PadMappedInput out = cur;
     out.jumpPressed = cur.jumpHeld && !prev.jumpHeld;
-    out.rollPressed = cur.rollHeld && !prev.rollHeld;
+    out.sprintPressed = cur.sprintHeld && !prev.sprintHeld;
     out.interactPressed = cur.interactHeld && !prev.interactHeld;
     out.helpPressed = cur.helpHeld && !prev.helpHeld;
     out.pausePressed = cur.pauseHeld && !prev.pauseHeld;

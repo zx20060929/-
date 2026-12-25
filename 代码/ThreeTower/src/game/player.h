@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 
 #include <string>
+#include <algorithm>
 
 namespace game {
 
@@ -48,20 +49,44 @@ struct PlayerState {
     float airTime = 0.0f;
 };
 
-// C1：程序化主角姿态（主角只有 Idle/Walk/Run 三个 clip，翻滚/跳跃/受击/死亡/施法用附加变换表现）。
+// C1：程序化主角姿态（主角只有 Idle/Walk/Run 三个 clip，跳跃/受击/死亡/施法用附加变换表现）。
 struct PlayerPoseDelta {
     float pitch = 0.0f;        // 绕本地右轴（前后倾 / 倒地），弧度
-    float roll = 0.0f;         // 绕本地前向轴（翻滚），弧度
+    float roll = 0.0f;         // 绕本地前向轴的附加滚转（保持 0；翻滚动作已移除）
     glm::vec3 scale{1.0f};     // 局部缩放（起跳拉伸 / 落地压缩）
     glm::vec3 offset{0.0f};    // 世界偏移（米）
 };
 
 // 纯逻辑姿态计算（会话写入 SkinnedInstance 附加变换，自检可断言各状态姿态不同）。
-// rollTime/rollDuration: 翻滚剩余与总时长；landSquash: 落地压缩剩余 0..1；
-// hurtFlash/hurtFlashDuration: 受击闪白剩余/总时长；dead/deadTime: 死亡与已死亡时长；castPhase: 0/1/2。
-PlayerPoseDelta computePlayerPoseDelta(float rollTime, float rollDuration, bool grounded, float airTime,
-                                       float velZ, float landSquash, float hurtFlash,
-                                       float hurtFlashDuration, bool dead, float deadTime, int castPhase);
+// landSquash: 落地压缩剩余 0..1；hurtFlash/hurtFlashDuration: 受击闪白剩余/总时长；
+// dead/deadTime: 死亡与已死亡时长；castPhase: 0/1/2。
+PlayerPoseDelta computePlayerPoseDelta(bool grounded, float airTime, float velZ, float landSquash,
+                                       float hurtFlash, float hurtFlashDuration, bool dead, float deadTime,
+                                       int castPhase);
+
+// 会话移速决策：按住 Shift 冲刺 = sprintSpeed，普通移动用控制器自身 moveSpeed；<=0 表示使用 moveSpeed。
+// 泥池 / 水洼减速倍率（surfaceMul < 1）对两者按乘法叠加。
+inline float playerStepSpeedOverride(float baseMoveSpeed, float sprintSpeed, bool sprinting, float surfaceMul)
+{
+    const float mul = surfaceMul < 0.999f ? surfaceMul : 1.0f;
+    if (sprinting) return sprintSpeed * mul;
+    if (mul < 0.999f) return baseMoveSpeed * mul;
+    return 0.0f;
+}
+
+// 主角移动动画选择：静止 Idle / 普通移动 Walk / 冲刺 Run。
+inline const char* playerMoveClipName(bool sprinting, float speed)
+{
+    if (speed <= 0.1f) return "Idle";
+    return sprinting ? "Run" : "Walk";
+}
+
+// 主角动画播放速率：按实际移速 / 当前模式参考速度缩放。
+inline float playerAnimRate(float speed, bool sprinting, float moveSpeed, float sprintSpeed)
+{
+    const float ref = std::max(0.5f, sprinting ? sprintSpeed : moveSpeed);
+    return std::clamp(speed / ref, 0.35f, 1.35f);
+}
 
 class PlayerController {
 public:

@@ -26,9 +26,9 @@ float turnTowardYaw(float cur, float target, float maxStep)
 
 } // namespace
 
-PlayerPoseDelta computePlayerPoseDelta(float rollTime, float rollDuration, bool grounded, float airTime,
-                                       float velZ, float landSquash, float hurtFlash,
-                                       float hurtFlashDuration, bool dead, float deadTime, int castPhase)
+PlayerPoseDelta computePlayerPoseDelta(bool grounded, float airTime, float velZ, float landSquash,
+                                       float hurtFlash, float hurtFlashDuration, bool dead, float deadTime,
+                                       int castPhase)
 {
     PlayerPoseDelta p;
     const float kPi = 3.14159265358979323846f;
@@ -40,12 +40,6 @@ PlayerPoseDelta computePlayerPoseDelta(float rollTime, float rollDuration, bool 
         p.offset.z = -0.12f * s;
         p.scale = glm::vec3(1.0f, 1.0f, 1.0f - 0.04f * s);
         return p;
-    }
-    // 翻滚：绕前向轴 360°，压低 0.25m。
-    if (rollTime > 0.0f && rollDuration > 1.0e-4f) {
-        const float prog = std::clamp(1.0f - rollTime / rollDuration, 0.0f, 1.0f);
-        p.roll = prog * 2.0f * kPi;
-        p.offset.z = -0.25f * std::sin(prog * kPi);
     }
     // 跳跃 / 空中：起跳拉伸，下落轻微拉伸。
     if (!grounded) {

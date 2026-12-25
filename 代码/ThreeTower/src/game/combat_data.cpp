@@ -567,20 +567,19 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
         error = "player.json: 'maxHpHalf' must be a positive even integer";
         return false;
     }
-    const json::Value* roll = playerRoot.find("roll");
-    if (!roll || !roll->isObject()) {
-        error = "player.json: missing 'roll' object";
-        return false;
-    }
-    const std::string rctx = "player.json.roll";
-    if (!readPositive(*roll, "distance", player_.rollDistance, true, error, rctx) ||
-        !readPositive(*roll, "duration", player_.rollDuration, true, error, rctx) ||
-        !readPositive(*roll, "invulnerable", player_.rollInvulnerable, true, error, rctx) ||
-        !readPositive(*roll, "cooldown", player_.rollCooldown, true, error, rctx)) {
-        return false;
-    }
     if (!readPositive(playerRoot, "moveSpeed", player_.moveSpeed, true, error, pctx) ||
         !readPositive(playerRoot, "hurtInvulnerable", player_.hurtInvulnerable, true, error, pctx)) {
+        return false;
+    }
+    const json::Value* sprint = playerRoot.find("sprint");
+    if (!sprint || !sprint->isObject()) {
+        error = "player.json: missing 'sprint' object";
+        return false;
+    }
+    const std::string sctx = "player.json.sprint";
+    if (!readPositive(*sprint, "speed", player_.sprintSpeed, true, error, sctx)) return false;
+    if (!(player_.sprintSpeed > player_.moveSpeed)) {
+        error = "player.json: 'sprint.speed' must be greater than 'moveSpeed'";
         return false;
     }
     const json::Value* knockback = playerRoot.find("knockback");

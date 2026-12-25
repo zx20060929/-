@@ -1533,6 +1533,15 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
             }
         }
 
+        // 室内相机遮挡：静态不透明可见结构（墙 / 地板 / 屋顶 / 楼梯等）用世界空间三角形另存一份。
+        const bool cameraOccluderNode = group != 0 && !isOverlay && !isPart && !isSeal && !isProp;
+        game::ColMesh cameraMesh;
+        if (cameraOccluderNode) {
+            cameraMesh.nodeName = name;
+            cameraMesh.assetId = assetId;
+            cameraMesh.sceneGroup = group;
+            cameraMesh.pivot = pivot;
+        }
         for (cgltf_size pi = 0; pi < node->mesh->primitives_count; ++pi) {
             const cgltf_primitive* prim = &node->mesh->primitives[pi];
 
@@ -1571,12 +1580,29 @@ bool SceneRenderer::loadGlb(Scene& scene, const std::string& assetId, const std:
             if ((kind == Kind::Grass || kind == Kind::Water) && embeddedTex)
                 item.texture = embeddedTex;
 
+            if (cameraOccluderNode && item.alphaMode != AlphaMode::Blend) {
+                const size_t triCount = indices.size() / 3;
+                cameraMesh.tris.reserve(cameraMesh.tris.size() + triCount * 3);
+                for (size_t ti = 0; ti < triCount; ++ti) {
+                    const uint32_t i0 = indices[ti * 3 + 0];
+                    const uint32_t i1 = indices[ti * 3 + 1];
+                    const uint32_t i2 = indices[ti * 3 + 2];
+                    if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
+                    for (uint32_t idx : {i0, i1, i2}) {
+                        const glm::vec4 w = model * glm::vec4(verts[idx].pos, 1.0f);
+                        cameraMesh.tris.push_back(glm::vec3(w));
+                    }
+                }
+            }
+
             buildInterleavedMesh(verts, indices, item, buffers_);
 
             sum.drawItems++;
             sum.tris += (int)(indices.size() / 3);
             scene.items.push_back(std::move(item));
         }
+        if (cameraOccluderNode && !cameraMesh.tris.empty())
+            scene.cameraMeshes.push_back(std::move(cameraMesh));
     }
 
     scene.assetById[assetId] = (int)scene.assets.size();

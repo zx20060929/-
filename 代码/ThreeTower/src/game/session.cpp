@@ -39,9 +39,9 @@ constexpr float kReactionPunchCooldown = 0.12f;   // 连续反应触发最小间
 constexpr float kShoulderOffset = 1.15f;          // 越肩相机：室外目标点向右肩侧偏移（米）
 constexpr float kShoulderOffsetIndoor = 0.65f;    // 室内收窄，避免相机贴墙
 constexpr float kCameraNearMargin = 0.40f;        // 与透视投影 near=0.4 对齐，避免近裁剪面切墙
-constexpr float kCameraProbeRadius = 0.40f;       // 相机防穿墙球半径（米）
-constexpr float kCameraTargetMargin = 0.42f;      // 越肩目标点离墙余量（米）
-constexpr float kCameraMinDistance = 0.10f;       // 最小相机距离，避免 lookAt(eye,target) 重合
+constexpr float kCameraProbeRadius = 0.38f;       // 相机防穿墙球半径（米；略小于角色胶囊半径 0.4）
+constexpr float kCameraTargetMargin = 0.40f;      // 越肩目标点离墙余量（米；与角色胶囊半径一致，贴墙时目标退回头部）
+constexpr float kCameraMinDistance = 0.03f;       // 最小相机距离，避免 lookAt(eye,target) 重合
 constexpr float kCameraPlayerHideDist = 0.85f;    // 镜头贴脸时隐藏角色，避免看到模型内部
 
 glm::vec2 horizontal2(const glm::vec3& a, const glm::vec3& b)
@@ -706,6 +706,8 @@ bool GameSession::applySceneSwitch(const TransitionRequest& request, bool autosa
 
     collision_.clear();
     collision_.build(scene_->colMeshes, activeSceneGroup_, def->openings, def->colPatches);
+    cameraCollision_.clear();
+    if (indoor) cameraCollision_.build(scene_->cameraMeshes, activeSceneGroup_);
     // PT-04：切场景后先锁住移动（直到松开方向键），并记录刚用过的门/出口触发锁存。
     moveGate_.lock();
     disarmDoorId_.clear();
@@ -3779,41 +3781,112 @@ float cameraDistanceBeforeHit(float hitT)
     return std::max(hitT - kCameraNearMargin, hitT * 0.5f);
 }
 
+bool cameraProbeOverlapSphere(const CameraProbe& probe, const glm::vec3& center, float radius)
+{
+    if (probe.col && probe.col->overlapSphere(center, radius)) return true;
+    if (probe.visual && probe.visual->overlapSphere(center, radius)) return true;
+    return false;
+}
+
+bool cameraProbeRaycastHit(const CameraProbe& probe, const glm::vec3& origin, const glm::vec3& dir,
+                           float maxDist, RayHit& out)
+{
+    bool hit = false;
+    float bestT = maxDist;
+    RayHit best;
+    if (probe.col) {
+        RayHit h;
+        if (probe.col->raycastHit(origin, dir, maxDist, h) && h.t < bestT) {
+            bestT = h.t;
+            best = h;
+            hit = true;
+        }
+    }
+    if (probe.visual) {
+        RayHit h;
+        if (probe.visual->raycastHit(origin, dir, maxDist, h) && h.t < bestT) {
+            bestT = h.t;
+            best = h;
+            hit = true;
+        }
+    }
+    if (!hit) return false;
+    out = best;
+    return true;
+}
+
+float cameraSafeSphereDistance(const CameraProbe& probe, const glm::vec3& origin, const glm::vec3& dir,
+                               float maxDist, float radius)
+{
+    if (maxDist <= 0.0f) return 0.0f;
+    const bool hasCol = probe.col && !probe.col->empty();
+    const bool hasVisual = probe.visual && !probe.visual->empty();
+    if (!hasCol && !hasVisual) return maxDist;
+    float hi = maxDist;
+    RayHit hit;
+    if (cameraProbeRaycastHit(probe, origin, dir, maxDist, hit)) hi = std::min(hi, hit.t);
+    if (hi <= 0.0f) return 0.0f;
+    if (!cameraProbeOverlapSphere(probe, origin + dir * hi, radius)) return hi;
+    // 从远到近采样找最远的球体安全点：允许起点与 margin 球重叠（贴墙时目标点退回到墙外一侧）。
+    constexpr int kSteps = 24;
+    for (int i = kSteps - 1; i >= 0; --i) {
+        const float d = hi * static_cast<float>(i) / static_cast<float>(kSteps);
+        if (!cameraProbeOverlapSphere(probe, origin + dir * d, radius)) return d;
+    }
+    return 0.0f;
+}
+
+float cameraShoulderBeforeHit(const CameraProbe& probe, const glm::vec3& head, const glm::vec3& right,
+                              float baseShoulder, float margin)
+{
+    if (baseShoulder <= 0.0f) return 0.0f;
+    return cameraSafeSphereDistance(probe, head, right, baseShoulder, margin);
+}
+
 float cameraShoulderBeforeHit(const CollisionWorld& collision, const glm::vec3& head,
                               const glm::vec3& right, float baseShoulder, float margin)
 {
-    if (collision.empty() || baseShoulder <= 0.0f) return std::max(0.0f, baseShoulder);
-    const float probe = baseShoulder + std::max(0.0f, margin);
-    RayHit hit;
-    if (!collision.segmentHit(head, head + right * probe, hit)) return baseShoulder;
-    return std::clamp(hit.t - margin, 0.0f, baseShoulder);
+    CameraProbe probe;
+    probe.col = &collision;
+    return cameraShoulderBeforeHit(probe, head, right, baseShoulder, margin);
 }
 
-float cameraSphereDistance(const CollisionWorld& collision, const glm::vec3& origin,
-                           const glm::vec3& dir, float maxDist, float radius)
+float cameraSphereDistance(const CameraProbe& probe, const glm::vec3& origin, const glm::vec3& dir,
+                           float maxDist, float radius)
 {
     if (maxDist <= 0.0f) return 0.0f;
-    if (collision.empty()) return maxDist;
+    const bool hasCol = probe.col && !probe.col->empty();
+    const bool hasVisual = probe.visual && !probe.visual->empty();
+    if (!hasCol && !hasVisual) return maxDist;
     if (radius <= 0.0f) {
-        float hitT = 0.0f;
-        return collision.raycast(origin, dir, maxDist, hitT) ? cameraDistanceBeforeHit(hitT) : maxDist;
+        RayHit hit;
+        if (!cameraProbeRaycastHit(probe, origin, dir, maxDist, hit)) return maxDist;
+        return cameraDistanceBeforeHit(hit.t);
     }
-    if (collision.overlapSphere(origin, radius)) return 0.0f;
+    if (cameraProbeOverlapSphere(probe, origin, radius)) return 0.0f;
     RayHit hit;
-    const bool rayHit = collision.raycastHit(origin, dir, maxDist, hit);
-    const bool endBlocked = collision.overlapSphere(origin + dir * maxDist, radius);
+    const bool rayHit = cameraProbeRaycastHit(probe, origin, dir, maxDist, hit);
+    const bool endBlocked = cameraProbeOverlapSphere(probe, origin + dir * maxDist, radius);
     if (!rayHit && !endBlocked) return maxDist;
     float lo = 0.0f;
     float hi = rayHit ? std::min(hit.t, maxDist) : maxDist;
     if (hi <= 0.0f) return 0.0f;
     // 沿相机吊臂二分查找球体可安全到达的最远位置；比单射线多留出半径，
     // 用户贴弧形外墙斜着看时相机也不会让近裁剪面切进墙体。
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < 12; ++i) {
         const float mid = 0.5f * (lo + hi);
-        if (collision.overlapSphere(origin + dir * mid, radius)) hi = mid;
+        if (cameraProbeOverlapSphere(probe, origin + dir * mid, radius)) hi = mid;
         else lo = mid;
     }
     return lo;
+}
+
+float cameraSphereDistance(const CollisionWorld& collision, const glm::vec3& origin,
+                           const glm::vec3& dir, float maxDist, float radius)
+{
+    CameraProbe probe;
+    probe.col = &collision;
+    return cameraSphereDistance(probe, origin, dir, maxDist, radius);
 }
 
 void GameSession::updateCamera(float dt)
@@ -3824,12 +3897,15 @@ void GameSession::updateCamera(float dt)
     // 室外偏移大（弹体/光束与角色在屏幕上拉开距离），室内收窄避免贴墙。
     const glm::vec3 right(-std::sin(camYaw_), std::cos(camYaw_), 0.0f);
     const float baseShoulder = (activeSceneGroup_ == 0) ? kShoulderOffset : kShoulderOffsetIndoor;
+    CameraProbe probe;
+    probe.col = &collision_;
+    probe.visual = (activeSceneGroup_ != 0 && !cameraCollision_.empty()) ? &cameraCollision_ : nullptr;
+    const bool hasProbe = (probe.col && !probe.col->empty()) || (probe.visual && !probe.visual->empty());
     // 室内越肩先探测：烽火塔螺旋梯贴外墙时，右向偏移正好指向墙，
-    // 必须收窄目标点偏移，否则目标点本身会先进入墙体，后续防穿墙射线就失效了。
+    // 必须用球体收窄目标点偏移，否则目标点本身会先进入墙体，后续防穿墙射线就失效了。
     float targetShoulder = baseShoulder;
-    if (!collision_.empty()) {
-        targetShoulder = cameraShoulderBeforeHit(collision_, head, right, baseShoulder,
-                                                 kCameraTargetMargin);
+    if (hasProbe) {
+        targetShoulder = cameraShoulderBeforeHit(probe, head, right, baseShoulder, kCameraTargetMargin);
     }
     const bool justInitialized = !cameraInit_;
     if (justInitialized) {
@@ -3844,17 +3920,14 @@ void GameSession::updateCamera(float dt)
         camTarget_ = goal;
     } else {
         camTarget_ = glm::mix(camTarget_, goal, 1.0f - std::exp(-dt * 12.0f));
-        // 平滑跟随可能短暂扫过墙角：从头部到目标点再夹一次，保证目标点始终在碰撞体外（室内外同理）。
-        if (!collision_.empty()) {
-            RayHit hit;
-            if (collision_.segmentHit(head, camTarget_, hit)) {
-                const glm::vec3 delta = camTarget_ - head;
-                const float len = glm::length(delta);
-                if (len > 1.0e-5f) {
-                    const float safe = std::max(0.0f, hit.t - kCameraTargetMargin);
-                    camTarget_ = head + delta * (safe / len);
-                }
-            }
+    }
+    // 平滑跟随可能短暂扫过墙角：从头部到目标点再做球体安全夹紧，保证目标点球体不进入可见结构 / 碰撞体。
+    if (hasProbe) {
+        const glm::vec3 delta = camTarget_ - head;
+        const float len = glm::length(delta);
+        if (len > 1.0e-5f) {
+            const float safe = cameraSafeSphereDistance(probe, head, delta / len, len, kCameraTargetMargin);
+            camTarget_ = head + delta * std::min(1.0f, safe / len);
         }
     }
 
@@ -3874,17 +3947,17 @@ void GameSession::updateCamera(float dt)
                 break;
             }
         }
-        // 室外除地形外还要用球体扫掠避开风车、水车、堡垒等 COL_* 建筑网格（起点重叠时回收到最小安全距离）。
-        if (!collision_.empty()) {
-            const float d = cameraSphereDistance(collision_, camTarget_, dir, distLimit,
-                                                 kCameraProbeRadius);
+        // 室外除地形外还要用球体扫掠避开风车、水车、堡垒等 COL_* 建筑网格。
+        if (hasProbe) {
+            const float d = cameraSphereDistance(probe, camTarget_, dir, distLimit, kCameraProbeRadius);
             if (d < safeDist) safeDist = d;
         }
-    } else if (!collision_.empty()) {
-        // 室内跟随相机：球体扫掠代替单射线，给 0.4m 近裁剪面留足离墙余量。
-        safeDist = cameraSphereDistance(collision_, camTarget_, dir, distLimit, kCameraProbeRadius);
+    } else if (hasProbe) {
+        // 室内跟随相机：同时扫掠可见结构遮挡（含屋顶 / 楼梯）与 COL_* / 动态 COL_PART_*。
+        safeDist = cameraSphereDistance(probe, camTarget_, dir, distLimit, kCameraProbeRadius);
     }
-    safeDist = std::clamp(safeDist, kCameraMinDistance, std::max(kCameraMinDistance, distLimit));
+    // 不允许把距离抬高到安全距离之外；空间极窄时允许贴近目标点，由下方隐藏角色。
+    safeDist = std::clamp(safeDist, 0.0f, std::max(0.0f, distLimit));
 
     if (justInitialized) {
         camEffDist_ = safeDist;
@@ -3894,13 +3967,15 @@ void GameSession::updateCamera(float dt)
     } else {
         // 离开障碍后缓慢拉回，避免镜头距离突变造成画面弹跳 / 头晕。
         camEffDist_ = glm::mix(camEffDist_, safeDist, 1.0f - std::exp(-dt * 7.0f));
-        camEffDist_ = std::min(camEffDist_, safeDist);
     }
+    camEffDist_ = std::clamp(camEffDist_, 0.0f, std::max(0.0f, distLimit));
     // 狭窄处镜头被墙压到贴脸时隐藏角色，避免看到模型内部和遮挡视野。
     if (scene_ && charSkin_ >= 0 && charSkin_ < static_cast<int>(scene_->skins.size())) {
         scene_->skins[charSkin_].visible =
             titleMenu_ || cinematic_.active() || camEffDist_ >= kCameraPlayerHideDist;
     }
+    // 最终眼睛位置至少偏离目标点一点点，避免 lookAt 退化（0.03m 远小于目标球余量）。
+    if (camEffDist_ < kCameraMinDistance) camEffDist_ = kCameraMinDistance;
     // 每帧更新完相机后统一处理贴镜头敌人遮挡（覆盖标题/叙事/暂停/演出等不走 updateActiveActors 的分支）。
     applyCameraOcclusion();
 }
@@ -3915,13 +3990,11 @@ void GameSession::resetCombatFeedbackState()
     prevCastPhase_ = CastPhase::Idle;
     prevCooldown_ = 0.0f;
     prevHpHalf_ = hpHalf_;
-    prevRolling_ = false;
     prevGrounded_ = true;
     hasQueuedElement_ = false;
     landSquashTimer_ = 0.0f;
     deadTime_ = 0.0f;
     fallSpeed_ = 0.0f;
-    rollDustTimer_ = 0.0f;
     reactionPunchTimer_ = 0.0f;
     reactionPunchStrength_ = 0.0f;
     reactionPunchCooldown_ = 0.0f;
@@ -4182,18 +4255,6 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
         audio_.play(Sfx::PlayerHurt, 0.95f, 1.0f);
         vfx_.addHitstop(0.05f);
     }
-    // 翻滚：起步扬尘 + 风声；翻滚期间每 0.12s 补一次尘土
-    if (pcs.rolling && !prevRolling_) {
-        vfx_.rollDust(player_.state().pos, pcs.rollDir);
-        rollDustTimer_ = 0.0f;
-        audio_.play(Sfx::CastWind, 0.5f, 0.8f);
-    } else if (pcs.rolling) {
-        rollDustTimer_ -= step;
-        if (rollDustTimer_ <= 0.0f) {
-            vfx_.rollDust(player_.state().pos, pcs.rollDir);
-            rollDustTimer_ = 0.12f;
-        }
-    }
     // 落地尘土 + 音效
     const PlayerState& psNow = player_.state();
     if (!prevGrounded_ && psNow.grounded) landSquashTimer_ = 0.12f;   // C1：落地压缩
@@ -4209,7 +4270,6 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
     prevCastPhase_ = pcs.castPhase;
     prevCooldown_ = pcs.cooldown;
     prevHpHalf_ = pcs.hpHalf;
-    prevRolling_ = pcs.rolling;
     prevGrounded_ = psNow.grounded;
 }
 
@@ -4748,12 +4808,10 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
                 PlayerInput in;
                 in.move = move;
                 in.jump = input_.pressed(Action::Jump);
-                if (pcs.rolling) {
-                    in.move = glm::vec2(pcs.rollDir.x, pcs.rollDir.y);
-                    in.speedOverride = pcs.rollSpeed;   // 翻滚 4m / 0.4s = 10 m/s
-                } else if (surfaceSpeedMul_ < 0.999f) {
-                    in.speedOverride = player_.config().moveSpeed * surfaceSpeedMul_; // G2 泥池/水洼减速
-                }
+                // 按住 Shift 冲刺 9.0 m/s；泥池 / 水洼减速倍率对普通 / 冲刺移速按乘法叠加。
+                in.speedOverride = playerStepSpeedOverride(player_.config().moveSpeed,
+                                                           combatData_.player().sprintSpeed, pcs.sprinting,
+                                                           surfaceSpeedMul_);
                 if (glm::length(pcs.knockbackVel) > 1.0e-4f) {
                     in.externalDisplacement = glm::vec2(pcs.knockbackVel.x, pcs.knockbackVel.y) * kStep;
                 }
@@ -4838,9 +4896,9 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
         else deadTime_ = 0.0f;
         if (landSquashTimer_ > 0.0f) landSquashTimer_ = std::max(0.0f, landSquashTimer_ - dt);
     }
-    // C1：程序化姿态（翻滚 / 跳跃拉伸 / 落地压缩 / 受击后仰 / 死亡倒地 / 蓄力通道轻微倾斜）。
+    // C1：程序化姿态（跳跃拉伸 / 落地压缩 / 受击后仰 / 死亡倒地 / 蓄力通道轻微倾斜）。
     const PlayerPoseDelta pose = computePlayerPoseDelta(
-        pcsR.rollTime, combatData_.player().rollDuration, ps.grounded, ps.airTime, ps.vel.z,
+        ps.grounded, ps.airTime, ps.vel.z,
         landSquashTimer_ > 0.0f ? landSquashTimer_ / 0.12f : 0.0f, pcsR.hurtFlash, 0.25f, pcsR.dead,
         deadTime_, static_cast<int>(pcsR.castPhase));
     player.animPitch = pose.pitch;
@@ -4851,9 +4909,12 @@ void GameSession::update(GLFWwindow* window, SceneRenderer& /*renderer*/, float 
     // C1：施法期间角色面向相机瞄准方向（避免倒着跑施法）。
     const bool castingFace = pcsR.castPhase != CastPhase::Idle || combat_.magicGesturePending();
     player.yaw = (castingFace && !pcsR.dead) ? std::atan2(-std::cos(camYaw_), std::sin(camYaw_)) : ps.yaw;
-    // C2：按实际移速缩放 Run 播放速度（避免 Idle/Run 硬切与固定步频的“机器人感”）。
-    player.speed = std::clamp(ps.speed / 6.0f, 0.35f, 1.35f);
-    int wantClip = player.findClip(ps.speed > 0.1f ? "Run" : "Idle");
+    // C2：按实际移速缩放动画播放速度；普通移动 Walk，按住 Shift 冲刺 Run，静止 Idle。
+    const bool sprinting = pcsR.sprinting && !pcsR.dead;
+    player.speed = playerAnimRate(ps.speed, sprinting, combatData_.player().moveSpeed,
+                                  combatData_.player().sprintSpeed);
+    int wantClip = player.findClip(playerMoveClipName(sprinting, ps.speed));
+    if (wantClip < 0) wantClip = player.findClip(ps.speed > 0.1f ? "Run" : "Idle");
     if (wantClip < 0) wantClip = 0;
     if (wantClip != player.curClip) {
         player.curClip = wantClip;
@@ -6098,7 +6159,7 @@ void GameSession::tickSideWaterway(float dt)
 }
 
 // G6：队长 / 守护者扩散环波推进——环带扫过玩家时按脚底离地高度（跳起 >= 0.35m）
-// 或翻滚 / 受击无敌判定为成功躲避，每个环波最多命中一次。
+// 或受击无敌 / 死亡判定为成功躲避（冲刺不再提供无敌），每个环波最多命中一次。
 void GameSession::tickBossRingWaves(float dt)
 {
     if (bossRingWaves_.empty() || !(dt > 0.0f)) return;
@@ -6113,7 +6174,7 @@ void GameSession::tickBossRingWaves(float dt)
     } else {
         groundZ = terrain_.heightAt(ps.pos.x, ps.pos.y);
     }
-    const bool dodging = snap.player.rolling || snap.player.invulnerable > 0.0f || snap.player.dead;
+    const bool dodging = snap.player.invulnerable > 0.0f || snap.player.dead;
     bossRingVfxTimer_ += dt;
     const bool emitRing = bossRingVfxTimer_ >= 0.12f;
     if (emitRing) bossRingVfxTimer_ = 0.0f;
@@ -6712,12 +6773,12 @@ void GameSession::updateContextualHints()
     if (!def) return;
     // 村庄开场：施法提示。
     if (activeSceneGroup_ == 0 && playTime_ > 2.5f) showHint("magic_basic");
-    // 首次遇敌（12m 内有存活敌人）：翻滚提示。
+    // 首次遇敌（12m 内有存活敌人）：冲刺提示。
     for (int i = 0; i < combat_.actors().count(); ++i) {
         if (!combat_.actors().alive(i) || combat_.actors().dormant(i)) continue;
         const float d = glm::length(horizontal2(player_.state().pos, combat_.actors().spawn(i).pos));
         if (d <= 12.0f) {
-            showHint("roll_dodge");
+            showHint("sprint");
             break;
         }
     }

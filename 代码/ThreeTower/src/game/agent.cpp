@@ -331,7 +331,7 @@ bool actionFromName(std::string name, Action& out)
 {
     for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     static const std::pair<const char*, Action> kMap[] = {
-        {"jump", Action::Jump},       {"roll", Action::Roll},         {"interact", Action::Interact},
+        {"jump", Action::Jump},       {"sprint", Action::Sprint},     {"interact", Action::Interact},
         {"basic_magic", Action::BasicMagic}, {"charged_magic", Action::ChargedMagic},
         {"magic", Action::ChargedMagic}, {"wheel", Action::Wheel},
         {"wheel_slot_1", Action::WheelSlot1}, {"wheel_slot_2", Action::WheelSlot2},
@@ -692,7 +692,7 @@ struct PlaytestAgentImpl {
         w.writeKeyString("element", elementStr(pcs.element));
         w.writeKeyNumber("cooldown", pcs.cooldown);
         w.writeKeyNumber("cooldown_total", pcs.cooldownTotal);
-        w.writeKeyBool("rolling", pcs.rolling);
+        w.writeKeyBool("sprinting", pcs.sprinting);
         w.writeKeyNumber("invulnerable", pcs.invulnerable);
         w.writeKeyInt("death_count", s.deathCount_);
         w.name("cast");
@@ -1573,7 +1573,7 @@ struct PlaytestAgentImpl {
         w.writeKeyString("game", "ThreeTower");
         w.name("actions");
         w.beginArray();
-        for (const char* a : {"jump", "roll", "interact", "basic_magic", "charged_magic", "wheel", "wheel_slot_1",
+        for (const char* a : {"jump", "sprint", "interact", "basic_magic", "charged_magic", "wheel", "wheel_slot_1",
                               "wheel_slot_2", "wheel_slot_3", "wheel_slot_4", "pause", "debug_hud", "help",
                               "lock_on"})
             w.valueString(a);

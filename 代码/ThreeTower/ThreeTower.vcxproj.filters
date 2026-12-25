@@ -50,6 +50,9 @@
     <ClCompile Include="src\game\collision.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\camera_collision.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\player.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -140,6 +143,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\game\collision.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\camera_collision.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\game\player.h">

@@ -233,17 +233,12 @@ void CombatRuntime::resetAfterRespawn(const CombatData& data, const MagicData& m
     player_.hpHalf = player_.maxHpHalf;
     player_.dead = false;
     player_.invulnerable = 0.0f;
-    player_.rollTime = 0.0f;
-    player_.rollCooldown = 0.0f;
-    player_.rollDir = glm::vec3(0.0f);
-    player_.rollSpeed = 0.0f;
-    player_.rolling = false;
+    player_.sprinting = false;
     player_.knockbackVel = glm::vec3(0.0f);
     player_.hurtFlash = 0.0f;
     player_.cooldown = 0.0f;
     player_.cooldownTotal = 0.0f;
     hurtInvuln_ = 0.0f;
-    rollInvuln_ = 0.0f;
     knockbackTime_ = 0.0f;
     cancelCasting();
     projectiles_.clear();
@@ -272,10 +267,8 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
     // ---- 1a. 玩家计时递减 ----
     player_.hurtFlash = std::max(0.0f, player_.hurtFlash - dt);
     player_.cooldown = std::max(0.0f, player_.cooldown - dt);
-    player_.rollCooldown = std::max(0.0f, player_.rollCooldown - dt);
     hurtInvuln_ = std::max(0.0f, hurtInvuln_ - dt);
-    rollInvuln_ = std::max(0.0f, rollInvuln_ - dt);
-    if (player_.rollTime > 0.0f) player_.rollTime = std::max(0.0f, player_.rollTime - dt);
+    player_.sprinting = false;
     if (knockbackTime_ > 0.0f) {
         knockbackTime_ = std::max(0.0f, knockbackTime_ - dt);
         if (knockbackTime_ <= 0.0f) {
@@ -286,26 +279,11 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
 
     // ---- 1b. 输入处理（死后不响应）----
     if (!player_.dead) {
-        const PlayerDef& pd = data_->player();
         const InputState* input = in.input;
 
-        // 翻滚（Shift pressed）
-        if (input != nullptr && input->pressed(Action::Roll) && player_.rollCooldown <= 0.0f &&
-            player_.rollTime <= 0.0f) {
-            glm::vec3 dir(0.0f);
-            const float moveLen = glm::length(in.moveDir);
-            if (moveLen > 1.0e-4f) {
-                dir = glm::vec3(in.moveDir.x / moveLen, in.moveDir.y / moveLen, 0.0f);
-            } else {
-                dir = glm::vec3(std::sin(in.playerYaw), -std::cos(in.playerYaw), 0.0f);
-            }
-            player_.rollDir = normalizeOr(dir, glm::vec3(0.0f, -1.0f, 0.0f));
-            player_.rollTime = pd.rollDuration;
-            player_.rollCooldown = pd.rollCooldown;
-            player_.rollSpeed = pd.rollDuration > 1.0e-5f ? pd.rollDistance / pd.rollDuration : 0.0f;
-            player_.rolling = true;
-            rollInvuln_ = std::max(rollInvuln_, pd.rollInvulnerable);
-        }
+        // 冲刺：按住 Shift 且有移动输入（只加速，无无敌帧）。
+        player_.sprinting = input != nullptr && input->held(Action::Sprint) &&
+                            glm::length(in.moveDir) > 1.0e-4f;
 
         // 左键基础魔法：按下或按住均可连发（受 Idle 与冷却限制）。
         if (input != nullptr && input->held(Action::BasicMagic) &&
@@ -368,7 +346,7 @@ bool CombatRuntime::damagePlayer(int half)
 {
     if (player_.dead) return false;
     if (invincible_) return false;   // F1 调试无敌：所有玩家伤害统一在此拦截
-    if (hurtInvuln_ > 0.0f || rollInvuln_ > 0.0f) return false;
+    if (hurtInvuln_ > 0.0f) return false;
     if (half <= 0) return false;
 
     player_.hpHalf = std::max(0, player_.hpHalf - half);
@@ -386,10 +364,8 @@ bool CombatRuntime::damagePlayer(int half)
 void CombatRuntime::onPlayerDied()
 {
     player_.dead = true;
+    player_.sprinting = false;
     cancelCasting();
-    player_.rollTime = 0.0f;
-    player_.rolling = false;
-    rollInvuln_ = 0.0f;
     player_.knockbackVel = glm::vec3(0.0f);
     knockbackTime_ = 0.0f;
 }
@@ -397,8 +373,8 @@ void CombatRuntime::onPlayerDied()
 void CombatRuntime::processContactDamage(const glm::vec3& playerPos, float playerYaw)
 {
     if (player_.dead) return;
-    // 无敌期间（受击 / 翻滚）不扣血也不消耗敌人的接触冷却。
-    if (hurtInvuln_ > 0.0f || rollInvuln_ > 0.0f) return;
+    // 受击无敌期间不扣血也不消耗敌人的接触冷却。
+    if (hurtInvuln_ > 0.0f) return;
 
     const PlayerDef& pd = data_->player();
     const int actorCount = actors_.count();
@@ -1309,8 +1285,7 @@ std::vector<ProjectileImpactEvent> CombatRuntime::drainProjectileImpactEvents()
 
 void CombatRuntime::syncSnapshot()
 {
-    player_.invulnerable = std::max(hurtInvuln_, rollInvuln_);
-    player_.rolling = player_.rollTime > 0.0f;
+    player_.invulnerable = hurtInvuln_;
     snapshot_.player = player_;
     snapshot_.projectiles = projectiles_;
 }

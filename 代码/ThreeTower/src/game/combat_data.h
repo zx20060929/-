@@ -151,11 +151,8 @@ struct EnemyDef {
 
 struct PlayerDef {
     int maxHpHalf = 10;          // 10 = 5 心（必须为正偶数）
-    float moveSpeed = 6.0f;      // 跑速 m/s（玩法设计 §4.1 初始值）
-    float rollDistance = 4.0f;
-    float rollDuration = 0.4f;
-    float rollInvulnerable = 0.4f;
-    float rollCooldown = 0.8f;
+    float moveSpeed = 6.0f;      // 普通移速 m/s
+    float sprintSpeed = 9.0f;    // 按住 Shift 冲刺速度 m/s（必须大于 moveSpeed）
     float hurtInvulnerable = 1.0f;
     float knockbackSpeed = 6.0f;
     float knockbackDuration = 0.2f;

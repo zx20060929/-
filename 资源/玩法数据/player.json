@@ -9,11 +9,8 @@
   },
   "maxHpHalf": 10,
   "moveSpeed": 6.0,
-  "roll": {
-    "distance": 4.0,
-    "duration": 0.4,
-    "invulnerable": 0.4,
-    "cooldown": 0.8
+  "sprint": {
+    "speed": 9.0
   },
   "hurtInvulnerable": 1.0,
   "knockback": {
@@ -21,7 +18,7 @@
     "duration": 0.2
   },
   "notes": [
-    "数值来源：玩法设计 §4.1 初始值——初始 5 心、跑速 6 m/s、翻滚距离 4m / 持续 0.4s / 无敌 0.4s / 冷却 0.8s、受击无敌 1s。",
+    "数值来源：初始 5 心、普通移速 6 m/s、按住 Shift 冲刺 9 m/s、受击无敌 1 s；原翻滚已移除。",
     "施法键位：鼠标左键基础魔法（可按住连发），鼠标右键按住蓄力强化魔法，1/2/3 或鼠标滚轮切换元素。玩家无近战普攻。"
   ]
 }

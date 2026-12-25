@@ -414,7 +414,7 @@ void drawControlsHint(ImDrawList* dl, const HudSnapshot& snap, ImVec2 ds, ImFont
     const float alpha = std::clamp(snap.controlsHintAlpha, 0.0f, 1.0f);
     if (alpha <= 0.01f) return;
     static const char* const kHint =
-        "WASD 移动 · 空格 跳跃 · Shift 翻滚 · 左键基础魔法 · 右键按住蓄力强化魔法（松开结束） · 1/2/3或滚轮切元素 · Tab 轮盘 · E 交互 · Esc 暂停";
+        "WASD 移动 · 空格 跳跃 · Shift 冲刺 · 左键基础魔法 · 右键按住蓄力强化魔法（松开结束） · 1/2/3或滚轮切元素 · Tab 轮盘 · E 交互 · Esc 暂停";
 
     float fontSize = 14.0f;
     ImVec2 size = calcTextSize(font, fontSize, kHint);
@@ -490,7 +490,7 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
         ImGui::BeginChild("##keyhelp", ImVec2(-1.0f, 150.0f), ImGuiChildFlags_Borders);
         ImGui::BulletText("W A S D：移动");
         ImGui::BulletText("空格：跳跃");
-        ImGui::BulletText("Shift：翻滚（带无敌帧）");
+        ImGui::BulletText("Shift：冲刺（按住加速奔跑，跳跃可躲冲击波）");
         ImGui::BulletText("鼠标左键：释放基础元素魔法（可按住连发，受冷却限制）");
         ImGui::BulletText("鼠标右键按住：蓄力 1.2s 后持续喷射强化魔法，松开结束并冷却（需对应宝珠）");
         ImGui::BulletText("1/2/3 或鼠标滚轮切换风/水/火；按 Tab 打开元素轮盘，再按 Tab / 4 / Esc 取消");

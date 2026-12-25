@@ -44,19 +44,36 @@
 #include "game/world.h"
 #include "game/wheel.h"
 #include "scene.h"
+#include "game/camera_collision.h"
 
 struct GLFWwindow;
 
 namespace game {
 
+// 相机查询集合：游戏碰撞 COL_* / 动态 COL_PART_* + 室内可见结构遮挡（室外 visual 为空）。
+struct CameraProbe {
+    const CollisionWorld* col = nullptr;
+    const CameraCollision* visual = nullptr;
+};
+bool cameraProbeOverlapSphere(const CameraProbe& probe, const glm::vec3& center, float radius);
+bool cameraProbeRaycastHit(const CameraProbe& probe, const glm::vec3& origin, const glm::vec3& dir,
+                           float maxDist, RayHit& out);
+
 // Returns a camera distance strictly before a positive indoor ray hit.
 float cameraDistanceBeforeHit(float hitT);
-// 越肩偏移探测：从头部沿右向探测墙体，返回不贴墙的最大偏移（保持 margin 余量）。
+// 越肩偏移探测：从头部沿右向做球体探测，返回不贴墙的最大偏移（保持 margin 余量）。
 float cameraShoulderBeforeHit(const CollisionWorld& collision, const glm::vec3& head,
                               const glm::vec3& right, float baseShoulder, float margin);
+float cameraShoulderBeforeHit(const CameraProbe& probe, const glm::vec3& head, const glm::vec3& right,
+                              float baseShoulder, float margin);
 // 相机球体扫掠：返回沿 dir 不碰墙的最大距离（origin 已重叠时返回 0）。
 float cameraSphereDistance(const CollisionWorld& collision, const glm::vec3& origin,
                            const glm::vec3& dir, float maxDist, float radius);
+float cameraSphereDistance(const CameraProbe& probe, const glm::vec3& origin, const glm::vec3& dir,
+                           float maxDist, float radius);
+// 沿射线寻找球体不重叠的最远点（允许起点本身与 margin 球重叠，例如角色贴墙时）。
+float cameraSafeSphereDistance(const CameraProbe& probe, const glm::vec3& origin, const glm::vec3& dir,
+                               float maxDist, float radius);
 
 class PlaytestAgent;
 struct PlaytestAgentImpl;
@@ -265,6 +282,19 @@ public:
         camDist_ = dist;
         camEffDist_ = dist;
         focusTimer_ = 0.0f;
+    }
+    void debugUpdateCamera(float dt) { updateCamera(dt); }
+    glm::vec3 debugCameraTarget() const { return camTarget_; }
+    float debugCameraEffectiveDist() const { return camEffDist_; }
+    glm::vec3 debugCameraDir() const {
+        const float cp = std::cos(camPitch_);
+        return glm::vec3(cp * std::cos(camYaw_), cp * std::sin(camYaw_), std::sin(camPitch_));
+    }
+    int debugCameraOccluderTriangles() const { return cameraCollision_.triangleCount(); }
+    bool debugCameraEyeOverlapsVisual(float radius) const {
+        if (cameraCollision_.empty()) return false;
+        const glm::vec3 eye = camTarget_ + camEffDist_ * debugCameraDir();
+        return cameraCollision_.overlapSphere(eye, radius);
     }
 
     // ---- G7 村庄收集 / 恢复自检与 Agent 钩子 ----
@@ -554,6 +584,7 @@ private:
     PartStates parts_;
     PlayerController player_;
     CollisionWorld collision_;
+    CameraCollision cameraCollision_;   // 室内相机专用可见结构遮挡（BVH）
     SaveData save_;
 
     std::filesystem::path assetRoot_;
@@ -612,10 +643,8 @@ private:
     CastPhase prevCastPhase_ = CastPhase::Idle;
     float prevCooldown_ = 0.0f;
     int prevHpHalf_ = 10;
-    bool prevRolling_ = false;
     bool prevGrounded_ = true;
     float fallSpeed_ = 0.0f;
-    float rollDustTimer_ = 0.0f;
     // P6：元素反应 FOV / Bloom 瞬态调制（固定步长推进；暂停/轮盘等冻结时不衰减）
     float reactionPunchTimer_ = 0.0f;
     float reactionPunchStrength_ = 0.0f;

@@ -143,7 +143,7 @@
     "ui.ending_stats": "用时 %d:%02d · 倒下 %d 次 · 日记 %d/%d",
     "ui.ending_return": "返回标题",
     "hint.magic_basic": "左键释放基础魔法（可按住连发）；拿到宝珠后按住右键蓄力并持续喷射强化魔法，松开结束",
-    "hint.roll_dodge": "Shift 翻滚：短暂无敌，可躲开敌人攻击",
+    "hint.sprint": "按住 Shift 冲刺加速奔跑；按空格跳跃可躲开地面冲击波",
     "hint.knight_shield": "空甲骑士正面挡水火——用风吹偏盾牌，或绕到背后",
     "hint.orb_charged": "获得宝珠：按住右键蓄力 1.2s 后保持按住持续喷射强化魔法，松开结束并冷却 3 秒",
     "hint.indoor_magic": "这里的机关需要强化魔法：按住右键蓄力，瞄准目标后松开",
@@ -244,7 +244,7 @@
   },
   "hints": [
     {"id": "magic_basic", "textKey": "hint.magic_basic", "once": true},
-    {"id": "roll_dodge", "textKey": "hint.roll_dodge", "once": true},
+    {"id": "sprint", "textKey": "hint.sprint", "once": true},
     {"id": "knight_shield", "textKey": "hint.knight_shield", "once": true},
     {"id": "orb_charged", "textKey": "hint.orb_charged", "once": true},
     {"id": "indoor_magic", "textKey": "hint.indoor_magic", "once": true},
