@@ -11,15 +11,15 @@ namespace {
 constexpr float kTwoPi = 6.28318530718f;
 
 // majo 三系配色（sRGB 0xff7a2a / 0x58c6ff / 0xb6f5d0 等转线性后按加色 HDR 提亮）。
-const glm::vec4 kFireMain(2.20f, 0.43f, 0.050f, 1.0f);
-const glm::vec4 kFireDeep(2.00f, 0.29f, 0.024f, 1.0f);
-const glm::vec4 kFireBright(1.90f, 1.45f, 0.620f, 1.0f);
-const glm::vec4 kWaterMain(0.20f, 1.13f, 2.00f, 1.0f);
-const glm::vec4 kWaterDeep(0.06f, 0.67f, 1.75f, 1.0f);
-const glm::vec4 kWaterBright(1.55f, 1.78f, 1.90f, 1.0f);
-const glm::vec4 kWindMain(0.95f, 1.83f, 1.27f, 1.0f);
-const glm::vec4 kWindDeep(0.12f, 1.35f, 0.65f, 1.0f);
-const glm::vec4 kWindBright(1.45f, 1.60f, 1.50f, 1.0f);
+const glm::vec4 kFireMain(1.15f, 0.075f, 0.008f, 1.0f);
+const glm::vec4 kFireDeep(0.95f, 0.045f, 0.004f, 1.0f);
+const glm::vec4 kFireBright(1.30f, 0.260f, 0.035f, 1.0f);
+const glm::vec4 kWaterMain(0.16f, 0.95f, 1.90f, 1.0f);
+const glm::vec4 kWaterDeep(0.05f, 0.55f, 1.50f, 1.0f);
+const glm::vec4 kWaterBright(1.25f, 1.50f, 1.75f, 1.0f);
+const glm::vec4 kWindMain(0.08f, 0.60f, 0.36f, 1.0f);
+const glm::vec4 kWindDeep(0.02f, 0.38f, 0.20f, 1.0f);
+const glm::vec4 kWindBright(0.45f, 0.85f, 0.68f, 1.0f);
 // 非加色云团 / 烟雾（蓝灰 / 炭黑）。
 const glm::vec4 kCloudTop(0.14f, 0.20f, 0.32f, 0.62f);
 const glm::vec4 kCloudBottom(0.07f, 0.11f, 0.20f, 0.74f);
@@ -440,10 +440,10 @@ void buildChannelVisual(Element el, const glm::vec3& origin, const glm::vec3& fo
         const float sway = 0.26f * s * std::sin(tNow * 3.4f + static_cast<float>(i) * 1.7f);
         const glm::vec3 p = focus + glm::vec3(std::cos(ang) * rad + sway, std::sin(ang) * rad + sway * 0.7f,
                                               0.15f + s * 3.95f);
-        const float size = (1.15f + 1.55f * s) * breathe;
-        const VfxTex tex = (i % 3 == 0) ? VfxTex::FireBurst : ((i % 3 == 1) ? VfxTex::Flame : VfxTex::FlameB);
-        const glm::vec4 c = (i % 4 == 0) ? withA(kFireBright, 0.72f)
-                                         : (i % 2 == 0 ? withA(kFireMain, 0.82f) : withA(kFireDeep, 0.86f));
+        const float size = (0.75f + 1.00f * s) * breathe;
+        const VfxTex tex = (i % 4 == 0) ? VfxTex::FireBurst : ((i % 2 == 0) ? VfxTex::Flame : VfxTex::FlameB);
+        const glm::vec4 c = (i % 4 == 0) ? withA(kFireBright, 0.55f)
+                                         : (i % 2 == 0 ? withA(kFireMain, 0.62f) : withA(kFireDeep, 0.68f));
         b.sprite(p, glm::vec2(size, size * 1.12f), (i % 2 == 0 ? 1.0f : -1.0f) * (tNow * 2.6f + static_cast<float>(i)),
                  c, tex, true);
     }
