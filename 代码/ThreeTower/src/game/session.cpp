@@ -2,6 +2,7 @@
 
 #include "game/glbscan.h"
 #include "game/hud.h"
+#include "game/spell_fx.h"
 
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
@@ -4209,6 +4210,22 @@ glm::vec3 GameSession::channelEndPoint(const glm::vec3& origin, const glm::vec3&
     return end;
 }
 
+glm::vec3 GameSession::channelFocusPoint(const glm::vec3& origin, const glm::vec3& end, const glm::vec3& dir) const
+{
+    const float len = glm::length(end - origin);
+    glm::vec3 h(dir.x, dir.y, 0.0f);
+    const float hl = glm::length(h);
+    h = hl > 1.0e-4f ? h / hl : glm::vec3(0.0f, 1.0f, 0.0f);
+    const float d = std::clamp(len * 0.6f, 1.5f, 4.5f);
+    glm::vec3 f = origin + h * d;
+    if (activeSceneGroup_ == 0 && terrain_.loaded()) {
+        f.z = terrain_.heightAt(f.x, f.y);
+    } else {
+        f.z = player_.state().pos.z;
+    }
+    return f;
+}
+
 void GameSession::handleProjectileImpactEvents()
 {
     for (const ProjectileImpactEvent& ev : combat_.drainProjectileImpactEvents()) {
@@ -4254,7 +4271,10 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
     }
     if (!wasChanneling && pcs.castPhase == CastPhase::Channeling) {
         if (playerAnim_) playerAnim_->onChannelStarted();
-        vfx_.channelRelease(pcs.element, origin, aimDir, range);
+        // 阶段 D：进入 Channeling → 落点大形态登场（大龙卷 / 雨云暴雨 / 火球炎爆），释放音效。
+        const glm::vec3 endNow = channelEndPoint(origin, aimDir, range);
+        const glm::vec3 focusNow = channelFocusPoint(origin, endNow, aimDir);
+        vfx_.channelErupt(pcs.element, origin, focusNow, aimDir);
         audio_.play(elementCastSfx(pcs.element), 0.95f, 0.9f);
         VfxGlyph g;
         g.pos = origin;
@@ -4271,6 +4291,9 @@ void GameSession::processCombatTransitions(const PlayerCombatState& pcs, const g
     }
     if (wasChanneling && pcs.castPhase != CastPhase::Channeling) {
         if (playerAnim_) playerAnim_->onChannelEnded();
+        // 阶段 D：离开 Channeling → 收束散场（龙卷收束 / 雨云消散 / 炎爆收束）。
+        vfx_.channelRelease(pcs.element, channelOrigin_, channelFocusPoint(channelOrigin_, channelEnd_, channelDir_),
+                            channelDir_, range);
     }
     if (pcs.castPhase == CastPhase::Charging) {
         vfx_.channelCharge(pcs.element, origin, pcs.chargeTime, step);
@@ -5265,9 +5288,8 @@ void GameSession::applyFrameState(FrameState& st) const
         }
     }
 
-    // 基础弹体：三系可辨识的发光核心（加法混合 + Bloom 泛光），不再是几乎看不见的小光点。
+    // 基础弹体：左键普通攻击的 majo 小型标志形态（小型龙卷风弹 / 小型雨云弹 / 大火球）。
     for (const Projectile& p : cs.projectiles) {
-        const float spin = p.traveled * 6.0f;
         // P5：锁定 glint —— 对已锁定自动追踪目标的弹体在目标位置显示脉动小法阵星芒。
         if (p.homing) {
             const glm::vec4 lockCol = VfxSystem::elementColor(p.element, 1.0f);
@@ -5283,47 +5305,7 @@ void GameSession::applyFrameState(FrameState& st) const
             lg.billboard = true;
             st.vfxGlyphs.push_back(lg);
         }
-        if (p.element == Element::Fire) {
-            // 非加色底衬：在明亮草地/天空前也能保持橙红色饱和度。
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.15f, 1.15f), spin * 0.2f,
-                                              glm::vec4(0.95f, 0.3f, 0.06f, 0.85f),
-                                              static_cast<unsigned char>(VfxTex::FireBurst), false, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.35f, 1.35f), spin * 0.4f,
-                                              glm::vec4(1.75f, 0.6f, 0.12f, 0.95f),
-                                              static_cast<unsigned char>(VfxTex::FireBurst), true, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos + glm::vec3(0.0f, 0.0f, 0.1f), glm::vec2(0.9f, 0.9f),
-                                              -spin * 0.7f, glm::vec4(1.9f, 0.75f, 0.2f, 0.9f),
-                                              static_cast<unsigned char>(VfxTex::Flame), true, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(0.7f, 0.7f), 0.0f,
-                                              glm::vec4(1.5f, 0.55f, 0.12f, 0.95f),
-                                              static_cast<unsigned char>(VfxTex::Glow), true, false});
-        } else if (p.element == Element::Water) {
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.1f, 1.1f), spin * 0.15f,
-                                              glm::vec4(0.12f, 0.34f, 0.85f, 0.8f),
-                                              static_cast<unsigned char>(VfxTex::Glow), false, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.15f, 1.15f), spin * 0.3f,
-                                              glm::vec4(0.2f, 0.55f, 1.5f, 0.92f),
-                                              static_cast<unsigned char>(VfxTex::Glow), true, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.05f, 1.05f), spin * 0.8f,
-                                              glm::vec4(0.25f, 0.65f, 1.7f, 0.85f),
-                                              static_cast<unsigned char>(VfxTex::RingSoft), true, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(0.6f, 0.6f), spin * 1.5f,
-                                              glm::vec4(0.42f, 0.8f, 1.9f, 0.9f),
-                                              static_cast<unsigned char>(VfxTex::Sparkle), true, false});
-        } else {
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.35f, 1.35f), spin * 0.8f,
-                                              glm::vec4(0.08f, 0.5f, 0.44f, 0.75f),
-                                              static_cast<unsigned char>(VfxTex::Twirl), false, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(1.45f, 1.45f), spin,
-                                              glm::vec4(0.16f, 1.05f, 0.88f, 0.9f),
-                                              static_cast<unsigned char>(VfxTex::Twirl), true, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(0.85f, 0.85f), -spin * 1.4f,
-                                              glm::vec4(0.3f, 1.25f, 1.05f, 0.9f),
-                                              static_cast<unsigned char>(VfxTex::StarFour), true, false});
-            st.vfxSprites.push_back(VfxSprite{p.pos, glm::vec2(0.55f, 0.55f), 0.0f,
-                                              glm::vec4(0.25f, 1.15f, 0.95f, 0.9f),
-                                              static_cast<unsigned char>(VfxTex::Glow), true, false});
-        }
+        if (vfx_.enabled()) buildProjectileVisual(p.element, p.pos, p.dir, p.traveled, tNow, st);
         st.glowSprites.push_back(GlowSprite{p.pos, elementGlowColor(p.element) * 0.45f, 0.75f});
     }
 
@@ -5337,21 +5319,9 @@ void GameSession::applyFrameState(FrameState& st) const
         const float ratio = std::clamp(cs.player.chargeTime / thresh, 0.0f, 1.0f);
         const bool full = ratio >= 0.999f;
         const glm::vec4 ec = VfxSystem::elementColor(el, 1.0f);
-        const glm::vec4 ringCol = full ? glm::vec4(1.0f, 0.88f, 0.5f, 0.85f) : glm::vec4(ec.r, ec.g, ec.b, 0.6f);
-        const float pulse = 0.5f + 0.5f * std::sin(tNow * (full ? 18.0f : 9.0f));
-        st.vfxSprites.push_back(VfxSprite{glm::vec3(feet.x, feet.y, feet.z + 0.06f),
-                                          glm::vec2(1.6f + 1.4f * ratio, 1.6f + 1.4f * ratio), tNow * 1.5f,
-                                          ringCol, static_cast<unsigned char>(VfxTex::RingSoft), true, true});
-        st.vfxSprites.push_back(VfxSprite{glm::vec3(feet.x, feet.y, feet.z + 0.08f),
-                                          glm::vec2(2.4f + 1.0f * ratio + 0.3f * pulse,
-                                                    2.4f + 1.0f * ratio + 0.3f * pulse),
-                                          -tNow, glm::vec4(ringCol.r, ringCol.g, ringCol.b, ringCol.a * 0.6f),
-                                          static_cast<unsigned char>(VfxTex::Ring), true, true});
-        const float size = 0.35f + 0.55f * ratio + 0.08f * pulse;
-        st.vfxSprites.push_back(VfxSprite{feet + glm::vec3(0.0f, 0.0f, 1.3f), glm::vec2(size, size),
-                                          tNow * 3.0f, ringCol,
-                                          static_cast<unsigned char>(full ? VfxTex::Star : VfxTex::Glow), true,
-                                          false});
+        // 阶段 D：脚下聚能 + 手前形态（风眼 / 水汽云种 / 巨型火球），满蓄附加精灵。
+        const glm::vec3 hand = feet + glm::vec3(0.0f, 0.0f, 1.3f);
+        if (vfx_.enabled()) buildChargeVisual(el, feet, hand, ratio, full, tNow, st);
         // P5：蓄力法阵（脚下 XY 平面符文环 + 符号环 + 手前公告板星芒，进度随蓄力展开）。
         const glm::vec4 glyphCol = full ? glm::vec4(1.0f, 0.88f, 0.5f, 1.0f) : glm::vec4(ec.r, ec.g, ec.b, 1.0f);
         VfxGlyph g0;
@@ -5380,59 +5350,12 @@ void GameSession::applyFrameState(FrameState& st) const
         st.vfxGlyphs.push_back(g0);
     }
 
-    // 强化通道：手前到命中点的带状光束 + 沿束元素精灵 + 末端闪光 + 脚下光环
+    // 强化通道：落点大龙卷 / 雨云暴雨 / 炎爆火风暴（spell_fx 常驻主体；不再绘制手→点光束）。
     if (cs.player.castPhase == CastPhase::Channeling && channelActive_) {
         const Element el = cs.player.element;
-        const glm::vec3 a = channelOrigin_;
-        const glm::vec3 b = channelEnd_;
-        const float len = glm::length(b - a);
-        const float pulse = 0.85f + 0.15f * std::sin(tNow * 26.0f);
-        unsigned char tex = static_cast<unsigned char>(VfxTex::FireJet);
-        glm::vec4 cOuter, cCore;
-        if (el == Element::Fire) {
-            tex = static_cast<unsigned char>(VfxTex::FireJet);
-            cOuter = glm::vec4(1.65f, 0.48f, 0.1f, 0.85f);
-            cCore = glm::vec4(2.0f, 0.95f, 0.3f, 0.95f);
-        } else if (el == Element::Water) {
-            tex = static_cast<unsigned char>(VfxTex::Flame);
-            cOuter = glm::vec4(0.12f, 0.5f, 1.35f, 0.8f);
-            cCore = glm::vec4(0.55f, 1.05f, 1.85f, 0.9f);
-        } else {
-            tex = static_cast<unsigned char>(VfxTex::LightningVine);
-            cOuter = glm::vec4(0.08f, 0.75f, 0.62f, 0.8f);
-            cCore = glm::vec4(0.45f, 1.35f, 1.15f, 0.9f);
-        }
-        st.vfxBeams.push_back(VfxBeam{a, b, 2.0f * pulse, 0.9f * pulse, cOuter, tex, true});
-        st.vfxBeams.push_back(VfxBeam{a, b, 0.9f * pulse, 0.34f * pulse, cCore, tex, true});
-        const unsigned tick = static_cast<unsigned>(tNow * 30.0f);
-        const glm::vec3 sideVec = glm::normalize(glm::cross(channelDir_, glm::vec3(0.0f, 0.0f, 1.0f)) +
-                                                 glm::vec3(1.0e-4f, 0.0f, 0.0f));
-        const glm::vec3 upVec = glm::cross(sideVec, channelDir_);
-        for (int k = 0; k < 10; ++k) {
-            const float along = hash01(tick * 17u + static_cast<unsigned>(k) * 131u) * len;
-            const float ang = hash01(tick * 29u + static_cast<unsigned>(k) * 53u) * 6.2831853f;
-            const float rad = 0.15f + along * 0.05f;
-            const glm::vec3 p = a + channelDir_ * along + sideVec * (std::cos(ang) * rad) +
-                                upVec * (std::sin(ang) * rad);
-            const float sz = 0.55f + 0.35f * hash01(tick * 7u + static_cast<unsigned>(k) * 11u);
-            const unsigned char stex = static_cast<unsigned char>(
-                el == Element::Fire ? VfxTex::Flame : (el == Element::Water ? VfxTex::Sparkle : VfxTex::Twirl));
-            glm::vec4 c = (k % 3 == 0) ? cCore : cOuter;
-            c.a = 0.72f;
-            st.vfxSprites.push_back(VfxSprite{p, glm::vec2(sz, sz), ang + tNow * 5.0f, c, stex, true, false});
-        }
-        st.vfxSprites.push_back(VfxSprite{a, glm::vec2(0.95f, 0.95f), tNow * 8.0f, cCore,
-                                          static_cast<unsigned char>(VfxTex::Glow), true, false});
-        st.vfxSprites.push_back(VfxSprite{b, glm::vec2(0.85f + 0.2f * pulse, 0.85f + 0.2f * pulse),
-                                          tNow * 4.0f, glm::vec4(cCore.r, cCore.g, cCore.b, 0.9f),
-                                          static_cast<unsigned char>(VfxTex::Flash), true, false});
-        st.vfxSprites.push_back(VfxSprite{glm::vec3(b.x, b.y, b.z - 0.35f), glm::vec2(1.4f, 1.4f),
-                                          tNow * 2.0f, glm::vec4(cOuter.r, cOuter.g, cOuter.b, 0.5f),
-                                          static_cast<unsigned char>(VfxTex::RingSoft), true, true});
-        st.vfxSprites.push_back(VfxSprite{glm::vec3(feet.x, feet.y, feet.z + 0.06f), glm::vec2(2.5f, 2.5f),
-                                          tNow * 2.5f, glm::vec4(cOuter.r, cOuter.g, cOuter.b, 0.55f),
-                                          static_cast<unsigned char>(VfxTex::RingSoft), true, true});
-        st.glowSprites.push_back(GlowSprite{a + channelDir_ * 1.2f, elementGlowColor(el) * 0.8f, 1.15f});
+        const glm::vec3 focus = channelFocusPoint(channelOrigin_, channelEnd_, channelDir_);
+        if (vfx_.enabled())
+            buildChannelVisual(el, channelOrigin_, focus, channelDir_, cs.player.channelTime, tNow, st);
     }
     // Shade 静态变体显隐：三变体节点只显示当前堡垒元素对应者，死亡 / 休眠后全部隐藏；
     // M3：位置随 ActorRuntime::spawn.pos 移动（ItemVisual::usePlace），飘动为 z 正弦（仅视觉）。

@@ -37,6 +37,15 @@ enum class VfxTex : unsigned char {
     FireJet,      // tex_fx_fire_burst_b.png（竖向火焰束，用于通道光束）
     SmokeRing,    // tex_fx_smoke_ring.png
     StarSparkle,  // tex_fx_star_sparkle.png
+    // 阶段 D：majo 三系形态补充（追加在末尾，0..19 旧层号不变）
+    Drop,         // tex_fx_drop.png
+    Bubble,       // tex_fx_bubble.png
+    Leaf,         // tex_fx_leaf.png
+    Spiral,       // tex_fx_spiral.png
+    SlashB,       // tex_fx_slash_b.png
+    SlashC,       // tex_fx_slash_c.png
+    FlameB,       // tex_fx_flame_lick_b.png
+    SmokeB,       // tex_fx_smoke_puff_b.png
     Count
 };
 inline constexpr int kVfxTexCount = static_cast<int>(VfxTex::Count);
@@ -155,7 +164,11 @@ public:
     void projectileImpact(Element element, const glm::vec3& pos, const glm::vec3& normal, float scale,
                           bool hitEnemy);
     void channelCharge(Element element, const glm::vec3& origin, float age, float dt);
-    void channelRelease(Element element, const glm::vec3& origin, const glm::vec3& dir, float range);
+    // 阶段 D：强化通道进入 Channeling 时的大形态登场（落点大龙卷 / 雨云暴雨 / 火球炎爆）。
+    void channelErupt(Element element, const glm::vec3& origin, const glm::vec3& focus, const glm::vec3& dir);
+    // 阶段 D：松开右键后的收束散场（龙卷收束 / 雨云消散 / 炎爆收束）。
+    void channelRelease(Element element, const glm::vec3& origin, const glm::vec3& focus, const glm::vec3& dir,
+                        float range);
     void channelStream(Element element, const glm::vec3& origin, const glm::vec3& dir, const glm::vec3& end,
                        float age, float dt);
     void blockSpark(const glm::vec3& pos, const glm::vec3& facing);

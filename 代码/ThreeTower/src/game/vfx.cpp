@@ -427,24 +427,147 @@ void VfxSystem::muzzle(Element element, const glm::vec3& origin, const glm::vec3
 {
     if (!enabled_) return;
     const glm::vec4 col = elementColor(element);
-    // 枪口闪光
+    const glm::vec3 d = glm::length(dir) > 1.0e-5f ? glm::normalize(dir) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 side = glm::normalize(glm::cross(d, glm::vec3(0.0f, 0.0f, 1.0f)) + glm::vec3(1.0e-4f, 0.0f, 0.0f));
+    // 枪口闪光（三系通用）
     {
-        ParticleDesc d;
-        d.pos = origin;
-        d.size0 = glm::vec2(0.45f, 0.45f);
-        d.size1 = glm::vec2(1.15f, 1.15f);
-        d.rot = rand01() * kTwoPi;
-        d.rotVel = element == Element::Wind ? 9.0f : 1.0f;
-        d.color0 = withAlpha(col, 0.95f);
-        d.color1 = withAlpha(col, 0.0f);
-        d.tex = element == Element::Wind ? VfxTex::Twirl : VfxTex::Flash;
-        d.life = 0.16f;
-        spawn(d);
+        ParticleDesc d0;
+        d0.pos = origin;
+        d0.size0 = glm::vec2(0.42f, 0.42f);
+        d0.size1 = glm::vec2(1.15f, 1.15f);
+        d0.rot = rand01() * kTwoPi;
+        d0.rotVel = element == Element::Wind ? 9.0f : 1.0f;
+        d0.color0 = element == Element::Fire ? glm::vec4(2.4f, 2.1f, 1.6f, 0.95f) : withAlpha(col, 0.95f);
+        d0.color1 = withAlpha(col, 0.0f);
+        d0.tex = VfxTex::Flash;
+        d0.life = 0.16f;
+        spawn(d0);
     }
-    // 发射方向上的扇形火花
-    burst(origin + dir * 0.25f, withAlpha(col, 0.9f), 6, 3.2f, 0.28f,
-          element == Element::Wind ? VfxTex::StarFour : (element == Element::Water ? VfxTex::Sparkle : VfxTex::Sparkle),
-          0.28f, 1.2f, 0.1f, 2.0f);
+    if (element == Element::Wind) {
+        // 3 片锥形气流 Ribbon + SlashB 弧光 + 6 叶屑 + 尘
+        for (int k = 0; k < 3; ++k) {
+            RibbonDesc rd;
+            const float off = (static_cast<float>(k) - 1.0f) * 0.16f;
+            rd.points = {origin + side * off * 0.5f, origin + d * 0.55f + side * off * 1.2f,
+                         origin + d * 1.05f + side * off * 0.6f};
+            rd.widthStart = 0.22f;
+            rd.widthEnd = 0.02f;
+            rd.color = glm::vec4(0.52f, 1.0f, 0.7f, 0.35f);
+            rd.colorEnd = glm::vec4(0.95f, 1.83f, 1.27f, 0.75f);
+            rd.coreColor = glm::vec4(1.45f, 1.6f, 1.5f, 0.7f);
+            rd.tex = VfxTex::Streak;
+            rd.life = 0.16f;
+            ribbon(rd);
+        }
+        {
+            ParticleDesc arc;
+            arc.pos = origin + d * 0.32f;
+            arc.size0 = glm::vec2(0.55f, 0.55f);
+            arc.size1 = glm::vec2(1.15f, 1.15f);
+            arc.rot = rand01() * kTwoPi;
+            arc.rotVel = 7.0f;
+            arc.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.88f);
+            arc.color1 = withAlpha(col, 0.0f);
+            arc.tex = VfxTex::SlashB;
+            arc.life = 0.18f;
+            spawn(arc);
+        }
+        for (int i = 0; i < 6; ++i) {
+            ParticleDesc leaf;
+            const glm::vec3 rdv = randDir();
+            leaf.pos = origin + d * 0.3f;
+            leaf.vel = d * (2.2f + rand01() * 2.0f) + rdv * 1.5f;
+            leaf.size0 = glm::vec2(0.26f, 0.26f);
+            leaf.size1 = glm::vec2(0.10f, 0.10f);
+            leaf.rot = rand01() * kTwoPi;
+            leaf.rotVel = (rand01() - 0.5f) * 9.0f;
+            leaf.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.95f);
+            leaf.color1 = withAlpha(col, 0.0f);
+            leaf.tex = VfxTex::Leaf;
+            leaf.gravity = 5.0f;
+            leaf.drag = 1.6f;
+            leaf.life = 0.34f + 0.10f * rand01();
+            spawn(leaf);
+        }
+        for (int i = 0; i < 2; ++i) {
+            ParticleDesc dust;
+            dust.pos = origin + d * 0.2f;
+            dust.vel = d * 1.4f + glm::vec3((rand01() - 0.5f) * 1.2f, (rand01() - 0.5f) * 1.2f, 0.3f);
+            dust.size0 = glm::vec2(0.40f, 0.40f);
+            dust.size1 = glm::vec2(0.90f, 0.90f);
+            dust.color0 = glm::vec4(0.18f, 0.18f, 0.17f, 0.28f);
+            dust.color1 = glm::vec4(0.20f, 0.20f, 0.19f, 0.0f);
+            dust.tex = VfxTex::SmokeWisp;
+            dust.additive = false;
+            dust.life = 0.45f;
+            spawn(dust);
+        }
+    } else if (element == Element::Water) {
+        // 水光闪 + 6 水滴 + 2 气泡 + 小水花
+        for (int i = 0; i < 6; ++i) {
+            ParticleDesc drop;
+            const glm::vec3 rdv = randDir();
+            drop.pos = origin + d * 0.15f;
+            drop.vel = d * (2.6f + rand01() * 1.8f) + rdv * 1.4f + glm::vec3(0.0f, 0.0f, 0.9f);
+            drop.size0 = glm::vec2(0.16f, 0.30f);
+            drop.size1 = glm::vec2(0.06f, 0.12f);
+            drop.rot = (rand01() - 0.5f) * 1.2f;
+            drop.color0 = glm::vec4(0.20f, 1.13f, 2.0f, 0.9f);
+            drop.color1 = withAlpha(col, 0.0f);
+            drop.tex = VfxTex::Drop;
+            drop.gravity = 9.0f;
+            drop.life = 0.38f + 0.12f * rand01();
+            spawn(drop);
+        }
+        for (int i = 0; i < 2; ++i) {
+            ParticleDesc bub;
+            bub.pos = origin + d * 0.25f + glm::vec3((rand01() - 0.5f) * 0.3f, (rand01() - 0.5f) * 0.3f, 0.1f);
+            bub.vel = d * (0.8f + rand01()) + glm::vec3(0.0f, 0.0f, 0.7f);
+            bub.size0 = glm::vec2(0.20f, 0.20f);
+            bub.size1 = glm::vec2(0.30f, 0.30f);
+            bub.color0 = glm::vec4(1.55f, 1.78f, 1.9f, 0.75f);
+            bub.color1 = withAlpha(col, 0.0f);
+            bub.tex = VfxTex::Bubble;
+            bub.life = 0.40f;
+            spawn(bub);
+        }
+        burst(origin + d * 0.25f, glm::vec4(0.20f, 1.13f, 2.0f, 0.9f), 5, 3.0f, 0.24f, VfxTex::Sparkle, 0.26f, 4.0f,
+              0.15f, 2.0f);
+    } else {
+        // 闪白 + 火舌 + 8 火星 + 首团烟
+        {
+            ParticleDesc tongue;
+            tongue.pos = origin + d * 0.25f;
+            tongue.vel = d * 1.8f;
+            tongue.size0 = glm::vec2(0.50f, 0.62f);
+            tongue.size1 = glm::vec2(0.20f, 0.26f);
+            tongue.rot = rand01() * kTwoPi;
+            tongue.rotVel = (rand01() - 0.5f) * 4.0f;
+            tongue.color0 = glm::vec4(2.2f, 0.43f, 0.05f, 0.9f);
+            tongue.color1 = glm::vec4(2.0f, 0.29f, 0.024f, 0.0f);
+            tongue.tex = VfxTex::FlameB;
+            tongue.drag = 1.5f;
+            tongue.life = 0.20f;
+            spawn(tongue);
+        }
+        burst(origin + d * 0.22f, glm::vec4(2.0f, 1.35f, 0.5f, 0.95f), 8, 3.6f, 0.22f, VfxTex::Sparkle, 0.30f, 1.2f,
+              0.25f, 1.8f);
+        {
+            ParticleDesc sm;
+            sm.pos = origin + d * 0.2f + glm::vec3(0.0f, 0.0f, 0.1f);
+            sm.vel = d * 0.8f + glm::vec3(0.0f, 0.0f, 0.7f);
+            sm.size0 = glm::vec2(0.42f, 0.42f);
+            sm.size1 = glm::vec2(0.90f, 0.90f);
+            sm.rot = rand01() * kTwoPi;
+            sm.color0 = glm::vec4(0.06f, 0.055f, 0.05f, 0.34f);
+            sm.color1 = glm::vec4(0.09f, 0.08f, 0.07f, 0.0f);
+            sm.tex = VfxTex::SmokeB;
+            sm.additive = false;
+            sm.drag = 1.2f;
+            sm.life = 0.50f;
+            spawn(sm);
+        }
+    }
     addShake(0.010f, 0.10f);
 }
 
@@ -464,42 +587,127 @@ void VfxSystem::projectileTrail(Element element, const glm::vec3& pos, const glm
     p.pos = pos + side * jitterA + up * jitterB;
     const glm::vec4 col = elementColor(element, 0.85f);
     if (element == Element::Fire) {
-        p.vel = -d * 1.2f + side * jitterA * 2.0f + glm::vec3(0.0f, 0.0f, 0.6f);
-        p.size0 = glm::vec2(0.42f, 0.42f);
-        p.size1 = glm::vec2(0.08f, 0.08f);
+        const float pick = rand01();
+        p.vel = -d * 1.1f + side * jitterA * 2.0f + glm::vec3(0.0f, 0.0f, 0.55f);
         p.rot = rand01() * kTwoPi;
         p.rotVel = (rand01() - 0.5f) * 3.0f;
-        p.color0 = col;
-        p.color1 = glm::vec4(1.2f, 0.25f, 0.05f, 0.0f);
-        p.tex = rand01() < 0.55f ? VfxTex::Flame : VfxTex::FireBurst;
         p.additive = true;
         p.gravity = -0.6f;   // 火星轻微上飘
-        p.life = 0.26f;
+        if (pick < 0.34f) {
+            p.size0 = glm::vec2(0.50f, 0.50f);
+            p.size1 = glm::vec2(0.10f, 0.10f);
+            p.color0 = glm::vec4(0.95f, 0.30f, 0.06f, 0.8f);
+            p.color1 = glm::vec4(1.2f, 0.25f, 0.05f, 0.0f);
+            p.tex = VfxTex::FireBurst;
+            p.life = 0.24f;
+        } else if (pick < 0.68f) {
+            p.size0 = glm::vec2(0.46f, 0.56f);
+            p.size1 = glm::vec2(0.14f, 0.18f);
+            p.color0 = glm::vec4(2.2f, 0.43f, 0.05f, 0.86f);
+            p.color1 = glm::vec4(2.0f, 0.29f, 0.024f, 0.0f);
+            p.tex = VfxTex::Flame;
+            p.life = 0.22f;
+        } else if (pick < 0.9f) {
+            p.size0 = glm::vec2(0.44f, 0.54f);
+            p.size1 = glm::vec2(0.12f, 0.16f);
+            p.color0 = glm::vec4(1.9f, 1.45f, 0.62f, 0.82f);
+            p.color1 = glm::vec4(2.2f, 0.43f, 0.05f, 0.0f);
+            p.tex = VfxTex::FlameB;
+            p.life = 0.20f;
+        } else {
+            p.vel = -d * 0.5f + glm::vec3((rand01() - 0.5f) * 0.5f, (rand01() - 0.5f) * 0.5f, 0.9f);
+            p.size0 = glm::vec2(0.36f, 0.36f);
+            p.size1 = glm::vec2(0.90f, 0.90f);
+            p.color0 = glm::vec4(0.06f, 0.055f, 0.05f, 0.30f);
+            p.color1 = glm::vec4(0.08f, 0.075f, 0.07f, 0.0f);
+            p.tex = VfxTex::SmokeB;
+            p.additive = false;
+            p.gravity = 0.0f;
+            p.drag = 1.2f;
+            p.life = 0.55f;
+        }
+        spawn(p);
     } else if (element == Element::Water) {
-        p.vel = -d * 0.8f + glm::vec3(jitterA * 0.8f, jitterB * 0.8f, 0.3f);
-        p.size0 = glm::vec2(0.30f, 0.30f);
-        p.size1 = glm::vec2(0.06f, 0.06f);
-        p.rot = rand01() * kTwoPi;
-        p.color0 = col;
-        p.color1 = glm::vec4(0.2f, 0.5f, 1.2f, 0.0f);
-        p.tex = rand01() < 0.6f ? VfxTex::Glow : VfxTex::Sparkle;
+        const float pick = rand01();
         p.additive = true;
-        p.gravity = 2.6f;
-        p.life = 0.24f;
+        if (pick < 0.6f) {
+            p.vel = -d * 0.9f + glm::vec3(jitterA * 0.8f, jitterB * 0.8f, 0.25f);
+            p.size0 = glm::vec2(0.30f, 0.30f);
+            p.size1 = glm::vec2(0.07f, 0.07f);
+            p.color0 = glm::vec4(0.20f, 1.13f, 2.0f, 0.86f);
+            p.color1 = glm::vec4(0.06f, 0.67f, 1.75f, 0.0f);
+            p.tex = VfxTex::Glow;
+            p.gravity = 1.2f;
+            p.life = 0.22f;
+        } else if (pick < 0.8f) {
+            p.vel = -d * 0.6f + glm::vec3(0.0f, 0.0f, -0.4f);
+            p.size0 = glm::vec2(0.14f, 0.30f);
+            p.size1 = glm::vec2(0.06f, 0.12f);
+            p.color0 = glm::vec4(0.20f, 1.13f, 2.0f, 0.84f);
+            p.color1 = withAlpha(col, 0.0f);
+            p.tex = VfxTex::Drop;
+            p.gravity = 7.0f;
+            p.life = 0.34f;
+        } else if (pick < 0.92f) {
+            p.vel = -d * 0.4f + glm::vec3(jitterA, jitterB, 0.5f);
+            p.size0 = glm::vec2(0.14f, 0.14f);
+            p.size1 = glm::vec2(0.24f, 0.24f);
+            p.color0 = glm::vec4(1.55f, 1.78f, 1.9f, 0.60f);
+            p.color1 = withAlpha(col, 0.0f);
+            p.tex = VfxTex::Bubble;
+            p.life = 0.30f;
+        } else {
+            p.vel = -d * 0.5f + glm::vec3(jitterA, jitterB, 0.3f);
+            p.size0 = glm::vec2(0.40f, 0.40f);
+            p.size1 = glm::vec2(0.90f, 0.90f);
+            p.color0 = glm::vec4(0.10f, 0.16f, 0.27f, 0.26f);
+            p.color1 = glm::vec4(0.12f, 0.18f, 0.30f, 0.0f);
+            p.tex = VfxTex::SmokeWisp;
+            p.additive = false;
+            p.life = 0.45f;
+        }
+        spawn(p);
     } else {
-        p.vel = -d * 1.6f + side * jitterA * 2.4f + up * jitterB * 2.0f;
-        p.size0 = glm::vec2(0.42f, 0.42f);
-        p.size1 = glm::vec2(0.12f, 0.12f);
+        const float pick = rand01();
+        p.vel = -d * 1.5f + side * jitterA * 2.4f + up * jitterB * 2.0f;
         p.rot = rand01() * kTwoPi;
-        p.rotVel = 8.0f;
-        p.color0 = col;
-        p.color1 = glm::vec4(0.1f, 0.8f, 0.7f, 0.0f);
-        p.tex = VfxTex::Twirl;
+        p.rotVel = (rand01() - 0.5f) * 8.0f;
         p.additive = true;
-        p.drag = 1.2f;
-        p.life = 0.22f;
+        p.drag = 1.1f;
+        if (pick < 0.45f) {
+            p.size0 = glm::vec2(0.42f, 0.42f);
+            p.size1 = glm::vec2(0.12f, 0.12f);
+            p.color0 = glm::vec4(0.95f, 1.83f, 1.27f, 0.72f);
+            p.color1 = glm::vec4(0.12f, 1.35f, 0.65f, 0.0f);
+            p.tex = VfxTex::Twirl;
+            p.life = 0.22f;
+        } else if (pick < 0.78f) {
+            p.size0 = glm::vec2(0.40f, 0.40f);
+            p.size1 = glm::vec2(0.14f, 0.14f);
+            p.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.70f);
+            p.color1 = glm::vec4(0.95f, 1.83f, 1.27f, 0.0f);
+            p.tex = VfxTex::Spiral;
+            p.life = 0.20f;
+        } else if (pick < 0.92f) {
+            p.vel = -d * 0.9f + side * jitterA * 2.0f + up * jitterB * 2.0f;
+            p.size0 = glm::vec2(0.26f, 0.26f);
+            p.size1 = glm::vec2(0.10f, 0.10f);
+            p.rotVel = (rand01() - 0.5f) * 10.0f;
+            p.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.85f);
+            p.color1 = glm::vec4(0.95f, 1.83f, 1.27f, 0.0f);
+            p.tex = VfxTex::Leaf;
+            p.drag = 0.8f;
+            p.life = 0.34f;
+        } else {
+            p.size0 = glm::vec2(0.50f, 0.50f);
+            p.size1 = glm::vec2(0.20f, 0.20f);
+            p.color0 = glm::vec4(0.95f, 1.83f, 1.27f, 0.55f);
+            p.color1 = glm::vec4(0.12f, 1.35f, 0.65f, 0.0f);
+            p.tex = VfxTex::Streak;
+            p.life = 0.18f;
+        }
+        spawn(p);
     }
-    spawn(p);
 }
 
 void VfxSystem::projectileImpact(Element element, const glm::vec3& pos, const glm::vec3& normal,
@@ -542,83 +750,207 @@ void VfxSystem::projectileImpact(Element element, const glm::vec3& pos, const gl
     }
 
     if (element == Element::Fire) {
-        ParticleDesc d;
-        d.pos = pos;
-        d.size0 = glm::vec2(0.55f, 0.55f) * s;
-        d.size1 = glm::vec2(1.9f, 1.9f) * s;
-        d.rot = rand01() * kTwoPi;
-        d.rotVel = 1.5f;
-        d.color0 = glm::vec4(1.9f, 0.75f, 0.2f, 0.95f);
-        d.color1 = glm::vec4(0.7f, 0.12f, 0.02f, 0.0f);
-        d.tex = VfxTex::FireBurst;
-        d.life = 0.34f;
-        spawn(d);
-        burst(pos, glm::vec4(1.7f, 0.65f, 0.18f, 0.9f), static_cast<int>(10 * s), 4.2f, 0.26f,
-              VfxTex::Sparkle, 0.42f, 2.0f, 0.6f, 1.8f);
-        // 烟尘（alpha 混合）
-        for (int i = 0; i < 3; ++i) {
-            ParticleDesc sm;
-            sm.pos = pos + glm::vec3((rand01() - 0.5f) * 0.4f, (rand01() - 0.5f) * 0.4f, 0.1f);
-            sm.vel = glm::vec3((rand01() - 0.5f) * 0.8f, (rand01() - 0.5f) * 0.8f, 1.1f + rand01());
-            sm.size0 = glm::vec2(0.5f, 0.5f) * s;
-            sm.size1 = glm::vec2(1.1f, 1.1f) * s;
-            sm.rot = rand01() * kTwoPi;
-            sm.rotVel = (rand01() - 0.5f) * 1.5f;
-            sm.color0 = glm::vec4(0.14f, 0.12f, 0.11f, 0.42f);
-            sm.color1 = glm::vec4(0.2f, 0.18f, 0.17f, 0.0f);
-            sm.tex = VfxTex::Smoke;
-            sm.additive = false;
-            sm.drag = 1.2f;
-            sm.life = 0.55f + 0.25f * rand01();
-            spawn(sm);
-        }
-        ring(ringPos, 0.35f, 1.9f * s, 0.34f, withAlpha(col, 0.7f));
-    } else if (element == Element::Water) {
-        ring(ringPos, 0.3f, 1.7f * s, 0.32f, withAlpha(col, 0.75f));
-        // 水花：受重力下落的液滴
-        for (int i = 0; i < static_cast<int>(10 * s); ++i) {
-            const glm::vec3 rd = randDir();
+        // 大爆炸：2.4m FireBurst 膨胀 + 16 火星 + 延迟黑烟 + 2 层地面火环 + 残留火舌 + 加重震屏
+        {
             ParticleDesc d;
             d.pos = pos;
-            d.vel = glm::vec3(rd.x, rd.y, std::abs(rd.z) + 0.35f) * 3.4f;
-            d.size0 = glm::vec2(0.26f, 0.26f);
-            d.size1 = glm::vec2(0.06f, 0.06f);
-            d.color0 = withAlpha(col, 0.9f);
-            d.color1 = glm::vec4(0.3f, 0.6f, 1.3f, 0.0f);
-            d.tex = VfxTex::Sparkle;
-            d.gravity = 9.5f;
-            d.life = 0.5f;
+            d.size0 = glm::vec2(0.70f, 0.70f) * s;
+            d.size1 = glm::vec2(2.4f, 2.4f) * s;
+            d.rot = rand01() * kTwoPi;
+            d.rotVel = 1.2f;
+            d.color0 = glm::vec4(0.95f, 0.30f, 0.06f, 0.88f);
+            d.color1 = glm::vec4(0.35f, 0.08f, 0.02f, 0.0f);
+            d.tex = VfxTex::FireBurst;
+            d.additive = false;
+            d.life = 0.42f;
             spawn(d);
         }
-        ParticleDesc splash;
-        splash.pos = pos;
-        splash.size0 = glm::vec2(0.35f, 0.35f) * s;
-        splash.size1 = glm::vec2(1.1f, 1.1f) * s;
-        splash.rot = rand01() * kTwoPi;
-        splash.color0 = withAlpha(col, 0.85f);
-        splash.color1 = withAlpha(col, 0.0f);
-        splash.tex = VfxTex::Star;
-        splash.life = 0.22f;
-        spawn(splash);
+        {
+            ParticleDesc d;
+            d.pos = pos;
+            d.size0 = glm::vec2(0.60f, 0.60f) * s;
+            d.size1 = glm::vec2(2.1f, 2.1f) * s;
+            d.rot = rand01() * kTwoPi;
+            d.rotVel = 1.5f;
+            d.color0 = glm::vec4(2.2f, 0.43f, 0.05f, 0.95f);
+            d.color1 = glm::vec4(1.9f, 1.45f, 0.62f, 0.0f);
+            d.tex = VfxTex::FireBurst;
+            d.additive = true;
+            d.life = 0.36f;
+            spawn(d);
+        }
+        for (int i = 0; i < 3; ++i) {   // 残留火舌
+            ParticleDesc d;
+            d.pos = pos + glm::vec3((rand01() - 0.5f) * 0.8f * s, (rand01() - 0.5f) * 0.8f * s,
+                                    0.15f + 0.3f * rand01());
+            d.vel = glm::vec3((rand01() - 0.5f) * 1.0f, (rand01() - 0.5f) * 1.0f, 1.2f + 0.8f * rand01());
+            d.size0 = glm::vec2(0.55f, 0.72f) * s;
+            d.size1 = glm::vec2(0.22f, 0.28f) * s;
+            d.rot = rand01() * kTwoPi;
+            d.rotVel = (rand01() - 0.5f) * 3.0f;
+            d.color0 = glm::vec4(1.9f, 1.45f, 0.62f, 0.85f);
+            d.color1 = glm::vec4(2.0f, 0.29f, 0.024f, 0.0f);
+            d.tex = i == 0 ? VfxTex::FlameB : VfxTex::Flame;
+            d.gravity = -0.8f;
+            d.life = 0.45f + 0.20f * rand01();
+            spawn(d);
+        }
+        burst(pos, glm::vec4(2.0f, 1.35f, 0.5f, 0.95f), 16, 4.6f, 0.24f, VfxTex::Sparkle, 0.46f, 2.2f, 0.65f, 1.8f);
+        for (int i = 0; i < 4; ++i) {   // 延迟黑烟
+            ParticleDesc sm;
+            sm.pos = pos + glm::vec3((rand01() - 0.5f) * 0.6f * s, (rand01() - 0.5f) * 0.6f * s, 0.15f);
+            sm.vel = glm::vec3((rand01() - 0.5f) * 0.9f, (rand01() - 0.5f) * 0.9f, 1.0f + rand01());
+            sm.size0 = glm::vec2(0.55f, 0.55f) * s;
+            sm.size1 = glm::vec2(1.3f, 1.3f) * s;
+            sm.rot = rand01() * kTwoPi;
+            sm.rotVel = (rand01() - 0.5f) * 1.4f;
+            sm.color0 = glm::vec4(0.06f, 0.055f, 0.05f, 0.5f);
+            sm.color1 = glm::vec4(0.09f, 0.08f, 0.07f, 0.0f);
+            sm.tex = VfxTex::SmokeB;
+            sm.additive = false;
+            sm.drag = 1.2f;
+            sm.life = 0.70f + 0.35f * rand01();
+            spawn(sm);
+        }
+        ring(ringPos, 0.35f, 2.4f * s, 0.36f, glm::vec4(2.2f, 0.43f, 0.05f, 0.72f), VfxTex::RingSoft);
+        ring(ringPos, 0.20f, 1.5f * s, 0.30f, glm::vec4(1.9f, 1.45f, 0.62f, 0.55f), VfxTex::Ring);
+        addShake(hitEnemy ? 0.060f : 0.040f, 0.20f);
+    } else if (element == Element::Water) {
+        // 短促阵雨：云团上浮 + 14 Drop 从 +1.5m 落下 + 扁平涟漪 + 水雾 + 气泡 + 星爆
+        for (int i = 0; i < 3; ++i) {
+            ParticleDesc cl;
+            cl.pos = pos + glm::vec3((rand01() - 0.5f) * 0.8f, (rand01() - 0.5f) * 0.8f,
+                                     0.55f + 0.15f * static_cast<float>(i));
+            cl.vel = glm::vec3((rand01() - 0.5f) * 0.5f, (rand01() - 0.5f) * 0.5f, 0.55f);
+            cl.size0 = glm::vec2(0.70f, 0.50f) * s;
+            cl.size1 = glm::vec2(1.25f, 0.85f) * s;
+            cl.rot = rand01() * kTwoPi;
+            cl.color0 = glm::vec4(0.14f, 0.20f, 0.32f, 0.62f);
+            cl.color1 = glm::vec4(0.10f, 0.15f, 0.26f, 0.0f);
+            cl.tex = i == 0 ? VfxTex::SmokeB : VfxTex::Smoke;
+            cl.additive = false;
+            cl.drag = 1.0f;
+            cl.life = 0.65f + 0.15f * rand01();
+            spawn(cl);
+        }
+        for (int i = 0; i < 14; ++i) {
+            const glm::vec3 rd = randDir();
+            ParticleDesc d;
+            d.pos = pos + glm::vec3(rd.x * 0.9f * s, rd.y * 0.9f * s, 1.5f + 0.3f * rand01());
+            d.vel = glm::vec3(rd.x * 0.8f, rd.y * 0.8f, -2.0f - 1.5f * rand01());
+            d.size0 = glm::vec2(0.14f, 0.34f);
+            d.size1 = glm::vec2(0.08f, 0.18f);
+            d.color0 = glm::vec4(0.20f, 1.13f, 2.0f, 0.86f);
+            d.color1 = glm::vec4(1.55f, 1.78f, 1.9f, 0.0f);
+            d.tex = VfxTex::Drop;
+            d.gravity = 9.5f;
+            d.life = 0.50f + 0.20f * rand01();
+            spawn(d);
+        }
+        ring(ringPos, 0.30f, 1.7f * s, 0.34f, glm::vec4(0.20f, 1.13f, 2.0f, 0.75f), VfxTex::RingSoft);
+        ring(ringPos, 0.20f, 1.1f * s, 0.28f, glm::vec4(1.55f, 1.78f, 1.9f, 0.55f), VfxTex::Ring);
+        for (int i = 0; i < 4; ++i) {   // 水雾
+            ParticleDesc mist;
+            mist.pos = pos + glm::vec3((rand01() - 0.5f) * 1.4f * s, (rand01() - 0.5f) * 1.4f * s, 0.15f);
+            mist.vel = glm::vec3((rand01() - 0.5f) * 0.8f, (rand01() - 0.5f) * 0.8f, 0.7f + 0.4f * rand01());
+            mist.size0 = glm::vec2(0.50f, 0.50f) * s;
+            mist.size1 = glm::vec2(1.1f, 1.1f) * s;
+            mist.color0 = glm::vec4(0.12f, 0.20f, 0.34f, 0.32f);
+            mist.color1 = glm::vec4(0.14f, 0.22f, 0.36f, 0.0f);
+            mist.tex = VfxTex::SmokeWisp;
+            mist.additive = false;
+            mist.drag = 1.0f;
+            mist.life = 0.60f + 0.20f * rand01();
+            spawn(mist);
+        }
+        for (int i = 0; i < 3; ++i) {   // 气泡
+            ParticleDesc bub;
+            bub.pos = pos + glm::vec3((rand01() - 0.5f) * 1.0f * s, (rand01() - 0.5f) * 1.0f * s,
+                                      0.2f + 0.3f * rand01());
+            bub.vel = glm::vec3(0.0f, 0.0f, 0.9f + 0.5f * rand01());
+            bub.size0 = glm::vec2(0.18f, 0.18f);
+            bub.size1 = glm::vec2(0.28f, 0.28f);
+            bub.color0 = glm::vec4(1.55f, 1.78f, 1.9f, 0.70f);
+            bub.color1 = glm::vec4(0.20f, 1.13f, 2.0f, 0.0f);
+            bub.tex = VfxTex::Bubble;
+            bub.life = 0.45f;
+            spawn(bub);
+        }
+        burst(pos, glm::vec4(0.20f, 1.13f, 2.0f, 0.9f), 6, 3.2f, 0.24f, VfxTex::Sparkle, 0.30f, 5.0f, 0.2f, 2.0f);
+        {
+            ParticleDesc splash;
+            splash.pos = pos;
+            splash.size0 = glm::vec2(0.35f, 0.35f) * s;
+            splash.size1 = glm::vec2(1.1f, 1.1f) * s;
+            splash.rot = rand01() * kTwoPi;
+            splash.color0 = glm::vec4(1.55f, 1.78f, 1.9f, 0.85f);
+            splash.color1 = withAlpha(col, 0.0f);
+            splash.tex = VfxTex::Star;
+            splash.life = 0.22f;
+            spawn(splash);
+        }
+        addShake(hitEnemy ? 0.030f : 0.018f, 0.14f);
     } else {
-        // 风：旋转扩散 + 星屑
-        ParticleDesc d;
-        d.pos = pos;
-        d.size0 = glm::vec2(0.6f, 0.6f) * s;
-        d.size1 = glm::vec2(1.8f, 1.8f) * s;
-        d.rot = rand01() * kTwoPi;
-        d.rotVel = 7.0f;
-        d.color0 = withAlpha(col, 0.85f);
-        d.color1 = withAlpha(col, 0.0f);
-        d.tex = VfxTex::Twirl;
-        d.life = 0.3f;
-        spawn(d);
-        burst(pos, withAlpha(col, 0.9f), static_cast<int>(7 * s), 4.6f, 0.24f, VfxTex::StarFour, 0.32f,
-              0.8f, 0.3f, 2.4f);
-        ring(ringPos, 0.25f, 1.5f * s, 0.3f, withAlpha(col, 0.55f));
+        // 小龙卷崩散：Twirl/Spiral 扩张 + SlashB/C 交叉弧光 + 9 Leaf 抛出 + 尘 + 外扩 RingSoft
+        for (int i = 0; i < 2; ++i) {
+            ParticleDesc d;
+            d.pos = pos;
+            d.size0 = glm::vec2(0.70f, 0.70f) * s;
+            d.size1 = glm::vec2(2.0f, 2.0f) * s;
+            d.rot = rand01() * kTwoPi;
+            d.rotVel = (i == 0 ? 7.0f : -6.0f);
+            d.color0 = i == 0 ? glm::vec4(0.95f, 1.83f, 1.27f, 0.82f) : glm::vec4(0.12f, 1.35f, 0.65f, 0.78f);
+            d.color1 = glm::vec4(0.12f, 1.35f, 0.65f, 0.0f);
+            d.tex = i == 0 ? VfxTex::Twirl : VfxTex::Spiral;
+            d.life = 0.32f;
+            spawn(d);
+        }
+        for (int i = 0; i < 2; ++i) {
+            ParticleDesc arc;
+            arc.pos = pos;
+            arc.size0 = glm::vec2(0.60f, 0.60f) * s;
+            arc.size1 = glm::vec2(1.7f, 1.7f) * s;
+            arc.rot = rand01() * kTwoPi;
+            arc.rotVel = (i == 0 ? 5.0f : -5.0f);
+            arc.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.85f);
+            arc.color1 = withAlpha(col, 0.0f);
+            arc.tex = i == 0 ? VfxTex::SlashB : VfxTex::SlashC;
+            arc.life = 0.26f;
+            spawn(arc);
+        }
+        for (int i = 0; i < 9; ++i) {
+            const glm::vec3 rd = randDir();
+            ParticleDesc leaf;
+            leaf.pos = pos;
+            leaf.vel = glm::vec3(rd.x, rd.y, std::abs(rd.z) * 0.8f + 0.4f) * (3.4f + 1.6f * rand01());
+            leaf.size0 = glm::vec2(0.30f, 0.30f);
+            leaf.size1 = glm::vec2(0.12f, 0.12f);
+            leaf.rot = rand01() * kTwoPi;
+            leaf.rotVel = (rand01() - 0.5f) * 12.0f;
+            leaf.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.92f);
+            leaf.color1 = withAlpha(col, 0.0f);
+            leaf.tex = VfxTex::Leaf;
+            leaf.gravity = 4.5f;
+            leaf.drag = 1.7f;
+            leaf.life = 0.50f + 0.20f * rand01();
+            spawn(leaf);
+        }
+        for (int i = 0; i < 3; ++i) {
+            ParticleDesc dust;
+            dust.pos = pos + glm::vec3((rand01() - 0.5f) * 0.6f, (rand01() - 0.5f) * 0.6f, 0.1f);
+            dust.vel = glm::vec3((rand01() - 0.5f) * 1.2f, (rand01() - 0.5f) * 1.2f, 0.5f);
+            dust.size0 = glm::vec2(0.50f, 0.50f) * s;
+            dust.size1 = glm::vec2(1.1f, 1.1f) * s;
+            dust.color0 = glm::vec4(0.18f, 0.18f, 0.17f, 0.30f);
+            dust.color1 = glm::vec4(0.20f, 0.20f, 0.19f, 0.0f);
+            dust.tex = VfxTex::SmokeWisp;
+            dust.additive = false;
+            dust.life = 0.60f;
+            spawn(dust);
+        }
+        ring(ringPos, 0.25f, 1.7f * s, 0.30f, glm::vec4(0.95f, 1.83f, 1.27f, 0.55f), VfxTex::RingSoft);
+        addShake(hitEnemy ? 0.030f : 0.016f, 0.14f);
     }
-
-    addShake(hitEnemy ? 0.030f : 0.016f, 0.14f);
 }
 
 void VfxSystem::channelCharge(Element element, const glm::vec3& origin, float age, float dt)
@@ -640,8 +972,43 @@ void VfxSystem::channelCharge(Element element, const glm::vec3& origin, float ag
         d.rotVel = (rand01() - 0.5f) * 8.0f;
         d.color0 = col;
         d.color1 = withAlpha(col, 0.0f);
-        d.tex = element == Element::Fire ? VfxTex::Flame
-                                         : (element == Element::Water ? VfxTex::Sparkle : VfxTex::StarFour);
+        if (element == Element::Fire) {
+            const float pick = rand01();
+            if (pick < 0.45f) {
+                d.tex = VfxTex::FlameB;
+                d.size0 = glm::vec2(0.30f, 0.38f);
+                d.color0 = glm::vec4(2.2f, 0.43f, 0.05f, 0.9f);
+            } else if (pick < 0.80f) {
+                d.tex = VfxTex::Flame;
+            } else {
+                d.tex = VfxTex::Sparkle;
+                d.color0 = glm::vec4(1.9f, 1.45f, 0.62f, 0.95f);
+            }
+        } else if (element == Element::Water) {
+            const float pick = rand01();
+            if (pick < 0.40f) {
+                d.tex = VfxTex::Drop;
+                d.size0 = glm::vec2(0.18f, 0.34f);
+            } else if (pick < 0.75f) {
+                d.tex = VfxTex::Bubble;
+                d.color0 = glm::vec4(1.55f, 1.78f, 1.9f, 0.85f);
+            } else {
+                d.tex = VfxTex::Sparkle;
+            }
+        } else {
+            const float pick = rand01();
+            if (pick < 0.45f) {
+                d.tex = VfxTex::Leaf;
+                d.size0 = glm::vec2(0.28f, 0.28f);
+                d.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.9f);
+            } else if (pick < 0.75f) {
+                d.tex = VfxTex::Streak;
+                d.size0 = glm::vec2(0.40f, 0.14f);
+                d.rot = a + 1.57f;
+            } else {
+                d.tex = VfxTex::Twirl;
+            }
+        }
         d.drag = 0.6f;
         d.life = 0.26f + 0.1f * std::min(age, 1.2f);
         spawn(d);
@@ -649,43 +1016,314 @@ void VfxSystem::channelCharge(Element element, const glm::vec3& origin, float ag
     if (rand01() < std::clamp(dt * 5.0f, 0.0f, 1.0f)) glint(origin, withAlpha(col, 0.72f), 0.30f);
 }
 
-void VfxSystem::channelRelease(Element element, const glm::vec3& origin, const glm::vec3& dir, float range)
+void VfxSystem::channelErupt(Element element, const glm::vec3& origin, const glm::vec3& focus, const glm::vec3& dir)
 {
     if (!enabled_) return;
     const glm::vec4 col = elementColor(element);
-    const glm::vec3 d = glm::length(dir) > 1.0e-5f ? glm::normalize(dir) : glm::vec3(0.0f, 0.0f, 1.0f);
-    {
-        ParticleDesc f;
-        f.pos = origin + d * 0.5f;
-        f.size0 = glm::vec2(0.6f, 0.6f);
-        f.size1 = glm::vec2(1.8f, 1.8f);
-        f.rot = rand01() * kTwoPi;
-        f.color0 = withAlpha(col, 0.95f);
-        f.color1 = withAlpha(col, 0.0f);
-        f.tex = element == Element::Fire ? VfxTex::FireBurst : VfxTex::Flash;
-        f.life = 0.24f;
-        spawn(f);
+    const glm::vec3 d = glm::length(dir) > 1.0e-5f ? glm::normalize(dir) : glm::vec3(0.0f, 1.0f, 0.0f);
+    if (element == Element::Wind) {
+        // 大龙卷登场：底部尘环 + 叶片/弧光爆散 + Twirl 气流 + 初始 2 条螺旋
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.02f), 0.5f, 2.3f, 0.40f, glm::vec4(0.95f, 1.83f, 1.27f, 0.70f),
+             VfxTex::RingSoft);
+        for (int i = 0; i < 12; ++i) {
+            const glm::vec3 rd = randDir();
+            ParticleDesc leaf;
+            leaf.pos = focus + glm::vec3(rd.x, rd.y, 0.4f + std::abs(rd.z) * 2.2f);
+            leaf.vel = glm::vec3(rd.x, rd.y, 0.6f) * (3.0f + 2.0f * rand01());
+            leaf.size0 = glm::vec2(0.32f, 0.32f);
+            leaf.size1 = glm::vec2(0.12f, 0.12f);
+            leaf.rot = rand01() * kTwoPi;
+            leaf.rotVel = (rand01() - 0.5f) * 12.0f;
+            leaf.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.92f);
+            leaf.color1 = glm::vec4(0.12f, 1.35f, 0.65f, 0.0f);
+            leaf.tex = VfxTex::Leaf;
+            leaf.gravity = 4.0f;
+            leaf.drag = 1.8f;
+            leaf.life = 0.70f + 0.30f * rand01();
+            spawn(leaf);
+        }
+        burst(focus + glm::vec3(0.0f, 0.0f, 0.6f), glm::vec4(0.95f, 1.83f, 1.27f, 0.85f), 8, 4.2f, 0.50f,
+              VfxTex::Twirl, 0.42f, 0.4f, 0.5f, 1.6f);
+        for (int i = 0; i < 2; ++i) {
+            ParticleDesc arc;
+            arc.pos = focus + glm::vec3(0.0f, 0.0f, 0.8f + 0.8f * static_cast<float>(i));
+            arc.size0 = glm::vec2(1.2f, 1.2f);
+            arc.size1 = glm::vec2(2.6f, 2.6f);
+            arc.rot = rand01() * kTwoPi;
+            arc.rotVel = (i == 0 ? 4.0f : -4.0f);
+            arc.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.85f);
+            arc.color1 = withAlpha(col, 0.0f);
+            arc.tex = i == 0 ? VfxTex::SlashB : VfxTex::SlashC;
+            arc.life = 0.32f;
+            spawn(arc);
+        }
+        for (int k = 0; k < 2; ++k) {
+            RibbonDesc rd;
+            const float phase = static_cast<float>(k) * 3.14159f;
+            for (int i = 0; i <= 12; ++i) {
+                const float s = static_cast<float>(i) / 12.0f;
+                const float ang = phase + s * 10.5f;
+                const float rad = (s < 0.55f) ? (0.45f + 0.90f * (s / 0.55f))
+                                              : (1.35f - 0.55f * ((s - 0.55f) / 0.45f));
+                rd.points.push_back(focus + glm::vec3(std::cos(ang) * rad, std::sin(ang) * rad, 0.05f + s * 4.2f));
+            }
+            rd.widthStart = 0.34f;
+            rd.widthEnd = 0.07f;
+            rd.color = glm::vec4(0.95f, 1.83f, 1.27f, 0.60f);
+            rd.colorEnd = glm::vec4(1.45f, 1.6f, 1.5f, 0.80f);
+            rd.coreColor = glm::vec4(1.45f, 1.6f, 1.5f, 0.70f);
+            rd.tex = VfxTex::Streak;
+            rd.life = 0.25f;
+            ribbon(rd);
+        }
+        addShake(0.045f, 0.22f);
+    } else if (element == Element::Water) {
+        // 雨云登场：云团 + 首轮雨滴 + 双涟漪
+        for (int i = 0; i < 6; ++i) {
+            const float ang = static_cast<float>(i) * (kTwoPi / 6.0f);
+            ParticleDesc cl;
+            cl.pos = focus + glm::vec3(std::cos(ang) * 1.6f, std::sin(ang) * 1.6f, 5.0f + rand01() * 0.4f);
+            cl.vel = glm::vec3(0.0f, 0.0f, 0.25f);
+            cl.size0 = glm::vec2(1.1f, 0.75f);
+            cl.size1 = glm::vec2(2.4f, 1.5f);
+            cl.rot = rand01() * kTwoPi;
+            cl.color0 = glm::vec4(0.14f, 0.20f, 0.32f, 0.66f);
+            cl.color1 = glm::vec4(0.07f, 0.11f, 0.20f, 0.0f);
+            cl.tex = i % 2 == 0 ? VfxTex::SmokeB : VfxTex::Smoke;
+            cl.additive = false;
+            cl.drag = 0.5f;
+            cl.life = 0.80f + 0.20f * rand01();
+            spawn(cl);
+        }
+        for (int i = 0; i < 16; ++i) {
+            const float ang = rand01() * kTwoPi;
+            const float rad = std::sqrt(rand01()) * 2.1f;
+            ParticleDesc dr;
+            dr.pos = focus + glm::vec3(std::cos(ang) * rad, std::sin(ang) * rad, 4.6f + 0.2f * rand01());
+            dr.vel = glm::vec3(0.0f, 0.0f, -4.0f - 2.0f * rand01());
+            dr.size0 = glm::vec2(0.14f, 0.42f);
+            dr.size1 = glm::vec2(0.08f, 0.24f);
+            dr.color0 = glm::vec4(0.20f, 1.13f, 2.0f, 0.80f);
+            dr.color1 = glm::vec4(1.55f, 1.78f, 1.9f, 0.0f);
+            dr.tex = VfxTex::Drop;
+            dr.gravity = 9.0f;
+            dr.life = 0.55f + 0.25f * rand01();
+            spawn(dr);
+        }
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.04f), 0.4f, 2.4f, 0.45f, glm::vec4(0.20f, 1.13f, 2.0f, 0.66f),
+             VfxTex::RingSoft);
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.06f), 0.3f, 1.6f, 0.38f, glm::vec4(1.55f, 1.78f, 1.9f, 0.50f),
+             VfxTex::Ring);
+        addShake(0.040f, 0.20f);
+    } else {
+        // 火球炎爆登场：Flash + 2.6m 爆炸环 + 火舌 + 18 火星 + 黑烟
+        ParticleDesc fl;
+        fl.pos = origin + d * 0.5f;
+        fl.size0 = glm::vec2(0.8f, 0.8f);
+        fl.size1 = glm::vec2(2.0f, 2.0f);
+        fl.color0 = glm::vec4(2.4f, 2.1f, 1.6f, 0.95f);
+        fl.color1 = glm::vec4(2.2f, 0.43f, 0.05f, 0.0f);
+        fl.tex = VfxTex::Flash;
+        fl.life = 0.20f;
+        spawn(fl);
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.05f), 0.5f, 2.6f, 0.42f, glm::vec4(2.2f, 0.43f, 0.05f, 0.78f),
+             VfxTex::RingSoft);
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.07f), 0.3f, 1.8f, 0.36f, glm::vec4(1.9f, 1.45f, 0.62f, 0.60f),
+             VfxTex::Ring);
+        {
+            ParticleDesc bl;
+            bl.pos = focus + glm::vec3(0.0f, 0.0f, 1.2f);
+            bl.size0 = glm::vec2(1.4f, 1.4f);
+            bl.size1 = glm::vec2(2.8f, 2.8f);
+            bl.rot = rand01() * kTwoPi;
+            bl.color0 = glm::vec4(2.2f, 0.43f, 0.05f, 0.90f);
+            bl.color1 = glm::vec4(0.35f, 0.08f, 0.02f, 0.0f);
+            bl.tex = VfxTex::FireBurst;
+            bl.life = 0.44f;
+            spawn(bl);
+        }
+        for (int i = 0; i < 3; ++i) {
+            ParticleDesc tongue;
+            tongue.pos = focus + glm::vec3((rand01() - 0.5f) * 1.4f, (rand01() - 0.5f) * 1.4f, 0.5f);
+            tongue.vel = glm::vec3(0.0f, 0.0f, 2.6f + 1.5f * rand01());
+            tongue.size0 = glm::vec2(1.0f, 1.3f);
+            tongue.size1 = glm::vec2(0.4f, 0.5f);
+            tongue.rot = rand01() * kTwoPi;
+            tongue.rotVel = (rand01() - 0.5f) * 3.0f;
+            tongue.color0 = glm::vec4(2.2f, 0.43f, 0.05f, 0.90f);
+            tongue.color1 = glm::vec4(1.9f, 1.45f, 0.62f, 0.0f);
+            tongue.tex = i == 0 ? VfxTex::FlameB : VfxTex::Flame;
+            tongue.gravity = -1.0f;
+            tongue.life = 0.50f + 0.25f * rand01();
+            spawn(tongue);
+        }
+        burst(focus + glm::vec3(0.0f, 0.0f, 0.8f), glm::vec4(2.0f, 1.35f, 0.5f, 0.95f), 18, 5.2f, 0.26f,
+              VfxTex::Sparkle, 0.55f, 2.2f, 0.7f, 1.7f);
+        for (int i = 0; i < 4; ++i) {
+            ParticleDesc sm;
+            sm.pos = focus + glm::vec3((rand01() - 0.5f) * 1.6f, (rand01() - 0.5f) * 1.6f, 1.4f + rand01());
+            sm.vel = glm::vec3((rand01() - 0.5f) * 0.8f, (rand01() - 0.5f) * 0.8f, 1.2f + rand01());
+            sm.size0 = glm::vec2(0.8f, 0.8f);
+            sm.size1 = glm::vec2(1.8f, 1.8f);
+            sm.rot = rand01() * kTwoPi;
+            sm.color0 = glm::vec4(0.06f, 0.055f, 0.05f, 0.42f);
+            sm.color1 = glm::vec4(0.09f, 0.08f, 0.07f, 0.0f);
+            sm.tex = VfxTex::SmokeB;
+            sm.additive = false;
+            sm.life = 0.85f + 0.30f * rand01();
+            spawn(sm);
+        }
+        addShake(0.075f, 0.30f);
+        addFlash(0.14f, glm::vec3(1.0f, 0.6f, 0.25f), 0.18f);
     }
-    // 沿通道方向喷出的前导粒子
-    for (int i = 0; i < 14; ++i) {
-        const glm::vec3 rd = randDir();
-        ParticleDesc p;
-        p.pos = origin + d * (0.4f + rand01() * 0.6f);
-        p.vel = d * (7.0f + rand01() * 5.0f) + glm::vec3(rd.x, rd.y, rd.z * 0.5f) * 2.2f;
-        p.size0 = glm::vec2(0.5f, 0.5f);
-        p.size1 = glm::vec2(0.12f, 0.12f);
-        p.rot = rand01() * kTwoPi;
-        p.rotVel = (rand01() - 0.5f) * 6.0f;
-        p.color0 = withAlpha(col, 0.85f);
-        p.color1 = withAlpha(col, 0.0f);
-        p.tex = element == Element::Fire ? VfxTex::Flame
-                                         : (element == Element::Water ? VfxTex::Streak : VfxTex::Twirl);
-        p.drag = 2.0f;
-        p.life = 0.3f + rand01() * 0.15f;
-        spawn(p);
+}
+
+void VfxSystem::channelRelease(Element element, const glm::vec3& origin, const glm::vec3& focus,
+                               const glm::vec3& dir, float range)
+{
+    if (!enabled_) return;
+    const glm::vec4 col = elementColor(element);
+    const glm::vec3 d = glm::length(dir) > 1.0e-5f ? glm::normalize(dir) : glm::vec3(0.0f, 1.0f, 0.0f);
+    if (element == Element::Wind) {
+        // 龙卷收束：叶片与弧光向外炸散 + 尘环 + 外扩 RingSoft
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.05f), 0.4f, 2.6f, 0.42f, glm::vec4(0.95f, 1.83f, 1.27f, 0.60f),
+             VfxTex::RingSoft);
+        for (int i = 0; i < 14; ++i) {
+            const glm::vec3 rd = randDir();
+            ParticleDesc leaf;
+            leaf.pos = focus + glm::vec3(rd.x * 0.4f, rd.y * 0.4f, 0.5f + std::abs(rd.z) * 1.6f);
+            leaf.vel = glm::vec3(rd.x, rd.y, 0.35f) * (5.5f + 3.0f * rand01());
+            leaf.size0 = glm::vec2(0.34f, 0.34f);
+            leaf.size1 = glm::vec2(0.12f, 0.12f);
+            leaf.rot = rand01() * kTwoPi;
+            leaf.rotVel = (rand01() - 0.5f) * 14.0f;
+            leaf.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.94f);
+            leaf.color1 = glm::vec4(0.12f, 1.35f, 0.65f, 0.0f);
+            leaf.tex = VfxTex::Leaf;
+            leaf.gravity = 4.2f;
+            leaf.drag = 1.6f;
+            leaf.life = 0.60f + 0.30f * rand01();
+            spawn(leaf);
+        }
+        for (int i = 0; i < 2; ++i) {
+            ParticleDesc arc;
+            arc.pos = focus + glm::vec3(0.0f, 0.0f, 0.9f + 0.7f * static_cast<float>(i));
+            arc.size0 = glm::vec2(1.4f, 1.4f);
+            arc.size1 = glm::vec2(2.8f, 2.8f);
+            arc.rot = rand01() * kTwoPi;
+            arc.rotVel = (i == 0 ? 6.0f : -6.0f);
+            arc.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.88f);
+            arc.color1 = withAlpha(col, 0.0f);
+            arc.tex = i == 0 ? VfxTex::SlashB : VfxTex::SlashC;
+            arc.life = 0.34f;
+            spawn(arc);
+        }
+        for (int i = 0; i < 4; ++i) {
+            ParticleDesc dust;
+            dust.pos = focus + glm::vec3((rand01() - 0.5f) * 1.2f, (rand01() - 0.5f) * 1.2f, 0.15f);
+            dust.vel = glm::vec3((rand01() - 0.5f) * 1.6f, (rand01() - 0.5f) * 1.6f, 0.5f);
+            dust.size0 = glm::vec2(0.6f, 0.6f);
+            dust.size1 = glm::vec2(1.5f, 1.5f);
+            dust.color0 = glm::vec4(0.18f, 0.18f, 0.17f, 0.30f);
+            dust.color1 = glm::vec4(0.20f, 0.20f, 0.19f, 0.0f);
+            dust.tex = VfxTex::SmokeWisp;
+            dust.additive = false;
+            dust.life = 0.55f;
+            spawn(dust);
+        }
+        burst(focus + glm::vec3(0.0f, 0.0f, 1.4f), glm::vec4(0.95f, 1.83f, 1.27f, 0.60f), 5, 3.6f, 0.70f,
+              VfxTex::Twirl, 0.42f, 0.4f, 0.4f, 1.8f);
+        addShake(0.045f, 0.22f);
+    } else if (element == Element::Water) {
+        // 雨云上抬消散：最后一轮水冠（环形上抛水滴）+ 大涟漪
+        for (int i = 0; i < 14; ++i) {
+            const float ang = static_cast<float>(i) * (kTwoPi / 14.0f);
+            ParticleDesc dr;
+            dr.pos = focus + glm::vec3(std::cos(ang) * 1.2f, std::sin(ang) * 1.2f, 0.12f);
+            dr.vel = glm::vec3(std::cos(ang) * 1.8f, std::sin(ang) * 1.8f, 4.6f + 1.2f * rand01());
+            dr.size0 = glm::vec2(0.16f, 0.36f);
+            dr.size1 = glm::vec2(0.08f, 0.18f);
+            dr.color0 = glm::vec4(1.55f, 1.78f, 1.9f, 0.85f);
+            dr.color1 = glm::vec4(0.20f, 1.13f, 2.0f, 0.0f);
+            dr.tex = VfxTex::Drop;
+            dr.gravity = 9.5f;
+            dr.life = 0.60f + 0.20f * rand01();
+            spawn(dr);
+        }
+        for (int i = 0; i < 5; ++i) {
+            ParticleDesc cl;
+            cl.pos = focus + glm::vec3((rand01() - 0.5f) * 3.0f, (rand01() - 0.5f) * 2.0f, 5.0f + rand01() * 0.6f);
+            cl.vel = glm::vec3(0.0f, 0.0f, 1.4f + 0.6f * rand01());
+            cl.size0 = glm::vec2(1.6f, 1.0f);
+            cl.size1 = glm::vec2(0.6f, 0.4f);
+            cl.rot = rand01() * kTwoPi;
+            cl.color0 = glm::vec4(0.14f, 0.20f, 0.32f, 0.50f);
+            cl.color1 = glm::vec4(0.10f, 0.15f, 0.26f, 0.0f);
+            cl.tex = i % 2 == 0 ? VfxTex::SmokeB : VfxTex::Smoke;
+            cl.additive = false;
+            cl.drag = 0.8f;
+            cl.life = 0.90f + 0.20f * rand01();
+            spawn(cl);
+        }
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.05f), 0.5f, 3.0f, 0.50f, glm::vec4(1.55f, 1.78f, 1.9f, 0.60f),
+             VfxTex::RingSoft);
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.07f), 0.4f, 2.0f, 0.42f, glm::vec4(0.20f, 1.13f, 2.0f, 0.50f),
+             VfxTex::Ring);
+        addShake(0.040f, 0.20f);
+    } else {
+        // 炎爆收束：火风暴内收 + 黑烟 + 余烬 + 地面火环扩散 + 强闪光
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.06f), 2.4f, 0.4f, 0.42f, glm::vec4(2.2f, 0.43f, 0.05f, 0.80f),
+             VfxTex::RingSoft);
+        ring(glm::vec3(focus.x, focus.y, focus.z + 0.08f), 0.4f, 2.8f, 0.50f, glm::vec4(1.9f, 1.45f, 0.62f, 0.60f),
+             VfxTex::Ring);
+        {
+            ParticleDesc fl;
+            fl.pos = focus + glm::vec3(0.0f, 0.0f, 1.2f);
+            fl.size0 = glm::vec2(3.0f, 3.0f);
+            fl.size1 = glm::vec2(0.8f, 0.8f);
+            fl.color0 = glm::vec4(2.4f, 2.1f, 1.6f, 0.90f);
+            fl.color1 = glm::vec4(2.2f, 0.43f, 0.05f, 0.0f);
+            fl.tex = VfxTex::Flash;
+            fl.life = 0.26f;
+            spawn(fl);
+        }
+        for (int i = 0; i < 6; ++i) {
+            ParticleDesc sm;
+            sm.pos = focus + glm::vec3((rand01() - 0.5f) * 2.2f, (rand01() - 0.5f) * 2.2f, 1.0f + rand01() * 1.8f);
+            sm.vel = glm::vec3((rand01() - 0.5f) * 0.6f, (rand01() - 0.5f) * 0.6f, 1.0f + 0.8f * rand01());
+            sm.size0 = glm::vec2(1.0f, 1.0f);
+            sm.size1 = glm::vec2(2.4f, 2.4f);
+            sm.rot = rand01() * kTwoPi;
+            sm.color0 = glm::vec4(0.05f, 0.045f, 0.04f, 0.50f);
+            sm.color1 = glm::vec4(0.08f, 0.07f, 0.06f, 0.0f);
+            sm.tex = VfxTex::SmokeB;
+            sm.additive = false;
+            sm.drag = 0.8f;
+            sm.life = 1.0f + 0.4f * rand01();
+            spawn(sm);
+        }
+        burst(focus + glm::vec3(0.0f, 0.0f, 0.8f), glm::vec4(2.0f, 1.35f, 0.5f, 0.95f), 14, 4.4f, 0.24f,
+              VfxTex::Sparkle, 0.60f, 2.4f, 0.7f, 1.6f);
+        for (int i = 0; i < 2; ++i) {
+            ParticleDesc tongue;
+            tongue.pos = focus + glm::vec3((rand01() - 0.5f) * 1.6f, (rand01() - 0.5f) * 1.6f,
+                                           0.4f + 1.2f * static_cast<float>(i));
+            tongue.vel = glm::vec3(0.0f, 0.0f, 2.0f + rand01());
+            tongue.size0 = glm::vec2(1.2f, 1.5f);
+            tongue.size1 = glm::vec2(0.4f, 0.5f);
+            tongue.rot = rand01() * kTwoPi;
+            tongue.color0 = glm::vec4(2.2f, 0.43f, 0.05f, 0.85f);
+            tongue.color1 = glm::vec4(0.35f, 0.08f, 0.02f, 0.0f);
+            tongue.tex = i == 0 ? VfxTex::FlameB : VfxTex::Flame;
+            tongue.gravity = -1.0f;
+            tongue.life = 0.55f;
+            spawn(tongue);
+        }
+        addShake(0.070f, 0.28f);
+        addFlash(0.10f, glm::vec3(1.0f, 0.6f, 0.25f), 0.16f);
     }
-    addShake(0.045f, 0.24f);
-    addFlash(0.08f, glm::vec3(col.r, col.g, col.b), 0.14f);
+    (void)origin;
+    (void)d;
     (void)range;
 }
 
@@ -711,32 +1349,60 @@ void VfxSystem::channelStream(Element element, const glm::vec3& origin, const gl
         p.rot = rand01() * kTwoPi;
         p.rotVel = (rand01() - 0.5f) * 6.0f;
         if (element == Element::Fire) {
-            p.size0 = glm::vec2(0.7f, 0.7f) * (0.8f + 0.4f * rand01());
+            const float pick = rand01();
+            p.size0 = glm::vec2(0.70f, 0.70f) * (0.8f + 0.4f * rand01());
             p.size1 = glm::vec2(0.22f, 0.22f);
-            p.color0 = withAlpha(glm::vec4(1.7f, 0.55f, 0.12f, 1.0f), 0.85f);
-            p.color1 = glm::vec4(1.0f, 0.22f, 0.04f, 0.0f);
-            p.tex = rand01() < 0.7f ? VfxTex::Flame : VfxTex::FireBurst;
+            p.color0 = glm::vec4(2.2f, 0.43f, 0.05f, 0.86f);
+            p.color1 = glm::vec4(2.0f, 0.29f, 0.024f, 0.0f);
+            p.tex = pick < 0.45f ? VfxTex::Flame : (pick < 0.8f ? VfxTex::FireBurst : VfxTex::FlameB);
+            if (pick >= 0.8f) p.color0 = glm::vec4(1.9f, 1.45f, 0.62f, 0.88f);
             p.additive = true;
             p.gravity = -1.5f;
             p.life = 0.22f + 0.12f * rand01();
         } else if (element == Element::Water) {
-            p.size0 = glm::vec2(0.5f, 0.5f) * (0.8f + 0.5f * rand01());
+            const float pick = rand01();
+            p.size0 = glm::vec2(0.50f, 0.50f) * (0.8f + 0.5f * rand01());
             p.size1 = glm::vec2(0.14f, 0.14f);
-            p.color0 = withAlpha(glm::vec4(0.16f, 0.52f, 1.4f, 1.0f), 0.85f);
-            p.color1 = glm::vec4(0.25f, 0.55f, 1.3f, 0.0f);
-            p.tex = rand01() < 0.6f ? VfxTex::Glow : VfxTex::Sparkle;
+            p.color0 = glm::vec4(0.20f, 1.13f, 2.0f, 0.85f);
+            p.color1 = glm::vec4(1.55f, 1.78f, 1.9f, 0.0f);
+            if (pick < 0.4f) {
+                p.tex = VfxTex::Drop;
+                p.size0 = glm::vec2(0.16f, 0.36f);
+            } else if (pick < 0.65f) {
+                p.tex = VfxTex::Bubble;
+                p.color0 = glm::vec4(1.55f, 1.78f, 1.9f, 0.75f);
+            } else if (pick < 0.85f) {
+                p.tex = VfxTex::Glow;
+            } else {
+                p.tex = VfxTex::Streak;
+                p.size0 = glm::vec2(0.52f, 0.20f);
+                p.rot = ang + 1.57f;
+            }
             p.additive = true;
             p.gravity = 3.2f;
-            p.life = 0.2f + 0.12f * rand01();
+            p.life = 0.20f + 0.12f * rand01();
         } else {
+            const float pick = rand01();
             p.size0 = glm::vec2(0.75f, 0.75f) * (0.8f + 0.5f * rand01());
-            p.size1 = glm::vec2(0.2f, 0.2f);
-            p.color0 = withAlpha(glm::vec4(0.1f, 0.95f, 0.78f, 1.0f), 0.8f);
-            p.color1 = glm::vec4(0.08f, 0.7f, 0.6f, 0.0f);
-            p.tex = VfxTex::Twirl;
+            p.size1 = glm::vec2(0.20f, 0.20f);
+            p.color0 = glm::vec4(0.95f, 1.83f, 1.27f, 0.80f);
+            p.color1 = glm::vec4(0.12f, 1.35f, 0.65f, 0.0f);
+            if (pick < 0.4f) {
+                p.tex = VfxTex::Twirl;
+            } else if (pick < 0.68f) {
+                p.tex = VfxTex::Spiral;
+            } else if (pick < 0.88f) {
+                p.tex = VfxTex::Leaf;
+                p.size0 = glm::vec2(0.34f, 0.34f);
+                p.color0 = glm::vec4(1.45f, 1.6f, 1.5f, 0.86f);
+            } else {
+                p.tex = VfxTex::Streak;
+                p.size0 = glm::vec2(0.4f, 0.14f);
+                p.rot = ang + 1.57f;
+            }
             p.additive = true;
             p.drag = 0.8f;
-            p.life = 0.22f + 0.1f * rand01();
+            p.life = 0.22f + 0.10f * rand01();
         }
         spawn(p);
     }
@@ -747,11 +1413,11 @@ void VfxSystem::channelStream(Element element, const glm::vec3& origin, const gl
         sm.vel = glm::vec3(0.0f, 0.0f, 1.2f) + d * 1.0f;
         sm.size0 = glm::vec2(0.5f, 0.5f);
         sm.size1 = glm::vec2(1.1f, 1.1f);
-        sm.color0 = glm::vec4(0.16f, 0.13f, 0.12f, 0.26f);
-        sm.color1 = glm::vec4(0.2f, 0.18f, 0.17f, 0.0f);
-        sm.tex = VfxTex::SmokeWisp;
+        sm.color0 = glm::vec4(0.06f, 0.055f, 0.05f, 0.26f);
+        sm.color1 = glm::vec4(0.09f, 0.08f, 0.07f, 0.0f);
+        sm.tex = VfxTex::SmokeB;
         sm.additive = false;
-        sm.life = 0.5f;
+        sm.life = 0.50f;
         spawn(sm);
     }
     if (age > 0.05f && rand01() < 0.65f) {

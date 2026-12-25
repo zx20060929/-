@@ -3,6 +3,15 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-25 · feat: 重做三系普攻与大招特效（龙卷 / 雨云 / 大火球）
+
+- **贴图**：新增 8 张 256×256 RGBA 白色 Alpha 遮罩 `资源/特效/tex_fx_{drop,bubble,leaf,spiral,slash_b,slash_c,flame_lick_b,smoke_puff_b}.png` 与生成脚本 `资源/特效/scripts/make_majo_fx_sprites.py`（Pillow，形状参考 majo `src/fx/atlas.js`），`资源/特效/CREDITS.md` 补来源与许可；`VfxTex` 末尾追加 `Drop / Bubble / Leaf / Spiral / SlashB / SlashC / FlameB / SmokeB`（`Count = 28`，0..19 旧层号不变），`scene.cpp` 的 `kVfxTexFiles` 同序追加，纹理数组按 `kVfxTexCount` 自动扩到 28 层。
+- **新增 `代码/ThreeTower/src/game/spell_fx.h/.cpp`**（纯逻辑、无 GL、不消耗 `VfxSystem` 随机状态）：`buildProjectileVisual`（风 = 小型龙卷风弹 Twirl/Spiral + Leaf + 短螺旋 Ribbon；水 = 小雨云 SmokeB/Smoke + Drop 落雨 + Bubble；火 = 大火球 FireBurst/Flame/FlameB + 亮核 + 火尾 Ribbon）、`buildChargeVisual`（风眼 / 水汽云种 / 1.2→2.6m 巨型火球，满蓄额外精灵）、`buildChannelVisual`（4.2m 大龙卷 6 条螺旋 Ribbon + 32 气流精灵 + 叶片；雨云 12 团 + 32 条雨线 + 涟漪/水雾/气泡 + 水汽 Ribbon；3.5–4.2m 火风暴 24 火焰 + 余烬/黑烟 + 火环 + 暖色 glow）；每次调用带写死输出上限（`kSpellFx*Cap`），同输入确定性一致。
+- **`vfx.cpp` 重做**：`muzzle / projectileTrail / projectileRibbon / projectileImpact / channelCharge / channelStream` 改为 majo 配色（火 `ff7a2a/ff6a1e/ffe2a0`、水 `58c6ff/2f9cf0/eefaff`、风 `b6f5d0/46d69a/f4fff8`）与龙卷 / 雨云 / 大火球配方；新增 `channelErupt(element, origin, focus, dir)` 用于进入 Channeling 的大形态登场；`channelRelease(element, origin, focus, dir, range)` 语义改为松开收束散场。保留旧不变量（muzzle 粒子 >0、命中粒子递增 + ≥2 扁平环 + ≥1 glyph、Fire 弹体 Ribbon、同种子确定性、寿命 ≤3s）。
+- **会话**：新增 `channelFocusPoint`（角色前方 `clamp(len*0.6, 1.5, 4.5)` 贴地，仅视觉不参与命中）；`processCombatTransitions` 进入 Channeling 改调 `channelErupt`、离开调 `channelRelease`；`applyFrameState` 弹体 / 蓄力 / 通道三处改由 `spell_fx` 绘制（关闭 VFX 时跳过），删除原手→点光束；保留弹体追踪锁定 glyph、蓄力法阵 glyph、Shade / 水面等逻辑；`ThreeTower.vcxproj` / `.filters` 登记 `spell_fx`。
+- **自检**：`selftest.cpp` 新增 D 组 5 项（28 贴图与枚举层号；三系弹体形态/上限/有限坐标；蓄力火球尺寸单调 + 风眼/云种满蓄精灵；通道风 ≥5 螺旋 Ribbon、水云团 + 32 雨线稳定、火 ≥20 火焰 + 火环 + 无手→点光束、确定性；旧 vfx 预设三系重做 + erupt/release 确定性）。
+- **验证**：MinGW g++ 构建通过；`--game-selftest` 315 项 PASS / `0 failure(s)`；`--selftest selftest_shots` 23 张截图 / 109 项 PASS / `0 failure(s)`。
+
 ## 2026-12-25 · feat: 施法前摇对齐 majo 释放帧
 
 - **战斗核心**：`combat.h/.cpp` 新增 `CastWindupConfig{enabled, basic[3], charged[3]}` 与 `setCastWindupConfig`（默认关闭，旧 headless 断言逐行保持原行为）；`PlayerCombatState` 增加只读 `windingUp / windupTime / windupDuration / windupTier / windupElement`（`syncSnapshot` 填充，`castPhase` 枚举不变）。开启后：左键按压只启动基础前摇（松开不取消，到释放帧才生成弹体并开始冷却；冷却后按住自动开始下一发）；右键满蓄后保持 `Charging`、蓄力条夹在满值并启动强化前摇（期间松开 / 死亡 / 取消不喷射且无冷却，到释放帧才进入 `Channeling`）；`magicGesturePending()` 包含前摇、`selectElement` 前摇中拒绝；`cancelCasting / onPlayerDied / loadScene / resetAfterRespawn / cancelPendingGesture` 清空前摇；`debugCastBasic / debugBeginCharge / debugReleaseCharge` 永远绕过前摇。

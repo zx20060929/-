@@ -456,6 +456,14 @@ static const char* kVfxTexFiles[game::kVfxTexCount] = {
     "tex_fx_fire_burst_b.png",  // FireJet
     "tex_fx_smoke_ring.png",    // SmokeRing
     "tex_fx_star_sparkle.png",  // StarSparkle
+    "tex_fx_drop.png",          // Drop
+    "tex_fx_bubble.png",        // Bubble
+    "tex_fx_leaf.png",          // Leaf
+    "tex_fx_spiral.png",        // Spiral
+    "tex_fx_slash_b.png",       // SlashB
+    "tex_fx_slash_c.png",       // SlashC
+    "tex_fx_flame_lick_b.png",  // FlameB
+    "tex_fx_smoke_puff_b.png",  // SmokeB
 };
 
 // ---------------------------------------------------------------------------

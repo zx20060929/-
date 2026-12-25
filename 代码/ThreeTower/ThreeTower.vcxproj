@@ -195,6 +195,7 @@
     <ClCompile Include="src\game\selftest_full.cpp" />
     <ClCompile Include="src\game\reaction_world.cpp" />
     <ClCompile Include="src\game\player_anim.cpp" />
+    <ClCompile Include="src\game\spell_fx.cpp" />
     <ClCompile Include="third_party\glad\src\gl.c" />
     <ClCompile Include="third_party\imgui\imgui.cpp" />
     <ClCompile Include="third_party\imgui\imgui_demo.cpp" />
@@ -225,6 +226,7 @@
     <ClInclude Include="src\game\camera_collision.h" />
     <ClInclude Include="src\game\player.h" />
     <ClInclude Include="src\game\player_anim.h" />
+    <ClInclude Include="src\game\spell_fx.h" />
     <ClInclude Include="src\game\save.h" />
     <ClInclude Include="src\game\world.h" />
     <ClInclude Include="src\game\magic.h" />

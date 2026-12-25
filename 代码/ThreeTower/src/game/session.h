@@ -543,6 +543,8 @@ private:
     glm::vec3 castOrigin(const glm::vec3& aimDir) const;
     // 通道光束末端：视线方向与碰撞/地形求交（室内外自动选择）。
     glm::vec3 channelEndPoint(const glm::vec3& origin, const glm::vec3& dir, float range) const;
+    // 阶段 D：强化通道的视觉焦点（角色前方 1.5–4.5m 贴地，仅用于绘制，不参与命中判定）。
+    glm::vec3 channelFocusPoint(const glm::vec3& origin, const glm::vec3& end, const glm::vec3& dir) const;
     // HUD 投影矩阵（与 syncCamera 使用同一相机与震屏偏移）。
     glm::mat4 hudViewProj(const glm::vec2& displaySize) const;
     // 固定步长内检测施法 / 受击 / 翻滚 / 落地边沿，并消费弹体终结事件。

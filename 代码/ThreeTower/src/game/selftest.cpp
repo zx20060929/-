@@ -18,6 +18,7 @@
 #include "game/save.h"
 #include "game/selftest_full.h"
 #include "game/session.h"
+#include "game/spell_fx.h"
 #include "game/terrain.h"
 #include "game/texts.h"
 #include "game/world.h"
@@ -11990,6 +11991,289 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
             ch.check(dbgOk, "C/windup: debugCastBasic/debugBeginCharge/debugReleaseCharge bypass windup",
                      fmtv("ok=%d", dbgOk ? 1 : 0));
+        }
+    }
+
+    // =====================================================================
+    // 阶段 D：三系普攻与大招特效（28 贴图 / spell_fx / vfx 预设重做）
+    // =====================================================================
+    {
+        // 1) 28 张贴图齐全且非空；枚举 0..19 旧层号不变，新层追加在末尾。
+        const char* newTexFiles[8] = {"tex_fx_drop.png", "tex_fx_bubble.png", "tex_fx_leaf.png",
+                                      "tex_fx_spiral.png", "tex_fx_slash_b.png", "tex_fx_slash_c.png",
+                                      "tex_fx_flame_lick_b.png", "tex_fx_smoke_puff_b.png"};
+        bool texOk = kVfxTexCount == 28 && static_cast<int>(VfxTex::Glow) == 0 &&
+                     static_cast<int>(VfxTex::StarSparkle) == 19 && static_cast<int>(VfxTex::Drop) == 20 &&
+                     static_cast<int>(VfxTex::Bubble) == 21 && static_cast<int>(VfxTex::Leaf) == 22 &&
+                     static_cast<int>(VfxTex::Spiral) == 23 && static_cast<int>(VfxTex::SlashB) == 24 &&
+                     static_cast<int>(VfxTex::SlashC) == 25 && static_cast<int>(VfxTex::FlameB) == 26 &&
+                     static_cast<int>(VfxTex::SmokeB) == 27 && static_cast<int>(VfxTex::Count) == 28;
+        std::string texDetail;
+        for (const char* name : newTexFiles) {
+            const std::filesystem::path p = assetRoot / L"资源" / L"特效" / name;
+            std::error_code fec;
+            const bool ok = std::filesystem::exists(p) && std::filesystem::file_size(p, fec) > 500;
+            if (!ok) {
+                texOk = false;
+                texDetail += std::string(name) + ":bad ";
+            }
+        }
+        ch.check(texOk, "D/tex: 28 VFX textures present (8 new majo sprites), VfxTex 0..19 unchanged + appended",
+                 fmtv("count=%d %s", kVfxTexCount, texDetail.c_str()));
+
+        // 2) spell_fx 三系弹体视觉：形态贴图、数量上限、坐标有限。
+        {
+            bool projOk = true;
+            std::string detail;
+            const glm::vec3 pos(1.0f, 2.0f, 1.3f);
+            const glm::vec3 dir = glm::normalize(glm::vec3(0.3f, 1.0f, 0.0f));
+            auto finiteAll = [](const FrameState& fs) {
+                for (const VfxSprite& s : fs.vfxSprites) {
+                    if (!std::isfinite(s.pos.x) || !std::isfinite(s.pos.y) || !std::isfinite(s.pos.z) ||
+                        !std::isfinite(s.size.x) || !std::isfinite(s.size.y) || !std::isfinite(s.color.r))
+                        return false;
+                }
+                for (const VfxRibbon& r : fs.vfxRibbons) {
+                    if (r.points.size() < 2) return false;
+                    for (const glm::vec3& p : r.points)
+                        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return false;
+                }
+                return true;
+            };
+            auto hasTex = [](const FrameState& fs, VfxTex tex) {
+                for (const VfxSprite& s : fs.vfxSprites)
+                    if (s.tex == static_cast<unsigned char>(tex)) return true;
+                return false;
+            };
+            // 风：Twirl/Spiral + Leaf + 2 条 Ribbon
+            FrameState fw;
+            buildProjectileVisual(Element::Wind, pos, dir, 3.0f, 1.2f, fw);
+            const bool windOk = (hasTex(fw, VfxTex::Twirl) || hasTex(fw, VfxTex::Spiral)) && hasTex(fw, VfxTex::Leaf) &&
+                                static_cast<int>(fw.vfxSprites.size()) <= kSpellFxProjectileSpriteCap &&
+                                static_cast<int>(fw.vfxRibbons.size()) <= kSpellFxProjectileRibbonCap &&
+                                finiteAll(fw);
+            // 水：SmokeB/Smoke 云团 + Drop + Bubble
+            FrameState fa;
+            buildProjectileVisual(Element::Water, pos, dir, 3.0f, 1.2f, fa);
+            const bool waterOk = (hasTex(fa, VfxTex::SmokeB) || hasTex(fa, VfxTex::Smoke)) && hasTex(fa, VfxTex::Drop) &&
+                                 hasTex(fa, VfxTex::Bubble) &&
+                                 static_cast<int>(fa.vfxSprites.size()) <= kSpellFxProjectileSpriteCap && finiteAll(fa);
+            // 火：FireBurst + Flame/FlameB + Ribbon 火尾
+            FrameState ff;
+            buildProjectileVisual(Element::Fire, pos, dir, 3.0f, 1.2f, ff);
+            const bool fireOk = hasTex(ff, VfxTex::FireBurst) &&
+                                (hasTex(ff, VfxTex::Flame) || hasTex(ff, VfxTex::FlameB)) &&
+                                ff.vfxRibbons.size() >= 1 &&
+                                static_cast<int>(ff.vfxSprites.size()) <= kSpellFxProjectileSpriteCap &&
+                                static_cast<int>(ff.vfxRibbons.size()) <= kSpellFxProjectileRibbonCap && finiteAll(ff);
+            projOk = windOk && waterOk && fireOk;
+            detail = fmtv("wind=%d water=%d fire=%d n=%d/%d/%d r=%d/%d/%d", windOk ? 1 : 0, waterOk ? 1 : 0,
+                          fireOk ? 1 : 0, static_cast<int>(fw.vfxSprites.size()),
+                          static_cast<int>(fa.vfxSprites.size()), static_cast<int>(ff.vfxSprites.size()),
+                          static_cast<int>(fw.vfxRibbons.size()), static_cast<int>(fa.vfxRibbons.size()),
+                          static_cast<int>(ff.vfxRibbons.size()));
+            ch.check(projOk, "D/spell_fx: projectile visuals (wind Twirl/Leaf, water cloud+Drop, fire FireBurst+flames+ribbons)",
+                     detail);
+        }
+
+        // 3) 蓄力视觉：火球尺寸随 ratio 单调增大；风 / 水满蓄额外出现眼 / 云种精灵。
+        {
+            bool chargeOk = true;
+            const glm::vec3 feet(0.0f, 1.0f, 0.0f);
+            const glm::vec3 hand(0.2f, 1.5f, 1.3f);
+            float prevMax = 0.0f;
+            const float ratios[5] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+            for (float ratio : ratios) {
+                FrameState fs;
+                buildChargeVisual(Element::Fire, feet, hand, ratio, false, 2.0f, fs);
+                float maxSize = 0.0f;
+                for (const VfxSprite& s : fs.vfxSprites)
+                    if (s.tex == static_cast<unsigned char>(VfxTex::FireBurst) && s.additive)
+                        maxSize = std::max(maxSize, s.size.x);
+                if (static_cast<int>(fs.vfxSprites.size()) > kSpellFxChargeSpriteCap) chargeOk = false;
+                if (!(maxSize > prevMax)) chargeOk = false;
+                prevMax = maxSize;
+            }
+            FrameState windNo, windFull, waterNo, waterFull;
+            buildChargeVisual(Element::Wind, feet, hand, 0.8f, false, 2.0f, windNo);
+            buildChargeVisual(Element::Wind, feet, hand, 1.0f, true, 2.0f, windFull);
+            buildChargeVisual(Element::Water, feet, hand, 0.8f, false, 2.0f, waterNo);
+            buildChargeVisual(Element::Water, feet, hand, 1.0f, true, 2.0f, waterFull);
+            auto hasTexIn = [](const FrameState& fs, VfxTex tex) {
+                for (const VfxSprite& s : fs.vfxSprites)
+                    if (s.tex == static_cast<unsigned char>(tex)) return true;
+                return false;
+            };
+            const bool windEye = hasTexIn(windNo, VfxTex::Twirl) && hasTexIn(windNo, VfxTex::Spiral) &&
+                                 windFull.vfxSprites.size() > windNo.vfxSprites.size();
+            const bool waterSeed = hasTexIn(waterNo, VfxTex::SmokeB) &&
+                                   waterFull.vfxSprites.size() > waterNo.vfxSprites.size();
+            const bool capsOk = static_cast<int>(windFull.vfxSprites.size()) <= kSpellFxChargeSpriteCap &&
+                                static_cast<int>(waterFull.vfxSprites.size()) <= kSpellFxChargeSpriteCap;
+            chargeOk = chargeOk && windEye && waterSeed && capsOk;
+            ch.check(chargeOk, "D/spell_fx: charge visuals (fire ball grows with ratio; wind eye / water cloud seed on full)",
+                     fmtv("ok=%d fireMax=%.2f wind=%d/%d water=%d/%d", chargeOk ? 1 : 0,
+                          static_cast<double>(prevMax), static_cast<int>(windNo.vfxSprites.size()),
+                          static_cast<int>(windFull.vfxSprites.size()),
+                          static_cast<int>(waterNo.vfxSprites.size()),
+                          static_cast<int>(waterFull.vfxSprites.size())));
+        }
+
+        // 4) 通道视觉：风 ≥5 螺旋 Ribbon；水云团 + 雨线数量稳定；火 ≥20 火焰 + 火环；焦点固定；确定性。
+        {
+            bool chanOk = true;
+            std::string detail;
+            const glm::vec3 origin(0.0f, 0.0f, 1.3f);
+            const glm::vec3 focus(0.0f, 3.0f, 0.05f);
+            const glm::vec3 dir(0.0f, 1.0f, 0.0f);
+            auto finiteSprites = [](const FrameState& fs) {
+                for (const VfxSprite& s : fs.vfxSprites)
+                    if (!std::isfinite(s.pos.x) || !std::isfinite(s.pos.y) || !std::isfinite(s.pos.z)) return false;
+                for (const VfxRibbon& r : fs.vfxRibbons)
+                    for (const glm::vec3& p : r.points)
+                        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return false;
+                return true;
+            };
+            // 风
+            FrameState fw, fw2;
+            buildChannelVisual(Element::Wind, origin, focus, dir, 0.5f, 2.0f, fw);
+            buildChannelVisual(Element::Wind, origin, focus, dir, 0.5f, 2.0f, fw2);
+            bool windRibbonNearFocus = !fw.vfxRibbons.empty() && fw.vfxRibbons[0].points.size() >= 2 &&
+                                       glm::length(fw.vfxRibbons[0].points[0] - focus) < 1.2f &&
+                                       std::fabs(fw.vfxRibbons[0].points[0].z - focus.z) < 0.2f;
+            bool windLeaf = false;
+            for (const VfxSprite& s : fw.vfxSprites)
+                if (s.tex == static_cast<unsigned char>(VfxTex::Leaf)) windLeaf = true;
+            const bool windOk = fw.vfxRibbons.size() >= 5 && windLeaf && windRibbonNearFocus &&
+                                static_cast<int>(fw.vfxSprites.size()) <= kSpellFxChannelSpriteCap &&
+                                static_cast<int>(fw.vfxRibbons.size()) <= kSpellFxChannelRibbonCap && finiteSprites(fw);
+            // 水：云团 + 雨线数量不随 channelTime 变化
+            auto countRain = [](const FrameState& fs) {
+                int n = 0;
+                for (const VfxSprite& s : fs.vfxSprites)
+                    if (s.tex == static_cast<unsigned char>(VfxTex::Drop) ||
+                        s.tex == static_cast<unsigned char>(VfxTex::Streak))
+                        ++n;
+                return n;
+            };
+            FrameState fa1, fa2;
+            buildChannelVisual(Element::Water, origin, focus, dir, 0.3f, 2.0f, fa1);
+            buildChannelVisual(Element::Water, origin, focus, dir, 2.1f, 2.0f, fa2);
+            bool waterCloud = false;
+            for (const VfxSprite& s : fa1.vfxSprites)
+                if ((s.tex == static_cast<unsigned char>(VfxTex::SmokeB) ||
+                     s.tex == static_cast<unsigned char>(VfxTex::Smoke)) && !s.additive)
+                    waterCloud = true;
+            const int rain1 = countRain(fa1);
+            const int rain2 = countRain(fa2);
+            const bool waterOk = waterCloud && rain1 >= 24 && rain1 == rain2 &&
+                                 fa1.vfxRibbons.size() >= 1 &&
+                                 static_cast<int>(fa1.vfxSprites.size()) <= kSpellFxChannelSpriteCap && finiteSprites(fa1);
+            // 火：≥20 火焰精灵 + 火环 + 暖色 glow，且不再绘制手→点光束
+            FrameState ff;
+            buildChannelVisual(Element::Fire, origin, focus, dir, 0.5f, 2.0f, ff);
+            int flameCount = 0, flatRings = 0;
+            for (const VfxSprite& s : ff.vfxSprites) {
+                if (s.tex == static_cast<unsigned char>(VfxTex::FireBurst) ||
+                    s.tex == static_cast<unsigned char>(VfxTex::Flame) ||
+                    s.tex == static_cast<unsigned char>(VfxTex::FlameB))
+                    ++flameCount;
+                if (s.flat && (s.tex == static_cast<unsigned char>(VfxTex::Ring) ||
+                               s.tex == static_cast<unsigned char>(VfxTex::RingSoft)))
+                    ++flatRings;
+            }
+            const bool fireOk = flameCount >= 20 && flatRings >= 1 && ff.vfxBeams.empty() && !ff.glowSprites.empty() &&
+                                static_cast<int>(ff.vfxSprites.size()) <= kSpellFxChannelSpriteCap && finiteSprites(ff);
+            // 确定性：同输入连续两次输出完全一致（风）
+            bool detOk = fw.vfxSprites.size() == fw2.vfxSprites.size() && fw.vfxRibbons.size() == fw2.vfxRibbons.size();
+            for (size_t i = 0; detOk && i < fw.vfxSprites.size(); ++i) {
+                const VfxSprite& a = fw.vfxSprites[i];
+                const VfxSprite& b = fw2.vfxSprites[i];
+                if (a.tex != b.tex || glm::length(a.pos - b.pos) > 1e-5f || glm::length(a.size - b.size) > 1e-5f ||
+                    std::fabs(a.rot - b.rot) > 1e-5f)
+                    detOk = false;
+            }
+            chanOk = windOk && waterOk && fireOk && detOk;
+            detail = fmtv("wind=%d(r=%d) water=%d(rain=%d/%d) fire=%d(flame=%d ring=%d) det=%d", windOk ? 1 : 0,
+                          static_cast<int>(fw.vfxRibbons.size()), waterOk ? 1 : 0, rain1, rain2, fireOk ? 1 : 0,
+                          flameCount, flatRings, detOk ? 1 : 0);
+            ch.check(chanOk, "D/spell_fx: channel visuals (wind >=5 spiral ribbons, water cloud+stable rain, fire >=20 flames+rings, deterministic)",
+                     detail);
+        }
+
+        // 5) 旧 vfx 预设重做：三系枪口 / 命中粒子数、双扁平环、新贴图使用、确定性。
+        {
+            bool presetOk = true;
+            std::string detail;
+            const glm::vec3 pos(0.0f, 2.0f, 1.0f);
+            const glm::vec3 up(0.0f, 0.0f, 1.0f);
+            for (int ei = 0; ei < 3; ++ei) {
+                const Element el = static_cast<Element>(ei);
+                VfxSystem v;
+                v.muzzle(el, glm::vec3(0.0f, 0.0f, 1.2f), glm::vec3(0.0f, 1.0f, 0.0f));
+                const int afterMuzzle = v.particleCount();
+                std::vector<VfxSprite> sp;
+                std::vector<VfxBeam> bm;
+                std::vector<VfxGlyph> gl;
+                std::vector<VfxRibbon> rb;
+                v.buildFrame(sp, bm, gl, rb);
+                bool muzzleNewTex = false;
+                for (const VfxSprite& s : sp) {
+                    if (el == Element::Wind && s.tex == static_cast<unsigned char>(VfxTex::Leaf)) muzzleNewTex = true;
+                    if (el == Element::Water &&
+                        (s.tex == static_cast<unsigned char>(VfxTex::Drop) ||
+                         s.tex == static_cast<unsigned char>(VfxTex::Bubble)))
+                        muzzleNewTex = true;
+                    if (el == Element::Fire && s.tex == static_cast<unsigned char>(VfxTex::FlameB))
+                        muzzleNewTex = true;
+                }
+                VfxSystem vi;
+                vi.projectileImpact(el, pos, up, 1.0f, true);
+                const int afterImpact = vi.particleCount();
+                std::vector<VfxSprite> isp;
+                std::vector<VfxBeam> ibm;
+                std::vector<VfxGlyph> igl;
+                std::vector<VfxRibbon> irb;
+                vi.buildFrame(isp, ibm, igl, irb);
+                int flatRings = 0;
+                bool impactNewTex = false;
+                for (const VfxSprite& s : isp) {
+                    if (s.flat && (s.tex == static_cast<unsigned char>(VfxTex::Ring) ||
+                                   s.tex == static_cast<unsigned char>(VfxTex::RingSoft)))
+                        ++flatRings;
+                    if (el == Element::Wind && s.tex == static_cast<unsigned char>(VfxTex::Leaf)) impactNewTex = true;
+                    if (el == Element::Water && s.tex == static_cast<unsigned char>(VfxTex::Drop)) impactNewTex = true;
+                    if (el == Element::Fire &&
+                        (s.tex == static_cast<unsigned char>(VfxTex::SmokeB) ||
+                         s.tex == static_cast<unsigned char>(VfxTex::FireBurst)))
+                        impactNewTex = true;
+                }
+                const bool ok = afterMuzzle > 0 && afterImpact > afterMuzzle && igl.size() >= 1 && flatRings >= 2 &&
+                                muzzleNewTex && impactNewTex;
+                if (!ok) {
+                    presetOk = false;
+                    detail += fmtv("el%d[%d,%d,%d,%d,%d,%d]", ei, afterMuzzle, afterImpact,
+                                   static_cast<int>(igl.size()), flatRings, muzzleNewTex ? 1 : 0,
+                                   impactNewTex ? 1 : 0);
+                }
+            }
+            // 新通道入口 / 收束：channelErupt / channelRelease 三系均产生粒子并保持确定性。
+            bool eruptOk = true;
+            for (int ei = 0; ei < 3; ++ei) {
+                const Element el = static_cast<Element>(ei);
+                VfxSystem a, b;
+                a.channelErupt(el, glm::vec3(0.0f, 0.0f, 1.3f), glm::vec3(0.0f, 3.0f, 0.05f), glm::vec3(0.0f, 1.0f, 0.0f));
+                a.channelRelease(el, glm::vec3(0.0f, 0.0f, 1.3f), glm::vec3(0.0f, 3.0f, 0.05f), glm::vec3(0.0f, 1.0f, 0.0f), 12.0f);
+                b.channelErupt(el, glm::vec3(0.0f, 0.0f, 1.3f), glm::vec3(0.0f, 3.0f, 0.05f), glm::vec3(0.0f, 1.0f, 0.0f));
+                b.channelRelease(el, glm::vec3(0.0f, 0.0f, 1.3f), glm::vec3(0.0f, 3.0f, 0.05f), glm::vec3(0.0f, 1.0f, 0.0f), 12.0f);
+                if (a.particleCount() < 10 || a.particleCount() != b.particleCount() ||
+                    a.ribbonCount() != b.ribbonCount())
+                    eruptOk = false;
+            }
+            presetOk = presetOk && eruptOk;
+            ch.check(presetOk,
+                     "D/vfx: muzzle+impact per element (new textures, >=2 flat rings, glyph), erupt/release deterministic",
+                     fmtv("ok=%d erupt=%d %s", presetOk ? 1 : 0, eruptOk ? 1 : 0, detail.c_str()));
         }
     }
 
