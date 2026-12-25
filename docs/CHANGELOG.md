@@ -3,6 +3,11 @@
 > 记录项目里程碑与重要变更；每条一句话说明「做了什么 / 改了哪些路径 / 如何验证」。
 > 新条目追加在最上方。功能开发请同时更新 `docs/项目现状.md` 对应状态。
 
+## 2026-12-25 · docs: 同步主角与特效升级说明
+
+- **文档校准**：`代码/ThreeTower/README.md` 更新加载清单（主角 Akari / 14 clip / 28 贴图）、主角分层动画与次级摆动 / 施法前摇 / 三系形态特效说明、`--game-selftest` 315 项与目录图；`docs/玩法开发说明.md` 更新顶部现状并新增 §1.1「主角与特效资产」（Akari 模型与合并脚本、`player_anim.json`、`player_anim` / `combat` 前摇 / `spell_fx` 与 28 张贴图、表现层与判定层边界）；`docs/项目现状.md` 已在 B/C/D 提交中同步资产表、状态行与引擎条目。
+- **构建与运行验证**：MSVC `Release|x64`（`ThreeTower.slnx`）与 MinGW g++ 均构建通过；MSVC exe 运行 `--game-selftest` 315 项 PASS / `0 failure(s)`、`--selftest selftest_shots` 23 张截图 / 109 项 PASS / `0 failure(s)`；`--shot --new` 实机截图确认主角为 Akari 且动作 / HUD 正常；`--agent` 三系蓄力→强化通道截图核对（大龙卷 / 雨云暴雨 / 炎爆火风暴与施法动作释放帧可见，火/风配色经 `fix: 收敛火/风通道特效过曝配色` 调校）。
+
 ## 2026-12-25 · feat: 重做三系普攻与大招特效（龙卷 / 雨云 / 大火球）
 
 - **贴图**：新增 8 张 256×256 RGBA 白色 Alpha 遮罩 `资源/特效/tex_fx_{drop,bubble,leaf,spiral,slash_b,slash_c,flame_lick_b,smoke_puff_b}.png` 与生成脚本 `资源/特效/scripts/make_majo_fx_sprites.py`（Pillow，形状参考 majo `src/fx/atlas.js`），`资源/特效/CREDITS.md` 补来源与许可；`VfxTex` 末尾追加 `Drop / Bubble / Leaf / Spiral / SlashB / SlashC / FlameB / SmokeB`（`Count = 28`，0..19 旧层号不变），`scene.cpp` 的 `kVfxTexFiles` 同序追加，纹理数组按 `kVfxTexCount` 自动扩到 28 层。
