@@ -20,14 +20,14 @@
     "toast.data_reloaded": "已重载环境与文本数据",
     "toast.puzzle_hint_on": "谜题提示（H）已开启",
     "toast.puzzle_hint_off": "谜题提示（H）已在暂停菜单中关闭",
-    "puzzleHint.generic": "先看清这一步的机关：按住右键蓄满再持续喷射强化魔法，方向比力气更重要。",
+    "puzzleHint.generic": "右键按住 1 秒蓄力，松开在目标处召唤元素场持续作用；离散开关需把准星对准目标再松开精准点动。",
     "puzzleHint.none": "这里没有待解的机关了——去三座塔取宝珠，或回村看看有没有遗漏。",
     "puzzleHint.S4_bell_gate": "风铃要按壁画顺序 1→2→3 依次吹响；石柱挡住第 3 铃时，把风弹打进旁边的导风口弯管。",
-    "puzzleHint.S1_vane": "用强化风持续吹风轮叶片，直到进度满；叶片满了升降台会自动通电。",
+    "puzzleHint.S1_vane": "用右键风场覆盖风轮叶片 1–2 秒（或对风轮精准蓄力风），进度满后升降台自动通电。",
     "puzzleHint.S1_lift": "站上平台即可自动升降，不需要按键。",
     "puzzleHint.S1_crate": "把木箱一路吹到压板上：木箱会跟着风连续滑动，压住后核心门自动开。",
     "puzzleHint.S1_door": "核心门由木箱压板自动打开；木箱被烧毁会在轨道起点重生。",
-    "puzzleHint.S2_trough": "用强化水柱冲开槽里的淤泥，水一通水车就转，浮台随水位自己浮起。",
+    "puzzleHint.S2_trough": "用右键水场覆盖水槽淤泥或对准水槽精准放水，水一通水车就转，浮台随水位自己浮起。",
     "puzzleHint.S2_well": "水井注水后浮台会自动升降，站上去即可，不需要按键。",
     "puzzleHint.S2_tank": "继续往左槽注水；左槽满了右槽浮箱会浮起并自动压下开关。",
     "puzzleHint.S2_switch": "石盘开关由右槽浮箱自动压下沉，不需要按 E。",
@@ -38,7 +38,7 @@
     "puzzleHint.S3_brazier_02": "第二层的火盆点亮后才能烧这层的藤蔓。",
     "puzzleHint.S3_brazier_03": "第三层的火盆点亮后才能烧这层的藤蔓。",
     "puzzleHint.S3_hay_ignite": "用火球点燃干草堆，火会自己沿干草带蔓延。",
-    "puzzleHint.S3_hay_spread": "火要烧到远端火盆：用强化风在火场一侧吹出局部阵风改变方向。",
+    "puzzleHint.S3_hay_spread": "火要烧到远端火盆：用右键风场或对准火场吹出局部风改变风向。",
     "puzzleHint.S4_orb_wind": "试炼已过，按 E 取走风之宝珠；取走后会自动传送回堡垒入口。",
     "puzzleHint.S5_orb_water": "试炼已过，按 E 取走水之宝珠；取走后会自动传送回堡垒入口。",
     "puzzleHint.S6_orb_fire": "试炼已过，按 E 取走火之宝珠；取走后会自动传送回堡垒入口。",
@@ -51,10 +51,10 @@
     "ui.s2_trough": "淤泥冲刷",
     "ui.s2_tank": "左槽水量",
     "ui.s3_hay": "火蔓延",
-    "hint.npc.chief": "村长：先摸熟左键基础魔法与三种元素的用法，再去三座塔。",
-    "hint.npc.miller": "磨坊主：风轮被根须缠死时，用强化风持续吹。",
-    "hint.npc.wheelwright": "水车匠：潮闸堡的水位停在第二条金线，浮桥才升得起来。",
-    "hint.npc.keeper": "守塔人：火盆要由近到远依次点亮。",
+    "hint.npc.chief": "奥顿：先去北西风语哨垒、东南潮闸堡、东北余烬岗取回宝珠，宝珠会帮你听懂元素。",
+    "hint.npc.miller": "玛尔塔：风车磨坊停了好些日子，拿到风宝珠后回来帮我吹开风轮上的根须。",
+    "hint.npc.wheelwright": "鲁克：潮闸堡的浮桥水位停在第二条金线最稳，别把水放太满也别见底。",
+    "hint.npc.keeper": "格伦：烽火塔的火盆要由近到远依次点亮，顺序错了就会一起熄掉。",
     "hint.npc.shepherd": "牧人：烽火亮了，山道才敢走。",
     "hint.npc.merchant1": "商队首领：河湾的水圈看见就跳。",
     "toast.heart_shard": "宝箱里有一枚心之碎片！",
@@ -142,11 +142,11 @@
     "ui.ending_title": "三塔重新转动",
     "ui.ending_stats": "用时 %d:%02d · 倒下 %d 次 · 日记 %d/%d",
     "ui.ending_return": "返回标题",
-    "hint.magic_basic": "左键释放基础魔法（可按住连发）；拿到宝珠后按住右键蓄力并持续喷射强化魔法，松开结束",
+    "hint.magic_basic": "左键释放基础魔法（按住连发）；拿到宝珠后右键蓄力 1 秒松开召唤元素场，左 Ctrl 闪避。",
     "hint.sprint": "按住 Shift 冲刺加速奔跑；按空格跳跃可躲开地面冲击波",
     "hint.knight_shield": "空甲骑士正面挡水火——用风吹偏盾牌，或绕到背后",
-    "hint.orb_charged": "获得宝珠：按住右键蓄力 1.2s 后保持按住持续喷射强化魔法，松开结束并冷却 3 秒",
-    "hint.indoor_magic": "这里的机关需要强化魔法：按住右键蓄力，瞄准目标后松开",
+    "hint.orb_charged": "获得宝珠：右键按住 1 秒蓄力，松开在落点召唤元素场（独立冷却 4 秒），可同时左键补弹。",
+    "hint.indoor_magic": "这里的机关需要元素场：右键按住 1 秒蓄力，松开在落点召唤持续 5 秒的元素场，保持左键可自由补弹。",
     "hint.guardian_shield": "先破护盾：用强化魔法对准发光护盾点；破完后在窗口期输出",
     "hint.interact": "靠近可交互物按 E：取宝珠 / 读日记 / 启动机关",
     "diary.WindOutpost_01": "信使手记：门楣上刻着 1、2、3 三根羽毛，按 1→2→3 的顺序吹响风铃。第三只悬在石柱后，可以绕到直吹的角度，也可以把风灌进墙边的导风口，借弯管绕过石柱。",
@@ -205,25 +205,25 @@
     "toast.element_wind": "元素切换：风",
     "toast.element_water": "元素切换：水",
     "toast.element_fire": "元素切换：火",
-    "dialogue.chief.name": "村长",
+    "dialogue.chief.name": "奥顿（村长）",
     "dialogue.chief.text": "你终于回来了，旅行魔法师。三座塔的黯蚀越来越重，连夜里都听得见空甲在走动。",
     "dialogue.chief.opt1": "三座塔出了什么事？",
     "dialogue.chief.reply1": "风语哨垒、潮闸堡、余烬岗——三座堡垒各藏着一枚元素宝珠。取回宝珠，再进对应建筑击败守护者，才能让三座塔重新转动。",
     "dialogue.chief.opt2": "我该从哪里开始？",
     "dialogue.chief.reply2": "先去西北的风语哨垒、东南的潮闸堡，或东北的余烬岗都可以。三线互不相扰，取得宝珠后可随时回来。",
-    "dialogue.miller.name": "磨坊主",
+    "dialogue.miller.name": "玛尔塔（磨坊主）",
     "dialogue.miller.text": "风车磨坊停了好些日子，风轮被黯蚀的根须缠死了。你要是取回风之宝珠，就能进磨坊里看看。",
     "dialogue.miller.opt1": "风车磨坊怎么走？",
     "dialogue.miller.reply1": "出村往西北走，看见山坡上的大风车就是。记得用强化风通道吹断根须。",
     "dialogue.miller.opt2": "有什么要提醒的？",
     "dialogue.miller.reply2": "老磨盘的护盾只露出一根根须时才有用——对准根须吹上两秒，护盾就会破开。",
-    "dialogue.wheelwright.name": "水车匠",
+    "dialogue.wheelwright.name": "鲁克（水车匠）",
     "dialogue.wheelwright.text": "潮闸堡的水位一直不对劲，水车也快转不动了。水位要正好停在第二条金线，浮桥才会升起。",
     "dialogue.wheelwright.opt1": "水位该怎么调？",
     "dialogue.wheelwright.reply1": "左岸注水阀加水，右岸排水阀放水。水漫过桥头就放掉一格，少了就补回来。",
     "dialogue.wheelwright.opt2": "水车磨坊呢？",
     "dialogue.wheelwright.reply2": "从潮闸堡取回水之宝珠，再去水车磨坊。里面的水槽被淤泥堵死了，用强化水柱冲开就行。",
-    "dialogue.keeper.name": "守塔人",
+    "dialogue.keeper.name": "格伦（守塔人）",
     "dialogue.keeper.text": "余烬岗的传信火盆和烽火塔的灯座是连着的。火若灭了，夜里就再也分不清方向。",
     "dialogue.keeper.opt1": "传信火盆怎么点？",
     "dialogue.keeper.reply1": "壁画上画着四团火，由近到远依次点火。点错了整圈都会灭，得从最近的重新来。",
@@ -240,49 +240,497 @@
     "dialogue.merchant1.opt1": "你们带什么来？",
     "dialogue.merchant1.reply1": "面粉、麻绳、还有下游铁匠铺的钉。三座塔的匠人要重新开工，缺的就是这些。",
     "dialogue.merchant1.opt2": "路上有什么要当心的？",
-    "dialogue.merchant1.reply2": "河湾那片水洼里的东西最凶——水一涨它就撞过来，看见地面泛光就往旁边跳。"
+    "dialogue.merchant1.reply2": "河湾那片水洼里的东西最凶——水一涨它就撞过来，看见地面泛光就往旁边跳。",
+    "puzzleHint.boss_window": "护盾已破！趁 10 秒输出窗口用左键基础弹集中攻击首领（本轮伤害上限打满后注意走位）。",
+    "puzzleHint.boss_shield": "对准发光护盾点：右键按住 1 秒蓄力，松开在落点召唤元素场持续冲刷 1.5–2 秒即可破盾。",
+    "puzzleHint.boss_fight": "躲避地面红圈与扩散环波（跳跃或左 Ctrl 闪避），抓住招式后摇用左键攻击首领。",
+    "puzzleHint.boss_trigger": "试炼门已开！穿过闸门继续深入内院触发队长战，击败队长后按 E 取走宝珠。",
+    "puzzleHint.ashguard_phase1": "点亮至少 2 盏灯座破除护盾：右键火场覆盖 0.6s 或左键火弹命中 4 次点亮一盏。小心：水会浇灭灯！",
+    "puzzleHint.ashguard_phase2": "维持至少 3 盏灯同亮累计 10 秒：守卫放黑雾吸灯时，用左键风弹打 Boss 或用风场吹散黑雾打断，或提前点亮 4 盏备用。",
+    "puzzleHint.S3_ashguard": "灰烬守卫护盾与灯座绑定：先用火点亮足够灯座破盾，输出窗口内左键连发打伤害；灯被黑雾吸走时用风弹/风场打断。",
+    "diary.tk_diary_1": "《孩子没见过的风车》——磨坊边的风终于又吹起来了。孩子追着风车跑，问莱娅风是不是从很远的海那边来的。莱娅说：风也记得回家的路。",
+    "diary.tk_diary_2": "《治水官没写完的休假申请》——“等潮闸修好、水渠再不分流那晚，我想睡一个不用听水声的午觉。”字迹到这里断了。如今清水已经进了田。",
+    "diary.tk_diary_3": "《信使长的第三封信》——“第三封信不寄给远方，就放在风里吧。等山下有人重新点起烽火，信就算送到了。”",
+    "toast.tk_locked": "牵星线共鸣完成！压板赐福使生命回满，新手记条目已收录。",
+    "toast.tk_full_heal": "赐福充盈 · 生命已回满",
+    "toast.tk_recover": "这里放不下，箱子回到了安全位置",
+    "toast.tk_mode_on": "牵星线开启：对准白名单木箱/木桶按左键抓取或放下，滚轮调远近，G 或 Esc 收起",
+    "toast.tk_need_off": "请先按 G 收起牵星线再唤出骑帚",
+    "toast.broom_rmb": "骑帚时无法引导元素场，按 F 落地施法",
+    "toast.broom_bound": "前方山谷风切太强，飞不过去",
+    "toast.broom_ceiling": "此处风压太高，不宜再升",
+    "toast.broom_boss_land": "前方强敌气息，自动收帚",
+    "toast.fusion_firenado": "手记已记下新发现：炎旋（风+火）！",
+    "toast.fusion_steam": "手记已记下新发现：蒸汽爆（水+火）！",
+    "toast.boss_shield_enrage": "黯蚀反噬 · 护盾崩解（可直接攻击）",
+    "toast.lamp_doused": "水会浇灭自己点亮的灯！",
+    "toast.lamp_wind_interrupt": "风吹散了黑雾！",
+    "toast.spellbook_page": "法术书浮现了新的一页（按 J 查看）",
+    "toast.portal_hint": "净化光门已开启：按 E 前往建筑外见证复苏",
+    "npc.chief": "奥顿",
+    "npc.miller": "玛尔塔",
+    "npc.wheelwright": "鲁克",
+    "npc.keeper": "格伦",
+    "village_chief_afterClean.text": "风车磨坊又转了，玛尔塔烤面包的香味都能飘到村口了。可别忘了三座堡垒还有守护者等你。",
+    "village_chief_afterClean.opt1": "先去北西的风语哨垒找风宝珠，顺路骑帚很方便。",
+    "village_chief_afterClean.rep1": "我这就去看看。",
+    "village_chief_afterClean.opt2": "路上风大，怕黑就抬头看看塔上的灯。",
+    "village_chief_afterClean.rep2": "愿三塔的光照着你，路上平安。",
+    "village_chief_hasOrbNotClean.text": "宝珠在你手里发光，说明它认你了。带着它去对应的三座建筑门口破开封印吧。",
+    "village_chief_hasOrbNotClean.opt1": "宝珠不给蛮力，给的是听懂元素的门道。",
+    "village_chief_hasOrbNotClean.rep1": "明白，我准备去解封。",
+    "village_chief_hasOrbNotClean.opt2": "在建筑里多用右键元素场，地面机关吃这一套。",
+    "village_chief_hasOrbNotClean.rep2": "愿三塔的光照着你，路上平安。",
+    "village_chief_visiting.text": "你出来啦！刚在塔里可担心你了——你看，村子里因你而有了光。",
+    "village_chief_visiting.opt1": "谢谢你，莱娅。我只是做了该做的事。",
+    "village_chief_visiting.rep1": "客气啥，快回村喝口热汤！",
+    "village_chief_epilogueFreeRoam.text": "今晚的三座塔都亮着，山谷好久没这么安静暖和了。",
+    "village_chief_epilogueFreeRoam.opt1": "你想留在麦溪村再转转？随时欢迎。",
+    "village_chief_epilogueFreeRoam.rep1": "我还想再飞一会儿。",
+    "village_chief_epilogueFreeRoam.opt2": "去吧孩子，炉火给你留着。",
+    "village_chief_epilogueFreeRoam.rep2": "愿三塔的光照着你，路上平安。",
+    "village_miller_afterClean.text": "你听，这风车吱呀吱呀的声多好听！新磨的面粉已经摆到摊上了，晚上给你留一块热面包。",
+    "village_miller_afterClean.opt1": "磨坊主，接下来用水车匠那边的线索吗？",
+    "village_miller_afterClean.rep1": "面包香比什么都好听。",
+    "village_miller_afterClean.opt2": "拿了水之宝珠就去水车磨坊，水路通了田就绿了。",
+    "village_miller_afterClean.rep2": "愿三塔的光照着你，路上平安。",
+    "village_miller_hasOrbNotClean.text": "你拿到风之宝珠了？那快去村西的风车磨坊，把门口的风封印解开，里面的根须也靠强化风来吹散。",
+    "village_miller_hasOrbNotClean.opt1": "右肩按住右键蓄力，松开就能吹出大风。",
+    "village_miller_hasOrbNotClean.rep1": "我记住了，这就去磨坊。",
+    "village_miller_hasOrbNotClean.opt2": "风铃和轨道箱也吃风，别跟机关硬碰硬。",
+    "village_miller_hasOrbNotClean.rep2": "愿三塔的光照着你，路上平安。",
+    "village_miller_visiting.text": "刚从磨坊出来吧？闻闻，是新麦粉的香气！我还担心这辈子再也闻不到了。",
+    "village_miller_visiting.opt1": "薄饼配新面包，今晚管够。",
+    "village_miller_visiting.rep1": "谢谢你莱娅，欢迎回来。",
+    "village_miller_epilogueFreeRoam.text": "三塔都亮了，磨坊今晚也不打算歇工，多磨点面粉留给商队。",
+    "village_miller_epilogueFreeRoam.opt1": "要不要带几块面包路上当干粮？",
+    "village_miller_epilogueFreeRoam.rep1": "谢谢你玛尔塔。",
+    "village_miller_epilogueFreeRoam.opt2": "路上小心，风大的山头抓好扫帚。",
+    "village_miller_epilogueFreeRoam.rep2": "愿三塔的光照着你，路上平安。",
+    "village_wheelwright_afterClean.text": "蹲在渠边看清水流进田里，比啥都解压！潮闸堡治水的法子，老治水官其实就是忘了怎么松手。",
+    "village_wheelwright_afterClean.opt1": "水渠通了，田里的秧苗也在返青。",
+    "village_wheelwright_afterClean.rep1": "看见水了，好样的。",
+    "village_wheelwright_afterClean.opt2": "水车磨坊那边还需要你去净化，水底的家伙还在等你。",
+    "village_wheelwright_afterClean.rep2": "愿三塔的光照着你，路上平安。",
+    "village_wheelwright_hasOrbNotClean.text": "水之宝珠到手啦？去东南的水车磨坊门口解开封印，室内水位要自由调，副水道的事儿别硬凑主线。",
+    "village_wheelwright_hasOrbNotClean.opt1": "水位停在第二条金线浮桥最稳。",
+    "village_wheelwright_hasOrbNotClean.rep1": "我记住了，去水车磨坊。",
+    "village_wheelwright_hasOrbNotClean.opt2": "水位不对就用左键水弹随时加减。",
+    "village_wheelwright_hasOrbNotClean.rep2": "愿三塔的光照着你，路上平安。",
+    "village_wheelwright_visiting.text": "水车刚转起来的时候我还以为自己做梦呢！清渠的水一点都不浑了。",
+    "village_wheelwright_visiting.opt1": "这瓶是刚打上来的清水，路上喝。",
+    "village_wheelwright_visiting.rep1": "多谢鲁克，很甜。",
+    "village_wheelwright_epilogueFreeRoam.text": "今晚水车在月光下转，连渠里的倒影都是亮的。你骑帚飞过河面时慢点儿，水花好看得很。",
+    "village_wheelwright_epilogueFreeRoam.opt1": "哈哈，下次飞慢点让你也看看。",
+    "village_wheelwright_epilogueFreeRoam.rep1": "这话我爱听。",
+    "village_wheelwright_epilogueFreeRoam.opt2": "随时来渠边坐坐。",
+    "village_wheelwright_epilogueFreeRoam.rep2": "愿三塔的光照着你，路上平安。",
+    "village_keeper_afterClean.text": "昨晚我守塔半辈子，第一次看见烽火把整座山照暖了。守夜人点火不是为了逞强，是想告诉山下的人今夜平安。",
+    "village_keeper_afterClean.opt1": "山顶的火真暖。",
+    "village_keeper_afterClean.rep1": "它本来就该亮着。",
+    "village_keeper_afterClean.opt2": "山上的羊和商队也敢回村了，去村口看看吧。",
+    "village_keeper_afterClean.rep2": "愿三塔的光照着你，路上平安。",
+    "village_keeper_hasOrbNotClean.text": "火之宝珠认你了！去东北山腰的余烬岗上火，再进烽火塔。传信火盆要按壁画由近到远点亮，错了就重来。",
+    "village_keeper_hasOrbNotClean.opt1": "壁画上的火团顺序别记反。",
+    "village_keeper_hasOrbNotClean.rep1": "由近到远，我记下了。",
+    "village_keeper_hasOrbNotClean.opt2": "灰烬守卫怕灯被水浇，你自己也别拿水弹乱射灯。",
+    "village_keeper_hasOrbNotClean.rep2": "愿三塔的光照着你，路上平安。",
+    "village_keeper_visiting.text": "你下山来了！塔上的火我已经让它稳住了，你瞧，村民们都敢抬头看山顶了。",
+    "village_keeper_visiting.opt1": "这是守塔人该谢你的地方。",
+    "village_keeper_visiting.rep1": "太感谢了，莱娅。",
+    "village_keeper_epilogueFreeRoam.text": "三座塔的灯连成一条线，连远山那点黑烟都显得没那么吓人了。有空常来塔下坐坐。",
+    "village_keeper_epilogueFreeRoam.opt1": "烽火不灭，村子就安心。",
+    "village_keeper_epilogueFreeRoam.rep1": "谢谢你格伦。",
+    "village_keeper_epilogueFreeRoam.opt2": "风大，围巾戴严实些。",
+    "village_keeper_epilogueFreeRoam.rep2": "愿三塔的光照着你，路上平安。",
+    "ending.post.1": "米娅：这是用磨坊旧帆布缝的围巾……别在山里冻着。",
+    "ending.post.2": "莱娅：我还会回来吃面包。",
+    "ending.post.3": "奥顿：麦溪村的炉火给你留着，常回来坐坐。",
+    "ui.ending_stay": "留下来继续看看"
   },
   "hints": [
-    {"id": "magic_basic", "textKey": "hint.magic_basic", "once": true},
-    {"id": "sprint", "textKey": "hint.sprint", "once": true},
-    {"id": "knight_shield", "textKey": "hint.knight_shield", "once": true},
-    {"id": "orb_charged", "textKey": "hint.orb_charged", "once": true},
-    {"id": "indoor_magic", "textKey": "hint.indoor_magic", "once": true},
-    {"id": "guardian_shield", "textKey": "hint.guardian_shield", "once": true},
-    {"id": "interact", "textKey": "hint.interact", "once": true},
-    {"id": "village_flour", "textKey": "hint.village_flour", "once": true},
-    {"id": "village_terrace", "textKey": "hint.village_terrace", "once": true},
-    {"id": "village_beacon", "textKey": "hint.village_beacon", "once": true}
+    {
+      "id": "magic_basic",
+      "textKey": "hint.magic_basic",
+      "once": true
+    },
+    {
+      "id": "sprint",
+      "textKey": "hint.sprint",
+      "once": true
+    },
+    {
+      "id": "knight_shield",
+      "textKey": "hint.knight_shield",
+      "once": true
+    },
+    {
+      "id": "orb_charged",
+      "textKey": "hint.orb_charged",
+      "once": true
+    },
+    {
+      "id": "indoor_magic",
+      "textKey": "hint.indoor_magic",
+      "once": true
+    },
+    {
+      "id": "guardian_shield",
+      "textKey": "hint.guardian_shield",
+      "once": true
+    },
+    {
+      "id": "interact",
+      "textKey": "hint.interact",
+      "once": true
+    },
+    {
+      "id": "village_flour",
+      "textKey": "hint.village_flour",
+      "once": true
+    },
+    {
+      "id": "village_terrace",
+      "textKey": "hint.village_terrace",
+      "once": true
+    },
+    {
+      "id": "village_beacon",
+      "textKey": "hint.village_beacon",
+      "once": true
+    }
   ],
   "dialogues": [
-    {"id": "village_chief", "speakerKey": "dialogue.chief.name", "textKey": "dialogue.chief.text", "options": [
-      {"textKey": "dialogue.chief.opt1", "replyKey": "dialogue.chief.reply1"},
-      {"textKey": "dialogue.chief.opt2", "replyKey": "dialogue.chief.reply2"}
-    ]},
-    {"id": "village_miller", "speakerKey": "dialogue.miller.name", "textKey": "dialogue.miller.text", "options": [
-      {"textKey": "dialogue.miller.opt1", "replyKey": "dialogue.miller.reply1"},
-      {"textKey": "dialogue.miller.opt2", "replyKey": "dialogue.miller.reply2"}
-    ]},
-    {"id": "village_wheelwright", "speakerKey": "dialogue.wheelwright.name", "textKey": "dialogue.wheelwright.text", "options": [
-      {"textKey": "dialogue.wheelwright.opt1", "replyKey": "dialogue.wheelwright.reply1"},
-      {"textKey": "dialogue.wheelwright.opt2", "replyKey": "dialogue.wheelwright.reply2"}
-    ]},
-    {"id": "village_keeper", "speakerKey": "dialogue.keeper.name", "textKey": "dialogue.keeper.text", "options": [
-      {"textKey": "dialogue.keeper.opt1", "replyKey": "dialogue.keeper.reply1"},
-      {"textKey": "dialogue.keeper.opt2", "replyKey": "dialogue.keeper.reply2"}
-    ]},
-    {"id": "village_shepherd", "speakerKey": "dialogue.shepherd.name", "textKey": "dialogue.shepherd.text", "options": [
-      {"textKey": "dialogue.shepherd.opt1", "replyKey": "dialogue.shepherd.reply1"},
-      {"textKey": "dialogue.shepherd.opt2", "replyKey": "dialogue.shepherd.reply2"}
-    ]},
-    {"id": "village_merchant1", "speakerKey": "dialogue.merchant1.name", "textKey": "dialogue.merchant1.text", "options": [
-      {"textKey": "dialogue.merchant1.opt1", "replyKey": "dialogue.merchant1.reply1"},
-      {"textKey": "dialogue.merchant1.opt2", "replyKey": "dialogue.merchant1.reply2"}
-    ]}
+    {
+      "id": "village_chief",
+      "speakerKey": "dialogue.chief.name",
+      "textKey": "dialogue.chief.text",
+      "options": [
+        {
+          "textKey": "dialogue.chief.opt1",
+          "replyKey": "dialogue.chief.reply1"
+        },
+        {
+          "textKey": "dialogue.chief.opt2",
+          "replyKey": "dialogue.chief.reply2"
+        }
+      ]
+    },
+    {
+      "id": "village_miller",
+      "speakerKey": "dialogue.miller.name",
+      "textKey": "dialogue.miller.text",
+      "options": [
+        {
+          "textKey": "dialogue.miller.opt1",
+          "replyKey": "dialogue.miller.reply1"
+        },
+        {
+          "textKey": "dialogue.miller.opt2",
+          "replyKey": "dialogue.miller.reply2"
+        }
+      ]
+    },
+    {
+      "id": "village_wheelwright",
+      "speakerKey": "dialogue.wheelwright.name",
+      "textKey": "dialogue.wheelwright.text",
+      "options": [
+        {
+          "textKey": "dialogue.wheelwright.opt1",
+          "replyKey": "dialogue.wheelwright.reply1"
+        },
+        {
+          "textKey": "dialogue.wheelwright.opt2",
+          "replyKey": "dialogue.wheelwright.reply2"
+        }
+      ]
+    },
+    {
+      "id": "village_keeper",
+      "speakerKey": "dialogue.keeper.name",
+      "textKey": "dialogue.keeper.text",
+      "options": [
+        {
+          "textKey": "dialogue.keeper.opt1",
+          "replyKey": "dialogue.keeper.reply1"
+        },
+        {
+          "textKey": "dialogue.keeper.opt2",
+          "replyKey": "dialogue.keeper.reply2"
+        }
+      ]
+    },
+    {
+      "id": "village_shepherd",
+      "speakerKey": "dialogue.shepherd.name",
+      "textKey": "dialogue.shepherd.text",
+      "options": [
+        {
+          "textKey": "dialogue.shepherd.opt1",
+          "replyKey": "dialogue.shepherd.reply1"
+        },
+        {
+          "textKey": "dialogue.shepherd.opt2",
+          "replyKey": "dialogue.shepherd.reply2"
+        }
+      ]
+    },
+    {
+      "id": "village_merchant1",
+      "speakerKey": "dialogue.merchant1.name",
+      "textKey": "dialogue.merchant1.text",
+      "options": [
+        {
+          "textKey": "dialogue.merchant1.opt1",
+          "replyKey": "dialogue.merchant1.reply1"
+        },
+        {
+          "textKey": "dialogue.merchant1.opt2",
+          "replyKey": "dialogue.merchant1.reply2"
+        }
+      ]
+    },
+    {
+      "id": "village_chief_afterClean",
+      "speakerKey": "dialogue.chief.name",
+      "textKey": "village_chief_afterClean.text",
+      "options": [
+        {
+          "textKey": "village_chief_afterClean.opt1",
+          "replyKey": "village_chief_afterClean.rep1"
+        },
+        {
+          "textKey": "village_chief_afterClean.opt2",
+          "replyKey": "village_chief_afterClean.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_chief_hasOrbNotClean",
+      "speakerKey": "dialogue.chief.name",
+      "textKey": "village_chief_hasOrbNotClean.text",
+      "options": [
+        {
+          "textKey": "village_chief_hasOrbNotClean.opt1",
+          "replyKey": "village_chief_hasOrbNotClean.rep1"
+        },
+        {
+          "textKey": "village_chief_hasOrbNotClean.opt2",
+          "replyKey": "village_chief_hasOrbNotClean.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_chief_visiting",
+      "speakerKey": "dialogue.chief.name",
+      "textKey": "village_chief_visiting.text",
+      "options": [
+        {
+          "textKey": "village_chief_visiting.opt1",
+          "replyKey": "village_chief_visiting.rep1"
+        }
+      ]
+    },
+    {
+      "id": "village_chief_epilogueFreeRoam",
+      "speakerKey": "dialogue.chief.name",
+      "textKey": "village_chief_epilogueFreeRoam.text",
+      "options": [
+        {
+          "textKey": "village_chief_epilogueFreeRoam.opt1",
+          "replyKey": "village_chief_epilogueFreeRoam.rep1"
+        },
+        {
+          "textKey": "village_chief_epilogueFreeRoam.opt2",
+          "replyKey": "village_chief_epilogueFreeRoam.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_miller_afterClean",
+      "speakerKey": "dialogue.miller.name",
+      "textKey": "village_miller_afterClean.text",
+      "options": [
+        {
+          "textKey": "village_miller_afterClean.opt1",
+          "replyKey": "village_miller_afterClean.rep1"
+        },
+        {
+          "textKey": "village_miller_afterClean.opt2",
+          "replyKey": "village_miller_afterClean.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_miller_hasOrbNotClean",
+      "speakerKey": "dialogue.miller.name",
+      "textKey": "village_miller_hasOrbNotClean.text",
+      "options": [
+        {
+          "textKey": "village_miller_hasOrbNotClean.opt1",
+          "replyKey": "village_miller_hasOrbNotClean.rep1"
+        },
+        {
+          "textKey": "village_miller_hasOrbNotClean.opt2",
+          "replyKey": "village_miller_hasOrbNotClean.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_miller_visiting",
+      "speakerKey": "dialogue.miller.name",
+      "textKey": "village_miller_visiting.text",
+      "options": [
+        {
+          "textKey": "village_miller_visiting.opt1",
+          "replyKey": "village_miller_visiting.rep1"
+        }
+      ]
+    },
+    {
+      "id": "village_miller_epilogueFreeRoam",
+      "speakerKey": "dialogue.miller.name",
+      "textKey": "village_miller_epilogueFreeRoam.text",
+      "options": [
+        {
+          "textKey": "village_miller_epilogueFreeRoam.opt1",
+          "replyKey": "village_miller_epilogueFreeRoam.rep1"
+        },
+        {
+          "textKey": "village_miller_epilogueFreeRoam.opt2",
+          "replyKey": "village_miller_epilogueFreeRoam.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_wheelwright_afterClean",
+      "speakerKey": "dialogue.wheelwright.name",
+      "textKey": "village_wheelwright_afterClean.text",
+      "options": [
+        {
+          "textKey": "village_wheelwright_afterClean.opt1",
+          "replyKey": "village_wheelwright_afterClean.rep1"
+        },
+        {
+          "textKey": "village_wheelwright_afterClean.opt2",
+          "replyKey": "village_wheelwright_afterClean.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_wheelwright_hasOrbNotClean",
+      "speakerKey": "dialogue.wheelwright.name",
+      "textKey": "village_wheelwright_hasOrbNotClean.text",
+      "options": [
+        {
+          "textKey": "village_wheelwright_hasOrbNotClean.opt1",
+          "replyKey": "village_wheelwright_hasOrbNotClean.rep1"
+        },
+        {
+          "textKey": "village_wheelwright_hasOrbNotClean.opt2",
+          "replyKey": "village_wheelwright_hasOrbNotClean.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_wheelwright_visiting",
+      "speakerKey": "dialogue.wheelwright.name",
+      "textKey": "village_wheelwright_visiting.text",
+      "options": [
+        {
+          "textKey": "village_wheelwright_visiting.opt1",
+          "replyKey": "village_wheelwright_visiting.rep1"
+        }
+      ]
+    },
+    {
+      "id": "village_wheelwright_epilogueFreeRoam",
+      "speakerKey": "dialogue.wheelwright.name",
+      "textKey": "village_wheelwright_epilogueFreeRoam.text",
+      "options": [
+        {
+          "textKey": "village_wheelwright_epilogueFreeRoam.opt1",
+          "replyKey": "village_wheelwright_epilogueFreeRoam.rep1"
+        },
+        {
+          "textKey": "village_wheelwright_epilogueFreeRoam.opt2",
+          "replyKey": "village_wheelwright_epilogueFreeRoam.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_keeper_afterClean",
+      "speakerKey": "dialogue.keeper.name",
+      "textKey": "village_keeper_afterClean.text",
+      "options": [
+        {
+          "textKey": "village_keeper_afterClean.opt1",
+          "replyKey": "village_keeper_afterClean.rep1"
+        },
+        {
+          "textKey": "village_keeper_afterClean.opt2",
+          "replyKey": "village_keeper_afterClean.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_keeper_hasOrbNotClean",
+      "speakerKey": "dialogue.keeper.name",
+      "textKey": "village_keeper_hasOrbNotClean.text",
+      "options": [
+        {
+          "textKey": "village_keeper_hasOrbNotClean.opt1",
+          "replyKey": "village_keeper_hasOrbNotClean.rep1"
+        },
+        {
+          "textKey": "village_keeper_hasOrbNotClean.opt2",
+          "replyKey": "village_keeper_hasOrbNotClean.rep2"
+        }
+      ]
+    },
+    {
+      "id": "village_keeper_visiting",
+      "speakerKey": "dialogue.keeper.name",
+      "textKey": "village_keeper_visiting.text",
+      "options": [
+        {
+          "textKey": "village_keeper_visiting.opt1",
+          "replyKey": "village_keeper_visiting.rep1"
+        }
+      ]
+    },
+    {
+      "id": "village_keeper_epilogueFreeRoam",
+      "speakerKey": "dialogue.keeper.name",
+      "textKey": "village_keeper_epilogueFreeRoam.text",
+      "options": [
+        {
+          "textKey": "village_keeper_epilogueFreeRoam.opt1",
+          "replyKey": "village_keeper_epilogueFreeRoam.rep1"
+        },
+        {
+          "textKey": "village_keeper_epilogueFreeRoam.opt2",
+          "replyKey": "village_keeper_epilogueFreeRoam.rep2"
+        }
+      ]
+    }
   ],
   "narratives": {
-    "opening": ["opening.1", "opening.2", "opening.3"],
-    "ending": ["ending.1", "ending.2"]
+    "opening": [
+      "opening.1",
+      "opening.2",
+      "opening.3"
+    ],
+    "ending": [
+      "ending.1",
+      "ending.2"
+    ],
+    "ending_epilogue": [
+      "ending.post.1",
+      "ending.post.2",
+      "ending.post.3"
+    ]
   },
   "cinematics": [
     {
@@ -291,7 +739,14 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_WindOutpost_boss_intro", "lookAtAnchor": "ANCHOR_enemy_captain_01", "moveIn": 1.2, "hold": 2.6, "textKey": "subtitle.outpost_intro_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_WindOutpost_boss_intro",
+          "lookAtAnchor": "ANCHOR_enemy_captain_01",
+          "moveIn": 1.2,
+          "hold": 2.6,
+          "textKey": "subtitle.outpost_intro_1",
+          "textDelay": 0.4
+        }
       ]
     },
     {
@@ -300,11 +755,24 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_WindOutpost_boss_end", "lookAtAnchor": "ANCHOR_orb", "moveIn": 0.8, "hold": 3.0, "textKey": "subtitle.outpost_end_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_WindOutpost_boss_end",
+          "lookAtAnchor": "ANCHOR_orb",
+          "moveIn": 0.8,
+          "hold": 3.0,
+          "textKey": "subtitle.outpost_end_1",
+          "textDelay": 0.4
+        }
       ],
       "endEffects": [
-        {"op": "hideOverlay", "target": "OVERLAY_Crystals_Orb"},
-        {"op": "flag", "target": "boss:S4_captain"}
+        {
+          "op": "hideOverlay",
+          "target": "OVERLAY_Crystals_Orb"
+        },
+        {
+          "op": "flag",
+          "target": "boss:S4_captain"
+        }
       ]
     },
     {
@@ -313,7 +781,14 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_boss_intro", "lookAtAnchor": "ANCHOR_enemy_guardian_01", "moveIn": 1.0, "hold": 3.0, "textKey": "subtitle.millstone_intro_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_boss_intro",
+          "lookAtAnchor": "ANCHOR_enemy_guardian_01",
+          "moveIn": 1.0,
+          "hold": 3.0,
+          "textKey": "subtitle.millstone_intro_1",
+          "textDelay": 0.4
+        }
       ]
     },
     {
@@ -322,11 +797,24 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_boss_end", "lookAtAnchor": "ANCHOR_enemy_guardian_01", "moveIn": 1.2, "hold": 3.4, "textKey": "subtitle.millstone_end_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_boss_end",
+          "lookAtAnchor": "ANCHOR_enemy_guardian_01",
+          "moveIn": 1.2,
+          "hold": 3.4,
+          "textKey": "subtitle.millstone_end_1",
+          "textDelay": 0.4
+        }
       ],
       "endEffects": [
-        {"op": "hideOverlay", "target": "OVERLAY_Haze_Floor"},
-        {"op": "flag", "target": "boss:S1_millstone"}
+        {
+          "op": "hideOverlay",
+          "target": "OVERLAY_Haze_Floor"
+        },
+        {
+          "op": "flag",
+          "target": "boss:S1_millstone"
+        }
       ]
     },
     {
@@ -335,7 +823,14 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_TideFort_boss_intro", "lookAtAnchor": "ANCHOR_enemy_captain_TideFort_01", "moveIn": 1.2, "hold": 2.6, "textKey": "subtitle.tidefort_intro_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_TideFort_boss_intro",
+          "lookAtAnchor": "ANCHOR_enemy_captain_TideFort_01",
+          "moveIn": 1.2,
+          "hold": 2.6,
+          "textKey": "subtitle.tidefort_intro_1",
+          "textDelay": 0.4
+        }
       ]
     },
     {
@@ -344,11 +839,24 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_TideFort_boss_end", "lookAtAnchor": "ANCHOR_orb_TideFort", "moveIn": 0.8, "hold": 3.0, "textKey": "subtitle.tidefort_end_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_TideFort_boss_end",
+          "lookAtAnchor": "ANCHOR_orb_TideFort",
+          "moveIn": 0.8,
+          "hold": 3.0,
+          "textKey": "subtitle.tidefort_end_1",
+          "textDelay": 0.4
+        }
       ],
       "endEffects": [
-        {"op": "hideOverlay", "target": "OVERLAY_TideFortInt_Crystals_Orb"},
-        {"op": "flag", "target": "boss:S5_captain"}
+        {
+          "op": "hideOverlay",
+          "target": "OVERLAY_TideFortInt_Crystals_Orb"
+        },
+        {
+          "op": "flag",
+          "target": "boss:S5_captain"
+        }
       ]
     },
     {
@@ -357,7 +865,14 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_Watermill_boss_intro", "lookAtAnchor": "ANCHOR_enemy_guardian_Watermill_01", "moveIn": 1.0, "hold": 3.0, "textKey": "subtitle.sludge_intro_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_Watermill_boss_intro",
+          "lookAtAnchor": "ANCHOR_enemy_guardian_Watermill_01",
+          "moveIn": 1.0,
+          "hold": 3.0,
+          "textKey": "subtitle.sludge_intro_1",
+          "textDelay": 0.4
+        }
       ]
     },
     {
@@ -366,12 +881,28 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_Watermill_boss_end", "lookAtAnchor": "ANCHOR_enemy_guardian_Watermill_01", "moveIn": 1.2, "hold": 3.2, "textKey": "subtitle.sludge_end_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_Watermill_boss_end",
+          "lookAtAnchor": "ANCHOR_enemy_guardian_Watermill_01",
+          "moveIn": 1.2,
+          "hold": 3.2,
+          "textKey": "subtitle.sludge_end_1",
+          "textDelay": 0.4
+        }
       ],
       "endEffects": [
-        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Haze_Floor"},
-        {"op": "hideOverlay", "target": "OVERLAY_WatermillInt_Sludge_Boss_Pool"},
-        {"op": "flag", "target": "boss:S2_sludge"}
+        {
+          "op": "hideOverlay",
+          "target": "OVERLAY_WatermillInt_Haze_Floor"
+        },
+        {
+          "op": "hideOverlay",
+          "target": "OVERLAY_WatermillInt_Sludge_Boss_Pool"
+        },
+        {
+          "op": "flag",
+          "target": "boss:S2_sludge"
+        }
       ]
     },
     {
@@ -380,7 +911,14 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_CinderRidge_boss_intro", "lookAtAnchor": "ANCHOR_enemy_captain_CinderRidge_01", "moveIn": 1.2, "hold": 2.6, "textKey": "subtitle.cinder_intro_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_CinderRidge_boss_intro",
+          "lookAtAnchor": "ANCHOR_enemy_captain_CinderRidge_01",
+          "moveIn": 1.2,
+          "hold": 2.6,
+          "textKey": "subtitle.cinder_intro_1",
+          "textDelay": 0.4
+        }
       ]
     },
     {
@@ -389,11 +927,24 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_CinderRidge_boss_end", "lookAtAnchor": "ANCHOR_orb_CinderRidge", "moveIn": 0.8, "hold": 3.0, "textKey": "subtitle.cinder_end_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_CinderRidge_boss_end",
+          "lookAtAnchor": "ANCHOR_orb_CinderRidge",
+          "moveIn": 0.8,
+          "hold": 3.0,
+          "textKey": "subtitle.cinder_end_1",
+          "textDelay": 0.4
+        }
       ],
       "endEffects": [
-        {"op": "hideOverlay", "target": "OVERLAY_CinderRidgeInt_Crystals_Orb"},
-        {"op": "flag", "target": "boss:S6_captain"}
+        {
+          "op": "hideOverlay",
+          "target": "OVERLAY_CinderRidgeInt_Crystals_Orb"
+        },
+        {
+          "op": "flag",
+          "target": "boss:S6_captain"
+        }
       ]
     },
     {
@@ -402,7 +953,14 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_Beacon_boss_intro", "lookAtAnchor": "ANCHOR_enemy_guardian_Beacon_01", "moveIn": 1.0, "hold": 3.0, "textKey": "subtitle.beacon_intro_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_Beacon_boss_intro",
+          "lookAtAnchor": "ANCHOR_enemy_guardian_Beacon_01",
+          "moveIn": 1.0,
+          "hold": 3.0,
+          "textKey": "subtitle.beacon_intro_1",
+          "textDelay": 0.4
+        }
       ]
     },
     {
@@ -411,12 +969,28 @@
       "skippable": true,
       "letterbox": true,
       "shots": [
-        {"posAnchor": "ANCHOR_cam_Beacon_boss_end", "lookAtAnchor": "ANCHOR_enemy_guardian_Beacon_01", "moveIn": 1.0, "hold": 3.4, "textKey": "subtitle.beacon_end_1", "textDelay": 0.4}
+        {
+          "posAnchor": "ANCHOR_cam_Beacon_boss_end",
+          "lookAtAnchor": "ANCHOR_enemy_guardian_Beacon_01",
+          "moveIn": 1.0,
+          "hold": 3.4,
+          "textKey": "subtitle.beacon_end_1",
+          "textDelay": 0.4
+        }
       ],
       "endEffects": [
-        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Fog_Shaft"},
-        {"op": "hideOverlay", "target": "OVERLAY_BeaconInt_Haze_Floor"},
-        {"op": "flag", "target": "boss:S3_ashguard"}
+        {
+          "op": "hideOverlay",
+          "target": "OVERLAY_BeaconInt_Fog_Shaft"
+        },
+        {
+          "op": "hideOverlay",
+          "target": "OVERLAY_BeaconInt_Haze_Floor"
+        },
+        {
+          "op": "flag",
+          "target": "boss:S3_ashguard"
+        }
       ]
     }
   ]

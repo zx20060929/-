@@ -237,6 +237,11 @@ void CombatRuntime::resetAfterRespawn(const CombatData& data, const MagicData& m
     player_.knockbackVel = glm::vec3(0.0f);
     player_.hurtFlash = 0.0f;
     player_.cooldown = 0.0f;
+    clearAllChargedCooldowns();
+    cancelDodge();
+    dodgeCooldownRemaining_ = 0.0f;
+    dodgeAirUsed_ = false;
+    playerWetSlowTimer_ = 0.0f;
     player_.cooldownTotal = 0.0f;
     hurtInvuln_ = 0.0f;
     knockbackTime_ = 0.0f;
@@ -267,7 +272,32 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
     // ---- 1a. 玩家计时递减 ----
     player_.hurtFlash = std::max(0.0f, player_.hurtFlash - dt);
     player_.cooldown = std::max(0.0f, player_.cooldown - dt);
+    for (int ci = 0; ci < 3; ++ci)
+        chargedCooldown_[ci] = std::max(0.0f, chargedCooldown_[ci] - dt);
     hurtInvuln_ = std::max(0.0f, hurtInvuln_ - dt);
+    dodgeInvulnRemaining_ = std::max(0.0f, dodgeInvulnRemaining_ - dt);
+    dodgeCooldownRemaining_ = std::max(0.0f, dodgeCooldownRemaining_ - dt);
+    playerWetSlowTimer_ = std::max(0.0f, playerWetSlowTimer_ - dt);
+    if (in.playerGrounded) dodgeAirUsed_ = false;
+
+    // §6.1 闪避推进：位移走 externalDisplacement 曲线（总积分严格等于 dodgeDistance）。
+    dodgeStepDisp_ = glm::vec2(0.0f);
+    dodgeGravityMul_ = 1.0f;
+    if (player_.dodging) {
+        const PlayerDef pd = data_->player();
+        const float dur = std::max(0.05f, pd.dodgeDuration);
+        const float prevT = dodgeElapsed_;
+        const float nextT = std::min(dur, prevT + dt);
+        const float dFrac = dodgeCurveFraction(nextT / dur) - dodgeCurveFraction(prevT / dur);
+        dodgeStepDisp_ = dodgeDir_ * (pd.dodgeDistance * dFrac);
+        dodgeElapsed_ = nextT;
+        if (nextT <= 0.25f + 1.0e-5f && !in.playerGrounded) dodgeGravityMul_ = 0.25f;
+        player_.dodgeRemaining = std::max(0.0f, dur - nextT);
+        if (nextT >= dur - 1.0e-5f) {
+            player_.dodging = false;
+            player_.dodgeRemaining = 0.0f;
+        }
+    }
     player_.sprinting = false;
     if (knockbackTime_ > 0.0f) {
         knockbackTime_ = std::max(0.0f, knockbackTime_ - dt);
@@ -285,10 +315,20 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
         player_.sprinting = input != nullptr && input->held(Action::Sprint) &&
                             glm::length(in.moveDir) > 1.0e-4f;
 
-        // 左键基础魔法：按下或按住均可连发（受 Idle 与冷却限制）。
-        // 阶段 C：开启前摇后，按压只启动前摇，达到释放帧才生成弹体并开始冷却；松开不取消。
-        if (input != nullptr && input->held(Action::BasicMagic) &&
-            player_.castPhase == CastPhase::Idle) {
+        // §6.1 左 Ctrl 闪避：取消蓄力/前摇无 CD；触发当 tick 立即算第一段位移。
+        if (input != nullptr && input->pressed(Action::Dodge) && !in.blockBasicInput && !player_.dodging) {
+            if (tryDodge(in.moveDir, in.playerGrounded, in.playerYaw)) {
+                const PlayerDef pd = data_->player();
+                const float u1 = std::min(1.0f, dt / pd.dodgeDuration);
+                dodgeStepDisp_ = dodgeDir_ * (pd.dodgeDistance * (dodgeCurveFraction(u1) - dodgeCurveFraction(0.0f)));
+                dodgeElapsed_ = std::min(pd.dodgeDuration, dt);
+                if (dodgeElapsed_ <= 0.25f + 1.0e-5f && !in.playerGrounded) dodgeGravityMul_ = 0.25f;
+            }
+        }
+
+        // 左键基础魔法：按下或按住均可连发（受 Idle 与冷却限制；闪避期间不发基础弹）。
+        if (input != nullptr && input->held(Action::BasicMagic) && !in.blockBasicInput &&
+            !player_.dodging && player_.castPhase == CastPhase::Idle) {
             const int ei = static_cast<int>(player_.element);
             const bool windupOn = windupCfg_.enabled && ei >= 0 && ei < 3 && windupCfg_.basic[ei] > 0.0f;
             if (windupOn) {
@@ -314,13 +354,14 @@ void CombatRuntime::tick(float dt, const CombatTickInput& in, const CombatQuery&
             }
         }
 
-        // 右键手势：按住蓄力 1.2s → 保持按住持续强化喷射 → 松开结束并进入 3s 冷却。
-        const CastPhase phaseBefore = player_.castPhase;
-        processMagicGesture(dt, in, query);
-        if (player_.castPhase == CastPhase::Channeling) {
-            // 刚进入喷射的这一帧不重复计整段 dt（蓄力部分已消耗本帧时间）。
-            const float streamDt = (phaseBefore == CastPhase::Channeling) ? dt : 0.0f;
-            updateChannel(streamDt, in, query);
+        // 右键手势：fieldMode_ 下由 session 的 FieldChargeController 驱动脱手场，CombatRuntime 不跑旧通道。
+        if (!fieldMode_ && !player_.dodging) {
+            const CastPhase phaseBefore = player_.castPhase;
+            processMagicGesture(dt, in, query);
+            if (player_.castPhase == CastPhase::Channeling) {
+                const float streamDt = (phaseBefore == CastPhase::Channeling) ? dt : 0.0f;
+                updateChannel(streamDt, in, query);
+            }
         }
     }
 
@@ -369,7 +410,7 @@ bool CombatRuntime::damagePlayer(int half)
 {
     if (player_.dead) return false;
     if (invincible_) return false;   // F1 调试无敌：所有玩家伤害统一在此拦截
-    if (hurtInvuln_ > 0.0f) return false;
+    if (hurtInvuln_ > 0.0f || dodgeInvulnRemaining_ > 0.0f) return false;
     if (half <= 0) return false;
 
     player_.hpHalf = std::max(0, player_.hpHalf - half);
@@ -397,7 +438,7 @@ void CombatRuntime::processContactDamage(const glm::vec3& playerPos, float playe
 {
     if (player_.dead) return;
     // 受击无敌期间不扣血也不消耗敌人的接触冷却。
-    if (hurtInvuln_ > 0.0f) return;
+    if (hurtInvuln_ > 0.0f || dodgeInvulnRemaining_ > 0.0f) return;
 
     const PlayerDef& pd = data_->player();
     const int actorCount = actors_.count();
@@ -406,6 +447,7 @@ void CombatRuntime::processContactDamage(const glm::vec3& playerPos, float playe
         if (actors_.dormant(i)) continue;   // 休眠的召唤预备 / 已击败 Boss 不造成接触伤害
         const EnemyDef* def = actors_.def(i);
         if (!def) continue;
+        if (actors_.contactDamageDisabled(i)) continue;   // 风蚀影扑袭飞行途中不擦碰即伤
         const int half = static_cast<int>(std::lround(def->contactDamageHalf));
         if (half <= 0) continue;
 
@@ -1046,21 +1088,27 @@ void CombatRuntime::updateProjectiles(float dt, const CombatQuery& query)
             ignitables_.applyHit(best.target, p.element, *ignitableData_);
         }
         // 世界 / 地形 / 敌人 / 反应目标 / 可燃点：在命中点按 impactRadius 结算敌人（主目标 + 溅射，每敌一次）
-        applyProjectileSplash(p, best.point);
+        applyProjectileSplash(p, best.point, &query);
     }
 
     projectiles_.swap(kept);
 }
 
-void CombatRuntime::applyProjectileSplash(const Projectile& projectile, const glm::vec3& hitPoint)
+void CombatRuntime::applyProjectileSplash(const Projectile& projectile, const glm::vec3& hitPoint,
+                                           const CombatQuery* query)
 {
     const int actorCount = actors_.count();
+    const glm::vec3 splashEye = hitPoint + glm::vec3(0.0f, 0.0f, 0.12f);
     for (int i = 0; i < actorCount; ++i) {
         if (!actors_.alive(i)) continue;
         const EnemyDef* def = actors_.def(i);
         if (!def) continue;
         const glm::vec3 center = actors_.spawn(i).pos + glm::vec3(0.0f, 0.0f, kEnemyCenterZ);
         if (glm::distance(hitPoint, center) > projectile.impactRadius + def->radius) continue;
+        if (query) {
+            if (query->worldSweep && query->worldSweep(splashEye, center).has_value()) continue;
+            if (query->terrainSweep && query->terrainSweep(splashEye, center).has_value()) continue;
+        }
         hitActorWithSpell(i, projectile.element, CastTier::Basic, projectile.damage, projectile.hasDamage,
                           projectile.appliesStatus, projectile.dir);
     }
@@ -1242,6 +1290,85 @@ bool elementFromHotkeySlot(int slot, Element& out)
     case 3: out = Element::Fire; return true;
     default: return false;
     }
+}
+
+void CombatRuntime::applyExternalEnemyDamage(int actorIndex, Element element, CastTier tier,
+                                             float damage, const std::string& statusId,
+                                             float pushX, float pushY, float dt)
+{
+    if (actorIndex < 0 || actorIndex >= actors_.count() || !actors_.alive(actorIndex)) return;
+    const EnemyDef* def = actors_.def(actorIndex);
+    if (actors_.invulnerable(actorIndex)) return;
+    const bool hitsMode = def && def->hitsMode;
+    // 对 Shade（hitsMode 按次数消散）：场 tick 不刷命中次数，只施加状态（如火 status 不烧伤 Shade 属现有规则）。
+    const bool applyDmg = !hitsMode && damage > 1.0e-5f;
+    const glm::vec3 push(pushX, pushY, 0.0f);
+    glm::vec3 atkDir = push;
+    if (glm::length(atkDir) < 1.0e-4f) atkDir = glm::vec3(0.0f, -1.0f, 0.0f);
+    else atkDir = glm::normalize(atkDir);
+    hitActorWithSpell(actorIndex, element, tier, applyDmg ? damage : 0.0f, applyDmg, statusId, atkDir);
+    const float pl = std::sqrt(pushX * pushX + pushY * pushY);
+    if (pl > 1.0e-3f && !(def && def->boss.defined) && !actors_.invulnerable(actorIndex)) {
+        actors_.applyKnockback(actorIndex, push / pl, pl, std::max(dt, 0.1f));
+    }
+}
+
+void CombatRuntime::removeProjectilesByIndices(const std::vector<int>& indices)
+{
+    if (indices.empty() || projectiles_.empty()) return;
+    std::vector<char> kill(projectiles_.size(), 0);
+    for (int idx : indices)
+        if (idx >= 0 && idx < static_cast<int>(projectiles_.size())) kill[static_cast<size_t>(idx)] = 1;
+    std::vector<Projectile> keep;
+    keep.reserve(projectiles_.size());
+    for (size_t i = 0; i < projectiles_.size(); ++i)
+        if (!kill[i]) keep.push_back(std::move(projectiles_[i]));
+    projectiles_.swap(keep);
+}
+
+void CombatRuntime::startChargedCooldown(Element e, float duration)
+{
+    const int ei = static_cast<int>(e);
+    if (ei < 0 || ei >= 3 || !(duration > 0.0f)) return;
+    chargedCooldownDur_[ei] = duration;
+    chargedCooldown_[ei] = duration;
+}
+
+void CombatRuntime::clearAllChargedCooldowns()
+{
+    for (int i = 0; i < 3; ++i) chargedCooldown_[i] = 0.0f;
+}
+
+bool CombatRuntime::tryDodge(const glm::vec2& moveDirWorld, bool grounded, float playerYaw)
+{
+    const PlayerDef pd = data_ ? data_->player() : PlayerDef{};
+    if (player_.dead || dodgeCooldownRemaining_ > 1.0e-4f || player_.dodging) return false;
+    if (!grounded && dodgeAirUsed_) return false;
+    glm::vec2 dir = moveDirWorld;
+    if (glm::length(dir) < 1.0e-4f) dir = glm::vec2(std::sin(playerYaw), -std::cos(playerYaw));
+    if (glm::length(dir) < 1.0e-4f) dir = glm::vec2(0.0f, -1.0f);
+    dodgeDir_ = glm::normalize(dir);
+    dodgeCooldownRemaining_ = pd.dodgeCooldown;
+    dodgeInvulnRemaining_ = pd.dodgeInvuln;
+    dodgeElapsed_ = 0.0f;
+    player_.dodging = true;
+    player_.dodgeRemaining = pd.dodgeDuration;
+    if (!grounded) dodgeAirUsed_ = true;
+    clearWindup();
+    if (player_.castPhase != CastPhase::Idle) cancelCasting();
+    debugChargeHold_ = false;
+    justDodged_ = true;
+    return true;
+}
+
+void CombatRuntime::cancelDodge()
+{
+    player_.dodging = false;
+    player_.dodgeRemaining = 0.0f;
+    dodgeElapsed_ = 0.0f;
+    dodgeStepDisp_ = glm::vec2(0.0f);
+    dodgeGravityMul_ = 1.0f;
+    dodgeInvulnRemaining_ = 0.0f;
 }
 
 bool CombatRuntime::selectElement(Element element)

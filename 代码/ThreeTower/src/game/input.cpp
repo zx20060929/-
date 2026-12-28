@@ -28,7 +28,8 @@ bool readRaw(GLFWwindow* window, Action action)
     case Action::Wheel:
         return glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS;
     case Action::LockOn:
-        return glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS;
+        return glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS ||
+               glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
     case Action::WheelSlot1:
         return glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS;
     case Action::WheelSlot2:
@@ -42,9 +43,21 @@ bool readRaw(GLFWwindow* window, Action action)
     case Action::DebugOrbs:
         return glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
     case Action::DebugHud:
-        return glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
+        return false;   // P0-05：F3 不再双绑；调试信息开关放 F12 调试面板（仅 --debug）
     case Action::Help:
         return glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
+    case Action::Dodge:
+        return glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS;
+    case Action::Broom:
+        return glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
+    case Action::Descend:
+        return glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
+    case Action::Telekinesis:
+        return glfwGetKey(window, GLFW_KEY_G) == GLFW_PRESS;
+    case Action::Journal:
+        return glfwGetKey(window, GLFW_KEY_J) == GLFW_PRESS;
+    case Action::Map:
+        return glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
     case Action::Count:
         break;
     }
@@ -82,11 +95,9 @@ void InputState::poll(GLFWwindow* window, bool gameplayEnabled, const PadMappedI
                 nowRaw[i] = readRaw(window, static_cast<Action>(i));
             if (pad) applyGamepadToRaw(nowRaw, *pad);
         }
-        for (std::size_t i = 0; i < kActionCount; ++i) {
-            buttons_[i] = Button{};
-            prev_[i] = nowRaw[i];
-        }
-        move_ = glm::vec2(0.0f);
+        // P0-08 模态输入清理：同步 prev 避免关菜单时补发边沿，同时只保留 UI 导航键的边沿
+        // （Esc / E / 空格 / Tab / 1-4），彻底清掉施法/冲刺/锁定/调试等玩法按键的 held 与边沿。
+        updateModal(nowRaw);
         return;
     }
 
@@ -107,6 +118,27 @@ void InputState::poll(GLFWwindow* window, bool gameplayEnabled, const PadMappedI
         lookDelta_ = glm::vec2(pad->lookDeltaX, pad->lookDeltaY);
     }
     update(raw, axis);
+}
+
+void InputState::updateModal(const std::array<bool, kActionCount>& raw)
+{
+    static const Action kUiActions[] = {Action::Pause, Action::Interact, Action::Jump,
+                                        Action::Wheel, Action::WheelSlot1, Action::WheelSlot2,
+                                        Action::WheelSlot3, Action::WheelSlot4};
+    std::array<bool, kActionCount> isUi{};
+    for (Action a : kUiActions) isUi[static_cast<std::size_t>(a)] = true;
+    std::array<bool, kActionCount> prevRaw = prev_;
+    for (std::size_t i = 0; i < kActionCount; ++i) {
+        const bool now = raw[i];
+        buttons_[i] = Button{};
+        prev_[i] = now;
+        if (!isUi[i]) continue;
+        buttons_[i].held = now;
+        if (now && !prevRaw[i]) buttons_[i].pressed = true;
+        if (!now && prevRaw[i]) buttons_[i].released = true;
+    }
+    move_ = glm::vec2(0.0f);
+    lookDelta_ = glm::vec2(0.0f);
 }
 
 void InputState::consumeEdges()

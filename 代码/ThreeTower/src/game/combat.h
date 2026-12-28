@@ -2,6 +2,7 @@
 // charged channel, elemental statuses and reaction dispatch. No rendering or GL dependencies.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -31,9 +32,11 @@ struct PlayerCombatState {
     CastPhase castPhase = CastPhase::Idle;
     float chargeTime = 0.0f;           // Charging 已蓄力时间
     float channelTime = 0.0f;          // Channeling 已持续喷射秒数（松开右键结束）
-    float cooldown = 0.0f;             // 剩余冷却（基础冷却或强化 3s）
+    float cooldown = 0.0f;             // 左键基础弹共享剩余冷却（切元素不清零）
     float cooldownTotal = 0.0f;        // 本次冷却总时长（HUD 冷却环）
     float hurtFlash = 0.0f;            // 受击闪白/红边剩余时间（0.25s）
+    bool dodging = false;              // 左 Ctrl 闪避位移中
+    float dodgeRemaining = 0.0f;
     // 阶段 C：施法前摇只读快照（未开启 CastWindupConfig 时恒为 false / 0；castPhase 枚举与取值不变）。
     bool windingUp = false;
     float windupTime = 0.0f;
@@ -151,6 +154,8 @@ struct CombatTickInput {
     glm::vec2 moveDir{0.0f};            // 世界 XY 移动意图（未归一化）
     const InputState* input = nullptr;  // 可为空（headless 测试时用 debug 接口）
     unsigned orbMask = 0;               // bit0 wind, bit1 water, bit2 fire
+    bool blockBasicInput = false;       // P0-08：模态关闭/重捕光标后 0.15s 内屏蔽左键误发弹
+    bool playerGrounded = true;         // §6.1 闪避空中次数限制用
 };
 
 class CombatRuntime {
@@ -180,6 +185,38 @@ public:
     IgnitableRuntime& ignitables() { return ignitables_; }
     const IgnitableRuntime& ignitables() const { return ignitables_; }
     std::vector<IgnitableEvent> drainIgnitableEvents() { return ignitables_.drainEvents(); }
+    // ---- §5 / §6 体验优化：场模式、三元素独立右键 CD、闪避无敌与水减速 ----
+    void setFieldMode(bool on) { fieldMode_ = on; }
+    bool fieldMode() const { return fieldMode_; }
+    float chargedCooldownRemaining(Element e) const { return chargedCooldown_[static_cast<int>(e)]; }
+    float chargedCooldownDuration(Element e) const { return chargedCooldownDur_[static_cast<int>(e)]; }
+    float chargedCooldownRatio(Element e) const {
+        const float d = chargedCooldownDur_[static_cast<int>(e)];
+        return d > 1.0e-4f ? std::max(0.0f, chargedCooldown_[static_cast<int>(e)] / d) : 0.0f;
+    }
+    void startChargedCooldown(Element e, float duration);
+    // 外部元素场 / 融合爆发伤害与状态入口（走 damageGate 护盾门/窗口上限；对 hitsMode 蚀影只上状态不刷命中次数）。
+    void applyExternalEnemyDamage(int actorIndex, Element element, CastTier tier, float damage,
+                                  const std::string& statusId, float pushX, float pushY, float dt);
+    void removeProjectilesByIndices(const std::vector<int>& indices);
+    void clearAllChargedCooldowns();
+    bool tryDodge(const glm::vec2& moveDirWorld, bool grounded, float playerYaw);
+    bool dodgeInvulnerable() const { return dodgeInvulnRemaining_ > 0.0f; }
+    float dodgeCooldownRemaining() const { return dodgeCooldownRemaining_; }
+    float dodgeCooldownRatio() const {
+        float d = data_ ? data_->player().dodgeCooldown : 0.65f;
+        return d > 1.0e-4f ? std::clamp(dodgeCooldownRemaining_ / d, 0.0f, 1.0f) : 0.0f;
+    }
+    glm::vec2 dodgeStepDisplacement() const { return dodgeStepDisp_; }
+    float dodgeGravityMultiplier() const { return dodgeGravityMul_; }
+    bool consumeJustDodged() { bool v = justDodged_; justDodged_ = false; return v; }
+    void cancelDodge();
+    void applyPlayerWetSlow(float seconds, float slowMul) {
+        playerWetSlowTimer_ = std::max(playerWetSlowTimer_, seconds);
+        playerWetSlowMul_ = std::clamp(slowMul, 0.2f, 1.0f);
+    }
+    float playerWetSlowMul() const { return playerWetSlowTimer_ > 0.0f ? playerWetSlowMul_ : 1.0f; }
+
     // 是否正处于蓄力、强化喷射或施法前摇中（轮盘 / 排队元素 / 朝向据此判断）。
     bool magicGesturePending() const {
         return player_.castPhase != CastPhase::Idle || windupKind_ != WindupKind::None;
@@ -225,6 +262,15 @@ public:
     // debugReleaseCharge 等价于松开右键：蓄力未满直接取消，Channeling 结束喷射并进入冷却。
     void debugReleaseCharge();
 
+public:
+    // 纯函数：闪避累计距离曲线 S(u)（u∈[0,1]，前 70% 匀速、后 30% 二次平滑减速，F(1)=1 严格归一）。
+    static float dodgeCurveFraction(float u) {
+        u = std::clamp(u, 0.0f, 1.0f);
+        if (u <= 0.7f) return u / 0.9f;
+        const float w = (u - 0.7f) / 0.3f;
+        return (0.7f + 0.3f * (w - w * w * w / 3.0f)) / 0.9f;
+    }
+
 private:
     enum class WindupKind : unsigned char { None, Basic, Charged };
     void clearWindup() {
@@ -261,7 +307,8 @@ private:
     void updateProjectiles(float dt, const CombatQuery& query);
     void hitActorWithSpell(int index, Element element, CastTier tier, float damage, bool hasDamage,
                            const std::string& statusId, const glm::vec3& attackDir);
-    void applyProjectileSplash(const Projectile& projectile, const glm::vec3& hitPoint);
+    void applyProjectileSplash(const Projectile& projectile, const glm::vec3& hitPoint,
+                               const CombatQuery* query = nullptr);
     void emitReaction(const ReactionTarget& target, Element element, CastTier tier);
 
     const CombatData* data_ = nullptr;
@@ -290,6 +337,19 @@ private:
     // headless debugBeginCharge 的持续按住标记（真实输入路径看 input->held(ChargedMagic)）。
     bool debugChargeHold_ = false;
     bool invincible_ = false;   // F1 调试无敌（damagePlayer 统一拦截）
+    bool fieldMode_ = false;    // true = RMB 由 session 的 FieldChargeController 管，CombatRuntime 只管左键基础弹
+    float chargedCooldown_[3] = {0.0f, 0.0f, 0.0f};
+    float chargedCooldownDur_[3] = {4.0f, 4.0f, 4.0f};
+    float dodgeCooldownRemaining_ = 0.0f;
+    float dodgeInvulnRemaining_ = 0.0f;
+    float dodgeElapsed_ = 0.0f;
+    glm::vec2 dodgeDir_{0.0f, -1.0f};
+    glm::vec2 dodgeStepDisp_{0.0f};
+    float dodgeGravityMul_ = 1.0f;
+    bool dodgeAirUsed_ = false;
+    bool justDodged_ = false;
+    float playerWetSlowTimer_ = 0.0f;
+    float playerWetSlowMul_ = 1.0f;
 
     // 阶段 C：施法前摇状态（默认关闭；真实输入路径在释放帧才生成弹体 / 进入 Channeling）。
     CastWindupConfig windupCfg_;

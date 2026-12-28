@@ -36,7 +36,14 @@ struct SpellCastDef {
     float impactRadius = 0.0f;      // basic 命中溅射半径 m
     float coneAngleDeg = 0.0f;      // charged 通道锥角（度）
     bool hasDamagePerTick = false;
-    float damagePerTick = 0.0f;     // charged 每 0.1s tick 伤害
+    float damagePerTick = 0.0f;     // charged 每 tick 伤害（派生 = damagePerSecond * tickInterval）
+    // §5.1 脱手法术场参数（charged）
+    float maxOverhold = 1.5f;
+    float fieldDuration = 5.0f;
+    float fieldRadius = 3.0f;
+    float fieldHeight = 5.0f;
+    float damagePerSecond = 1.4f;
+    float discreteAimConeDeg = 3.0f;
     // P4：仅基础弹体自动追踪参数（spells.json basic 必填）。
     bool homing = false;
     float homingTurnRadPerSec = 0.0f;

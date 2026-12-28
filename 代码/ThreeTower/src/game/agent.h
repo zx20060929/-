@@ -23,6 +23,9 @@ public:
 
     bool listen(std::string& error);
     int serve();
+    // P0-10：--no-debug 硬开关：任何 debug 请求返回 DEBUG_DISABLED 且不执行。
+    void setNoDebug(bool on);
+    bool noDebug() const;
 
 private:
     std::unique_ptr<struct PlaytestAgentImpl> impl_;

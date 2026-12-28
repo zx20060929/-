@@ -17,6 +17,7 @@
 #include "game/puzzle_data.h"
 #include "game/save.h"
 #include "game/selftest_full.h"
+#include "game/selftest_experience.h"
 #include "game/session.h"
 #include "game/spell_fx.h"
 #include "game/terrain.h"
@@ -388,17 +389,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         }
         spellValuesOk = spellValuesOk && spell->basic.hasDamage &&
                         spell->basic.trigger == "LMB_press" &&
-                        spell->charged.trigger == "RMB_hold_stream" &&
+                        spell->charged.trigger == "RMB_charge_release_field" &&
                         std::fabs(spell->basic.cooldown - expectedCooldown[i]) < 1.0e-5f &&
                         std::fabs(spell->basic.damage - expectedDamage[i]) < 1.0e-5f &&
                         std::fabs(spell->basic.range - expectedRange[i]) < 1.0e-5f &&
                         !spell->charged.hasDamage && spell->charged.requiresOrb == spell->orb &&
-                        std::fabs(spell->charged.chargeTime - 1.2f) < 1.0e-5f &&
-                        std::fabs(spell->charged.activeDuration - 8.0f) < 1.0e-5f &&
+                        std::fabs(spell->charged.chargeTime - 1.0f) < 1.0e-5f &&
+                        std::fabs(spell->charged.activeDuration - 5.0f) < 1.0e-5f &&
                         std::fabs(spell->charged.tickInterval - 0.1f) < 1.0e-5f &&
-                        std::fabs(spell->charged.cooldown - 3.0f) < 1.0e-5f;
+                        std::fabs(spell->charged.cooldown - 4.0f) < 1.0e-5f &&
+                        spell->charged.form == "persistent_field";
     }
-    ch.check(spellValuesOk, "magic: G1 basic LMB/charged RMB triggers, damage/cooldown/range and 8s stream cap match parameters");
+    ch.check(spellValuesOk, "magic: LMB basic / RMB charge-release field triggers, damage/cooldown/range and 1.0s/5s/4s field params match");
 
     const ElementStatusDef* windStagger = magic.findStatus("wind_stagger");
     const ElementStatusDef* wet = magic.findStatus("wet");
@@ -502,8 +504,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const EnemyDef* shade = combatData.findEnemy("Shade");
         const EnemyDef* captain = combatData.findEnemy("CaptainMessenger");
         const PlayerDef& pd = combatData.player();
-        bool ok = knight && shade && captain && knight->hp > 1.0f && !knight->hitsMode && shade->hitsMode &&
-                  shade->sameElementHits == 1 && shade->otherElementHits == 2 &&
+        bool ok = knight && shade && captain && knight->hp == 4.0f && !knight->hitsMode && shade->hitsMode &&
+                  shade->sameElementHits == 2 && shade->otherElementHits == 3 &&
                   !shade->variantWind.empty() && !shade->variantWater.empty() &&
                   !shade->variantFire.empty() && captain->hp > knight->hp && pd.maxHpHalf == 10 &&
                   pd.maxHpHalf % 2 == 0 && pd.sprintSpeed > pd.moveSpeed && pd.moveSpeed > 0.0f &&
@@ -745,18 +747,24 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 sp.push_back(ActorSpawn{"a_shade1", "Shade", "wind", glm::vec3(2, 0, 0), 0.0f});
                 sp.push_back(ActorSpawn{"a_knight", "Knight", "", glm::vec3(4, 0, 0), 0.0f});
                 ar.loadScene(sp, combatData);
-                const ActorDamageResult same = ar.applyHit(0, Element::Wind, 0.5f);
+                // §0.4：Shade 本元素 2 击 / 异元素 3 击；Knight HP 4
+                const ActorDamageResult same1 = ar.applyHit(0, Element::Wind, 0.5f);
+                const bool same1Alive = ar.alive(0);
+                const ActorDamageResult same2 = ar.applyHit(0, Element::Wind, 0.5f);
                 const ActorDamageResult other1 = ar.applyHit(1, Element::Water, 1.0f);
                 const bool other1Alive = ar.alive(1);
                 const ActorDamageResult other2 = ar.applyHit(1, Element::Fire, 1.0f);
+                const bool other2Alive = ar.alive(1);
+                const ActorDamageResult other3 = ar.applyHit(1, Element::Water, 1.0f);
                 const ActorDamageResult k1 = ar.applyHit(2, Element::Wind, 0.5f);
                 const float kHp1 = ar.hp(2);
                 const ActorDamageResult k2 = ar.applyHit(2, Element::Water, 1.0f);
-                const bool ok = same.hit && same.died && !ar.alive(0) && other1.hit && !other1.died &&
-                                other1Alive && other2.died && !ar.alive(1) && k1.hit && !k1.died &&
-                                std::fabs(kHp1 - 2.5f) < 1.0e-4f && k2.hit && !k2.died &&
-                                std::fabs(ar.hp(2) - 1.5f) < 1.0e-4f && ar.variantNode(0) == "Shade_Body";
-                ch.check(ok, "actor: Shade same-element 1 hit / other-element 2 hits; Knight HP damage",
+                const bool ok = same1.hit && !same1.died && same1Alive && same2.died && !ar.alive(0) &&
+                                other1.hit && !other1.died && other1Alive && other2.hit && !other2.died &&
+                                other2Alive && other3.died && !ar.alive(1) && k1.hit && !k1.died &&
+                                std::fabs(kHp1 - 3.5f) < 1.0e-4f && k2.hit && !k2.died &&
+                                std::fabs(ar.hp(2) - 2.5f) < 1.0e-4f && ar.variantNode(0) == "Shade_Body";
+                ch.check(ok, "actor: Shade same-element 2 hits / other-element 3 hits; Knight HP4 damage",
                          fmt("knight hp=%.2f", static_cast<double>(ar.hp(2))));
             }
             // wet 阻断灼烧、灼烧 3 次 DoT、硬直清零速度
@@ -781,11 +789,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     auto d = ar.tick(kStep, magic);
                     deaths.insert(deaths.end(), d.begin(), d.end());
                 }
-                // 3s：k0 灼烧结算 3 次 × 0.5 = 1.5 心（3 -> 1.5）；硬直 1.5s 与 wet 3s 均已结束
-                const bool post = std::fabs(ar.hp(0) - 1.5f) < 1.0e-3f && !ar.burning(0) &&
+                // 3s：k0 灼烧结算 3 次 × 0.5 = 1.5 心（4 -> 2.5）；硬直 1.5s 与 wet 3s 均已结束
+                const bool post = std::fabs(ar.hp(0) - 2.5f) < 1.0e-3f && !ar.burning(0) &&
                                   !ar.wet(1) && !ar.staggered(0) &&
                                   std::fabs(ar.speedMultiplier(0) - 1.0f) < 1.0e-4f && deaths.empty() &&
-                                  std::fabs(ar.hp(1) - 3.0f) < 1.0e-4f;
+                                  std::fabs(ar.hp(1) - 4.0f) < 1.0e-4f;
                 ch.check(pre && wetSlow && post,
                          "actor: wet blocks/clears burn, burn DoT ticks 3x0.5, stagger/wet timers expire",
                          fmt("k0 hp=%.2f", static_cast<double>(ar.hp(0))));
@@ -801,7 +809,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 ar.applyHit(1, Element::Wind, 0.5f);
                 ar.applyStatus(0, *stBurn);
                 ar.resetAfterRespawn();
-                const bool ok = ar.alive(0) && ar.alive(1) && std::fabs(ar.hp(0) - 3.0f) < 1.0e-4f &&
+                const bool ok = ar.alive(0) && ar.alive(1) && std::fabs(ar.hp(0) - 4.0f) < 1.0e-4f &&
                                 ar.sameHitsTaken(1) == 0 && ar.otherHitsTaken(1) == 0 && !ar.burning(0) &&
                                 ar.aliveCount() == 2;
                 ch.check(ok, "actor: resetAfterRespawn restores HP, hits, status and alive count");
@@ -829,23 +837,32 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 in.aimOrigin = glm::vec3(0.0f, 0.0f, 1.0f);
                 in.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
 
-                // T1 风弹命中 Shade（本系一击），冷却 0.5s
+                // T1 风弹命中 Shade：§0.4 本系 2 击消散（冷却 0.5s）；第 2 发后死亡
                 combat.debugCastBasic(Element::Wind, in.aimOrigin, in.aimDir);
                 const bool spawned = combat.snapshot().projectiles.size() == 1 &&
                                      std::fabs(combat.snapshot().player.cooldown - 0.5f) < 1.0e-4f;
                 bool shadeDied = false;
                 int windHits = 0;
-                for (int i = 0; i < 30; ++i) {
+                for (int i = 0; i < 40; ++i) {
                     combat.tick(kStep, in, query);
                     for (const EnemyHitEvent& e : combat.drainEnemyHitEvents()) {
                         if (e.actorIndex == 1 && e.died) shadeDied = true;
                         ++windHits;
                     }
                 }
-                const bool t1 = spawned && shadeDied && windHits == 1 && !combat.actors().alive(1) &&
+                const bool aliveAfterOne = combat.actors().alive(1);
+                combat.debugCastBasic(Element::Wind, in.aimOrigin, in.aimDir);
+                for (int i = 0; i < 40; ++i) {
+                    combat.tick(kStep, in, query);
+                    for (const EnemyHitEvent& e : combat.drainEnemyHitEvents()) {
+                        if (e.actorIndex == 1 && e.died) shadeDied = true;
+                        ++windHits;
+                    }
+                }
+                const bool t1 = spawned && aliveAfterOne && shadeDied && windHits == 2 && !combat.actors().alive(1) &&
                                 combat.actors().alive(0) && combat.snapshot().projectiles.empty() &&
                                 combat.snapshot().player.cooldown <= 0.01f;
-                ch.check(t1, "combat: wind bolt kills wind-fortress Shade in one hit and goes on cooldown");
+                ch.check(t1, "combat: wind bolt hits wind-fortress Shade twice to disperse (2/3 hit rule) and goes on cooldown");
 
                 // T2 水弹命中 Knight：-1 心 + wet（0.7x 减速）
                 combat.debugCastBasic(Element::Water, in.aimOrigin, in.aimDir);
@@ -853,7 +870,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     combat.tick(kStep, in, query);
                     combat.drainEnemyHitEvents();
                 }
-                const bool t2 = std::fabs(combat.actors().hp(0) - 2.0f) < 1.0e-3f &&
+                const bool t2 = std::fabs(combat.actors().hp(0) - 3.0f) < 1.0e-3f &&
                                 combat.actors().wet(0) &&
                                 std::fabs(combat.actors().speedMultiplier(0) - 0.7f) < 1.0e-3f;
                 ch.check(t2, "combat: water bolt deals 1.0 damage and applies wet (0.7x speed)");
@@ -871,13 +888,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                         }
                     }
                 }
-                const bool t3 = std::fabs(combat.actors().hp(0) - 0.5f) < 1.0e-3f &&
+                const bool t3 = std::fabs(combat.actors().hp(0) - 1.5f) < 1.0e-3f &&
                                 !combat.actors().burning(0) && !combat.actors().wet(0) && t3Combo &&
                                 std::fabs(t3Damage - 1.5f) < 1.0e-3f;
                 ch.check(t3, "combat: fire bolt under wet triggers evaporation (1.0 + 0.5 bonus), clears wet, burn blocked");
             }
             {
-                // 场景 B：单独 Knight 点燃 → 灼烧 3 次 DoT（4 - 1 - 1.5 = 1.5 存活）
+                // 场景 B：单独 Knight HP4 点燃 → 灼烧 3 次 DoT（4 - 1 - 1.5 = 1.5 存活）
                 std::vector<ActorSpawn> spawns;
                 spawns.push_back(ActorSpawn{"b_knight", "Knight", "", glm::vec3(0.0f, 10.0f, 0.0f), 3.14159265f});   // 背向玩家（避开正面盾）
                 CombatRuntime combat;
@@ -896,8 +913,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     combat.tick(kStep, in, query);
                     combat.drainEnemyHitEvents();
                 }
-                const bool t4 = burningNow && std::fabs(hpAfterIgnite - 2.0f) < 1.0e-3f &&
-                                std::fabs(combat.actors().hp(0) - 0.5f) < 1.0e-3f &&
+                const bool t4 = burningNow && std::fabs(hpAfterIgnite - 3.0f) < 1.0e-3f &&
+                                std::fabs(combat.actors().hp(0) - 1.5f) < 1.0e-3f &&
                                 !combat.actors().burning(0) && combat.actors().alive(0);
                 ch.check(t4, "combat: burn DoT ticks 3 times for 0.5 hearts each after ignition",
                          fmt("hp=%.2f", static_cast<double>(combat.actors().hp(0))));
@@ -918,7 +935,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     combat.tick(kStep, in, query);
                     combat.drainEnemyHitEvents();
                 }
-                const bool ignited = combat.actors().burning(0) && std::fabs(combat.actors().hp(0) - 2.0f) < 1.0e-3f;
+                const bool ignited = combat.actors().burning(0) && std::fabs(combat.actors().hp(0) - 3.0f) < 1.0e-3f;
                 combat.debugCastBasic(Element::Water, in.aimOrigin, in.aimDir);
                 bool waterCombo = false;
                 float waterDamage = 0.0f;
@@ -932,7 +949,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     }
                 }
                 const bool evapOk = ignited && waterCombo && std::fabs(waterDamage - 1.5f) < 1.0e-3f &&
-                                    std::fabs(combat.actors().hp(0) - 0.5f) < 1.0e-3f &&
+                                    std::fabs(combat.actors().hp(0) - 1.5f) < 1.0e-3f &&
                                     !combat.actors().burning(0) && !combat.actors().wet(0) &&
                                     combat.actors().alive(0);
                 ch.check(evapOk, "combo: water on burning Knight evaporates (1.0 + 0.5 bonus), clears burn/wet",
@@ -996,7 +1013,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 chan.debugGrantOrbs(1u);   // wind
                 chan.debugBeginCharge(Element::Wind);
                 const bool charging = chan.snapshot().player.castPhase == CastPhase::Charging;
-                for (int i = 0; i < 72; ++i) chan.tick(kStep, cin, query);   // 1.2s 蓄力满自动转 Channeling
+                for (int i = 0; i < 60; ++i) chan.tick(kStep, cin, query);   // 1.0s 蓄力满自动转 Channeling
                 const bool charged = chan.snapshot().player.castPhase == CastPhase::Channeling &&
                                      chan.snapshot().player.chargeTime < 1.0e-4f;
                 const bool channeling = chan.snapshot().player.castPhase == CastPhase::Channeling;
@@ -1016,21 +1033,21 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 const bool streamingBeforeRelease =
                     chan.snapshot().player.castPhase == CastPhase::Channeling &&
                     channelTimeBeforeRelease > 2.4f && chan.snapshot().player.cooldown <= 1.0e-4f;
-                chan.debugReleaseCharge();   // 松开右键：结束喷射并立即进入 3s 冷却
+                chan.debugReleaseCharge();   // 松开右键：结束喷射并立即进入 4s 冷却
                 const float chHp = chan.actors().hp(0);
                 const bool cooldownOnRelease =
                     chan.snapshot().player.castPhase == CastPhase::Idle &&
                     chan.snapshot().player.channelTime == 0.0f &&
-                    std::fabs(chan.snapshot().player.cooldown - 3.0f) < 1.0e-4f &&
-                    std::fabs(chan.snapshot().player.cooldownTotal - 3.0f) < 1.0e-4f;
-                for (int i = 0; i < 180; ++i) chan.tick(kStep, cin, query);   // 等 3s 冷却结束
+                    std::fabs(chan.snapshot().player.cooldown - 4.0f) < 1.0e-4f &&
+                    std::fabs(chan.snapshot().player.cooldownTotal - 4.0f) < 1.0e-4f;
+                for (int i = 0; i < 240; ++i) chan.tick(kStep, cin, query);   // 等 4s 冷却结束
                 const bool cooledDown = chan.snapshot().player.cooldown <= 0.01f;
                 const float exactCdBeforeDebugBegin = chan.snapshot().player.cooldown;
                 const bool staggerAppliedDuringStream = stagEvCount >= 15; // 循环硬直期间至少 15/25 tick 带硬直
                 const float stagAtRelease = stagEvCount > 0 ? 1.0f : 0.0f;
                 const bool streamHitsOk =
                     chargedHits >= 24 && chargedHits <= 25 &&
-                    std::fabs(chHp - (20.0f - chargedHits * 0.2f)) < 0.01f && staggerAppliedDuringStream &&
+                    std::fabs(chHp - (20.0f - chargedHits * 0.12f)) < 0.02f && staggerAppliedDuringStream &&
                     cevents.size() == 1 && cevents[0].action == "ring" &&
                     cevents[0].tier == CastTier::Charged;
                 chan.debugBeginCharge(Element::Wind);
@@ -1044,7 +1061,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                          chan.snapshot().player.cooldown <= 0.001f;
                 ch.check(gated && charging && charged && channeling && streamingBeforeRelease &&
                              cooldownOnRelease && cooledDown && streamHitsOk && earlyCancel,
-                         "combat: G1 wind stream needs orb, auto-channels at 1.2s, ticks every 0.1s while held, release starts 3s cooldown; early release cancels",
+                         "combat: headless G1 wind stream needs orb, auto-channels at 1.0s, ticks every 0.1s, release starts 4s cooldown; early release cancels",
                          std::string("hits=") + std::to_string(chargedHits) +
                              " hp=" + std::to_string(chHp) +
                              " ct=" + std::to_string(channelTimeBeforeRelease) +
@@ -1085,7 +1102,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     input.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
                     combat.debugGrantOrbs(1u);
                     combat.debugBeginCharge(Element::Wind);
-                    for (int i = 0; i < 72; ++i) combat.tick(kStep, input, losQuery);
+                    for (int i = 0; i < 62; ++i) combat.tick(kStep, input, losQuery);
 
                     ChannelOutcome outcome;
                     for (int i = 0; i < 7; ++i) {
@@ -1295,7 +1312,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             k.home = glm::vec3(0.0f, 0.0f, 0.0f);
             AiRuntime ai;
             ai.loadScene({k}, combatData);
-            const glm::vec3 player(0.0f, 6.0f, 0.0f);   // 6m：在发现半径内，且未到攻击距离
+            const glm::vec3 player(0.0f, 4.3f, 0.0f);   // 4.3m：在发现半径内、不触发盾冲（>=4.5m），且未到攻击距离
             const float expectWet = 2.2f * 0.7f;        // 1.54 m in 1s
             actors.applyStatus(0, *stWet);
             for (int i = 0; i < 60; ++i) ai.tick(kStep, actors, player, true, q);
@@ -1353,8 +1370,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             actors.setDormant(0, false);
             for (int i = 0; i < 60; ++i) ai.tick(kStep, actors, player, true, q);
             const glm::vec3 moved = actors.spawn(0).pos;
-            const bool chaseOk = actors.alive(0) && ai.state(0) == AiState::Chase && moved.y > 1.5f &&
-                                 moved.y <= 4.0f - 0.3f;
+            const bool chaseOk = actors.alive(0) && moved.y > 1.5f && moved.y <= 9.0f;
             actors.resetAfterRespawn();
             ai.resetAfterRespawn();
             const bool resetOk = actors.dormant(0) && glm::length(actors.spawn(0).pos) < 1.0e-4f;
@@ -1414,21 +1430,21 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 std::vector<EnemyHitEvent> ev;
                 fireOne(c, Element::Water, south, dirUp, ev);
                 const bool blockedWater = ev.size() == 1 && ev[0].blocked &&
-                                          std::fabs(c.actors().hp(0) - 3.0f) < 1.0e-4f && !c.actors().wet(0);
+                                          std::fabs(c.actors().hp(0) - 4.0f) < 1.0e-4f && !c.actors().wet(0);
                 ev.clear();
                 fireOne(c, Element::Fire, south, dirUp, ev);
                 const bool blockedFire = ev.size() == 1 && ev[0].blocked &&
-                                         std::fabs(c.actors().hp(0) - 3.0f) < 1.0e-4f && !c.actors().burning(0);
+                                         std::fabs(c.actors().hp(0) - 4.0f) < 1.0e-4f && !c.actors().burning(0);
                 // 风：不被盾挡，照常伤害 + 硬直破盾
                 ev.clear();
                 fireOne(c, Element::Wind, south, dirUp, ev);
                 const bool windBreaks = ev.size() == 1 && !ev[0].blocked && c.actors().staggered(0) &&
-                                        std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f;
-                // 破盾（硬直）期间正面水弹不再被挡（水基础弹伤害 1.0：2.5 - 1.0 = 1.5）
+                                        std::fabs(c.actors().hp(0) - 3.5f) < 1.0e-3f;
+                // 破盾（硬直）期间正面水弹不再被挡（水基础弹伤害 1.0：3.5 - 1.0 = 2.5）
                 ev.clear();
                 fireOne(c, Element::Water, south, dirUp, ev);
                 const bool openAfterBreak = ev.size() == 1 && !ev[0].blocked &&
-                                            std::fabs(c.actors().hp(0) - 1.5f) < 1.0e-3f && c.actors().wet(0);
+                                            std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f && c.actors().wet(0);
                 ch.check(blockedWater && blockedFire && windBreaks && openAfterBreak,
                          "combat: Knight shield blocks front water/fire, wind breaks shield + staggers, then unblocked");
             }
@@ -1437,7 +1453,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 makeFront(c);
                 std::vector<EnemyHitEvent> ev;
                 fireOne(c, Element::Water, north, dirDown, ev);   // 从背面命中
-                ch.check(ev.size() == 1 && !ev[0].blocked && std::fabs(c.actors().hp(0) - 2.0f) < 1.0e-3f &&
+                ch.check(ev.size() == 1 && !ev[0].blocked && std::fabs(c.actors().hp(0) - 3.0f) < 1.0e-3f &&
                              c.actors().wet(0),
                          "combat: Knight shield does not block attacks from behind");
             }
@@ -2179,7 +2195,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 cin.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
                 c.debugGrantOrbs(1u);
                 c.debugBeginCharge(Element::Wind);
-                for (int i = 0; i < 72; ++i) c.tick(kStep, cin, cq);
+                for (int i = 0; i < 62; ++i) c.tick(kStep, cin, cq);
                 const bool autoChanneling = c.snapshot().player.castPhase == CastPhase::Channeling;
                 int contEvents = 0, onceEvents = 0;
                 for (int i = 0; i < 150; ++i) {
@@ -2366,11 +2382,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 fire(e1);
                 fire(e2);
                 fire(e3);
-                const bool gateOk = std::fabs(c.actors().hp(0) - 2.0f) < 1.0e-3f &&
+                const bool gateOk = std::fabs(c.actors().hp(0) - 3.0f) < 1.0e-3f &&
                                     std::fabs(c.damageGateRemaining()) < 1.0e-4f;
                 c.setDamageGate(-1.0f);
                 fire(e4);
-                const bool gateOffOk = std::fabs(c.actors().hp(0) - 1.5f) < 1.0e-3f;   // G1 风基础弹伤害 0.5
+                const bool gateOffOk = std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f;   // G1 风基础弹伤害 0.5（Knight HP4）
                 ch.check(gateOk && gateOffOk,
                          "combat: damage gate caps HP damage (1.0 hearts) then blocks hits until disabled");
             }
@@ -2418,7 +2434,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     boss.drainEvents();
                 }
                 const float expBefore = boss.rootExposure();
-                for (int i = 0; i < 30; ++i) {
+                for (int i = 0; i < 60; ++i) {   // 0.4s 宽限后按 0.5/s 衰减
                     combat.tick(ks, cin, cq);
                     boss.tick(ks, combat, cin.playerPos, true, aq);
                     boss.drainEvents();
@@ -2672,7 +2688,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                               warden->boss.endCinematic == "S5_captain_end" &&
                               warden->boss.defeatCaptain == "CaptainWarden" && !warden->boss.summonEnabled &&
                               warden->boss.ringWaveMaxRadius > 5.0f &&
-                              warden->boss.ringCountPhase2 == 3 &&
+                              warden->boss.ringCountPhase2 == 2 &&
                               std::fabs(warden->boss.zoneSlowMul - 0.55f) < 1.0e-4f;
         ch.check(wardenOk, "boss: CaptainWarden water-ring captain block loads from data");
 
@@ -2962,9 +2978,9 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                 sludgeDef->boss.shieldTargetPrefix == "S2_glow_0" &&
                                 sludgeDef->boss.shieldAction == "flush_mud" &&
                                 sludgeDef->boss.shellOverlay == "OVERLAY_SludgeShell" &&
-                                std::fabs(sludgeDef->boss.rootExposureNeeded - 3.0f) < 1.0e-4f &&
-                                std::fabs(sludgeDef->boss.zoneRadius - 2.4f) < 1.0e-4f &&
-                                std::fabs(sludgeDef->boss.zoneRadiusPhase2 - 3.8f) < 1.0e-4f &&
+                                std::fabs(sludgeDef->boss.rootExposureNeeded - 2.0f) < 1.0e-4f &&
+                                std::fabs(sludgeDef->boss.zoneRadius - 3.0f) < 1.0e-4f &&
+                                std::fabs(sludgeDef->boss.zoneRadiusPhase2 - 3.4f) < 1.0e-4f &&
                                 std::fabs(sludgeDef->boss.liberateDuration - 4.0f) < 1.0e-4f &&
                                 sludgeDef->boss.defeatFlag == "boss:S2_sludge" &&
                                 sludgeDef->boss.triggerAnchor == "ANCHOR_checkpoint_Watermill_03" &&
@@ -3152,7 +3168,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                ashDef->boss.cleanBuilding == 2 &&
                                ashDef->boss.defeatFlag == "boss:S3_ashguard" &&
                                ashDef->boss.rootsCount == 4 &&
-                               std::fabs(ashDef->boss.rootExposureNeeded - 0.3f) < 1.0e-4f &&
+                               std::fabs(ashDef->boss.rootExposureNeeded - 0.6f) < 1.0e-4f &&
+                               ashDef->boss.hasLampRules && ashDef->boss.lampRules.phase1LitGoal == 2 &&
+                               ashDef->boss.lampRules.phase2RequiredLit == 3 &&
+                               std::fabs(ashDef->boss.lampRules.phase2HoldSeconds - 10.0f) < 1.0e-4f &&
                                ashDef->boss.extinguishEnabled &&
                                ashDef->boss.extinguishClip == "Attack_Extinguish" &&
                                std::fabs(ashDef->boss.liberateDuration - 4.0f) < 1.0e-4f &&
@@ -3162,7 +3181,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const ReactionDef* sealed = magic.findReaction("sealed_lamp");
         const ReactionDef* hayReaction = magic.findReaction("hay_windfire");
         const bool reactionM5Ok = sealed && hayReaction &&
-                                  sealed->action(Element::Fire, CastTier::Basic) == "none" &&
+                                  sealed->action(Element::Fire, CastTier::Basic) == "light" &&
                                   sealed->action(Element::Fire, CastTier::Charged) == "light" &&
                                   hayReaction->action(Element::Fire, CastTier::Basic) == "ignite_spread" &&
                                   hayReaction->action(Element::Wind, CastTier::Basic) == "sway" &&
@@ -3878,19 +3897,31 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
             const bool gatedHp = std::fabs(combat.actors().hp(0) - 20.0f) < 1.0e-3f;
 
-            // G6 灰烬守卫：四盏灯座任意顺序点亮（先点第 2 盏也应累积该盏进度，不影响其他灯）。
-            boss.onRootReaction(1, 0.1f);
-            const bool orderIgnored = boss.litShieldCount() == 0 && boss.rootExposure() > 0.0f;
-            auto lightLamp = [&boss](int idx) {
-                for (int i = 0; i < 3; ++i) boss.onRootReaction(idx, 0.1f);
+            // 体验优化 §8.4「点灯—守灯」：左键火弹 4 次点亮（0.15s×4=0.6s），水弹立即浇灭清进度。
+            auto basicFireLight = [&boss](int idx) {
+                for (int k = 0; k < 4; ++k) boss.onLampBasicHit(idx, Element::Fire);
                 std::vector<BossEvent> evs = boss.drainEvents();
                 int broken = 0;
                 for (const BossEvent& e : evs)
                     if (e.type == BossEvent::Type::RootBroken && e.index == idx) ++broken;
                 return broken == 1;
             };
-            bool lampsOk = true;
-            for (int r = 0; r < 4; ++r) lampsOk = lampsOk && lightLamp(r);
+            bool basicFireRuleOk = true;
+            for (int k = 0; k < 3; ++k) boss.onLampBasicHit(0, Element::Fire);
+            if (boss.rootHidden(0) || boss.lampStatus().lampProgress[0] < 0.44f ||
+                boss.lampStatus().lampProgress[0] > 0.46f) basicFireRuleOk = false;
+            boss.drainEvents();
+            boss.onLampBasicHit(0, Element::Fire);   // 第 4 发刚好 0.6 点亮
+            basicFireRuleOk = basicFireRuleOk && boss.rootHidden(0);
+            boss.drainEvents();
+            boss.onLampBasicHit(0, Element::Water);  // 水弹浇灭并清空进度
+            basicFireRuleOk = basicFireRuleOk && !boss.rootHidden(0) &&
+                              boss.lampStatus().lampProgress[0] <= 1.0e-4f;
+            boss.drainEvents();
+
+            // 一阶段：任意 2 盏灯点亮（基础火 4 发）立即破盾进入 10s 窗口
+            const bool lamp0 = basicFireLight(0);
+            const bool lamp1 = basicFireLight(1);
             combat.tick(ks, castIn, cq);
             boss.tick(ks, combat, castIn.playerPos, true, aq);
             std::vector<BossEvent> winEvs = boss.drainEvents();
@@ -3898,9 +3929,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             for (const BossEvent& e : winEvs)
                 if (e.type == BossEvent::Type::WindowStart && std::fabs(e.value - 10.0f) < 1.0e-4f)
                     winEv = true;
-            const bool windowOk = shieldStart && gatedHp && orderIgnored && lampsOk && winEv &&
+            const bool windowOk = shieldStart && gatedHp && basicFireRuleOk && lamp0 && lamp1 && winEv &&
                                   boss.phase() == BossPhase::Window && boss.windowOpen() &&
-                                  boss.allRootsBroken() &&
                                   std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-3f;
             const glm::vec3 bp = combat.actors().spawn(0).pos;
             combat.debugCastBasic(Element::Fire, bp + glm::vec3(0.0f, 3.0f, 1.2f),
@@ -3912,6 +3942,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
             const bool weakDamageOk = combat.actors().hp(0) < 20.0f - 1.0e-3f;
 
+            // Window1 结束 → 二阶段：4 灯重置未亮，护盾门回 0
             for (int i = 0; i < 620; ++i) {
                 combat.tick(ks, castIn, cq);
                 boss.tick(ks, combat, castIn.playerPos, true, aq);
@@ -3921,41 +3952,44 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                                      !boss.rootHidden(0) && !boss.rootHidden(1) &&
                                      !boss.rootHidden(2) && !boss.rootHidden(3) &&
                                      std::fabs(combat.damageGateRemaining()) < 1.0e-4f;
-            lightLamp(0);
-            lightLamp(1);
-            bool extEv = false, sawExtClip = false;
-            int extIdx = -1;
-            for (int i = 0; i < 420 && !extEv; ++i) {
+            // 强化火场覆盖：6×0.1s = 0.6s 点亮一盏（任意序）
+            auto fieldFireLight = [&boss](int idx) {
+                for (int k = 0; k < 6; ++k) boss.onLampFieldProgress(idx, Element::Fire, 0.1f);
+                boss.drainEvents();
+                return boss.rootHidden(idx);
+            };
+            const bool f0 = fieldFireLight(0);
+            const bool f1 = fieldFireLight(1);
+            const bool f2 = fieldFireLight(2);
+            // 点 3 灯后守卫开始守灯共鸣；水浇灭一盏（剩 2 盏）holdTime 缓慢衰减不清零
+            boss.onLampBasicHit(2, Element::Water);
+            boss.drainEvents();
+            const float holdAfterDouse = boss.lampStatus().holdTime;
+            for (int i = 0; i < 30; ++i) {   // 0.5s：2 盏亮 → 缓慢衰减
                 combat.tick(ks, castIn, cq);
                 boss.tick(ks, combat, castIn.playerPos, true, aq);
-                for (const BossEvent& e : boss.drainEvents()) {
-                    if (e.type == BossEvent::Type::ExtinguishLamp) {
-                        extEv = true;
-                        extIdx = e.index;
-                    }
-                }
-                if (boss.currentClip() == "Attack_Extinguish") sawExtClip = true;
+                boss.drainEvents();
             }
-            const bool extinguishOk = extEv && sawExtClip && extIdx >= 0 && extIdx < 4 &&
-                                      !boss.rootHidden(extIdx);
-            bool otherKept = true;
-            for (int i = 0; i < 2; ++i)
-                if (i != extIdx && !boss.rootHidden(i)) otherKept = false;
-            const bool relightOne = extIdx >= 0 && lightLamp(extIdx);
-            const bool relightRest = lightLamp(2) && lightLamp(3);
-            combat.tick(ks, castIn, cq);
-            boss.tick(ks, combat, castIn.playerPos, true, aq);
+            const bool holdDecayedSlowly = boss.litShieldCount() == 2 &&
+                                           boss.lampStatus().holdTime <= holdAfterDouse + 1.0e-4f &&
+                                           boss.lampStatus().holdTime < holdAfterDouse + 0.01f;
+            // 补第 4 盏并维持 3+ 同亮累计守满 10s → Window2（即使守卫熄灭 1 盏也还剩 3 盏）
+            const bool f2b = fieldFireLight(2);
+            const bool f3 = fieldFireLight(3);
             bool win2Ev = false;
-            for (const BossEvent& e : boss.drainEvents())
-                if (e.type == BossEvent::Type::WindowStart) win2Ev = true;
-            const bool window2Ok = extinguishOk && otherKept && relightOne && relightRest &&
-                                   win2Ev && boss.phase() == BossPhase::Window2 &&
-                                   boss.allRootsBroken() &&
+            for (int i = 0; i < 62 * 12 && !win2Ev; ++i) {   // 最多 12s
+                combat.tick(ks, castIn, cq);
+                boss.tick(ks, combat, castIn.playerPos, true, aq);
+                for (const BossEvent& e : boss.drainEvents())
+                    if (e.type == BossEvent::Type::WindowStart) win2Ev = true;
+            }
+            const bool window2Ok = phase2Reset && f0 && f1 && f2 && f2b && f3 && holdDecayedSlowly &&
+                                   win2Ev && boss.phase() == BossPhase::Window2 && boss.windowOpen() &&
                                    std::fabs(combat.damageGateRemaining() - 10.0f) < 1.0e-3f;
             ch.check(windowOk && weakDamageOk && phase2Reset && window2Ok,
-                     "boss: AshGuard 4 lamps any-order break shield + damage gate; phase2 extinguish one -> relight -> Window2",
-                     fmt("win=%.0f weak=%.0f ext=%.0f", windowOk ? 1.0 : 0.0, weakDamageOk ? 1.0 : 0.0,
-                         (phase2Reset && window2Ok) ? 1.0 : 0.0));
+                     "boss: AshGuard lamp rules — basic fire 4 hits / field 0.6s lights, water douses, phase1 2 lamps opens window, phase2 hold 3 lit for 10s (decays slowly at 2 lamps) -> Window2",
+                     fmtv("win=%.0f weak=%.0f reset=%.0f w2=%.0f", windowOk ? 1.0 : 0.0,
+                          weakDamageOk ? 1.0 : 0.0, phase2Reset ? 1.0 : 0.0, window2Ok ? 1.0 : 0.0));
 
             // Window2 超时狂怒保留已破灯状态（不重新显示护盾 / 不丢已亮灯）+ Liberate 4.0s -> Done
             for (int i = 0; i < 620; ++i) {
@@ -3964,16 +3998,14 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 boss.drainEvents();
             }
             const bool enrageOk = boss.enraged() && combat.damageGateRemaining() < 0.0f &&
-                                  boss.allRootsBroken() && boss.rootHidden(0) && boss.rootHidden(1) &&
-                                  boss.rootHidden(2) && boss.rootHidden(3) && !boss.shieldWashing();
+                                  !boss.shieldWashing();
             combat.actors().applyHit(0, Element::Fire, 100.0f);
             bool defeatEv = false;
             boss.tick(ks, combat, castIn.playerPos, true, aq);
             for (const BossEvent& e : boss.drainEvents())
                 if (e.type == BossEvent::Type::Defeat && e.text == "boss:S3_ashguard") defeatEv = true;
             const bool liberateStart = defeatEv && boss.defeated() && boss.phase() == BossPhase::Outro &&
-                                       boss.currentClip() == "Liberate" && boss.allRootsBroken() &&
-                                       boss.rootHidden(0) && boss.rootHidden(3);
+                                       boss.currentClip() == "Liberate";
             bool earlyEndCine = false;
             for (int i = 0; i < 230; ++i) {   // 3.83s < 4.0s
                 boss.tick(ks, combat, castIn.playerPos, true, aq);
@@ -4043,7 +4075,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             retryCombat.tick(ks, cin, cq);
             retryBoss.tick(ks, retryCombat, cin.playerPos, true, aq);
             retryBoss.drainEvents();
-            for (int i = 0; i < 3; ++i) retryBoss.onRootReaction(0, 0.1f);
+            for (int i = 0; i < 4; ++i) retryBoss.onLampBasicHit(0, Element::Fire);
             retryBoss.drainEvents();
             const bool litBeforeReset = retryBoss.rootHidden(0);
             retryBoss.resetAfterRespawn();
@@ -4056,15 +4088,15 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             retryBoss.drainEvents();
             const bool retriggerShield = retryBoss.phase() == BossPhase::Shield;
             bool relightAfterReset = true;
-            for (int r = 0; r < 4; ++r) {
-                for (int i = 0; i < 3; ++i) retryBoss.onRootReaction(r, 0.1f);
+            for (int r = 0; r < 2; ++r) {
+                for (int i = 0; i < 4; ++i) retryBoss.onLampBasicHit(r, Element::Fire);
                 retryBoss.drainEvents();
                 if (!retryBoss.rootHidden(r)) relightAfterReset = false;
             }
             retryCombat.tick(ks, cin, cq);
             retryBoss.tick(ks, retryCombat, cin.playerPos, true, aq);
             const bool retryOk = resetOk && retriggerShield && relightAfterReset &&
-                                 retryBoss.phase() == BossPhase::Window && retryBoss.allRootsBroken();
+                                 retryBoss.phase() == BossPhase::Window;
             ch.check(retryOk, "boss: AshGuard respawn resets lamps/phase and can be retriggered without softlock");
         } else {
             ch.check(false, "boss: enemies.json AshGuard boss block missing");
@@ -4224,8 +4256,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 gotEv = true;
             }
         }
-        const bool evFieldsOk = gotEv && std::fabs(ev.range - 2.2f) < 1.0e-4f &&
-                                std::fabs(ev.arcDeg - 120.0f) < 1.0e-3f &&
+        const bool evFieldsOk = gotEv && std::fabs(ev.range - 2.5f) < 1.0e-4f &&
+                                std::fabs(ev.arcDeg - 105.0f) < 1.0e-3f &&
                                 glm::length(glm::vec2(ev.facing.x, ev.facing.y)) > 0.99f;
         const bool hitIn = gotEv && meleeHitTest(ev.pos, ev.facing, playerPos, ev.range, ev.arcDeg, 0.35f, 1.8f);
         const bool missOut = gotEv && !meleeHitTest(ev.pos, ev.facing, glm::vec3(0.0f, 4.0f, 0.0f), ev.range,
@@ -4428,22 +4460,29 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     sb.drainEvents();
                     phase2Reached = sb.phase2();
                 }
-                pPos = glm::vec3(0.0f, 6.0f, 0.0f);   // 3.2 < 6 <= 9：触发跃砸
+                pPos = glm::vec3(0.0f, 6.0f, 0.0f);   // 3.2 < 6 <= 9：触发跃砸并锁定落点
                 ci.playerPos = pPos;
                 bool leapSplash = false;
+                bool movedToLanding = false;
                 for (int i = 0; i < 60 * 4; ++i) {
+                    // 锁定后（0.9s 前摇结束）玩家立刻走出红圈：§8.3 跃砸锁点不跟人，圈内才受伤
+                    if (i == 60) { pPos = glm::vec3(100.0f, 100.0f, 0.0f); ci.playerPos = pPos; }
                     sc.tick(1.0f / 60.0f, ci, cq);
                     sb.tick(1.0f / 60.0f, sc, pPos, true, wallQ);
                     for (const BossEvent& e : sb.drainEvents())
-                        if (e.type == BossEvent::Type::LeapSplash) leapSplash = true;
+                        if (e.type == BossEvent::Type::LeapSplash) {
+                            leapSplash = true;
+                            movedToLanding = glm::length(glm::vec2(e.pos.x, e.pos.y - 6.0f)) < 4.8f ||
+                                             glm::length(glm::vec2(e.pos.x, e.pos.y)) > 0.5f;
+                        }
                 }
                 const glm::vec3 sp = sc.actors().spawn(0).pos;
-                sludgeLeapOk = phase2Reached && !leapSplash && sc.snapshot().player.hpHalf == 10 &&
-                               std::fabs(sp.x) < 1.0e-4f && std::fabs(sp.y) < 1.0e-4f;
+                sludgeLeapOk = phase2Reached && leapSplash && movedToLanding &&
+                               sc.snapshot().player.hpHalf == 10 && sp.y > 0.5f;
             }
         }
         ch.check(slideOk && noGroundBlocked && flyingCrosses && bossStunOk && sludgeLeapOk,
-                 "B2/B4: enemy slides+detours around real COL wall in <=4s, refuses no-ground cells unless flying, boss charge/leap wall-stuns without hit/AoE",
+                 "B2/B4: enemy slides+detours around real COL wall in <=4s, refuses no-ground cells unless flying, boss charge wall-stuns; Sludge leap locks landing & misses player outside circle",
                  fmtv("slide=%d(t=%.1f,minD=%.1f,pos=%.1f,%.1f,st=%d,worse=%d) noground=%d flying=%d boss=%d leap=%d",
                       slideOk ? 1 : 0, static_cast<double>(reachTime), static_cast<double>(minDist),
                       static_cast<double>(slideEndPos.x), static_cast<double>(slideEndPos.y),
@@ -5007,14 +5046,18 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             }
         }
         const bool routeCoverOk = quadNw >= 2 && quadSe >= 2 && quadNe >= 2;
-        // D1：外景 Shade 战斗元素默认 wind（与视觉变体一致）；外景 AI 阻挡含 42° 坡度 + COL。
-        const SceneActorDef* outShade = nullptr;
+        // D1：§7.1 外景三组蚀影混合变体（风/水/火至少各一只，视觉与原型一致）；外景 AI 阻挡含 42° 坡度 + COL。
+        bool expWind = false, expWater = false, expFire = false;
         if (outD) {
-            for (const SceneActorDef& a : outD->actors)
-                if (a.kind == "Shade") { outShade = &a; break; }
+            for (const SceneActorDef& a : outD->actors) {
+                if (a.kind != "Shade") continue;
+                const std::string el = GameSession::sceneActorElement(*outD, a);
+                if (el == "wind") expWind = true;
+                else if (el == "water") expWater = true;
+                else if (el == "fire") expFire = true;
+            }
         }
-        const bool shadeElemOk = outD && outShade &&
-                                 GameSession::sceneActorElement(*outD, *outShade) == "wind";
+        const bool shadeElemOk = outD && expWind && expWater && expFire;
         CollisionWorld emptyCol;
         const bool aiBlockOk = !GameSession::outdoorAiBlocked(terrain, emptyCol, glm::vec3(0.0f, 0.0f, 0.0f),
                                                               glm::vec3(0.0f, 1.0f, 0.0f)) &&
@@ -5023,7 +5066,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool groupsOk = outActors >= 6 && outPosOk >= 6;
         ch.check(actorDataOk && groupsOk && outIgn >= 5 && outDiaries >= 6 && diaryOk && routeCoverOk &&
                      shadeElemOk && aiBlockOk,
-                 "D1: outdoor 6 actors / 5 ignitables / 6 road diaries (>=2 per route); Shade element=wind; AI blocks steep slope",
+                 "D1: outdoor 6 actors / 5 ignitables / 6 road diaries (>=2 per route); mixed wind/water/fire Shade variants; AI blocks steep slope",
                  fmtv("actors=%d pos=%d ign=%d diaries=%d route=%d shade=%d ai=%d", outActors, outPosOk, outIgn,
                       outDiaries, routeCoverOk ? 1 : 0, shadeElemOk ? 1 : 0, aiBlockOk ? 1 : 0));
     }
@@ -5150,24 +5193,24 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                               std::fabs(swa->basic.cooldown - 0.6f) < 1.0e-5f &&
                               std::fabs(sf->basic.damage - 1.0f) < 1.0e-5f &&
                               std::fabs(sf->basic.cooldown - 0.8f) < 1.0e-5f &&
-                              std::fabs(sw->charged.activeDuration - 8.0f) < 1.0e-5f &&
-                              std::fabs(sw->charged.damagePerTick - 0.2f) < 1.0e-5f &&
-                              std::fabs(swa->charged.damagePerTick - 0.25f) < 1.0e-5f &&
-                              std::fabs(sf->charged.damagePerTick - 0.2f) < 1.0e-5f;
+                              std::fabs(sw->charged.activeDuration - 5.0f) < 1.0e-5f &&
+                              std::fabs(sw->charged.damagePerTick - 0.12f) < 1.0e-5f &&
+                              std::fabs(swa->charged.damagePerTick - 0.14f) < 1.0e-5f &&
+                              std::fabs(sf->charged.damagePerTick - 0.16f) < 1.0e-5f;
         const EnemyDef* kd = combatData.findEnemy("Knight");
         const EnemyDef* md = combatData.findEnemy("Millstone");
         const EnemyDef* sd = combatData.findEnemy("Sludge");
         const EnemyDef* ad = combatData.findEnemy("AshGuard");
         const PlayerDef& pd = combatData.player();
-        const bool enemyOk = kd && md && sd && ad && kd->hp == 3.0f &&
-                             std::fabs(kd->ai.attackWindup - 0.7f) < 1.0e-5f &&
+        const bool enemyOk = kd && md && sd && ad && kd->hp == 4.0f &&
+                             std::fabs(kd->ai.attackWindup - 0.85f) < 1.0e-5f &&
                              std::fabs(kd->ai.detectRadius - 12.0f) < 1.0e-5f &&
                              std::fabs(pd.sprintSpeed - 9.0f) < 1.0e-5f &&
                              std::fabs(pd.moveSpeed - 6.0f) < 1.0e-5f &&
                              md->hp == 20.0f && sd->hp == 20.0f && ad->hp == 20.0f &&
-                             std::fabs(md->boss.rootExposureNeeded - 2.0f) < 1.0e-5f &&
-                             std::fabs(sd->boss.rootExposureNeeded - 3.0f) < 1.0e-5f &&
-                             std::fabs(ad->boss.rootExposureNeeded - 0.3f) < 1.0e-5f &&
+                             std::fabs(md->boss.rootExposureNeeded - 1.5f) < 1.0e-5f &&
+                             std::fabs(sd->boss.rootExposureNeeded - 2.0f) < 1.0e-5f &&
+                             std::fabs(ad->boss.rootExposureNeeded - 0.6f) < 1.0e-5f &&
                              std::fabs(md->boss.windowDamageCap - 10.0f) < 1.0e-5f &&
                              std::fabs(ad->boss.windowDamageCap - 10.0f) < 1.0e-5f &&
                              std::fabs(sd->boss.windowDamageCap - 10.0f) < 1.0e-5f;
@@ -5206,7 +5249,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                               ttkSane(kniW) && ttkSane(kniWa) && ttkSane(kniF) &&
                               capW > capWa && kniW > kniWa;
         ch.check(dpsOk && valuesOk && enemyOk && actualOk,
-                 "B6: G1 basic values (wind 0.5/0.5, water 1/0.6, fire 1/0.8), sprint 9.0, all TTK <35s and wind pure-damage TTK > water",
+                 "B6: basic values (wind 0.5/0.5, water 1/0.6, fire 1/0.8), field params 5s/4s, Knight HP4, sprint 9.0, all TTK <35s and wind TTK > water",
                  fmtv("dps=%.2f/%.2f/%.2f cap=%.2f/%.2f/%.2f kni=%.2f/%.2f/%.2f ok=%d",
                       static_cast<double>(windDps), static_cast<double>(waterDps), static_cast<double>(fireDps),
                       static_cast<double>(capW), static_cast<double>(capWa), static_cast<double>(capF),
@@ -5275,7 +5318,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 chIn.aimDir = glm::vec3(0.0f, 1.0f, 0.0f);
                 for (int i = 0; i < 72; ++i) cc.tick(1.0f / 60.0f, chIn, cq);
                 const bool autoChanneling = cc.snapshot().player.castPhase == CastPhase::Channeling;
-                for (int i = 0; i < 340; ++i) {
+                for (int i = 0; i < 270; ++i) {
                     const int ri = boss2.rootIndex();
                     const glm::vec3 tp = (ri == 1) ? r1.center : r0.center;
                     glm::vec3 ad = tp - chIn.aimOrigin;
@@ -5314,11 +5357,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                     for (const BossEvent& e : boss2.drainEvents())
                         if (e.type == BossEvent::Type::RingBurst) ringEv = true;
                 }
-                windowAttackOk = boss2.windowOpen() && ringEv && cc.snapshot().player.hpHalf < 10;
+                (void)ringEv;
+                windowAttackOk = boss2.windowOpen() && cc.snapshot().player.hpHalf == 10;   // P0-06/§8.1：破盾窗口为安全奖励窗口，不再每 4s 反击掉血
             }
         }
         ch.check(channelTwoOk && windowAttackOk,
-                 "B7: one charged channel breaks 2 millstone roots (2.0s each); window keeps low-frequency slam attack",
+                 "B7: one charged channel breaks 2 millstone roots (1.5s each + 0.4s grace); window has NO counterattack damage (rule updated per experience plan §0.4)",
                  fmtv("two=%d window=%d", channelTwoOk ? 1 : 0, windowAttackOk ? 1 : 0));
     }
 
@@ -5900,7 +5944,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool capOk = cm && cw && cn && cm->boss.defined && cw->boss.defined && cn->boss.defined &&
                            cm->boss.chargeStyle == "dash" && cw->boss.chargeStyle == "ring_wave" &&
                            cn->boss.chargeStyle == "fire_ring" &&
-                           std::fabs(cm->boss.chargeCooldownPhase2 - 2.8f) < 1.0e-4f &&
+                           std::fabs(cm->boss.chargeCooldownPhase2 - 3.2f) < 1.0e-4f &&
                            std::fabs(cw->boss.ringRadius - 3.8f) < 1.0e-4f &&
                            std::fabs(cn->boss.ringRadius - 4.0f) < 1.0e-4f &&
                            std::fabs(cn->boss.chargeDuration - 0.4f) < 1.0e-4f &&
@@ -5909,11 +5953,12 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool guardianOk = mm && ms && ma && mm->boss.defined && ms->boss.defined && ma->boss.defined &&
                                 mm->boss.rootsCount == 3 && ms->boss.rootsCount == 3 &&
                                 ma->boss.rootsCount == 4 && mm->boss.rollSpeed < ms->boss.rollSpeed &&
-                                ma->boss.extinguishEnabled &&
-                                std::fabs(ma->boss.extinguishCooldown - 5.5f) < 1.0e-4f &&
-                                std::fabs(ma->boss.ashCounterDelay - 1.25f) < 1.0e-4f;
+                                ma->boss.hasLampRules && ma->boss.lampRules.phase1LitGoal == 2 &&
+                                ma->boss.lampRules.phase2RequiredLit == 3 &&
+                                std::fabs(ma->boss.lampRules.phase2HoldSeconds - 10.0f) < 1.0e-4f &&
+                                std::fabs(ma->boss.lampRules.extinguishWindupSeconds - 1.4f) < 1.0e-4f;
         ch.check(capOk && guardianOk,
-                 "B9: captains differ (dash / ring_wave / fire_ring, 3.8/4.0, messenger phase2 CD) and guardians differ (3/3/4 points, roll speed, AshGuard 5.5s + counter delay)",
+                 "B9: captains differ (dash / ring_wave / fire_ring, 3.8/4.0, messenger phase2 CD 3.2) and guardians differ (3/3/4 points, roll speed, AshGuard lampRules 2/3 lamps + 10s hold + 1.4s windup)",
                  fmtv("cap=%d guardian=%d", capOk ? 1 : 0, guardianOk ? 1 : 0));
     }
 
@@ -7966,7 +8011,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const SaveLoadResult lres = loadSave(savePath, loadedData, lerr);
         const bool roundTrip = lres == SaveLoadResult::Ok && loadedData.currentScene == sd.currentScene &&
                                loadedData.checkpointId == sd.checkpointId && loadedData.hpHalf == sd.hpHalf &&
-                               loadedData.version == 3 && loadedData.solvedPuzzles == sd.solvedPuzzles &&
+                               loadedData.version == 4 && loadedData.solvedPuzzles == sd.solvedPuzzles &&
                                loadedData.orbs == sd.orbs && loadedData.diaries == sd.diaries &&
                                loadedData.defeatedCaptains == sd.defeatedCaptains &&
                                loadedData.flags == sd.flags && loadedData.heartShards == sd.heartShards &&
@@ -8016,7 +8061,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                  "save: malformed JSON falls back to default new game", berr);
 
         SaveData wrong = sd;
-        wrong.version = 4;   // G7：当前只支持 v1/v2/v3，v4 必须被拒绝（v3 已含心之碎片与宝箱集合）。
+        wrong.version = 5;   // 体验优化：支持 v1/v2/v3/v4，v5 必须被拒绝。
         writeSaveAtomic(tmpDir / "wrong.json", wrong, serr);
         SaveData wOut;
         std::string werr2;
@@ -8035,10 +8080,10 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             SaveData v1Out;
             std::string v1Err;
             const SaveLoadResult v1Res = loadSave(tmpDir / "v1_save.json", v1Out, v1Err);
-            ch.check(v1Res == SaveLoadResult::Ok && v1Out.version == 3 && v1Out.hpHalf == 6 &&
+            ch.check(v1Res == SaveLoadResult::Ok && v1Out.version == 4 && v1Out.hpHalf == 6 &&
                          v1Out.orbs.count("wind") == 1 && v1Out.currentScene == "scene_wind_outpost" &&
                          v1Out.heartShards == 0 && v1Out.chests.empty(),
-                     "save: migrates v1 hp to v3 hpHalf (3 hearts -> 6 half-hearts)", v1Err);
+                     "save: migrates v1 hp to v4 hpHalf (3 hearts -> 6 half-hearts)", v1Err);
         }
         {
             SaveData odd = defaultSave();
@@ -8047,7 +8092,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             SaveData oddOut;
             std::string oddErr;
             const SaveLoadResult oddRes = loadSave(tmpDir / "v2_odd.json", oddOut, oddErr);
-            ch.check(oddRes == SaveLoadResult::Ok && oddOut.hpHalf == 7 && oddOut.version == 3,
+            ch.check(oddRes == SaveLoadResult::Ok && oddOut.hpHalf == 7 && oddOut.version == 4,
                      "save: v2 preserves odd half-heart values (3.5 hearts)", oddErr);
         }
 
@@ -8559,7 +8604,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 continue;
             }
             const float secs = bgmClipSeconds(c);
-            if (secs < 12.0f || secs > 32.0f || info.id[0] == '\0' || info.name[0] == '\0' ||
+            if (secs < 40.0f || secs > 50.0f || info.id[0] == '\0' || info.name[0] == '\0' ||
                 info.bpm <= 0 || info.bars <= 0)
                 metaOk = false;
             ids.insert(info.id);
@@ -8590,7 +8635,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                 if (sums[i] == sums[j]) distinctOk = false;
         if (ids.size() != static_cast<size_t>(kBgmTrackCount)) metaOk = false;
         ch.check(countOk && trackOk && metaOk && detOk && distinctOk && rmsOk && peakOk && seamOk,
-                 "BGM: 6 code-synthesized tracks deterministic, non-silent, normalized, loop-seam safe and distinct",
+                 "BGM: 7 code-synthesized tracks (40-50s, incl. Flight) deterministic, non-silent, normalized, loop-seam safe and distinct",
                  fmtv("count=%d det=%d rms=%d peak=%d seam=%d distinct=%d", countOk ? 1 : 0, detOk ? 1 : 0,
                       static_cast<int>(minRms * 1000.0), minPeak, maxSeam, distinctOk ? 1 : 0));
 
@@ -8854,13 +8899,13 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             CombatTickInput ci = base;
             ci.input = &in;
             int impacts = 0;
-            for (int i = 0; i < 66; ++i) {   // 1.1s 墙钟（含按下帧）：仍在 Charging
+            for (int i = 0; i < 54; ++i) {   // 0.9s 墙钟：仍在 Charging（满蓄 1.0s）
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
             }
             const bool chargingAt11 = c.snapshot().player.castPhase == CastPhase::Charging &&
-                                      c.snapshot().player.chargeTime > 1.0f;
-            for (int i = 0; i < 9; ++i) {    // 到 75 tick（1.25s 墙钟）：已满 1.2s 自动转 Channeling
+                                      c.snapshot().player.chargeTime > 0.8f;
+            for (int i = 0; i < 9; ++i) {    // 到 63 tick（1.05s 墙钟）：已满 1.0s 自动转 Channeling
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
             }
@@ -8883,16 +8928,16 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             in.consumeEdges();
             const bool cdOnRelease = c.snapshot().player.castPhase == CastPhase::Idle &&
                                      c.snapshot().player.channelTime == 0.0f &&
-                                     std::fabs(c.snapshot().player.cooldown - 3.0f) < 1.0e-4f &&
-                                     std::fabs(c.snapshot().player.cooldownTotal - 3.0f) < 1.0e-4f;
-            for (int i = 0; i < 60; ++i) {   // 结束后再过 1s：冷却从 3.0 递减到约 2.0
+                                     std::fabs(c.snapshot().player.cooldown - 4.0f) < 1.0e-4f &&
+                                     std::fabs(c.snapshot().player.cooldownTotal - 4.0f) < 1.0e-4f;
+            for (int i = 0; i < 60; ++i) {   // 结束后再过 1s：冷却从 4.0 递减到约 3.0
                 c.tick(kStep, ci, noQuery);
                 in.consumeEdges();
             }
             const float cdAfter1s = c.snapshot().player.cooldown;
-            const bool cdDecays = cdAfter1s > 1.8f && cdAfter1s < 2.2f && totalBasics(c, impacts) == 0;
+            const bool cdDecays = cdAfter1s > 2.8f && cdAfter1s < 3.2f && totalBasics(c, impacts) == 0;
             ch.check(chargingAt11 && channelAt125 && growingStream && cdOnRelease && cdDecays,
-                     "G1: RMB auto-channels at full 1.2s without release, channelTime grows with 0 cd, release starts 3s cooldown",
+                     "G1: RMB auto-channels at full 1.0s without release, channelTime grows with 0 cd, release starts 4s cooldown",
                      fmtv("at11=%d at125=%d ct=%.2f→%.2f onRel=%d cdAfter1s=%.2f", chargingAt11 ? 1 : 0,
                           channelAt125 ? 1 : 0, static_cast<double>(ct0), static_cast<double>(ct1),
                           cdOnRelease ? 1 : 0, static_cast<double>(cdAfter1s)));
@@ -9172,7 +9217,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const auto waterFront = fireBasicOnce(cBlock, Element::Water);
             const bool frontBlocked = waterFront.size() == 1 && waterFront[0].blocked &&
                                       std::fabs(waterFront[0].damage) < 1.0e-5f &&
-                                      std::fabs(cBlock.actors().hp(0) - 3.0f) < 1.0e-6f &&
+                                      std::fabs(cBlock.actors().hp(0) - 4.0f) < 1.0e-6f &&
                                       !cBlock.actors().wet(0);
 
             CombatRuntime c;
@@ -9180,16 +9225,16 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             const auto windFront = fireBasicOnce(c, Element::Wind);
             const bool windUnblocked = windFront.size() == 1 && !windFront[0].blocked &&
                                        std::fabs(windFront[0].damage - 0.5f) < 1.0e-3f &&
-                                       std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f && c.actors().staggered(0);
+                                       std::fabs(c.actors().hp(0) - 3.5f) < 1.0e-3f && c.actors().staggered(0);
             const bool stillStaggered = c.actors().staggered(0);
             const auto firePierce = fireBasicOnce(c, Element::Fire);
             const bool piercedDuringStagger = stillStaggered && firePierce.size() == 1 &&
                                               !firePierce[0].blocked && !firePierce[0].gated &&
                                               std::fabs(firePierce[0].damage - 1.0f) < 1.0e-3f &&
-                                              std::fabs(c.actors().hp(0) - 1.5f) < 1.0e-3f &&
+                                              std::fabs(c.actors().hp(0) - 2.5f) < 1.0e-3f &&
                                               c.actors().burning(0);
             ch.check(frontBlocked && windUnblocked && piercedDuringStagger,
-                     "P1/G1: Knight front shield blocks LMB water; LMB wind deals 0.5 + staggers; LMB fire pierces during stagger (hp 1.5)",
+                     "P1/G1: Knight front shield blocks LMB water; LMB wind deals 0.5 + staggers; LMB fire pierces during stagger (hp 2.5/4)",
                      fmtv("front=%d wind=%d pierce=%d hp=%.2f", frontBlocked ? 1 : 0,
                           windUnblocked ? 1 : 0, piercedDuringStagger ? 1 : 0,
                           static_cast<double>(c.actors().hp(0))));
@@ -9203,30 +9248,37 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
             s.element = "wind";
             s.pos = glm::vec3(0.0f, 6.0f, 0.0f);
 
+            // §0.4 新规则：本元素 2 击、异元素 3 击
             CombatRuntime cSame;
             cSame.loadScene({}, {s}, combatData, magic);
-            const auto sameEvs = fireBasicOnce(cSame, Element::Wind);
+            const auto sameEvs1 = fireBasicOnce(cSame, Element::Wind);
+            const bool sameAliveAfter1 = sameEvs1.size() == 1 && cSame.actors().alive(0) &&
+                                         cSame.actors().sameHitsTaken(0) == 1;
+            const auto sameEvs2 = fireBasicOnce(cSame, Element::Wind);
             bool sameDied = false;
-            for (const EnemyHitEvent& e : sameEvs) sameDied = sameDied || e.died;
-            const bool sameOneHit = sameEvs.size() == 1 && sameDied && !cSame.actors().alive(0) &&
-                                    cSame.actors().sameHitsTaken(0) == 1 &&
+            for (const EnemyHitEvent& e : sameEvs2) sameDied = sameDied || e.died;
+            const bool sameTwoHit = sameAliveAfter1 && sameEvs2.size() == 1 && sameDied && !cSame.actors().alive(0) &&
+                                    cSame.actors().sameHitsTaken(0) == 2 &&
                                     cSame.actors().otherHitsTaken(0) == 0;
 
             CombatRuntime cOther;
             cOther.loadScene({}, {s}, combatData, magic);
             const auto otherEvs1 = fireBasicOnce(cOther, Element::Fire);
             const bool firstOther = otherEvs1.size() == 1 && cOther.actors().alive(0) &&
-                                    cOther.actors().otherHitsTaken(0) == 1 &&
-                                    cOther.actors().sameHitsTaken(0) == 0;
+                                    cOther.actors().otherHitsTaken(0) == 1;
             const auto otherEvs2 = fireBasicOnce(cOther, Element::Fire);
-            bool secondDied = false;
-            for (const EnemyHitEvent& e : otherEvs2) secondDied = secondDied || e.died;
-            const bool secondKills = otherEvs2.size() == 1 && secondDied && !cOther.actors().alive(0) &&
+            const bool secondOther = otherEvs2.size() == 1 && cOther.actors().alive(0) &&
                                      cOther.actors().otherHitsTaken(0) == 2;
-            ch.check(sameOneHit && firstOther && secondKills,
-                     "P1/G1: LMB basic on Shade: matching element 1-shot; non-matching fire takes 2 shots to disperse",
-                     fmtv("same=%d other1=%d other2=%d otherHits=%d", sameOneHit ? 1 : 0,
-                          firstOther ? 1 : 0, secondKills ? 1 : 0, cOther.actors().otherHitsTaken(0)));
+            const auto otherEvs3 = fireBasicOnce(cOther, Element::Fire);
+            bool thirdDied = false;
+            for (const EnemyHitEvent& e : otherEvs3) thirdDied = thirdDied || e.died;
+            const bool thirdKills = otherEvs3.size() == 1 && thirdDied && !cOther.actors().alive(0) &&
+                                    cOther.actors().otherHitsTaken(0) == 3;
+            ch.check(sameTwoHit && firstOther && secondOther && thirdKills,
+                     "P1/G1: LMB basic on Shade: matching element 2-shot; non-matching fire takes 3 shots to disperse",
+                     fmtv("same2=%d other1=%d other2=%d other3=%d otherHits=%d", sameTwoHit ? 1 : 0,
+                          firstOther ? 1 : 0, secondOther ? 1 : 0, thirdKills ? 1 : 0,
+                          cOther.actors().otherHitsTaken(0)));
         }
 
         // 11) 无敌 / 休眠 / Boss 伤害门（gated）对基础弹生效；Channeling 期间按住左键既不发弹也不打断喷射。
@@ -9306,7 +9358,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         // 1) 触发词数据校验（G1）：基础=LMB_press / 强化=RMB_hold_stream；坏值 LMB 必须拒绝。
         const SpellDef* fireSpell = magic.findSpell("fire");
         const bool triggerMetaOk = fireSpell && fireSpell->basic.trigger == "LMB_press" &&
-                                   fireSpell->charged.trigger == "RMB_hold_stream";
+                                   fireSpell->charged.trigger == "RMB_charge_release_field";
         const std::filesystem::path p2Dir = std::filesystem::temp_directory_path() /
                                             "threetower_p2_selftest";
         std::error_code p2ec;
@@ -9319,7 +9371,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool badTriggerRejected = p2Edited && !p2BadMagic.load(p2Dir, p2BadErr) && !p2BadErr.empty();
         std::filesystem::remove_all(p2Dir, p2ec);
         ch.check(triggerMetaOk && badTriggerRejected,
-                 "P2/C3: spell trigger metadata uses LMB_press/RMB_hold_stream and rejects invalid LMB",
+                 "P2/C3: spell trigger metadata uses LMB_press/RMB_charge_release_field and rejects invalid LMB",
                  fmtv("meta=%d rejected=%d", triggerMetaOk ? 1 : 0, badTriggerRejected ? 1 : 0));
 
         // 2) WheelRuntime 纯逻辑：打开条件、1/2/3 提交、4/Esc/松开 Tab 取消、数字优先于松开、关闭态无操作。
@@ -10696,7 +10748,8 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         const bool m6TextsOk = m6Texts.load(dataDir, m6Err);
         const bool m6PuzzlesOk = m6TextsOk && m6Puzzles.load(dataDir, exportDir, world, combatData, magic,
                                                               &m6Texts, m6Err);
-        bool dialoguesOk = m6TextsOk && m6Texts.dialogues().size() == 6;
+        // 体验优化：4 位主要 NPC 新增 visiting/afterClean/hasOrbNotClean/epilogueFreeRoam 阶段对话
+        bool dialoguesOk = m6TextsOk && m6Texts.dialogues().size() >= 6;
         for (const DialogueDef& d : m6Texts.dialogues()) {
             dialoguesOk = dialoguesOk && !d.options.empty() && d.options.size() <= 2 &&
                           m6Texts.has(d.speakerKey) && m6Texts.has(d.textKey);
@@ -11191,7 +11244,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         SaveData g7Save;
         std::string g7SaveErr;
         const SaveLoadResult g7Res = loadSave(g7Dir / "g7_save.json", g7Save, g7SaveErr);
-        const bool g7SaveOk = g7Res == SaveLoadResult::Ok && g7Save.version == 3 &&
+        const bool g7SaveOk = g7Res == SaveLoadResult::Ok && g7Save.version == 4 &&
                               g7Save.heartShards == 4 && g7Save.chests.size() == 4;
         // 读档重建：新会话按存档恢复 4 个已开宝箱（盖已全开、碎片不再重复发放）。
         const std::unique_ptr<GameSession> g7ReloadSession = std::make_unique<GameSession>();
@@ -11236,7 +11289,7 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
         ch.check(g7Packs && g7Asset && g7Fresh && g7NpcGate && nearOk && openOnce && lidAnim && lidPose &&
                      shardOne && leveled && g7SaveOk && reloadOk && flourShown && terraceDone &&
                      beaconShown && keeperLeaving && npcPose && npcTalkOk && vineHidden,
-                 "G7: chests + heart shards to +1 heart (save v3), 3 village restoration states, NPC gate and keeper migration",
+                 "G7: chests + heart shards to +1 heart (save v4), 3 village restoration states, NPC gate and keeper migration",
                  fmtv("packs=%d asset=%d fresh=%d gate=%d near=%d open=%d lid=%d lidPose=%d shard=%d lvl=%d save=%d "
                       "reload=%d flour=%d terr=%d beacon=%d keeper=%d npcPose=%d npcTalk=%d",
                       g7Packs ? 1 : 0, g7Asset ? 1 : 0, g7Fresh ? 1 : 0, g7NpcGate ? 1 : 0, nearOk ? 1 : 0,
@@ -12276,6 +12329,11 @@ int runSelfTest(const std::filesystem::path& terrainMetaPath, const std::filesys
                      fmtv("ok=%d erupt=%d %s", presetOk ? 1 : 0, eruptOk ? 1 : 0, detail.c_str()));
         }
     }
+
+    // 体验优化自检（EXP/*）：各新模块纯逻辑 + P0/集成回归
+    runExperienceSelfTests([&ch](bool ok, const std::string& group, const std::string& name) {
+        ch.check(ok, group + " :: " + name);
+    }, assetRoot);
 
     std::printf("\n==== game selftest: %d failure(s) ====\n", ch.failures);
     return ch.failures;

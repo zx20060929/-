@@ -1,0 +1,82 @@
+{
+  "ok": true,
+  "route": "Blender 5.1 网格局部顶点+骨骼 edit_bones rest 等比缩放（对象 scale 保持 1，等价 Apply Scale 且避免父子双缩放）→ 纯 Python merge_vroid_anim 合并 5 clip",
+  "baseManifestKey": "char_villager_b",
+  "baseFile": "models/chars/char_villager_b_v2.glb",
+  "baseLicense": "CC0",
+  "baseAuthor": "pixiv Inc. (VRoid Project) — HairSample_Female body, AvatarSample_D hair; procedural garments (original geometry + textures, .tmp/costume generator), add-ons and conversion by Moonveil Miko",
+  "baseSource": "https://opengameart.org/content/vroid-studio-cc0-models (VRoid sample models by pixiv Inc.; pixiv help https://vroid.pixiv.help/hc/en-us/articles/4402614652569 lists HairSample_Female and β Ver AvatarSample_1-4 (= AvatarSample_D-G) as \"CC0 licensed. Copyright is waived\")",
+  "sourceHeightFromAccessor": 1.53458,
+  "scaleApplied": 0.781974,
+  "targetHeight": 1.2,
+  "measuredSkinnedHeight": 1.2,
+  "skinnedBBoxGltfYUp": {
+    "min": [
+      -0.5035,
+      0.0,
+      -0.1428
+    ],
+    "max": [
+      0.503,
+      1.2,
+      0.1589
+    ],
+    "dims": [
+      1.0065,
+      1.2,
+      0.3018
+    ],
+    "height": 1.2,
+    "skinnedMeshNodes": 5
+  },
+  "hipsRestHeight": 0.6865,
+  "hipsScaleFactorAppliedToAnim": 0.77401,
+  "joints": 199,
+  "nodes": 217,
+  "meshCount": 5,
+  "triangles": 41542,
+  "morphTargets": 0,
+  "clips": [
+    {
+      "name": "idle_loop",
+      "duration": 2.5,
+      "channels": 53
+    },
+    {
+      "name": "idle_fold_loop",
+      "duration": 2.5,
+      "channels": 53
+    },
+    {
+      "name": "walk_loop",
+      "duration": 1.3333,
+      "channels": 53
+    },
+    {
+      "name": "talk_loop",
+      "duration": 2.9333,
+      "channels": 53
+    },
+    {
+      "name": "wave",
+      "duration": 1.7,
+      "channels": 119
+    }
+  ],
+  "skippedChannels": 0,
+  "animationCredits": [
+    {
+      "library": "anim_ual",
+      "author": "Quaternius (Universal Animation Library 1 + 2, Standard); retargeted to the VRoid humanoid by Moonveil Miko",
+      "source": "https://quaternius.com/packs/universalanimationlibrary.html + https://quaternius.com/packs/universalanimationlibrary2.html (License.txt in each pack: CC0)",
+      "license": "CC0"
+    },
+    {
+      "library": "anim_miko",
+      "author": "Moonveil Miko (original keyframed animation, anim2 pose synthesiser)",
+      "source": "original work; skeleton = VRoid humanoid node names as in anim_ual (no third-party motion data)",
+      "license": "CC0"
+    }
+  ],
+  "bytes": 2358912
+}

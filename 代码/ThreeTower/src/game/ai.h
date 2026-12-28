@@ -11,6 +11,7 @@
 
 #include "game/actor.h"
 #include "game/combat_data.h"
+#include "game/enemy_projectile.h"
 
 namespace game {
 
@@ -22,6 +23,23 @@ struct AiQuery {
     std::function<bool(const glm::vec3& from, const glm::vec3& to)> blocked;
     // 地面高度解析：给定 x/y 与当前 z，返回支撑地面高度（true = 有结果，写 outZ）。
     std::function<bool(float x, float y, float& outZ)> ground;
+    // §7.4 蒸汽云雾遮挡：两点视线是否被蒸汽云挡住（Boss 不查此回调）。可空 = 无遮挡。
+    std::function<bool(const glm::vec3& a, const glm::vec3& b)> sightObscured;
+    // 我方基础弹体只读视图（供 AI 内 EnemyProjectileSystem 对消，也可由 session 直接调 enemyProjectiles().tick）。
+    const std::vector<EnemyProjPlayerShotView>* playerShots = nullptr;
+};
+
+// §7.2 敌人地面预警描述（session 画扇形/直线/落点圈 VFX，Agent observe 只读输出，与命中判定共用参数）。
+struct AiTelegraph {
+    bool active = false;
+    std::string kind;             // sector | bash_line | pounce_circle | primed_circle | spit_ring | wall_stun
+    glm::vec3 center{0.0f};       // 扇形/直线中心用敌人位置；落点/自爆圈用目标点或自身位置
+    float radius = 0.0f;          // 扇形半径 / 圆形预警半径
+    float remaining01 = 1.0f;     // 剩余比例 1→0（收缩内圈用）
+    float dirYaw = 0.0f;          // 朝向（0 朝 -Y，向量 (sin(yaw), -cos(yaw))）
+    float arcDeg = 0.0f;          // 扇形张角（度）
+    float length = 0.0f;          // 直线预警长度（bash_line）
+    float width = 0.0f;           // 直线预警宽度（bash_line）
 };
 
 // 每个 AI actor 的初始化数据（与 ActorRuntime 的 actorIndex 对应）。
@@ -30,6 +48,7 @@ struct AiActorInit {
     std::string kind;
     glm::vec3 home{0.0f};              // 出生点（leash 基准）
     std::vector<glm::vec3> patrol;     // 巡逻点（scenes.json patrol 锚点解析结果）
+    std::string element;               // 可选变体元素 wind|water|fire；留空时 AiRuntime 从 ActorRuntime spawn.element 同步
 };
 
 // AI 攻击命中请求（前摇结束那一帧发出一次），由会话转交 CombatRuntime::tryEnemyHitPlayer。
@@ -42,6 +61,8 @@ struct AiAttackEvent {
     float range = 0.0f;
     float arcDeg = 120.0f;
     glm::vec3 facing{0.0f, -1.0f, 0.0f};
+    float extraRange = 0.35f;       // 距离容差（pounce/bomber 设 0）
+    float maxHeightDiff = 1.8f;     // 允许的最大脚底高差
 };
 
 // B1 公共近战命中判定：水平距离 <= range + extraRange、目标在朝向扇形 arcDeg 内、高度差 < maxHeightDiff。
@@ -78,6 +99,21 @@ public:
     AiState state(int actorIndex) const;
     bool moving(int actorIndex) const;
 
+    // ---- §7.1–§7.4 四原型、进攻令牌与蒸汽致盲扩展接口（AI Worker 实现）----
+    void setMaxAttackTokens(int n);          // 默认普通 2；Boss 战激活时 session 传 1
+    int maxAttackTokens() const;
+    int activeAttackTokens() const;
+    // 左键风弹命中普通敌人：若骑士正处于举盾冲锋前摇（bash windup）→ 立即打断并眩晕 1.0s 返回 true；
+    // 若冲锋途中 → 减速 40%（本 tick/短时）返回 false；对 Primed 火蚀影风弹只击退（由 ActorRuntime knockback 处理）。
+    bool onWindProjectileHit(int actorIndex);
+    // 左键水弹命中火蚀影：若处于 Primed → 立即浇灭自爆、Wet + 眩晕 1.5s（冷却 4s 后可再自爆）返回 true；其它敌人返回 false。
+    bool onWaterProjectileHit(int actorIndex);
+    bool isPrimedBomber(int actorIndex) const;
+    std::string behaviorArchetype(int actorIndex) const;   // "knight" | "pounce" | "spitter" | "bomber"
+    AiTelegraph telegraph(int actorIndex) const;
+    EnemyProjectileSystem& enemyProjectiles();
+    const EnemyProjectileSystem& enemyProjectiles() const;
+
     // 每个 AI actor 的运行时条目（供匿名命名空间的移动助手使用）。
     struct Entry {
         int actorIndex = -1;
@@ -88,20 +124,69 @@ public:
         AiState state = AiState::Idle;
         float stateTime = 0.0f;
         float attackCooldown = 0.0f;
+        float attackYaw = 0.0f;           // P0-06：进入前摇锁定的攻击朝向
         bool attackHitDone = false;
         bool moving = false;
         // B2：滑动 / 绕行状态
         float blockedTime = 0.0f;
         int detourSide = 0;
         float detourTime = 0.0f;
+
+        // ---- §7 四原型子状态（保持 AiState 6 值兼容）----
+        enum class SubMode {
+            None,
+            Slash,
+            BashWindup,
+            BashDash,
+            BashRecover,
+            RecoverStun,
+            WallStun,
+            PounceWindup,
+            PounceAir,
+            SpitWindup,
+            SpitVolley,
+            SpitRecover,
+            BomberPrimed,
+            BomberDead
+        };
+        std::string archetype = "knight";   // knight | pounce | spitter | bomber
+        SubMode sub = SubMode::None;
+        glm::vec3 lastPos{0.0f};            // 最近一次 tick 观测到的位置（telegraph 只读用）
+        glm::vec3 startPos{0.0f};
+        glm::vec3 landingPos{0.0f};
+        glm::vec3 chargeDir{0.0f, -1.0f, 0.0f};
+        glm::vec3 aimDir{0.0f, -1.0f, 0.0f};
+        float bashCooldownTimer = 0.0f;
+        float bashSlowTimer = 0.0f;
+        float pounceCooldownTimer = 0.0f;
+        float spitCooldownTimer = 0.0f;
+        float bomberDouseCd = 0.0f;
+        float bomberFuse = 0.0f;
+        float bomberFuseDuration = 0.95f;
+        float recoverTimer = 0.0f;
+        float recoverDuration = 0.0f;
+        int spitShotsFired = 0;
+        bool subHitDone = false;
+        bool hasAttackToken = false;
+        float tokenHeldTime = 0.0f;
+        float tokenBudget = 0.0f;          // 预期总时长，超时 +1s 兜底释放
+        glm::vec3 lastSeenPos{0.0f};
+        bool hasLastSeen = false;
+        bool wallStunState = false;        // 撞墙失盾硬直（telegraph kind = wall_stun）
     };
 
 private:
     Entry* find(int actorIndex);
     const Entry* find(int actorIndex) const;
+    bool tryAcquireToken(Entry& e, float expectedDuration);
+    void releaseToken(Entry& e);
 
     std::vector<Entry> entries_;
     std::vector<AiAttackEvent> attackEvents_;
+    EnemyProjectileSystem projSys_;
+    ActorRuntime* actors_ = nullptr;      // 最近一次 tick 绑定的 ActorRuntime（供命中回调施加状态）
+    int maxAttackTokens_ = 2;
+    float simTime_ = 0.0f;
 };
 
 } // namespace game

@@ -1,0 +1,74 @@
+{
+  "ok": true,
+  "scannedFiles": [
+    "资源/玩法数据/enemies.json",
+    "资源/玩法数据/environment.json",
+    "资源/玩法数据/ignitables.json",
+    "资源/玩法数据/parts.json",
+    "资源/玩法数据/player.json",
+    "资源/玩法数据/player_anim.json",
+    "资源/玩法数据/puzzles.json",
+    "资源/玩法数据/reactions.json",
+    "资源/玩法数据/scenes.json",
+    "资源/玩法数据/spells.json",
+    "资源/玩法数据/targets.json",
+    "资源/玩法数据/texts.json",
+    "代码/ThreeTower/src/game/hud.cpp",
+    "代码/ThreeTower/src/game/session.cpp",
+    "代码/ThreeTower/src/main.cpp",
+    "代码/ThreeTower/src/game/handbook.cpp"
+  ],
+  "body": {
+    "file": "资源/字体/LXGWWenKaiLite-ThreeTower.ttf",
+    "bytes": 1833028,
+    "corpusChars": 3936,
+    "coveredChars": 3936,
+    "coverage": 1.0,
+    "cmapEntries": 3936,
+    "hintingTables": [
+      "prep"
+    ],
+    "cmapAliasesForMissingSourceGlyphs": {},
+    "license": "OFL-1.1",
+    "sourceTtf": "D:\\game\\A_Broom_Journey\\majo-no-tabitabi\\assets\\fonts\\zh-CN\\LXGWWenKaiLite-Regular.ttf"
+  },
+  "title": {
+    "file": "资源/字体/MaShanZheng-ThreeTower.ttf",
+    "bytes": 3065464,
+    "corpusChars": 3936,
+    "coveredChars": 3936,
+    "coverage": 1.0,
+    "cmapEntries": 3936,
+    "hintingTables": [
+      "prep"
+    ],
+    "cmapAliasesForMissingSourceGlyphs": {
+      "§": "S",
+      "²": "two",
+      "·": "bullet",
+      "π": "p",
+      "′": "quotesingle",
+      "″": "quotedbl",
+      "℃": "C",
+      "←": "less",
+      "↑": "asciicircum",
+      "→": "greater",
+      "↓": "v",
+      "≈": "equal",
+      "≤": "less",
+      "≥": "greater",
+      "◦": "bullet",
+      "〘": "uni300C",
+      "〙": "uni300D",
+      "〚": "uni3010",
+      "〛": "uni3011",
+      "〜": "asciitilde"
+    },
+    "license": "OFL-1.1",
+    "sourceTtf": "D:\\game\\A_Broom_Journey\\majo-no-tabitabi\\assets\\fonts\\zh-CN\\MaShanZheng-Regular.ttf"
+  },
+  "oflFilesCopied": [
+    "资源/字体/OFL/OFL-LXGWWenKaiLite.txt",
+    "资源/字体/OFL/OFL-MaShanZheng.txt"
+  ]
+}

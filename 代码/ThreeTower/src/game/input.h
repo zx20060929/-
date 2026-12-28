@@ -42,18 +42,24 @@ enum class Action : unsigned char {
     Jump = 0,      // Space
     Sprint,        // Left Shift（按住冲刺）
     Interact,      // E
-    BasicMagic,    // Mouse left button：基础魔法（按下/按住连发，受冷却限制）
-    ChargedMagic,  // Mouse right button：按住蓄力 1.2s 后持续强化喷射，松开结束并进入冷却
-    Wheel,         // Tab（P2：按住打开元素轮盘）
-    LockOn,        // Q / 手柄右摇杆按下：锁定最近敌人，相机与魔法自动朝向
+    BasicMagic,    // Mouse left button：基础魔法（按下/按住连发，共享短冷却）
+    ChargedMagic,  // Mouse right button：按住蓄力 1.0s，松开在落点召唤脱手元素场（未满早松无 CD）
+    Wheel,         // Tab（开关式元素轮盘：打开冻结世界，再按 Tab / 4 / Esc 取消）
+    LockOn,        // Q / 鼠标中键：循环锁定候选，越过末项解锁
     WheelSlot1,    // 1
     WheelSlot2,    // 2
     WheelSlot3,    // 3
     WheelSlot4,    // 4
-    Pause,         // Escape
-    DebugOrbs,     // F2
-    DebugHud,      // F3（切换调试信息面板）
-    Help,          // H（主动谜题提示；后续里程碑实现机关发光）
+    Pause,         // Escape（Esc 分层栈逐层关闭）
+    DebugOrbs,     // F2（仅 --debug 生效）
+    DebugHud,      // 不绑物理键（保留枚举兼容旧自检；调试信息并入 F12 面板）
+    Help,          // H（主动谜题提示 + 机关高亮）
+    Dodge,         // 左 Ctrl：短无敌闪避（0.35s / 4.5m / 无敌 0.30s / CD 0.65s）
+    Broom,         // F：外景唤出/落地收起骑帚
+    Descend,       // C：骑帚下降（近地自动落地收帚）
+    Telekinesis,   // G：开关牵星线模式
+    Journal,       // J：打开/关闭旅行手记
+    Map,           // M：直达旅行手记地图页
     Count
 };
 
@@ -93,6 +99,9 @@ public:
     void update(const std::array<bool, kActionCount>& raw);
     // Agent 测试模式：同时注入相机相对移动轴（x = D-A，y = W-S，未归一化）。
     void update(const std::array<bool, kActionCount>& raw, glm::vec2 moveAxis);
+    // P0-08 模态更新（纯函数可 headless 自检）：彻底清掉玩法按键的 held/pressed/released，
+    // 仅保留 UI 导航键（Esc/E/空格/Tab/1-4）的 held 与新边沿，同时同步 prev 防止关菜单时补发边沿。
+    void updateModal(const std::array<bool, kActionCount>& raw);
 
     // 清除 pressed/released 边沿（held 保留）。固定步长循环里第一个 tick 消费完边沿后调用。
     void consumeEdges();

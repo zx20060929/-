@@ -265,6 +265,39 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
                 }
                 ai.flying = fly->boolean;
             }
+            // §7.2 四原型招式扩展参数（可选，默认用 EnemyAiDef 初值）
+            const char* numKeysAi[] = {
+                "bashRangeMin","bashRangeMax","bashWindup","bashSpeed","bashDuration","bashCooldown",
+                "bashWidth","wallStunSeconds","bashInterruptStun",
+                "pounceRangeMin","pounceRangeMax","pounceWindup","pounceFlight","pounceDistance",
+                "pounceArcHeight","pounceRadius","pounceCooldown","pounceRecover",
+                "spitIdealRange","spitRetreatRange","spitWindup","spitInterval","spitCooldown",
+                "spitSpeed","spitRadius","spitLife","spitSlowMul","spitSlowDuration",
+                "bomberTriggerRange","bomberFuse","bomberRadius","bomberEnemyDamage",
+                "bomberDouseStun","bomberRetryCooldown"
+            };
+            float* dstAi[] = {
+                &ai.bashRangeMin,&ai.bashRangeMax,&ai.bashWindup,&ai.bashSpeed,&ai.bashDuration,&ai.bashCooldown,
+                &ai.bashWidth,&ai.wallStunSeconds,&ai.bashInterruptStun,
+                &ai.pounceRangeMin,&ai.pounceRangeMax,&ai.pounceWindup,&ai.pounceFlight,&ai.pounceDistance,
+                &ai.pounceArcHeight,&ai.pounceRadius,&ai.pounceCooldown,&ai.pounceRecover,
+                &ai.spitIdealRange,&ai.spitRetreatRange,&ai.spitWindup,&ai.spitInterval,&ai.spitCooldown,
+                &ai.spitSpeed,&ai.spitRadius,&ai.spitLife,&ai.spitSlowMul,&ai.spitSlowDuration,
+                &ai.bomberTriggerRange,&ai.bomberFuse,&ai.bomberRadius,&ai.bomberEnemyDamage,
+                &ai.bomberDouseStun,&ai.bomberRetryCooldown
+            };
+            for (size_t ki = 0; ki < sizeof(numKeysAi)/sizeof(numKeysAi[0]); ++ki) {
+                if (!readNumber(*aiValue, numKeysAi[ki], *dstAi[ki], false, error, actx)) return false;
+                if (*dstAi[ki] < 0.0f) { error = actx + ": negative ai param " + numKeysAi[ki]; return false; }
+            }
+            if (!readInt(*aiValue, "pounceDamageHalf", ai.pounceDamageHalf, false, error, actx) ||
+                !readInt(*aiValue, "spitCount", ai.spitCount, false, error, actx) ||
+                !readInt(*aiValue, "spitDamageHalf", ai.spitDamageHalf, false, error, actx) ||
+                !readInt(*aiValue, "bomberDamageHalf", ai.bomberDamageHalf, false, error, actx)) return false;
+            if (ai.pounceDamageHalf < 0 || ai.spitCount < 1 || ai.spitDamageHalf < 0 || ai.bomberDamageHalf < 0) {
+                error = actx + ": invalid archetype int params";
+                return false;
+            }
         }
 
         // 可选 shield 块：正面盾（Knight 挡水火，风破盾）。
@@ -458,6 +491,50 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
             if (const json::Value* ash = bossValue->find("ashPhase2")) {
                 if (!readNumber(*ash, "counterDelay", bd.ashCounterDelay, false, error, bctx + ".ashPhase2"))
                     return false;
+            } else {
+                bd.ashCounterDelay = 1.0f;   // 新 lampRules 规则下旧 counterDelay 不再参与（保持 >0.1 校验通过）
+            }
+            if (!readNumber(*bossValue, "shieldStallTimeout", bd.shieldStallTimeout, false, error, bctx) ||
+                !readNumber(*bossValue, "exposureGraceSeconds", bd.exposureGraceSeconds, false, error, bctx) ||
+                !readNumber(*bossValue, "chargeDeflectDeg", bd.chargeDeflectDeg, false, error, bctx) ||
+                !readNumber(*bossValue, "wallStunSeconds", bd.wallStunSeconds, false, error, bctx) ||
+                !readNumber(*bossValue, "mudSlingCooldownPhase2", bd.mudSlingCooldownPhase2, false, error, bctx) ||
+                !readNumber(*bossValue, "zoneArmDelay", bd.zoneArmDelay, false, error, bctx) ||
+                !readNumber(*bossValue, "fireBreathRange", bd.fireBreathRange, false, error, bctx) ||
+                !readNumber(*bossValue, "fireBreathArcDeg", bd.fireBreathArcDeg, false, error, bctx) ||
+                !readNumber(*bossValue, "fireBreathWindup", bd.fireBreathWindup, false, error, bctx) ||
+                !readNumber(*bossValue, "fireBreathDuration", bd.fireBreathDuration, false, error, bctx) ||
+                !readNumber(*bossValue, "fireBreathCooldown", bd.fireBreathCooldown, false, error, bctx) ||
+                !readNumber(*bossValue, "meteorInterval", bd.meteorInterval, false, error, bctx) ||
+                !readNumber(*bossValue, "meteorArmDelay", bd.meteorArmDelay, false, error, bctx) ||
+                !readNumber(*bossValue, "meteorRadius", bd.meteorRadius, false, error, bctx) ||
+                !readNumber(*bossValue, "tripleBoltCooldown", bd.tripleBoltCooldown, false, error, bctx) ||
+                !readNumber(*bossValue, "tripleBoltSpeed", bd.tripleBoltSpeed, false, error, bctx))
+                return false;
+            if (const json::Value* lr = bossValue->find("lampRules")) {
+                bd.hasLampRules = true;
+                LampRulesDef& L = bd.lampRules;
+                const std::string lctx = bctx + ".lampRules";
+                if (!readNumber(*lr, "progressNeededSeconds", L.progressNeededSeconds, true, error, lctx) ||
+                    !readNumber(*lr, "basicFireProgressSeconds", L.basicFireProgressSeconds, true, error, lctx) ||
+                    !readNumber(*lr, "progressDecayPerSecond", L.progressDecayPerSecond, true, error, lctx) ||
+                    !readNumber(*lr, "progressGraceSeconds", L.progressGraceSeconds, true, error, lctx) ||
+                    !readInt(*lr, "phase1LitGoal", L.phase1LitGoal, true, error, lctx) ||
+                    !readNumber(*lr, "phase1ExtinguishCooldown", L.phase1ExtinguishCooldown, true, error, lctx) ||
+                    !readInt(*lr, "phase2RequiredLit", L.phase2RequiredLit, true, error, lctx) ||
+                    !readNumber(*lr, "phase2HoldSeconds", L.phase2HoldSeconds, true, error, lctx) ||
+                    !readNumber(*lr, "phase2HoldDecayPerSecond", L.phase2HoldDecayPerSecond, true, error, lctx) ||
+                    !readNumber(*lr, "phase2ExtinguishInterval", L.phase2ExtinguishInterval, true, error, lctx) ||
+                    !readNumber(*lr, "extinguishWindupSeconds", L.extinguishWindupSeconds, true, error, lctx) ||
+                    !readNumber(*lr, "newLitGraceSeconds", L.newLitGraceSeconds, true, error, lctx) ||
+                    !readNumber(*lr, "windInterruptMinFieldSeconds", L.windInterruptMinFieldSeconds, true, error, lctx))
+                    return false;
+                if (L.progressNeededSeconds <= 0.0f || L.basicFireProgressSeconds <= 0.0f ||
+                    L.phase1LitGoal < 1 || L.phase1LitGoal > 4 || L.phase2RequiredLit < 1 ||
+                    L.phase2RequiredLit > 4 || L.phase2HoldSeconds <= 0.0f || L.extinguishWindupSeconds <= 0.05f) {
+                    error = lctx + ": lampRules numeric range invalid";
+                    return false;
+                }
             }
             if (const json::Value* rl2 = bossValue->find("roll")) {
                 if (!readNumber(*rl2, "speedPhase2", bd.rollSpeedPhase2, false, error, bctx + ".roll"))
@@ -578,6 +655,18 @@ bool CombatData::loadInternal(const std::filesystem::path& dataDir, const MagicD
     }
     const std::string sctx = "player.json.sprint";
     if (!readPositive(*sprint, "speed", player_.sprintSpeed, true, error, sctx)) return false;
+    if (const json::Value* dg = playerRoot.find("dodge")) {
+        if (!dg->isObject() ||
+            !readPositive(*dg, "distance", player_.dodgeDistance, true, error, "player.json.dodge") ||
+            !readPositive(*dg, "duration", player_.dodgeDuration, true, error, "player.json.dodge") ||
+            !readPositive(*dg, "invulnerable", player_.dodgeInvuln, true, error, "player.json.dodge") ||
+            !readPositive(*dg, "cooldown", player_.dodgeCooldown, true, error, "player.json.dodge") ||
+            !readPositive(*dg, "speedMultiplierMove", player_.dodgeSpeedMulMove, true, error, "player.json.dodge") ||
+            player_.dodgeInvuln > player_.dodgeDuration + 0.01f || player_.dodgeCooldown < player_.dodgeDuration) {
+            error = "player.json.dodge: invalid or inconsistent dodge timings";
+            return false;
+        }
+    }
     if (!(player_.sprintSpeed > player_.moveSpeed)) {
         error = "player.json: 'sprint.speed' must be greater than 'moveSpeed'";
         return false;

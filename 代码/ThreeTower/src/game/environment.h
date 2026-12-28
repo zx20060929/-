@@ -24,6 +24,9 @@ struct SurfaceZone {
     float speedMultiplier = 1.0f; // 重叠时取最小乘数（0.6 = 减速 40%）
     float damagePerSecond = 0.0f; // 火焰地面等持续伤害（HP/s），非火焰区为 0
     bool burningVisual = false;   // 供会话生成火焰/火星粒子
+    // §8.1 预警阶段：armDelay > 0 时只画预警圈，不减速、不伤人、不扣寿命；归零后正式生效。
+    float armDelay = 0.0f;
+    float armDelayTotal = 0.0f;
 };
 
 struct SurfaceSample {
@@ -281,6 +284,10 @@ public:
     SurfaceSample sampleAt(const glm::vec3& feetPos, float bodyRadius = 0.35f) const;
 
     const std::vector<SurfaceZone>& zones() const { return zones_; }
+    std::vector<SurfaceZone>& mutableZones() { return zones_; }
+    // §8.1 场地互动：水弹/水场削减燃烧地面剩余时间（-4s/发 或 -4s/s），火弹/火场蒸发非燃烧水/泥减速池（-3s/发 或 -3s/s）。
+    // 返回本次被彻底熄灭/蒸发消除的区域数量，便于会话播蒸汽 VFX。
+    int applyElementToZones(int element /*0 wind 1 water 2 fire*/, bool isField, const glm::vec3& center, float radius, float dt);
     // 玩家站在燃烧地面受到的持续扣血：以半心为单位累积，可取出整数半心伤害（其余保留小数进度）。
     int consumePendingHalfHeartDamage();
 

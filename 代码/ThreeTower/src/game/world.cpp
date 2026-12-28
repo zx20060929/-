@@ -480,6 +480,12 @@ bool World::load(const std::filesystem::path& dataDir, std::string& error)
                     return false;
                 }
                 if (!readString(av, "role", ad.role, false, error, actx)) return false;
+                if (!readString(av, "variantElement", ad.variantElement, false, error, actx)) return false;
+                if (!ad.variantElement.empty() && ad.variantElement != "wind" &&
+                    ad.variantElement != "water" && ad.variantElement != "fire") {
+                    error = actx + ": variantElement must be wind|water|fire";
+                    return false;
+                }
                 if (ad.role.empty()) ad.role = "minion";
                 if (ad.role != "minion" && ad.role != "captain" && ad.role != "boss" &&
                     ad.role != "summon") {

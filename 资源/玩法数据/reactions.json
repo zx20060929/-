@@ -6,8 +6,15 @@
     "damage": "hp",
     "percent": "0-100"
   },
-  "elements": ["wind", "water", "fire"],
-  "castTiers": ["basic", "charged"],
+  "elements": [
+    "wind",
+    "water",
+    "fire"
+  ],
+  "castTiers": [
+    "basic",
+    "charged"
+  ],
   "statuses": [
     {
       "id": "wind_stagger",
@@ -68,18 +75,36 @@
       "id": "wind_bell",
       "name": "风铃",
       "actions": {
-        "wind": {"basic": "ring", "charged": "ring"},
-        "water": {"basic": "none", "charged": "none"},
-        "fire": {"basic": "none", "charged": "none"}
+        "wind": {
+          "basic": "ring",
+          "charged": "ring"
+        },
+        "water": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "fire": {
+          "basic": "none",
+          "charged": "none"
+        }
       }
     },
     {
       "id": "windmill_blade_gear",
       "name": "风车叶片 / 齿轮",
       "actions": {
-        "wind": {"basic": "turn", "charged": "turn"},
-        "water": {"basic": "none", "charged": "none"},
-        "fire": {"basic": "none", "charged": "none"}
+        "wind": {
+          "basic": "turn",
+          "charged": "turn"
+        },
+        "water": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "fire": {
+          "basic": "none",
+          "charged": "none"
+        }
       },
       "notes": "命中后进度增加；强化风可持续推动至锁定（见 S1 谜题）。"
     },
@@ -87,9 +112,18 @@
       "id": "light_crate",
       "name": "轻型木箱",
       "actions": {
-        "wind": {"basic": "push", "charged": "push"},
-        "water": {"basic": "none", "charged": "none"},
-        "fire": {"basic": "burn", "charged": "burn"}
+        "wind": {
+          "basic": "push",
+          "charged": "push"
+        },
+        "water": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "fire": {
+          "basic": "burn",
+          "charged": "burn"
+        }
       },
       "notes": "风推动沿格子或轨道；火点燃并烧毁。"
     },
@@ -97,9 +131,18 @@
       "id": "flammable_barrier",
       "name": "木闸 / 藤蔓 / 干草",
       "actions": {
-        "wind": {"basic": "none", "charged": "none"},
-        "water": {"basic": "wet", "charged": "wet"},
-        "fire": {"basic": "burn", "charged": "burn"}
+        "wind": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "water": {
+          "basic": "wet",
+          "charged": "wet"
+        },
+        "fire": {
+          "basic": "burn",
+          "charged": "burn"
+        }
       },
       "constraints": {
         "wetBlocksIgnite": true,
@@ -111,9 +154,18 @@
       "id": "brazier_lamp",
       "name": "火盆 / 灯座",
       "actions": {
-        "wind": {"basic": "fan_flame", "charged": "fan_flame"},
-        "water": {"basic": "extinguish", "charged": "extinguish"},
-        "fire": {"basic": "light", "charged": "light"}
+        "wind": {
+          "basic": "fan_flame",
+          "charged": "fan_flame"
+        },
+        "water": {
+          "basic": "extinguish",
+          "charged": "extinguish"
+        },
+        "fire": {
+          "basic": "light",
+          "charged": "light"
+        }
       },
       "notes": "风把已点燃的火吹旺并使火苗向风向倾斜；水熄灭；火点亮（强化火可隔空点亮远处，见 spells.json）。"
     },
@@ -121,9 +173,18 @@
       "id": "water_container_valve",
       "name": "水槽 / 容器 / 阀门",
       "actions": {
-        "wind": {"basic": "none", "charged": "none"},
-        "water": {"basic": "adjust_water_level", "charged": "adjust_water_level"},
-        "fire": {"basic": "none", "charged": "none"}
+        "wind": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "water": {
+          "basic": "adjust_water_level",
+          "charged": "adjust_water_level"
+        },
+        "fire": {
+          "basic": "none",
+          "charged": "none"
+        }
       },
       "notes": "基础水球注入容器并按阀门类型增减水位（具体 ± 步进由 puzzles.json 定义）；强化水柱大量灌注。"
     },
@@ -131,9 +192,18 @@
       "id": "corrupt_fog",
       "name": "黯蚀雾",
       "actions": {
-        "wind": {"basic": "none", "charged": "dispel_fog"},
-        "water": {"basic": "none", "charged": "none"},
-        "fire": {"basic": "none", "charged": "none"}
+        "wind": {
+          "basic": "none",
+          "charged": "dispel_fog"
+        },
+        "water": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "fire": {
+          "basic": "none",
+          "charged": "none"
+        }
       },
       "notes": "仅强化风可吹散。"
     },
@@ -141,9 +211,18 @@
       "id": "sludge",
       "name": "淤泥",
       "actions": {
-        "wind": {"basic": "none", "charged": "none"},
-        "water": {"basic": "none", "charged": "flush_mud"},
-        "fire": {"basic": "none", "charged": "none"}
+        "wind": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "water": {
+          "basic": "none",
+          "charged": "flush_mud"
+        },
+        "fire": {
+          "basic": "none",
+          "charged": "none"
+        }
       },
       "notes": "仅强化水柱可冲开。"
     },
@@ -151,9 +230,18 @@
       "id": "corrupt_roots",
       "name": "黯蚀根须",
       "actions": {
-        "wind": {"basic": "none", "charged": "break_roots"},
-        "water": {"basic": "none", "charged": "none"},
-        "fire": {"basic": "none", "charged": "none"}
+        "wind": {
+          "basic": "none",
+          "charged": "break_roots"
+        },
+        "water": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "fire": {
+          "basic": "none",
+          "charged": "none"
+        }
       },
       "notes": "强化风持续吹散（S1 Boss 每团根须约需 2 秒，节奏参数归 M3 谜题/Boss 配置）；S4 内院根须门由风铃序列解除，不走本反应。"
     },
@@ -161,19 +249,37 @@
       "id": "sealed_lamp",
       "name": "受庇护灯座",
       "actions": {
-        "wind": {"basic": "none", "charged": "none"},
-        "water": {"basic": "none", "charged": "none"},
-        "fire": {"basic": "none", "charged": "light"}
+        "wind": {
+          "basic": "none",
+          "charged": "none"
+        },
+        "water": {
+          "basic": "extinguish",
+          "charged": "none"
+        },
+        "fire": {
+          "basic": "light",
+          "charged": "light"
+        }
       },
-      "notes": "灰烬守卫塔顶灯座：仅强化火通道可点亮；依次点亮四座灯座破除黑暗庇护。"
+      "notes": "灰烬守卫灯座：左键火弹 4 次点亮一盏（0.15s×4），水弹立即浇灭；右键火场绑定最近一盏 0.6s 点亮，水场浇灭。"
     },
     {
       "id": "hay_windfire",
       "name": "干草带（风助火势）",
       "actions": {
-        "wind": {"basic": "sway", "charged": "sway"},
-        "water": {"basic": "wet", "charged": "wet"},
-        "fire": {"basic": "ignite_spread", "charged": "ignite_spread"}
+        "wind": {
+          "basic": "sway",
+          "charged": "sway"
+        },
+        "water": {
+          "basic": "wet",
+          "charged": "wet"
+        },
+        "fire": {
+          "basic": "ignite_spread",
+          "charged": "ignite_spread"
+        }
       },
       "notes": "S3 四层真实组合：火点燃干草带后在 1m 网格上真实蔓延；风只改变局部风向（sway + WindField 阵风），使火顺风沿干草绳烧到对岸火盆；水浇湿阻燃并扑灭燃烧格。"
     },
@@ -181,9 +287,18 @@
       "id": "grass",
       "name": "草地",
       "actions": {
-        "wind": {"basic": "sway", "charged": "sway"},
-        "water": {"basic": "wet", "charged": "wet"},
-        "fire": {"basic": "ignite_spread", "charged": "ignite_spread"}
+        "wind": {
+          "basic": "sway",
+          "charged": "sway"
+        },
+        "water": {
+          "basic": "wet",
+          "charged": "wet"
+        },
+        "fire": {
+          "basic": "ignite_spread",
+          "charged": "ignite_spread"
+        }
       },
       "notes": "已恢复 1m 网格概率火蔓延：火点燃草地可燃格，风魔法改变局部风向驱动顺风蔓延，水浇湿阻燃/扑灭，露天持续雨可灭露天的火，烧后留下焦土并在复原期后重新长草。"
     }
@@ -192,10 +307,16 @@
     {
       "id": "wind_fire_downwind",
       "name": "风助火势",
-      "elements": ["wind", "fire"],
+      "elements": [
+        "wind",
+        "fire"
+      ],
       "rule": "fire_spreads_downwind",
       "direction": "downwind",
-      "effects": ["ignite_downwind", "accelerate_spread"],
+      "effects": [
+        "ignite_downwind",
+        "accelerate_spread"
+      ],
       "burnDuration": null,
       "spreadInterval": null,
       "spreadRadius": 4.0,
@@ -204,9 +325,15 @@
     {
       "id": "water_fire_douse",
       "name": "水灭火 / 湿阻燃（蒸发）",
-      "elements": ["water", "fire"],
+      "elements": [
+        "water",
+        "fire"
+      ],
       "rule": "wet_blocks_ignite_and_extinguishes_burn",
-      "effects": ["prevent_ignite", "extinguish_burning"],
+      "effects": [
+        "prevent_ignite",
+        "extinguish_burning"
+      ],
       "bonusDamage": 0.5,
       "notes": "设计 §3.2：湿的目标不会被点燃，已燃烧的会被熄灭。敌人身上：水命中「灼烧中」敌人 / 火命中「水湿」敌人时触发蒸发——熄灭（或蒸干）对应状态并追加 0.5 心蒸发伤害（受伤害门限制）。"
     }

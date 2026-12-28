@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "id": "telekinesis",
+  "props": [
+    {
+      "id": "tk_crate_teach",
+      "kind": "crate",
+      "radius": 0.46,
+      "height": 0.64,
+      "homePos": [
+        -24.5,
+        -28,
+        10.532
+      ]
+    },
+    {
+      "id": "tk_crate_teach_spare",
+      "kind": "crate",
+      "radius": 0.46,
+      "height": 0.64,
+      "homePos": [
+        -31.5,
+        -30.0,
+        10.531
+      ]
+    },
+    {
+      "id": "tk_barrel_side_a",
+      "kind": "barrel",
+      "radius": 0.47,
+      "height": 1.1,
+      "homePos": [
+        11.95,
+        -44.56,
+        9.546
+      ]
+    },
+    {
+      "id": "tk_barrel_side_a_spare",
+      "kind": "barrel",
+      "radius": 0.47,
+      "height": 1.1,
+      "homePos": [
+        3.75,
+        -43.56,
+        9.92
+      ]
+    },
+    {
+      "id": "tk_crate_side_b",
+      "kind": "crate",
+      "radius": 0.46,
+      "height": 0.64,
+      "homePos": [
+        -26.91,
+        3.56,
+        10.32
+      ]
+    }
+  ],
+  "sockets": [
+    {
+      "id": "tk_pad_teach",
+      "pos": [
+        -28,
+        -28,
+        10.251
+      ],
+      "radius": 0.95,
+      "acceptKind": "crate",
+      "rewardFlag": "tk_reward_teach",
+      "journalKey": "diary.tk_diary_1",
+      "confirmSeconds": 0.4,
+      "holdHeightOffset": 0.08
+    },
+    {
+      "id": "tk_pad_side_a",
+      "pos": [
+        7.75,
+        -45.06,
+        9.22
+      ],
+      "radius": 0.95,
+      "acceptKind": "barrel",
+      "rewardFlag": "tk_reward_side_a",
+      "journalKey": "diary.tk_diary_2",
+      "confirmSeconds": 0.4,
+      "holdHeightOffset": 0.08
+    },
+    {
+      "id": "tk_pad_side_b",
+      "pos": [
+        -31.41,
+        3.06,
+        10.658
+      ],
+      "radius": 0.95,
+      "acceptKind": "crate",
+      "rewardFlag": "tk_reward_side_b",
+      "journalKey": "diary.tk_diary_3",
+      "confirmSeconds": 0.4,
+      "holdHeightOffset": 0.08
+    }
+  ],
+  "diaryKeys": [
+    "diary.tk_diary_1",
+    "diary.tk_diary_2",
+    "diary.tk_diary_3"
+  ],
+  "verified": {
+    "teachSlopeDeg": 1.0,
+    "sideASlopeDeg": 3.1,
+    "sideBSlopeDeg": 6.66
+  }
+}

@@ -152,7 +152,7 @@ void PlayerController::stepTerrain(float dt, const PlayerInput& input, const glm
 {
     const float startX = state_.pos.x;
     const float startY = state_.pos.y;
-    const float g = config_.gravity;
+    const float g = config_.gravity * input.gravityMultiplier;
     const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
 
     // ---- horizontal velocity (C2：加减速；speedOverride 翻滚保持瞬时) ----
@@ -270,7 +270,7 @@ void PlayerController::stepMesh(float dt, const PlayerInput& input, const glm::v
 {
     const float startX = state_.pos.x;
     const float startY = state_.pos.y;
-    const float g = config_.gravity;
+    const float g = config_.gravity * input.gravityMultiplier;
     const float speed = input.speedOverride > 0.0f ? input.speedOverride : config_.moveSpeed;
     const bool hasWorld = collision_ && !collision_->empty();
 

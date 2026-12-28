@@ -1,0 +1,446 @@
+{
+  "schema_version": 1,
+  "id": "audio",
+  "sfx": [
+    {
+      "name": "CastWind",
+      "file": "cast_wind.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "CastWater",
+      "file": "cast_water.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "CastFire",
+      "file": "cast_fire.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "Charge",
+      "file": "charge.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "HitWind",
+      "file": "hit_wind.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "HitWater",
+      "file": "hit_water.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "HitFire",
+      "file": "hit_fire.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "HitBody",
+      "file": "hit_body.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "HitHeavy",
+      "file": "hit_heavy.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "ExplosionSmall",
+      "file": "explosion_small.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "ExplosionLarge",
+      "file": "explosion_large.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "PlayerHurt",
+      "file": "player_hurt.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 5,
+      "bus": "sfx"
+    },
+    {
+      "name": "EnemyHurt",
+      "file": "enemy_hurt.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "Steam",
+      "file": "steam.wav",
+      "volume": 1.0,
+      "cooldownMs": 120,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "Orb",
+      "file": "orb.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 4,
+      "bus": "sfx"
+    },
+    {
+      "name": "Chime",
+      "file": "chime.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "UiConfirm",
+      "file": "ui_confirm.wav",
+      "volume": 1.0,
+      "cooldownMs": 40,
+      "priority": 4,
+      "bus": "sfx"
+    },
+    {
+      "name": "UiCancel",
+      "file": "ui_cancel.wav",
+      "volume": 1.0,
+      "cooldownMs": 40,
+      "priority": 4,
+      "bus": "sfx"
+    },
+    {
+      "name": "UiMove",
+      "file": "ui_move.wav",
+      "volume": 1.0,
+      "cooldownMs": 40,
+      "priority": 4,
+      "bus": "sfx"
+    },
+    {
+      "name": "UiOpen",
+      "file": "ui_open.wav",
+      "volume": 1.0,
+      "cooldownMs": 40,
+      "priority": 4,
+      "bus": "sfx"
+    },
+    {
+      "name": "UiClose",
+      "file": "ui_close.wav",
+      "volume": 1.0,
+      "cooldownMs": 40,
+      "priority": 4,
+      "bus": "sfx"
+    },
+    {
+      "name": "Land",
+      "file": "land.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepGrass1",
+      "file": "sfx_step_grass_1.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepGrass2",
+      "file": "sfx_step_grass_2.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepGrass3",
+      "file": "sfx_step_grass_3.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepGrass4",
+      "file": "sfx_step_grass_4.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepStone1",
+      "file": "sfx_step_stone_1.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepStone2",
+      "file": "sfx_step_stone_2.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepStone3",
+      "file": "sfx_step_stone_3.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepWood1",
+      "file": "sfx_step_wood_1.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepWood2",
+      "file": "sfx_step_wood_2.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepWood3",
+      "file": "sfx_step_wood_3.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepWater1",
+      "file": "sfx_step_water_1.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "StepWater2",
+      "file": "sfx_step_water_2.wav",
+      "volume": 0.85,
+      "cooldownMs": 120,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "VoiceJump1",
+      "file": "sfx_voice_jump_1.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "VoiceJump2",
+      "file": "sfx_voice_jump_2.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "LandSoft",
+      "file": "sfx_land.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "Whoosh1",
+      "file": "sfx_whoosh_1.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "Whoosh2",
+      "file": "sfx_whoosh_2.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "Whoosh3",
+      "file": "sfx_whoosh_3.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "Splash1",
+      "file": "sfx_splash_1.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "Splash2",
+      "file": "sfx_splash_2.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "Splash3",
+      "file": "sfx_splash_3.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "SteamSizzle",
+      "file": "sfx_steam_sizzle.wav",
+      "volume": 1.0,
+      "cooldownMs": 120,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "WoodBreak1",
+      "file": "sfx_wood_break_1.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "WoodBreak2",
+      "file": "sfx_wood_break_2.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 2,
+      "bus": "sfx"
+    },
+    {
+      "name": "HealBless",
+      "file": "sfx_heal_2.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 4,
+      "bus": "sfx"
+    },
+    {
+      "name": "BookOpen",
+      "file": "sfx_book_open.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "BookClose",
+      "file": "sfx_book_close.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "Paper",
+      "file": "sfx_paper_1.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "UiStamp",
+      "file": "sfx_ui_stamp.wav",
+      "volume": 1.0,
+      "cooldownMs": 40,
+      "priority": 5,
+      "bus": "sfx"
+    },
+    {
+      "name": "UiConfirm2",
+      "file": "sfx_ui_confirm_2.wav",
+      "volume": 1.0,
+      "cooldownMs": 40,
+      "priority": 4,
+      "bus": "sfx"
+    },
+    {
+      "name": "WindChime",
+      "file": "sfx_wind_chime_1.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 3,
+      "bus": "sfx"
+    },
+    {
+      "name": "LevelUpChime",
+      "file": "sfx_levelup_chime.wav",
+      "volume": 1.0,
+      "cooldownMs": 50,
+      "priority": 5,
+      "bus": "sfx"
+    },
+    {
+      "name": "VoiceHurt",
+      "file": "sfx_voice_hurt_1.wav",
+      "volume": 1.0,
+      "cooldownMs": 800,
+      "priority": 5,
+      "bus": "sfx"
+    }
+  ]
+}

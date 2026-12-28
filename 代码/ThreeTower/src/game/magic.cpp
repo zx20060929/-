@@ -178,7 +178,7 @@ bool parseCast(const json::Value& value, bool charged, const std::string& ctx,
         !readString(value, "appliesStatus", out.appliesStatus, true, error, ctx)) {
         return false;
     }
-    const char* expectedTrigger = charged ? "RMB_hold_stream" : "LMB_press";
+    const char* expectedTrigger = charged ? "RMB_charge_release_field" : "LMB_press";
     if (out.trigger != expectedTrigger) {
         error = ctx + ": trigger must be '" + expectedTrigger + "'";
         return false;
@@ -191,29 +191,27 @@ bool parseCast(const json::Value& value, bool charged, const std::string& ctx,
     if (charged) {
         if (!readString(value, "requiresOrb", out.requiresOrb, true, error, ctx) ||
             !readNumber(value, "chargeTime", out.chargeTime, true, error, ctx) ||
-            !readNumber(value, "activeDuration", out.activeDuration, true, error, ctx) ||
+            !readNumber(value, "maxOverhold", out.maxOverhold, true, error, ctx) ||
+            !readNumber(value, "fieldDuration", out.fieldDuration, true, error, ctx) ||
+            !readNumber(value, "fieldRadius", out.fieldRadius, true, error, ctx) ||
+            !readNumber(value, "fieldHeight", out.fieldHeight, true, error, ctx) ||
             !readNumber(value, "tickInterval", out.tickInterval, true, error, ctx) ||
-            !readBool(value, "continuous", out.continuous, true, error, ctx)) {
+            !readNumber(value, "damagePerSecond", out.damagePerSecond, true, error, ctx) ||
+            !readNumber(value, "discreteDirectAimConeDeg", out.discreteAimConeDeg, true, error, ctx)) {
             return false;
         }
-        if (out.chargeTime <= 0.0f || out.activeDuration <= 0.0f || out.tickInterval <= 0.0f ||
-            out.tickInterval > out.activeDuration) {
-            error = ctx + ": chargeTime/activeDuration(max stream cap)/tickInterval must be positive and tickInterval <= activeDuration";
+        if (out.chargeTime <= 0.0f || out.maxOverhold <= 0.0f || out.fieldDuration <= 0.0f ||
+            out.fieldRadius <= 0.2f || out.fieldHeight <= 0.5f || out.tickInterval <= 0.0f ||
+            out.tickInterval > out.fieldDuration || out.damagePerSecond <= 0.0f ||
+            out.discreteAimConeDeg <= 0.0f || out.discreteAimConeDeg > 15.0f) {
+            error = ctx + ": field charged parameters out of valid range";
             return false;
         }
-        if (!readNumber(value, "coneAngleDeg", out.coneAngleDeg, true, error, ctx) ||
-            !readNumber(value, "damagePerTick", out.damagePerTick, true, error, ctx)) {
-            return false;
-        }
-        if (out.coneAngleDeg <= 0.0f || out.coneAngleDeg > 90.0f) {
-            error = ctx + ": coneAngleDeg must be in (0, 90]";
-            return false;
-        }
-        if (out.damagePerTick <= 0.0f) {
-            error = ctx + ": damagePerTick must be positive";
-            return false;
-        }
+        out.activeDuration = out.fieldDuration;
+        out.damagePerTick = out.damagePerSecond * out.tickInterval;
         out.hasDamagePerTick = true;
+        out.continuous = true;
+        out.coneAngleDeg = 35.0f;
     } else {
         if (!readString(value, "trajectory", out.trajectory, true, error, ctx) ||
             !readBool(value, "areaEffect", out.areaEffect, true, error, ctx)) {

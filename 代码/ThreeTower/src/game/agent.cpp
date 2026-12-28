@@ -1586,6 +1586,7 @@ struct PlaytestAgentImpl {
         w.endArray();
         w.writeKeyString("mode", modeString());
         w.writeKeyString("scene", s.activeScene_);
+        w.writeKeyBool("debug_disabled", noDebug_);
         w.endObject();
         CmdOutcome o;
         o.ok = true;
@@ -2062,6 +2063,7 @@ struct PlaytestAgentImpl {
             s.pendingTitleAction_ = 1;
             if (!stepEmpty(1, kDefaultDt, std::string(), err)) return fail("INTERNAL", err);
             if (!stepEmpty(1, kDefaultDt, std::string(), err)) return fail("INTERNAL", err);
+            if (s.newGameConfirmOpen()) s.confirmNewGameOverwrite(true);
             return resultAction();
         }
         if (action == "continue") {
@@ -2174,8 +2176,11 @@ struct PlaytestAgentImpl {
         return okResult(w.out);
     }
 
+    bool noDebug_ = false;
+
     CmdOutcome cmdDebug(const json::Value& p)
     {
+        if (noDebug_) return fail("DEBUG_DISABLED", "agent started with --no-debug: debug commands are disabled");
         CmdOutcome pre;
         if (!requirePlaying(pre)) return pre;
         const std::string op = stringField(p, "op");
@@ -2314,6 +2319,17 @@ bool PlaytestAgent::listen(std::string& error)
 {
     return impl_ && impl_->listen(error);
 }
+
+void PlaytestAgent::setNoDebug(bool on)
+{
+    if (impl_) impl_->noDebug_ = on;
+}
+
+bool PlaytestAgent::noDebug() const
+{
+    return impl_ && impl_->noDebug_ != false;
+}
+
 
 int PlaytestAgent::serve()
 {

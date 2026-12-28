@@ -24,6 +24,32 @@ float yawToward(const glm::vec3& from, const glm::vec3& to, float fallback)
     return std::atan2(dx, -dy);
 }
 
+glm::vec3 rotateHoriz(const glm::vec3& dir, float deg)
+{
+    const float rad = deg * (kPi / 180.0f);
+    const float c = std::cos(rad);
+    const float s = std::sin(rad);
+    const float x = dir.x * c - dir.y * s;
+    const float y = dir.x * s + dir.y * c;
+    const float len = std::sqrt(x * x + y * y);
+    if (len < 1.0e-6f) return glm::vec3(0.0f, -1.0f, 0.0f);
+    return glm::vec3(x / len, y / len, 0.0f);
+}
+
+float segmentPointDistXY(const glm::vec3& a, const glm::vec3& b, const glm::vec3& p)
+{
+    const float abx = b.x - a.x;
+    const float aby = b.y - a.y;
+    const float len2 = abx * abx + aby * aby;
+    float t = 0.0f;
+    if (len2 > 1.0e-8f) t = std::clamp(((p.x - a.x) * abx + (p.y - a.y) * aby) / len2, 0.0f, 1.0f);
+    const float cx = a.x + abx * t;
+    const float cy = a.y + aby * t;
+    const float dx = p.x - cx;
+    const float dy = p.y - cy;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
 } // namespace
 
 void BossRuntime::configure(const BossConfig& config)
@@ -40,6 +66,7 @@ void BossRuntime::configure(const BossConfig& config)
     moving_ = false;
     action_ = Action::None;
     actionTime_ = 0.0f;
+    actionDir_ = glm::vec3(0.0f, -1.0f, 0.0f);
     actionHitDone_ = false;
     dashTargetsHit_ = 0;
     attackCooldown_ = 0.0f;
@@ -56,9 +83,29 @@ void BossRuntime::configure(const BossConfig& config)
     pendingWindow_ = false;
     windowTime_ = 0.0f;
     windowAttackTimer_ = 0.0f;
+    lastShieldProgressDt_ = 0.0f;
+    lockedActionYaw_ = 0.0f;
     enrage_ = false;
     liberateTime_ = 0.0f;
     liberateCinematicStarted_ = false;
+
+    windFieldCenters_.clear();
+    windFieldRadius_ = 0.0f;
+    chargeDeflected_ = false;
+    chargeDurationOverride_ = 0.0f;
+    leapStartPos_ = config.home;
+    leapLandingPos_ = config.home;
+    lastKnownPos_ = config.home;
+    actionDurationOverride_ = 0.0f;
+
+    tripleBoltTimer_ = 2.0f;
+    boltShotsRemaining_ = 0;
+    boltShotGapTimer_ = 0.0f;
+    fireBreathTimer_ = 0.0f;
+    fireRingSuppressTimer_ = 0.0f;
+    fireBreathSuppressTimer_ = 0.0f;
+    meteorTimer_ = config.def.meteorInterval > 0.0f ? config.def.meteorInterval : 7.0f;
+    for (MeteorSlot& m : meteors_) m = MeteorSlot{};
 }
 
 void BossRuntime::resetShieldPoints()
@@ -73,8 +120,25 @@ void BossRuntime::resetShieldPoints()
     lastLitLampIndex_ = -1;
     extinguishTargetIndex_ = -1;
     pendingRings_ = 0;
+    pendingRingTimer_ = 0.0f;
     chargeRecoverExtra_ = 0.0f;
-    mudPoolTimer_ = cfg_.def.mudSlingCooldown;
+    const BossDef& d = cfg_.def;
+    mudPoolTimer_ = (phase2_ && d.mudSlingCooldownPhase2 > 0.0f) ? d.mudSlingCooldownPhase2
+                                                                  : d.mudSlingCooldown;
+
+    for (float& v : lampLitAge_) v = 0.0f;
+    for (float& v : lampGrace_) v = 0.0f;
+    for (float& v : lampSinceGain_) v = 0.0f;
+    holdTime_ = 0.0f;
+    ashPhase1Timer_ = d.lampRules.phase1ExtinguishCooldown > 0.0f ? d.lampRules.phase1ExtinguishCooldown : 8.0f;
+    ashCycleTimer_ = d.lampRules.phase2ExtinguishInterval > 0.0f ? d.lampRules.phase2ExtinguishInterval : 4.5f;
+    extinguishWindupDuration_ = d.lampRules.extinguishWindupSeconds > 0.0f
+                                    ? d.lampRules.extinguishWindupSeconds : 1.4f;
+    windCoverAccum_ = 0.0f;
+    waterToastCooldown_ = 0.0f;
+    nextLampRotate_ = 0;
+    shieldStallTimer_ = 0.0f;
+    actionDurationOverride_ = 0.0f;
 }
 
 void BossRuntime::resetAfterRespawn()
@@ -88,6 +152,7 @@ void BossRuntime::resetAfterRespawn()
     moving_ = false;
     action_ = Action::None;
     actionTime_ = 0.0f;
+    actionDir_ = glm::vec3(0.0f, -1.0f, 0.0f);
     actionHitDone_ = false;
     dashTargetsHit_ = 0;
     attackCooldown_ = 0.0f;
@@ -103,9 +168,30 @@ void BossRuntime::resetAfterRespawn()
     pendingWindow_ = false;
     windowTime_ = 0.0f;
     windowAttackTimer_ = 0.0f;
+    lastShieldProgressDt_ = 0.0f;
+    lockedActionYaw_ = 0.0f;
     enrage_ = false;
     liberateTime_ = 0.0f;
     liberateCinematicStarted_ = false;
+
+    windFieldCenters_.clear();
+    windFieldRadius_ = 0.0f;
+    chargeDeflected_ = false;
+    chargeDurationOverride_ = 0.0f;
+    leapStartPos_ = cfg_.home;
+    leapLandingPos_ = cfg_.home;
+    lastKnownPos_ = cfg_.home;
+    actionDurationOverride_ = 0.0f;
+
+    tripleBoltTimer_ = 2.0f;
+    boltShotsRemaining_ = 0;
+    boltShotGapTimer_ = 0.0f;
+    fireBreathTimer_ = 0.0f;
+    fireRingSuppressTimer_ = 0.0f;
+    fireBreathSuppressTimer_ = 0.0f;
+    meteorTimer_ = cfg_.def.meteorInterval > 0.0f ? cfg_.def.meteorInterval : 7.0f;
+    for (MeteorSlot& m : meteors_) m = MeteorSlot{};
+
     phase_ = defeated_ ? BossPhase::Done : BossPhase::Dormant;
 }
 
@@ -141,22 +227,40 @@ bool BossRuntime::allRootsBroken() const
 
 void BossRuntime::onRootReaction(int rootIndex, float dt)
 {
-    if (!configured() || !guardian() || defeated_ || enrage_ || pendingWindow_) return;
-    if (!(phase_ == BossPhase::Shield || phase_ == BossPhase::Phase2)) return;
+    onShieldProgress(rootIndex, dt, 1);
+}
+
+void BossRuntime::onShieldProgress(int rootIndex, float dt, int /*sourceKind*/)
+{
+    lastShieldProgressDt_ = (dt > 0.0f) ? dt : 0.0f;
+    if (!(dt > 0.0f)) return;
+    if (!configured() || !guardian() || defeated_ || pendingWindow_) return;
+    if (cfg_.def.templateType == "ashguard") {
+        // §8.4：灰烬守卫护盾进度统一走点灯—守灯规则（兼容仍调用旧接口的强化火反应）。
+        onLampFieldProgress(rootIndex, Element::Fire, dt);
+        return;
+    }
+    if (!shieldWashing() || enrage_) return;
     if (rootIndex < 0 || rootIndex >= shieldCount_ || rootIndex >= kMaxShieldPoints) return;
     if (rootsBroken_[rootIndex]) return;
-    // G6：老磨盘 3 根须依次吹散；泥沼怪 3 发光点与灰烬守卫 4 灯座支持任意顺序点亮/冲刷（不按游标卡死）。
-    const bool anyOrder = (cfg_.def.templateType == "ashguard" || cfg_.def.templateType == "sludge");
-    if (!anyOrder && rootIndex != rootIndex_) return;
+
+    const BossDef& d = cfg_.def;
+    const bool anyOrder = (d.templateType == "sludge");
+    if (!anyOrder && rootIndex != rootIndex_) return;   // 老磨盘 3 根须依次破
+
+    const float grace = d.exposureGraceSeconds > 0.0f ? d.exposureGraceSeconds : 0.4f;
     if (anyOrder) {
         lampExposure_[rootIndex] += dt;
+        lampSinceGain_[rootIndex] = 0.0f;
         rootExposure_ = lampExposure_[rootIndex];
     } else {
         rootExposure_ += dt;
     }
-    rootEventHold_ = 0.25f;
+    rootEventHold_ = grace;
+    shieldStallTimer_ = 0.0f;
+
     const float curExp = anyOrder ? lampExposure_[rootIndex] : rootExposure_;
-    if (curExp + 1.0e-4f >= cfg_.def.rootExposureNeeded) {
+    if (curExp + 1.0e-4f >= d.rootExposureNeeded) {
         rootsBroken_[rootIndex] = true;
         lampExposure_[rootIndex] = 0.0f;
         lastLitLampIndex_ = rootIndex;
@@ -170,15 +274,323 @@ void BossRuntime::onRootReaction(int rootIndex, float dt)
         while (nextUnlit < shieldCount_ && rootsBroken_[nextUnlit]) ++nextUnlit;
         rootIndex_ = nextUnlit;
         rootExposure_ = (anyOrder && nextUnlit < shieldCount_) ? lampExposure_[nextUnlit] : 0.0f;
+        rootEventHold_ = 0.0f;
         if (allRootsBroken()) {
             pendingWindow_ = true;
-            ashExtinguishPending_ = false;   // 抢满 4 盏同亮：立即破盾并取消该次黑雾灭灯！
-        } else if (anyOrder && phase2_ && cfg_.def.templateType == "ashguard") {
-            // 二阶段「点 1 灭 1」：每次点亮一盏都重排黑雾准备延迟；在延迟前凑齐 4 盏同亮即可取消灭灯破盾。
-            ashExtinguishPending_ = true;
-            ashExtinguishTimer_ = cfg_.def.ashCounterDelay;
+            shieldStallTimer_ = 0.0f;
         }
     }
+}
+
+void BossRuntime::onLampBasicHit(int lampIndex, Element element)
+{
+    if (!configured() || !guardian() || cfg_.def.templateType != "ashguard" || defeated_) return;
+    if (!shieldWashing() || enrage_ || pendingWindow_ || windowOpen()) return;
+    if (lampIndex < 0 || lampIndex >= shieldCount_ || lampIndex >= kMaxShieldPoints) return;
+    const LampRulesDef& L = cfg_.def.lampRules;
+    if (element == Element::Water) {
+        douseLampByWater(lampIndex);
+        return;
+    }
+    if (element != Element::Fire) return;
+    if (rootsBroken_[lampIndex]) return;   // 已亮灯只补焰，不叠加进度
+    lampExposure_[lampIndex] = std::min(L.progressNeededSeconds,
+                                        lampExposure_[lampIndex] + L.basicFireProgressSeconds);
+    lampSinceGain_[lampIndex] = 0.0f;
+    shieldStallTimer_ = 0.0f;
+    checkLampLit(lampIndex);
+}
+
+void BossRuntime::onLampFieldProgress(int lampIndex, Element fieldElement, float dt)
+{
+    if (!configured() || !guardian() || cfg_.def.templateType != "ashguard" || defeated_) return;
+    if (!shieldWashing() || enrage_ || pendingWindow_ || windowOpen()) return;
+    if (lampIndex < 0 || lampIndex >= shieldCount_ || lampIndex >= kMaxShieldPoints) return;
+    const LampRulesDef& L = cfg_.def.lampRules;
+    if (fieldElement == Element::Water) {
+        douseLampByWater(lampIndex);
+        return;
+    }
+    if (fieldElement != Element::Fire || !(dt > 0.0f)) return;   // Wind 场对灯本身无作用
+    if (rootsBroken_[lampIndex]) return;
+    lampExposure_[lampIndex] = std::min(L.progressNeededSeconds, lampExposure_[lampIndex] + dt);
+    lampSinceGain_[lampIndex] = 0.0f;
+    shieldStallTimer_ = 0.0f;
+    checkLampLit(lampIndex);
+}
+
+void BossRuntime::douseLampByWater(int lampIndex)
+{
+    if (lampIndex < 0 || lampIndex >= shieldCount_ || lampIndex >= kMaxShieldPoints) return;
+    if (!rootsBroken_[lampIndex] && lampExposure_[lampIndex] <= 0.01f) return;
+    rootsBroken_[lampIndex] = false;
+    lampExposure_[lampIndex] = 0.0f;
+    lampLitAge_[lampIndex] = 0.0f;
+    lampGrace_[lampIndex] = 0.0f;
+    lampSinceGain_[lampIndex] = 0.0f;
+
+    int nextUnlit = 0;
+    while (nextUnlit < shieldCount_ && rootsBroken_[nextUnlit]) ++nextUnlit;
+    rootIndex_ = nextUnlit;
+    rootExposure_ = 0.0f;
+
+    BossEvent ev;
+    ev.type = BossEvent::Type::ExtinguishLamp;
+    ev.index = lampIndex;
+    if (lampIndex < static_cast<int>(cfg_.shieldPositions.size()))
+        ev.pos = cfg_.shieldPositions[static_cast<size_t>(lampIndex)];
+    events_.push_back(std::move(ev));
+
+    if (waterToastCooldown_ <= 0.0f) {
+        emit(BossEvent::Type::Toast, "toast.lamp_doused");
+        waterToastCooldown_ = 4.0f;
+    }
+    // holdTime_ 不在此处清零，由 tickAshLamps 按 litCount 以 0.5/s 缓慢回落。
+}
+
+void BossRuntime::checkLampLit(int lampIndex)
+{
+    if (lampIndex < 0 || lampIndex >= shieldCount_ || lampIndex >= kMaxShieldPoints) return;
+    const LampRulesDef& L = cfg_.def.lampRules;
+    if (rootsBroken_[lampIndex]) return;
+    if (lampExposure_[lampIndex] + 1.0e-4f < L.progressNeededSeconds) return;
+
+    rootsBroken_[lampIndex] = true;
+    lampExposure_[lampIndex] = L.progressNeededSeconds;
+    lampLitAge_[lampIndex] = 0.0f;
+    lampGrace_[lampIndex] = L.newLitGraceSeconds;
+    lampSinceGain_[lampIndex] = 0.0f;
+    lastLitLampIndex_ = lampIndex;
+    shieldStallTimer_ = 0.0f;
+
+    int nextUnlit = 0;
+    while (nextUnlit < shieldCount_ && rootsBroken_[nextUnlit]) ++nextUnlit;
+    rootIndex_ = nextUnlit;
+    rootExposure_ = nextUnlit < shieldCount_ ? lampExposure_[nextUnlit] : 0.0f;
+
+    BossEvent ev;
+    ev.type = BossEvent::Type::RootBroken;
+    ev.index = lampIndex;
+    if (lampIndex < static_cast<int>(cfg_.shieldPositions.size()))
+        ev.pos = cfg_.shieldPositions[static_cast<size_t>(lampIndex)];
+    events_.push_back(std::move(ev));
+
+    // 一阶段 2 灯即破盾（不等 4 盏全亮）；本 tick 尾部或下一 tick openGuardianWindow 开窗。
+    if (!phase2_ && litShieldCount() >= L.phase1LitGoal) pendingWindow_ = true;
+}
+
+void BossRuntime::startExtinguishWindup(int targetLamp, float windupSeconds)
+{
+    if (targetLamp < 0 || targetLamp >= shieldCount_ || targetLamp >= kMaxShieldPoints) return;
+    action_ = Action::ExtinguishWindup;
+    actionTime_ = 0.0f;
+    actionHitDone_ = false;
+    extinguishTargetIndex_ = targetLamp;
+    extinguishWindupDuration_ = windupSeconds > 0.05f ? windupSeconds : 1.2f;
+    windCoverAccum_ = 0.0f;
+    ashExtinguishPending_ = true;
+    actionDurationOverride_ = 0.0f;
+    moving_ = false;
+
+    glm::vec3 lampPos = cfg_.home;
+    if (targetLamp < static_cast<int>(cfg_.shieldPositions.size()))
+        lampPos = cfg_.shieldPositions[static_cast<size_t>(targetLamp)];
+    lockedActionYaw_ = yawToward(lastKnownPos_, lampPos, lockedActionYaw_);
+    clip_ = cfg_.def.extinguishClip;
+    clipOnce_ = true;
+
+    BossEvent ev;
+    ev.type = BossEvent::Type::LampExtinguishWindup;
+    ev.index = targetLamp;
+    ev.pos = lampPos;
+    ev.duration = extinguishWindupDuration_;
+    events_.push_back(std::move(ev));
+
+    const LampRulesDef& L = cfg_.def.lampRules;
+    ashPhase1Timer_ = L.phase1ExtinguishCooldown > 0.0f ? L.phase1ExtinguishCooldown : 8.0f;
+    ashCycleTimer_ = L.phase2ExtinguishInterval > 0.0f ? L.phase2ExtinguishInterval : 4.5f;
+}
+
+void BossRuntime::interruptExtinguish()
+{
+    if (action_ != Action::ExtinguishWindup) return;
+    action_ = Action::ExtinguishRecover;
+    actionTime_ = 0.0f;
+    actionDurationOverride_ = 1.2f;   // 风吹散黑雾后的 1.2s 硬直
+    extinguishTargetIndex_ = -1;
+    ashExtinguishPending_ = false;
+    windCoverAccum_ = 0.0f;
+    moving_ = false;
+    clip_ = "Hurt";
+    clipOnce_ = true;
+
+    const LampRulesDef& L = cfg_.def.lampRules;
+    ashPhase1Timer_ = L.phase1ExtinguishCooldown > 0.0f ? L.phase1ExtinguishCooldown : 8.0f;
+    ashCycleTimer_ = L.phase2ExtinguishInterval > 0.0f ? L.phase2ExtinguishInterval : 4.5f;
+
+    BossEvent ev;
+    ev.type = BossEvent::Type::LampInterrupted;
+    ev.pos = lastKnownPos_;
+    events_.push_back(std::move(ev));
+}
+
+void BossRuntime::onBossElementalHit(Element element, CastTier tier, float windFieldDt)
+{
+    if (action_ != Action::ExtinguishWindup) {
+        windCoverAccum_ = 0.0f;
+        return;
+    }
+    if (element != Element::Wind) return;
+    const LampRulesDef& L = cfg_.def.lampRules;
+    if (windFieldDt > 0.0f) {
+        windCoverAccum_ += windFieldDt;
+        if (windCoverAccum_ + 1.0e-4f >= L.windInterruptMinFieldSeconds) interruptExtinguish();
+        return;
+    }
+    if (tier == CastTier::Basic) interruptExtinguish();
+}
+
+void BossRuntime::setWindFieldInfluence(const std::vector<glm::vec3>& centers, float radius)
+{
+    windFieldCenters_ = centers;
+    windFieldRadius_ = radius;
+}
+
+LampStatus BossRuntime::lampStatus() const
+{
+    LampStatus s;
+    const LampRulesDef& L = cfg_.def.lampRules;
+    s.litCount = litShieldCount();
+    s.requiredLit = phase2_ ? L.phase2RequiredLit : L.phase1LitGoal;
+    s.holdTime = holdTime_;
+    s.holdGoal = L.phase2HoldSeconds;
+    for (int i = 0; i < kMaxShieldPoints; ++i) {
+        s.lampProgress[i] = lampExposure_[i];
+        s.lampLit[i] = (i < shieldCount_) && rootsBroken_[i];
+        s.lampGrace[i] = lampGrace_[i];
+    }
+    s.extinguishTargetLamp = (action_ == Action::ExtinguishWindup) ? extinguishTargetIndex_ : -1;
+    s.extinguishRemaining = s.extinguishTargetLamp >= 0
+                                ? std::max(0.0f, extinguishWindupDuration_ - actionTime_) : 0.0f;
+    s.extinguishTotal = extinguishWindupDuration_;
+    s.holdPhase = phase2_;
+    return s;
+}
+
+bool BossRuntime::wallStunned() const
+{
+    return wallStun_;
+}
+
+BossTelegraph BossRuntime::currentTelegraph() const
+{
+    BossTelegraph t;
+    const BossDef& d = cfg_.def;
+    const glm::vec3 pos = lastKnownPos_;
+    const float yaw = std::atan2(actionDir_.x, -actionDir_.y);
+
+    switch (action_) {
+        case Action::AttackWindup:
+            t.active = true;
+            t.kind = "melee_arc";
+            t.center = pos;
+            t.yaw = yaw;
+            t.arcDeg = d.attackArcDeg;
+            t.radius = d.attackRange;
+            t.total = d.attackWindup;
+            t.remaining = std::max(0.0f, d.attackWindup - actionTime_);
+            break;
+        case Action::ChargeWindup: {
+            const float windup = guardian() ? d.rollWindup : d.chargeWindup;
+            const float speed = activeChargeSpeed(d, guardian());
+            const float dur = activeChargeDuration(d, guardian());
+            if (guardian() && d.rollAoE) {
+                t.active = true;
+                t.kind = "slam_circle";
+                t.center = leapLandingPos_;
+                t.radius = d.slamRadius;
+                t.total = windup + dur;
+                t.remaining = std::max(0.0f, t.total - actionTime_);
+            } else if (!guardian() && (d.chargeStyle == "ring_wave" || d.chargeStyle == "fire_ring" ||
+                                       d.chargeStyle == "ring")) {
+                t.active = true;
+                t.kind = "slam_circle";
+                t.center = pos;
+                t.radius = (d.chargeStyle == "ring_wave")
+                               ? d.ringWaveMaxRadius
+                               : (phase2_ ? d.ringWaveMaxRadius : d.ringRadius);
+                t.total = windup;
+                t.remaining = std::max(0.0f, windup - actionTime_);
+            } else {
+                t.active = true;
+                t.kind = "charge_line";
+                t.center = pos;
+                t.yaw = yaw;
+                t.length = speed * dur;
+                t.width = d.chargeHitRadius * 2.0f;
+                t.total = windup;
+                t.remaining = std::max(0.0f, windup - actionTime_);
+            }
+            break;
+        }
+        case Action::ChargeDash:
+            if (guardian() && d.rollAoE) {
+                const float windup = d.rollWindup;
+                const float dur = activeChargeDuration(d, true);
+                t.active = true;
+                t.kind = "slam_circle";
+                t.center = leapLandingPos_;
+                t.radius = d.slamRadius;
+                t.total = windup + dur;
+                t.remaining = std::max(0.0f, dur - actionTime_);
+            }
+            break;
+        case Action::SlamWindup:
+            t.active = true;
+            t.kind = "slam_circle";
+            t.center = pos;
+            t.yaw = lockedActionYaw_;
+            t.radius = (cfg_.def.templateType == "millstone") ? d.ringWaveMaxRadius : d.slamRadius;
+            t.total = d.slamWindup;
+            t.remaining = std::max(0.0f, d.slamWindup - actionTime_);
+            break;
+        case Action::ExtinguishWindup:
+            t.active = true;
+            t.kind = "extinguish_beam";
+            t.center = pos;
+            t.targetPos = (extinguishTargetIndex_ >= 0 &&
+                           extinguishTargetIndex_ < static_cast<int>(cfg_.shieldPositions.size()))
+                              ? cfg_.shieldPositions[static_cast<size_t>(extinguishTargetIndex_)]
+                              : pos;
+            t.total = extinguishWindupDuration_;
+            t.remaining = std::max(0.0f, extinguishWindupDuration_ - actionTime_);
+            break;
+        case Action::SpinWindup: {
+            const float dur = d.phase2SpinDelay > 0.0f ? d.phase2SpinDelay : 0.5f;
+            t.active = true;
+            t.kind = "slam_circle";
+            t.center = pos;
+            t.radius = d.phase2SpinRadius;
+            t.total = dur;
+            t.remaining = std::max(0.0f, dur - actionTime_);
+            break;
+        }
+        case Action::BreathWindup: {
+            const float windup = d.fireBreathWindup > 0.0f ? d.fireBreathWindup : 0.9f;
+            t.active = true;
+            t.kind = "breath_cone";
+            t.center = pos;
+            t.yaw = yaw;
+            t.radius = d.fireBreathRange;
+            t.arcDeg = d.fireBreathArcDeg;
+            t.total = windup;
+            t.remaining = std::max(0.0f, windup - actionTime_);
+            break;
+        }
+        default:
+            break;
+    }
+    return t;
 }
 
 void BossRuntime::notifyCinematicFinished(const std::string& cinematicId)
@@ -209,12 +621,12 @@ void BossRuntime::enterDefeated()
     defeated_ = true;
     moving_ = false;
     action_ = Action::None;
+    wallStun_ = false;
     BossEvent def;
     def.type = BossEvent::Type::Defeat;
     def.text = !cfg_.def.defeatCaptain.empty() ? cfg_.def.defeatCaptain : cfg_.def.defeatFlag;
     events_.push_back(std::move(def));
     if (guardian()) {
-        // 守护者：先播 Liberate（时长数据外置：磨盘 4.5s / 泥沼怪 4.0s），再播 end 演出（末镜头），结束才 Done。
         phase_ = BossPhase::Outro;
         liberateTime_ = cfg_.def.liberateDuration;
         liberateCinematicStarted_ = false;
@@ -272,13 +684,58 @@ std::vector<BossEvent> BossRuntime::drainEvents()
     return out;
 }
 
+float BossRuntime::activeChargeSpeed(const BossDef& d, bool isGuardian) const
+{
+    return isGuardian ? ((phase2_ && d.rollSpeedPhase2 > 0.0f) ? d.rollSpeedPhase2 : d.rollSpeed)
+                      : d.chargeSpeed;
+}
+
+float BossRuntime::activeChargeDuration(const BossDef& d, bool isGuardian) const
+{
+    const float base = isGuardian ? d.rollDuration : d.chargeDuration;
+    return chargeDurationOverride_ > 0.0f ? chargeDurationOverride_ : base;
+}
+
+int BossRuntime::captainVariantIndex() const
+{
+    if (cfg_.def.fortressIndex >= 0) return cfg_.def.fortressIndex;
+    if (cfg_.def.chargeStyle == "ring_wave") return 1;
+    if (cfg_.def.chargeStyle == "fire_ring") return 2;
+    return 0;
+}
+
+bool BossRuntime::tryWindDeflectCharge(const glm::vec3& pos, float segmentLength, float deflectDeg)
+{
+    if (chargeDeflected_ || windFieldRadius_ <= 0.0f || windFieldCenters_.empty() || deflectDeg <= 0.0f)
+        return false;
+    const glm::vec3 end(pos.x + actionDir_.x * segmentLength, pos.y + actionDir_.y * segmentLength, pos.z);
+    const float limit = windFieldRadius_ + 1.0f;
+    for (const glm::vec3& c : windFieldCenters_) {
+        // 只用水平距离：风场 center.z 可能与 Boss 所在地面存在高差。
+        if (segmentPointDistXY(pos, end, c) < limit) {
+            actionDir_ = rotateHoriz(actionDir_, deflectDeg);
+            chargeDeflected_ = true;
+            if (guardian() && cfg_.def.templateType == "millstone") {
+                chargeDurationOverride_ = std::min(cfg_.def.rollDuration, 0.5f);
+            }
+            BossEvent tele;
+            tele.type = BossEvent::Type::ChargeTelegraph;
+            tele.pos = pos;
+            tele.dir = actionDir_;
+            tele.value = activeChargeSpeed(cfg_.def, guardian()) * activeChargeDuration(cfg_.def, guardian());
+            events_.push_back(std::move(tele));
+            return true;
+        }
+    }
+    return false;
+}
+
 void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerPos, bool playerAlive,
                        const AiQuery& query)
 {
     events_.clear();
     if (!configured() || !(dt > 0.0f)) return;
     if (defeated_) {
-        // 守护者 Outro：Liberate（def.liberateDuration）→ end 演出 → Done。
         if (guardian() && phase_ == BossPhase::Outro) {
             clip_ = "Liberate";
             clipOnce_ = true;
@@ -301,10 +758,10 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
     ActorRuntime& actors = combat.actors();
     if (cfg_.actorIndex < 0 || cfg_.actorIndex >= actors.count()) return;
     if (!actors.alive(cfg_.actorIndex)) {
-        // 任何阶段死亡都算击败（含数据异常导致的未开战死亡），保证流程不软锁。
         enterDefeated();
         return;
     }
+    lastKnownPos_ = actors.spawn(cfg_.actorIndex).pos;
     const BossDef& d = cfg_.def;
 
     switch (phase_) {
@@ -337,7 +794,6 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
             else tickCaptain(dt, combat, playerPos, playerAlive, query);
             break;
         case BossPhase::Shield:
-            // 守护者一轮护盾点阶段（窗口之外）。
             if (guardian()) tickGuardian(dt, combat, playerPos, playerAlive, query);
             break;
         case BossPhase::Window:
@@ -351,13 +807,8 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
             break;
     }
 
-    // 未开战（Dormant / Intro 演出中）Boss 无敌：否则玩家可在触发半径外远程击杀，
-    // 导致 Defeat 事件永不发出、后续 flag / 宝珠交互永久卡死。
-    // 按本 tick 结束后的阶段设置，使「触发即开战」的那一 tick 后立刻可受伤。
     actors.setInvulnerable(cfg_.actorIndex,
                            phase_ == BossPhase::Dormant || phase_ == BossPhase::Intro);
-    // 守护者未开战/演出/护盾阶段关闭伤害门（包括刚切阶段的这一 tick，避免下一 tick
-    // combat 先于 boss 执行时出现一帧可被伤害 / DoT 绕过的窗口）。输出窗口阶段不覆盖上限。
     if (guardian() && !defeated_ &&
         (phase_ == BossPhase::Dormant || phase_ == BossPhase::Intro ||
          phase_ == BossPhase::Shield || (phase_ == BossPhase::Phase2 && !enrage_))) {
@@ -370,7 +821,7 @@ void BossRuntime::tick(float dt, CombatRuntime& combat, const glm::vec3& playerP
 // ---------------------------------------------------------------------------
 
 bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3& playerPos,
-                                bool playerAlive, const AiQuery& query, bool guardian)
+                                bool playerAlive, const AiQuery& query, bool isGuardian)
 {
     if (action_ == Action::None) return false;
     const BossDef& d = cfg_.def;
@@ -379,29 +830,26 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
     const ActorSpawn& sp = actors.spawn(idx);
     const glm::vec3 pos = sp.pos;
     const float dist = horizDist(pos, playerPos);
-    actionTime_ += dt;
 
-    // 守护者二轮位移（Roll / Leap）与队长冲刺共用同一动作槽，参数按模板取自数据。
-    const float chargeWindup = guardian ? d.rollWindup : d.chargeWindup;
-    const float chargeSpeed = guardian ? ((phase2_ && d.rollSpeedPhase2 > 0.0f) ? d.rollSpeedPhase2 : d.rollSpeed)
-                                       : d.chargeSpeed;
-    const float chargeDuration = guardian ? d.rollDuration : d.chargeDuration;
-    const std::string& chargeClip = guardian ? d.rollClip : d.chargeClip;
+    actionTime_ += dt;
+    const float chargeWindup = isGuardian ? d.rollWindup : d.chargeWindup;
+    const float chargeSpeed = activeChargeSpeed(d, isGuardian);
+    const float chargeDuration = activeChargeDuration(d, isGuardian);
+    const std::string& chargeClip = isGuardian ? d.rollClip : d.chargeClip;
 
     switch (action_) {
         case Action::AttackWindup: {
-            const glm::vec3 toPlayer = dirTo(pos, playerPos);
-            actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+            actors.setPose(idx, pos, std::atan2(actionDir_.x, -actionDir_.y));
             clip_ = d.meleeClip;
             clipOnce_ = true;
             if (actionTime_ >= d.attackWindup) {
                 if (!actionHitDone_) {
                     actionHitDone_ = true;
-                    const glm::vec3 facing(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
-                    // B1：与杂兵共用 meleeHitTest（Boss 保留 0.5m 额外容差与 1.8m 高度差）。
+                    const glm::vec3 facing = glm::length(glm::vec2(actionDir_.x, actionDir_.y)) > 1.0e-5f
+                        ? actionDir_ : glm::vec3(std::sin(sp.yaw), -std::cos(sp.yaw), 0.0f);
                     if (playerAlive && meleeHitTest(pos, facing, playerPos, d.attackRange, d.attackArcDeg,
                                                     0.5f, 1.8f)) {
-                        combat.tryEnemyHitPlayer(d.attackDamageHalf, toPlayer, 0.0f);
+                        combat.tryEnemyHitPlayer(d.attackDamageHalf, facing, 0.0f);
                     }
                 }
                 action_ = Action::AttackRecover;
@@ -419,12 +867,18 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
             break;
         }
         case Action::ChargeWindup: {
+            const bool straightDash = isGuardian
+                                          ? !d.rollAoE
+                                          : (d.chargeStyle != "ring" && d.chargeStyle != "ring_wave" &&
+                                             d.chargeStyle != "fire_ring");
+            if (straightDash && !chargeDeflected_ && d.chargeDeflectDeg > 0.0f) {
+                tryWindDeflectCharge(pos, chargeSpeed * chargeDuration, d.chargeDeflectDeg);
+            }
             actors.setPose(idx, pos, std::atan2(actionDir_.x, -actionDir_.y));
             clip_ = chargeClip;
             clipOnce_ = true;
             if (actionTime_ >= chargeWindup) {
-                if (!guardian && (d.chargeStyle == "ring_wave" || d.chargeStyle == "fire_ring")) {
-                    // G6 治水官扩散水圈（跳/滚可躲）/ 守夜长火圈外扩：以 RingWaveSpawn 发出真扩散环，不再瞬发圆盘 AoE。
+                if (!isGuardian && (d.chargeStyle == "ring_wave" || d.chargeStyle == "fire_ring")) {
                     const bool waterWave = (d.chargeStyle == "ring_wave");
                     const float maxR = waterWave ? d.ringWaveMaxRadius
                                                  : (phase2_ ? d.ringWaveMaxRadius : d.ringRadius);
@@ -449,8 +903,8 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
                     pendingRingDamageHalf_ = d.chargeDamageHalf;
                     pendingRingText_ = e.text;
                     chargeRecoverExtra_ = static_cast<float>(pendingRings_) * d.ringIntervalSeconds;
+                    if (!waterWave) fireBreathSuppressTimer_ = 1.0f;   // 火环后 1.0s 内不触发喷火
                     if (phase2_) {
-                        // 二阶段场地表面区：水圈留减速水洼、火圈留燃烧地面。
                         BossEvent sz;
                         sz.type = BossEvent::Type::SurfaceZoneSpawn;
                         sz.pos = pos;
@@ -467,6 +921,7 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
                     action_ = Action::ChargeDash;
                     actionTime_ = 0.0f;
                     dashTargetsHit_ = 0;
+                    if (isGuardian && d.rollAoE) leapStartPos_ = pos;
                 }
             }
             break;
@@ -475,60 +930,118 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
             clip_ = chargeClip;
             clipOnce_ = true;
             moving_ = true;
+            if (isGuardian && d.rollAoE) {
+                // 泥沼怪跃砸：固定抛物线从起跳点飞向锁定落点，途中不跟人、不擦碰即伤。
+                const float dur = std::max(0.05f, activeChargeDuration(d, true));
+                const float u = std::clamp(actionTime_ / dur, 0.0f, 1.0f);
+                glm::vec3 next = leapStartPos_ + (leapLandingPos_ - leapStartPos_) * u;
+                next.z = leapStartPos_.z + (leapLandingPos_.z - leapStartPos_.z) * u + 4.0f * 1.2f * u * (1.0f - u);
+                if (actionTime_ < dur) {
+                    actors.setPose(idx, next, std::atan2(actionDir_.x, -actionDir_.y));
+                    break;
+                }
+                actors.setPose(idx, leapLandingPos_, std::atan2(actionDir_.x, -actionDir_.y));
+                const glm::vec3 land = leapLandingPos_;
+                if (playerAlive && horizDist(land, playerPos) <= d.slamRadius &&
+                    std::fabs(playerPos.z - land.z) < 2.0f) {
+                    combat.tryEnemyHitPlayer(d.slamDamageHalf, dirTo(land, playerPos), 0.0f);
+                }
+                emit(BossEvent::Type::LeapSplash, "", -1);
+                events_.back().pos = land;
+                events_.back().value = d.slamRadius;
+                BossEvent mz;
+                mz.type = BossEvent::Type::SurfaceZoneSpawn;
+                mz.text = "mud";
+                mz.pos = land;
+                mz.value = d.zoneRadiusPhase2;
+                mz.duration = d.zoneDuration;
+                mz.speedMul = d.zoneSlowMul;
+                mz.damagePerSecond = 0.0f;
+                mz.armDelay = d.zoneArmDelay;
+                events_.push_back(std::move(mz));
+                action_ = Action::ChargeRecover;
+                actionTime_ = 0.0f;
+                moving_ = false;
+                break;
+            }
+
             const float step = chargeSpeed * dt;
             glm::vec3 next(pos.x + actionDir_.x * step, pos.y + actionDir_.y * step, pos.z);
             bool blocked = query.blocked && query.blocked(pos, next);
             if (!blocked && query.ground) {
                 float gz = next.z;
                 if (query.ground(next.x, next.y, gz)) next.z = gz;
-                else blocked = true;   // B4：冲刺不进入无地面区域
+                else blocked = true;
             }
             if (blocked) {
-                // B2：撞墙硬直 0.6s（不再在墙边结算落地 AoE / 命中）。
                 wallStun_ = true;
                 action_ = Action::ChargeRecover;
                 actionTime_ = 0.0f;
                 moving_ = false;
+                if (isGuardian && chargeDeflected_ && shieldWashing()) {
+                    onShieldProgress(rootIndex_, 0.6f, 3);
+                    BossEvent rb;
+                    rb.type = BossEvent::Type::RingBurst;
+                    rb.pos = pos;
+                    rb.value = 2.5f;
+                    events_.push_back(std::move(rb));
+                }
                 break;
             }
             actors.setPose(idx, next, std::atan2(actionDir_.x, -actionDir_.y));
             if (dashTargetsHit_ == 0 && playerAlive && horizDist(next, playerPos) <= d.chargeHitRadius) {
                 if (combat.tryEnemyHitPlayer(d.chargeDamageHalf, actionDir_, 0.0f)) dashTargetsHit_ = 1;
             }
-            if (actionTime_ >= chargeDuration) {
-                // leap（泥沼怪跃砸）：位移结束在落点放淤泥池 AoE（用本 tick 移动后的落点）。
-                const glm::vec3 land = next;
-                if (guardian && d.rollAoE) {
-                    if (playerAlive && horizDist(land, playerPos) <= d.slamRadius) {
-                        combat.tryEnemyHitPlayer(d.slamDamageHalf, dirTo(land, playerPos), 0.0f);
-                    }
-                    emit(BossEvent::Type::LeapSplash, "", -1);
-                    events_.back().pos = land;
-                    events_.back().value = d.slamRadius;
-                    // G6 泥沼怪二阶段跃砸落点形成更大减速淤泥池。
-                    BossEvent mz;
-                    mz.type = BossEvent::Type::SurfaceZoneSpawn;
-                    mz.text = "mud";
-                    mz.pos = land;
-                    mz.value = d.zoneRadiusPhase2;
-                    mz.duration = d.zoneDuration;
-                    mz.speedMul = d.zoneSlowMul;
-                    events_.push_back(std::move(mz));
-                }
-                action_ = Action::ChargeRecover;
-                actionTime_ = 0.0f;
+            if (actionTime_ >= activeChargeDuration(d, isGuardian)) {
                 moving_ = false;
+                if (!isGuardian && phase2_ && captainVariantIndex() == 0 && !wallStun_ &&
+                    playerAlive && horizDist(next, playerPos) <= d.phase2SpinRadius &&
+                    std::fabs(playerPos.z - next.z) < 2.0f) {
+                    action_ = Action::SpinWindup;
+                    actionTime_ = 0.0f;
+                    actionHitDone_ = false;
+                    lockedActionYaw_ = std::atan2(actionDir_.x, -actionDir_.y);
+                } else {
+                    action_ = Action::ChargeRecover;
+                    actionTime_ = 0.0f;
+                }
             }
             break;
         }
         case Action::ChargeRecover: {
             clip_ = "Idle_loop";
             clipOnce_ = false;
-            if (actionTime_ >= (wallStun_ ? 0.6f : 0.4f) + (wallStun_ ? 0.0f : chargeRecoverExtra_)) {
+            const float stunDur = d.wallStunSeconds > 0.0f ? d.wallStunSeconds : 1.2f;
+            const float dur = wallStun_ ? stunDur : (0.4f + chargeRecoverExtra_);
+            if (actionTime_ >= dur) {
                 wallStun_ = false;
                 action_ = Action::None;
                 chargeRecoverExtra_ = 0.0f;
-                chargeCooldown_ = (phase2_ && d.chargeCooldownPhase2 > 0.0f) ? d.chargeCooldownPhase2 : d.chargeCooldown;
+                chargeCooldown_ = (phase2_ && d.chargeCooldownPhase2 > 0.0f) ? d.chargeCooldownPhase2
+                                                                            : d.chargeCooldown;
+            }
+            break;
+        }
+        case Action::SpinWindup: {
+            clip_ = d.meleeClip;
+            clipOnce_ = true;
+            actors.setPose(idx, pos, lockedActionYaw_);
+            const float dur = d.phase2SpinDelay > 0.0f ? d.phase2SpinDelay : 0.5f;
+            if (actionTime_ >= dur) {
+                if (!actionHitDone_) {
+                    actionHitDone_ = true;
+                    if (playerAlive && horizDist(pos, playerPos) <= d.phase2SpinRadius &&
+                        std::fabs(playerPos.z - pos.z) < 2.0f) {
+                        combat.tryEnemyHitPlayer(2.0f, dirTo(pos, playerPos), 0.0f);
+                    }
+                    BossEvent rb;
+                    rb.type = BossEvent::Type::RingBurst;
+                    rb.pos = pos;
+                    rb.value = d.phase2SpinRadius;
+                    events_.push_back(std::move(rb));
+                }
+                action_ = Action::ChargeRecover;
+                actionTime_ = 0.0f;
             }
             break;
         }
@@ -547,10 +1060,9 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
         case Action::SlamWindup: {
             clip_ = "Attack_Slam";
             clipOnce_ = true;
-            actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+            actors.setPose(idx, pos, lockedActionYaw_);
             if (actionTime_ >= d.slamWindup) {
                 if (cfg_.def.templateType == "millstone") {
-                    // G6 老磨盘拍地冲击波：发出环形扩散波（玩家跳起 ≥0.35m 或翻滚无敌躲避），不再原地瞬发扣血。
                     BossEvent wv;
                     wv.type = BossEvent::Type::RingWaveSpawn;
                     wv.pos = pos;
@@ -575,27 +1087,22 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
         case Action::ExtinguishWindup: {
             clip_ = d.extinguishClip;
             clipOnce_ = true;
-            actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
-            if (actionTime_ >= d.extinguishWindup) {
-                // 吹灭编号最大的已亮灯座；保留其余已亮灯，rootIndex 指向最靠前的未亮灯座，
-                // 玩家重新点亮它即可恢复（顺序 01→02→… 的已亮状态不丢失）。
-                int target = -1;
-                if (extinguishTargetIndex_ >= 0 && extinguishTargetIndex_ < shieldCount_ &&
-                    rootsBroken_[extinguishTargetIndex_]) {
-                    target = extinguishTargetIndex_;   // 点 1 灭 1：熄灭指定的「另一盏」已亮灯
-                } else {
-                    for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i) {
-                        if (rootsBroken_[i]) target = i;
-                    }
-                }
-                extinguishTargetIndex_ = -1;
-                if (target >= 0) {
+            actors.setPose(idx, pos, lockedActionYaw_);
+            if (actionTime_ >= extinguishWindupDuration_) {
+                // 只熄灭本次黑雾吸取选中的那一盏灯（未被风吹散反制才生效）。
+                const int target = extinguishTargetIndex_;
+                if (target >= 0 && target < shieldCount_ && target < kMaxShieldPoints &&
+                    rootsBroken_[target]) {
                     rootsBroken_[target] = false;
                     lampExposure_[target] = 0.0f;
-                    rootIndex_ = 0;
-                    while (rootIndex_ < shieldCount_ && rootsBroken_[rootIndex_]) ++rootIndex_;
+                    lampLitAge_[target] = 0.0f;
+                    lampGrace_[target] = 0.0f;
+                    lampSinceGain_[target] = 0.0f;
+                    int nextUnlit = 0;
+                    while (nextUnlit < shieldCount_ && rootsBroken_[nextUnlit]) ++nextUnlit;
+                    rootIndex_ = nextUnlit;
                     rootExposure_ = 0.0f;
-                    rootEventHold_ = 0.0f;
+
                     BossEvent ev;
                     ev.type = BossEvent::Type::ExtinguishLamp;
                     ev.index = target;
@@ -603,9 +1110,15 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
                         ev.pos = cfg_.shieldPositions[static_cast<size_t>(target)];
                     events_.push_back(std::move(ev));
                 }
-                extinguishCooldown_ = d.extinguishCooldown;
+                extinguishTargetIndex_ = -1;
+                ashExtinguishPending_ = false;
+                windCoverAccum_ = 0.0f;
+                const LampRulesDef& L = d.lampRules;
+                ashPhase1Timer_ = L.phase1ExtinguishCooldown > 0.0f ? L.phase1ExtinguishCooldown : 8.0f;
+                ashCycleTimer_ = L.phase2ExtinguishInterval > 0.0f ? L.phase2ExtinguishInterval : 4.5f;
                 action_ = Action::ExtinguishRecover;
                 actionTime_ = 0.0f;
+                actionDurationOverride_ = 0.0f;
                 clip_ = "Idle_loop";
                 clipOnce_ = false;
                 moving_ = false;
@@ -613,9 +1126,56 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
             break;
         }
         case Action::ExtinguishRecover: {
+            if (actionDurationOverride_ > 0.0f) {
+                clip_ = "Hurt";
+                clipOnce_ = true;
+            } else {
+                clip_ = "Idle_loop";
+                clipOnce_ = false;
+            }
+            const float dur = actionDurationOverride_ > 0.0f
+                                  ? actionDurationOverride_
+                                  : (d.extinguishRecover > 0.0f ? d.extinguishRecover : 0.4f);
+            if (actionTime_ >= dur) {
+                action_ = Action::None;
+                actionTime_ = 0.0f;
+                actionDurationOverride_ = 0.0f;
+            }
+            break;
+        }
+        case Action::BreathWindup: {
+            actors.setPose(idx, pos, std::atan2(actionDir_.x, -actionDir_.y));
+            clip_ = d.meleeClip;
+            clipOnce_ = true;
+            const float windup = d.fireBreathWindup > 0.0f ? d.fireBreathWindup : 0.9f;
+            if (actionTime_ >= windup) {
+                if (playerAlive && meleeHitTest(pos, actionDir_, playerPos, d.fireBreathRange,
+                                                d.fireBreathArcDeg, 0.0f, 2.0f)) {
+                    combat.tryEnemyHitPlayer(2.0f, actionDir_, 0.0f);
+                }
+                BossEvent fb;
+                fb.type = BossEvent::Type::FireBreath;
+                fb.pos = pos;
+                fb.dir = actionDir_;
+                fb.value = d.fireBreathRange;
+                fb.arcDeg = d.fireBreathArcDeg;
+                fb.damageHalf = 0.0f;   // 纯火焰 VFX；伤害已在上方只判一次
+                events_.push_back(std::move(fb));
+
+                fireBreathTimer_ = d.fireBreathCooldown > 0.0f ? d.fireBreathCooldown : 5.0f;
+                fireRingSuppressTimer_ = 1.5f;   // 喷火后 1.5s 内不触发火环
+                action_ = Action::BreathRecover;
+                actionTime_ = 0.0f;
+            }
+            break;
+        }
+        case Action::BreathRecover: {
             clip_ = "Idle_loop";
             clipOnce_ = false;
-            if (actionTime_ >= d.extinguishRecover) action_ = Action::None;
+            if (actionTime_ >= 0.4f) {
+                action_ = Action::None;
+                actionTime_ = 0.0f;
+            }
             break;
         }
         case Action::None:
@@ -625,8 +1185,98 @@ bool BossRuntime::advanceAction(float dt, CombatRuntime& combat, const glm::vec3
 }
 
 // ---------------------------------------------------------------------------
-// 队长（CaptainMessenger）
+// 队长（信使长 / 治水官 / 守夜长）
 // ---------------------------------------------------------------------------
+
+void BossRuntime::emitTripleBolt(CombatRuntime& combat, const glm::vec3& playerPos)
+{
+    const BossDef& d = cfg_.def;
+    const glm::vec3 bossPos = combat.actors().spawn(cfg_.actorIndex).pos;
+    const glm::vec3 origin = bossPos + glm::vec3(0.0f, 0.0f, 1.2f);
+    BossEvent e;
+    e.type = BossEvent::Type::TripleBolt;
+    e.pos = origin;
+    e.dir = dirTo(origin, playerPos);
+    e.speed = d.tripleBoltSpeed > 0.0f ? d.tripleBoltSpeed : 11.0f;
+    e.damageHalf = 1.0f;   // 0.5 心
+    e.duration = 2.0f;
+    events_.push_back(std::move(e));
+}
+
+void BossRuntime::tickNightwatchExtras(float dt, CombatRuntime& combat, const glm::vec3& playerPos,
+                                       bool playerAlive, const AiQuery& query)
+{
+    const BossDef& d = cfg_.def;
+    const int count = std::clamp(d.meteorCount, 1, 4);
+    const float interval = d.meteorInterval > 0.0f ? d.meteorInterval : 7.0f;
+    const float armDelay = d.meteorArmDelay > 0.0f ? d.meteorArmDelay : 1.2f;
+    const float gap = std::max(0.0f, d.meteorGap);
+    const float radius = d.meteorRadius > 0.0f ? d.meteorRadius : 2.2f;
+
+    if (phase2_ && !enrage_ && playerAlive) {
+        meteorTimer_ -= dt;
+        if (meteorTimer_ <= 0.0f) {
+            meteorTimer_ = interval;
+            for (int k = 0; k < count; ++k) {
+                meteors_[k].active = true;
+                meteors_[k].locked = false;
+                meteors_[k].lockDelay = static_cast<float>(k) * gap;
+                meteors_[k].fuse = armDelay;
+            }
+        }
+    }
+
+    // 推进已调度 meteor 槽（即使玩家中途死亡也照常落地演出，只不结算玩家伤害）。
+    for (int k = 0; k < 4; ++k) {
+        MeteorSlot& m = meteors_[k];
+        if (!m.active) continue;
+        if (!m.locked) {
+            m.lockDelay -= dt;
+            if (m.lockDelay > 0.0f) continue;
+            m.targetPos = playerPos;
+            if (query.ground) {
+                float gz = m.targetPos.z;
+                if (query.ground(m.targetPos.x, m.targetPos.y, gz)) m.targetPos.z = gz;
+            }
+            m.locked = true;
+            m.fuse = armDelay;
+            BossEvent warn;
+            warn.type = BossEvent::Type::MeteorWarn;
+            warn.pos = m.targetPos;
+            warn.value = radius;
+            warn.duration = armDelay;
+            events_.push_back(std::move(warn));
+            // 锁点后本 tick 已推进过 lockDelay，不重复推进 fuse；下一 tick 起倒计时。
+            continue;
+        }
+        m.fuse -= dt;
+        if (m.fuse <= 0.0f) {
+            m.active = false;
+            m.locked = false;
+            if (playerAlive && horizDist(playerPos, m.targetPos) <= radius &&
+                std::fabs(playerPos.z - m.targetPos.z) < 2.0f) {
+                combat.tryEnemyHitPlayer(2.0f, dirTo(m.targetPos, playerPos), 0.0f);
+            }
+            BossEvent impact;
+            impact.type = BossEvent::Type::MeteorImpact;
+            impact.pos = m.targetPos;
+            impact.value = radius;
+            impact.damageHalf = 0.0f;   // 伤害已在上方只判一次，事件纯落地 VFX
+            events_.push_back(std::move(impact));
+
+            BossEvent fz;
+            fz.type = BossEvent::Type::SurfaceZoneSpawn;
+            fz.text = "fire";
+            fz.pos = m.targetPos;
+            fz.value = std::min(2.0f, std::max(1.8f, d.zoneRadius));
+            fz.duration = d.meteorZoneDuration > 0.0f ? d.meteorZoneDuration : 8.0f;
+            fz.damagePerSecond = d.zoneFireDamagePerSecond;
+            fz.speedMul = 1.0f;
+            fz.armDelay = 0.0f;
+            events_.push_back(std::move(fz));
+        }
+    }
+}
 
 void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& playerPos,
                               bool playerAlive, const AiQuery& query)
@@ -637,15 +1287,19 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
     const ActorSpawn& sp = actors.spawn(idx);
     const glm::vec3 pos = sp.pos;
     const float dist = horizDist(pos, playerPos);
+    const int variant = captainVariantIndex();
 
     attackCooldown_ = std::max(0.0f, attackCooldown_ - dt);
     chargeCooldown_ = std::max(0.0f, chargeCooldown_ - dt);
     summonCooldown_ = std::max(0.0f, summonCooldown_ - dt);
+    fireBreathTimer_ = std::max(0.0f, fireBreathTimer_ - dt);
+    fireRingSuppressTimer_ = std::max(0.0f, fireRingSuppressTimer_ - dt);
+    fireBreathSuppressTimer_ = std::max(0.0f, fireBreathSuppressTimer_ - dt);
 
-    // G6：多环连发剩余环波按间隔依次发出（同一圆心同心扩散）。
+    // G6：多环连发剩余环波按间隔依次发出（持续执行，advanceAction 早退也不漏发）。
     if (pendingRings_ > 0) {
         pendingRingTimer_ -= dt;
-        while (pendingRings_ > 0 && pendingRingTimer_ <= 0.0f) {
+        while (pendingRings_ > 0 && pendingRingTimer_ <= 1.0e-4f) {
             BossEvent e;
             e.type = BossEvent::Type::RingWaveSpawn;
             e.pos = pendingRingCenter_;
@@ -665,9 +1319,37 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
         attackCooldown_ = 0.0f;
         chargeCooldown_ = 0.0f;
         summonCooldown_ = 0.0f;
+        tripleBoltTimer_ = 2.0f;
+        boltShotsRemaining_ = 0;
+        meteorTimer_ = d.meteorInterval > 0.0f ? d.meteorInterval : 7.0f;
         emit(BossEvent::Type::ArmorOff, cfg_.actorId);
         emit(BossEvent::Type::Toast, "toast.captain_armor_off");
     }
+
+    // 治水官二阶段远距三连水弹：独立计时器，不打断 Boss 当前追击/出招动作。
+    if (variant == 1 && phase2_) {
+        const float gapSec = std::max(0.05f, d.tripleBoltInterval);
+        if (boltShotsRemaining_ > 0) {
+            boltShotGapTimer_ -= dt;
+            while (boltShotsRemaining_ > 0 && boltShotGapTimer_ <= 1.0e-4f) {
+                emitTripleBolt(combat, playerPos);
+                --boltShotsRemaining_;
+                boltShotGapTimer_ += gapSec;
+            }
+        } else if (!enrage_ && playerAlive) {
+            tripleBoltTimer_ -= dt;
+            if (tripleBoltTimer_ <= 0.0f) {
+                boltShotsRemaining_ = std::max(1, d.tripleBoltCount);
+                tripleBoltTimer_ = d.tripleBoltCooldown > 0.0f ? d.tripleBoltCooldown : 7.0f;
+                emitTripleBolt(combat, playerPos);   // 冷却到点立即射出第 1 发
+                --boltShotsRemaining_;
+                boltShotGapTimer_ = gapSec;
+            }
+        }
+    }
+
+    // 守夜长二阶段落火点名：3 个槽各自延迟锁点，锁点后 1.2s 落地。
+    if (variant == 2) tickNightwatchExtras(dt, combat, playerPos, playerAlive, query);
 
     if (advanceAction(dt, combat, playerPos, playerAlive, query, false)) return;
 
@@ -678,8 +1360,14 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
         return;
     }
 
-    // 二阶段技能优先级：召唤 → 水环（环身 AoE，近战圈外）→ 直线冲刺 → 近战弧。
-    if (phase2_ && d.summonEnabled && summonCooldown_ <= 0.0f && hasDormantSummon(actors)) {
+    // 二阶段技能优先级：召唤 → 水环/火环 → 直线冲刺 → 近战弧。
+    int aliveSummons = 0;
+    for (int sidx : cfg_.summonIndices) {
+        if (sidx >= 0 && sidx < actors.count() && actors.alive(sidx)) ++aliveSummons;
+    }
+    const int summonRoom = std::max(0, d.summonCount - aliveSummons);
+    if (phase2_ && d.summonEnabled && summonRoom > 0 && summonCooldown_ <= 0.0f &&
+        hasDormantSummon(actors)) {
         action_ = Action::SummonWindup;
         actionTime_ = 0.0f;
         clip_ = "Skill_Summon";
@@ -687,24 +1375,28 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
         actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
         return;
     }
-    if (d.chargeEnabled && chargeCooldown_ <= 0.0f) {
+    if (d.chargeEnabled && chargeCooldown_ <= 0.0f &&
+        !(d.chargeStyle == "fire_ring" && fireRingSuppressTimer_ > 0.0f)) {
         if (d.chargeStyle == "ring" || d.chargeStyle == "ring_wave" || d.chargeStyle == "fire_ring") {
-            // G6 环技：玩家在环波/火圈威胁距离内时前摇施放（扩散环可跳可滚，二阶段火环外扩半径更大）。
             const float ringThreatR = (d.chargeStyle == "ring_wave")
                 ? d.ringWaveMaxRadius
                 : (phase2_ ? d.ringWaveMaxRadius : d.ringRadius);
             if (dist > d.attackRange && dist <= ringThreatR) {
                 action_ = Action::ChargeWindup;
                 actionTime_ = 0.0f;
+                chargeDeflected_ = false;
+                chargeDurationOverride_ = 0.0f;
                 actionDir_ = dirTo(pos, playerPos);
                 clip_ = d.chargeClip;
                 clipOnce_ = true;
-                actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+                actors.setPose(idx, pos, std::atan2(actionDir_.x, -actionDir_.y));
                 return;
             }
         } else if (dist > d.attackRange && dist <= d.chargeTriggerDist) {
             action_ = Action::ChargeWindup;
             actionTime_ = 0.0f;
+            chargeDeflected_ = false;
+            chargeDurationOverride_ = 0.0f;
             wallStun_ = false;
             actionDir_ = dirTo(pos, playerPos);
             clip_ = d.chargeClip;
@@ -719,13 +1411,29 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
             return;
         }
     }
+    // 守夜长扇形喷火：冷却就绪且玩家在 6.5m 内、当前无动作时优先喷火。
+    if (variant == 2 && fireBreathTimer_ <= 0.0f && fireBreathSuppressTimer_ <= 0.0f &&
+        dist <= d.fireBreathRange && d.fireBreathRange > 0.0f) {
+        action_ = Action::BreathWindup;
+        actionTime_ = 0.0f;
+        actionHitDone_ = false;
+        actionDir_ = dirTo(pos, playerPos);
+        lockedActionYaw_ = std::atan2(actionDir_.x, -actionDir_.y);
+        clip_ = d.meleeClip;
+        clipOnce_ = true;
+        actors.setPose(idx, pos, lockedActionYaw_);
+        return;
+    }
+
     if (dist <= d.attackRange && attackCooldown_ <= 0.0f) {
         action_ = Action::AttackWindup;
         actionTime_ = 0.0f;
         actionHitDone_ = false;
+        actionDir_ = dirTo(pos, playerPos);
+        lockedActionYaw_ = std::atan2(actionDir_.x, -actionDir_.y);
         clip_ = d.meleeClip;
         clipOnce_ = true;
-        actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+        actors.setPose(idx, pos, lockedActionYaw_);
         return;
     }
 
@@ -750,7 +1458,7 @@ void BossRuntime::tickCaptain(float dt, CombatRuntime& combat, const glm::vec3& 
 }
 
 // ---------------------------------------------------------------------------
-// 守护者（Millstone / Sludge 共用：破 N 个护盾点 → 输出窗口 → 二轮 → Liberate）
+// 守护者（老磨盘 / 泥沼怪 / 灰烬守卫）
 // ---------------------------------------------------------------------------
 
 void BossRuntime::openGuardianWindow(CombatRuntime& combat)
@@ -768,7 +1476,14 @@ void BossRuntime::openGuardianWindow(CombatRuntime& combat)
     clipOnce_ = false;
     moving_ = false;
     action_ = Action::None;
-    ashExtinguishPending_ = false;   // 破盾开窗立即取消待执行黑雾
+    actionTime_ = 0.0f;
+    ashExtinguishPending_ = false;
+    extinguishTargetIndex_ = -1;
+    actionDurationOverride_ = 0.0f;
+    windCoverAccum_ = 0.0f;
+    wallStun_ = false;
+    chargeDurationOverride_ = 0.0f;
+    shieldStallTimer_ = 0.0f;
 }
 
 void BossRuntime::enterGuardianPhase2(CombatRuntime& combat)
@@ -783,14 +1498,130 @@ void BossRuntime::enterGuardianPhase2(CombatRuntime& combat)
     extinguishCooldown_ = cfg_.def.extinguishEnabled ? cfg_.def.extinguishCooldown : 0.0f;
     ashExtinguishPending_ = false;
     extinguishTargetIndex_ = -1;
-    mudPoolTimer_ = cfg_.def.mudSlingCooldown;
     action_ = Action::None;
     combat.setDamageGate(0.0f);
     BossEvent reset;
     reset.type = BossEvent::Type::RootReset;
     events_.push_back(std::move(reset));
-    // 二轮召唤（数量数据外置：磨盘 2 / 泥沼怪 2；未配置 summon 块则不召唤）。
     if (cfg_.def.summonEnabled) activateSummons(combat, cfg_.def.summonCount);
+}
+
+void BossRuntime::tickAshLamps(float dt)
+{
+    // 窗口期/非护盾阶段/狂怒后灯状态与保护期冻结（不推进 litAge/grace、不 decay 灯进度、不推进 hold）。
+    if (enrage_ || !shieldWashing() || pendingWindow_ || windowOpen()) return;
+
+    const LampRulesDef& L = cfg_.def.lampRules;
+    const float graceTime = L.progressGraceSeconds > 0.0f ? L.progressGraceSeconds : 1.5f;
+
+    for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i) {
+        if (rootsBroken_[i]) {
+            lampLitAge_[i] += dt;
+            lampGrace_[i] = std::max(0.0f, lampGrace_[i] - dt);
+            lampExposure_[i] = L.progressNeededSeconds;
+            lampSinceGain_[i] = 0.0f;
+        } else {
+            lampSinceGain_[i] += dt;
+            if (lampExposure_[i] > 0.0f && lampSinceGain_[i] > graceTime) {
+                lampExposure_[i] = std::max(0.0f,
+                                            lampExposure_[i] - L.progressDecayPerSecond * dt);
+            }
+        }
+    }
+
+    if (!phase2_) {
+        holdTime_ = 0.0f;
+        // 一阶段：有灯亮时才倒计时；8s 到选一盏亮龄 >=4s 且过 6s 保护期的灯吸灯 1.2s。
+        if (litShieldCount() > 0) {
+            ashPhase1Timer_ -= dt;
+            if (ashPhase1Timer_ <= 0.0f) {
+                int target = -1;
+                for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i) {
+                    if (rootsBroken_[i] && lampLitAge_[i] >= 4.0f && lampGrace_[i] <= 0.0f) {
+                        target = i;
+                        break;
+                    }
+                }
+                if (target >= 0) {
+                    if (action_ == Action::None) startExtinguishWindup(target, 1.2f);
+                } else {
+                    ashPhase1Timer_ = 1.0f;   // 全在保护期：延后 1s 再试
+                }
+            }
+        }
+        return;
+    }
+
+    // 二阶段：维持 >=3 盏累计守满 10s 破盾。
+    const int litCount = litShieldCount();
+    if (litCount >= L.phase2RequiredLit) {
+        holdTime_ += dt;
+    } else {
+        holdTime_ = std::max(0.0f, holdTime_ - L.phase2HoldDecayPerSecond * dt);
+    }
+    if (holdTime_ + 1.0e-5f >= L.phase2HoldSeconds) {
+        pendingWindow_ = true;
+        holdTime_ = 0.0f;
+        if (action_ == Action::ExtinguishWindup) {
+            action_ = Action::None;
+            actionTime_ = 0.0f;
+            extinguishTargetIndex_ = -1;
+            ashExtinguishPending_ = false;
+            windCoverAccum_ = 0.0f;
+        }
+        return;
+    }
+
+    // 二阶段吸取循环：无吸取进行时按 4.5s 周期、固定轮换顺序选非保护期亮灯。
+    if (litCount > 0 && action_ != Action::ExtinguishWindup) {
+        ashCycleTimer_ -= dt;
+        if (ashCycleTimer_ <= 0.0f) {
+            int target = -1;
+            for (int k = 0; k < shieldCount_; ++k) {
+                const int idx = (nextLampRotate_ + k) % shieldCount_;
+                if (rootsBroken_[idx] && lampGrace_[idx] <= 0.0f) {
+                    target = idx;
+                    break;
+                }
+            }
+            if (target >= 0) {
+                if (action_ == Action::None) {
+                    nextLampRotate_ = (target + 1) % std::max(1, shieldCount_);
+                    startExtinguishWindup(target, L.extinguishWindupSeconds);
+                }
+            } else {
+                ashCycleTimer_ = 0.5f;   // 亮灯都在 6s 保护期：0.5s 后重试
+            }
+        }
+    }
+}
+
+void BossRuntime::enterShieldStallEnrage(CombatRuntime& combat)
+{
+    enrage_ = true;
+    combat.setDamageGate(-1.0f);
+    phase_ = BossPhase::Phase2;
+    pendingWindow_ = false;
+    windowTime_ = 0.0f;
+    action_ = Action::None;
+    actionTime_ = 0.0f;
+    wallStun_ = false;
+    extinguishTargetIndex_ = -1;
+    ashExtinguishPending_ = false;
+    windCoverAccum_ = 0.0f;
+    pendingRings_ = 0;
+    boltShotsRemaining_ = 0;
+    chargeDurationOverride_ = 0.0f;
+    actionDurationOverride_ = 0.0f;
+    shieldStallTimer_ = 0.0f;
+
+    emit(BossEvent::Type::Toast, "toast.boss_shield_enrage");
+    emit(BossEvent::Type::ArmorOff, cfg_.actorId);
+    BossEvent rb;
+    rb.type = BossEvent::Type::RingBurst;
+    rb.pos = lastKnownPos_;
+    rb.value = 4.5f;
+    events_.push_back(std::move(rb));
 }
 
 void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3& playerPos,
@@ -802,32 +1633,46 @@ void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3&
     const ActorSpawn& sp = actors.spawn(idx);
     const glm::vec3 pos = sp.pos;
     const float dist = horizDist(pos, playerPos);
+    const bool isAsh = (d.templateType == "ashguard");
 
     attackCooldown_ = std::max(0.0f, attackCooldown_ - dt);
     chargeCooldown_ = std::max(0.0f, chargeCooldown_ - dt);
     slamCooldown_ = std::max(0.0f, slamCooldown_ - dt);
     extinguishCooldown_ = std::max(0.0f, extinguishCooldown_ - dt);
+    waterToastCooldown_ = std::max(0.0f, waterToastCooldown_ - dt);
 
-    // 护盾点 exposure 未命中衰减（rootExposureDecay / s）。
-    rootEventHold_ = std::max(0.0f, rootEventHold_ - dt);
-    if (rootEventHold_ <= 0.0f && rootExposure_ > 0.0f) {
-        rootExposure_ = std::max(0.0f, rootExposure_ - d.rootExposureDecay * dt);
-    }
-    if (((cfg_.def.templateType == "ashguard" || cfg_.def.templateType == "sludge")) && rootEventHold_ <= 0.0f) {
-        for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i) {
-            if (!rootsBroken_[i] && lampExposure_[i] > 0.0f)
-                lampExposure_[i] = std::max(0.0f, lampExposure_[i] - d.rootExposureDecay * dt);
+    if (isAsh) {
+        tickAshLamps(dt);
+    } else {
+        // 护盾点停止命中后的宽限（默认 0.4s）内不衰减，宽限过后才按 rootExposureDecay 衰减。
+        const float grace = d.exposureGraceSeconds > 0.0f ? d.exposureGraceSeconds : 0.4f;
+        rootEventHold_ = std::max(0.0f, rootEventHold_ - dt);
+        if (rootEventHold_ <= 0.0f && rootExposure_ > 0.0f) {
+            rootExposure_ = std::max(0.0f, rootExposure_ - d.rootExposureDecay * dt);
         }
-        if (rootIndex_ < shieldCount_) rootExposure_ = lampExposure_[rootIndex_];
+        if (d.templateType == "sludge") {
+            for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i) {
+                if (rootsBroken_[i]) continue;
+                lampSinceGain_[i] += dt;
+                if (lampExposure_[i] > 0.0f && lampSinceGain_[i] > grace) {
+                    lampExposure_[i] = std::max(0.0f, lampExposure_[i] - d.rootExposureDecay * dt);
+                }
+            }
+            if (rootIndex_ < shieldCount_) rootExposure_ = lampExposure_[rootIndex_];
+        }
     }
-    // 护盾点未全破（非 enrage）：无敌（伤害门 0）。
+
+    // 护盾未破（非 enrage）：伤害门 0。
     if (!enrage_) combat.setDamageGate(0.0f);
 
-    // G6 泥沼怪：一阶段起持续泼洒淤泥在地面留下减速淤泥池（二阶段池更大，尺寸随 phase2_ 切换）。
-    if ((cfg_.def.templateType == "sludge") && playerAlive && !enrage_ && !pendingWindow_ && !windowOpen()) {
+    // 泥沼怪泼泥预警化：在触发时刻锁定 playerPos 为落点，armDelay=0.9s 内不减速不掉血。
+    if (d.templateType == "sludge" && playerAlive && !enrage_ && !pendingWindow_ && !windowOpen()) {
         mudPoolTimer_ -= dt;
         if (mudPoolTimer_ <= 0.0f) {
-            mudPoolTimer_ = d.mudSlingCooldown;
+            const float cd = phase2_
+                ? (d.mudSlingCooldownPhase2 > 0.0f ? d.mudSlingCooldownPhase2 : d.mudSlingCooldown)
+                : d.mudSlingCooldown;
+            mudPoolTimer_ = cd > 0.0f ? cd : 3.4f;
             const float r = phase2_ ? d.zoneRadiusPhase2 : d.zoneRadius;
             BossEvent mz;
             mz.type = BossEvent::Type::SurfaceZoneSpawn;
@@ -836,11 +1681,22 @@ void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3&
             mz.value = r;
             mz.duration = d.zoneDuration;
             mz.speedMul = d.zoneSlowMul;
+            mz.damagePerSecond = 0.0f;
+            mz.armDelay = d.zoneArmDelay;
             events_.push_back(std::move(mz));
         }
     }
 
-    // 全破 → 打开输出窗口。
+    // 破盾受阻 40s 狂怒兜底：有真实护盾进度增长时由 onShieldProgress / 点灯接口清零。
+    if (shieldWashing() && !enrage_ && !windowOpen() && !pendingWindow_ && playerAlive) {
+        shieldStallTimer_ += dt;
+        const float timeout = d.shieldStallTimeout > 0.0f ? d.shieldStallTimeout : 40.0f;
+        if (shieldStallTimer_ >= timeout) enterShieldStallEnrage(combat);
+    } else if (!shieldWashing() || windowOpen()) {
+        shieldStallTimer_ = 0.0f;
+    }
+
+    // 全破 / 灯目标达成 → 打开输出窗口。
     if (pendingWindow_) openGuardianWindow(combat);
     if (windowOpen()) return;
 
@@ -853,78 +1709,64 @@ void BossRuntime::tickGuardian(float dt, CombatRuntime& combat, const glm::vec3&
         return;
     }
 
-    // G6 灰烬守卫：一阶段低频周期黑雾灭灯（冷却 5.5s，任意已亮灯可灭、玩家可任意序重燃）。
-    if (!phase2_ && d.extinguishEnabled && !enrage_ && extinguishCooldown_ <= 0.0f &&
-        !pendingWindow_ && !windowOpen() && litShieldCount() > 0) {
-        extinguishTargetIndex_ = -1;
-        action_ = Action::ExtinguishWindup;
-        actionTime_ = 0.0f;
-        clip_ = d.extinguishClip;
-        clipOnce_ = true;
-        actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
-        return;
-    }
-    // G6 灰烬守卫二阶段「点 1 灭 1」：倒计时结束仍未凑满 4 盏同亮，则熄灭另一盏已亮灯（点 1 灭 1）；
-    // 若倒计时内 4 盏同亮，上面 openGuardianWindow 已破盾并清掉 ashExtinguishPending_。
-    if (phase2_ && ashExtinguishPending_ && !enrage_ && !pendingWindow_) {
-        ashExtinguishTimer_ -= dt;
-        if (ashExtinguishTimer_ <= 0.0f) {
-            ashExtinguishPending_ = false;
-            int otherLit = -1;
-            for (int i = 0; i < shieldCount_ && i < kMaxShieldPoints; ++i)
-                if (i != lastLitLampIndex_ && rootsBroken_[i]) otherLit = i;
-            if (otherLit >= 0) {
-                extinguishTargetIndex_ = otherLit;
-                action_ = Action::ExtinguishWindup;
-                actionTime_ = 0.0f;
-                clip_ = d.extinguishClip;
-                clipOnce_ = true;
-                actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
-                return;
-            }
-        }
-    }
-    // 老磨盘拍地冲击波（一、二轮都有；二轮频率/冲撞更快）。
-    if ((phase2_ || (cfg_.def.templateType == "millstone")) && d.slamEnabled && !d.rollAoE &&
+    // 老磨盘拍地冲击波（一、二轮都有）。
+    if ((phase2_ || d.templateType == "millstone") && d.slamEnabled && !d.rollAoE &&
         slamCooldown_ <= 0.0f && dist <= d.slamRadius) {
         action_ = Action::SlamWindup;
         actionTime_ = 0.0f;
+        lockedActionYaw_ = yawToward(pos, playerPos, sp.yaw);
         clip_ = "Attack_Slam";
         clipOnce_ = true;
-        actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+        actors.setPose(idx, pos, lockedActionYaw_);
         return;
     }
-    // 位移（Roll 冲撞 / Leap 跃砸）：泥沼怪跃砸按设计为二轮加入；老磨盘滚动冲撞是一阶段主要攻击
-    // （二轮仅加快冲撞速度，见 rollSpeedPhase2）。泥沼怪落点自带更大淤泥池。
-    if (d.chargeEnabled && (phase2_ || cfg_.def.templateType == "millstone") &&
+    // 位移（老磨盘 Roll 滚动冲撞 / 泥沼怪二阶段 Leap 跃砸）。狂怒后仍可冲撞/近战。
+    if (d.chargeEnabled && (phase2_ || d.templateType == "millstone") &&
         chargeCooldown_ <= 0.0f && dist > d.attackRange && dist <= d.chargeTriggerDist) {
         action_ = Action::ChargeWindup;
         actionTime_ = 0.0f;
         wallStun_ = false;
+        chargeDeflected_ = false;
+        chargeDurationOverride_ = 0.0f;
         actionDir_ = dirTo(pos, playerPos);
         clip_ = d.rollClip;
         clipOnce_ = true;
         actors.setPose(idx, pos, std::atan2(actionDir_.x, -actionDir_.y));
+
+        const float spd = activeChargeSpeed(d, true);
         BossEvent tele;
         tele.type = BossEvent::Type::ChargeTelegraph;
         tele.pos = pos;
         tele.dir = actionDir_;
-        tele.value = d.rollSpeed * d.rollDuration;
+        tele.value = spd * d.rollDuration;
+        if (d.rollAoE) {
+            leapStartPos_ = pos;
+            const float maxRange = spd * d.rollDuration;
+            glm::vec3 land = pos + actionDir_ * std::min(dist, maxRange);
+            land.z = pos.z;
+            if (query.ground) {
+                float gz = land.z;
+                if (query.ground(land.x, land.y, gz)) land.z = gz;
+            }
+            leapLandingPos_ = land;
+            tele.value = horizDist(pos, land);
+        }
         events_.push_back(std::move(tele));
         return;
     }
-    // 近战弧
+    // 近战弧（锁定朝向）
     if (dist <= d.attackRange && attackCooldown_ <= 0.0f) {
         action_ = Action::AttackWindup;
         actionTime_ = 0.0f;
         actionHitDone_ = false;
+        actionDir_ = dirTo(pos, playerPos);
+        lockedActionYaw_ = std::atan2(actionDir_.x, -actionDir_.y);
         clip_ = d.meleeClip;
         clipOnce_ = true;
-        actors.setPose(idx, pos, yawToward(pos, playerPos, sp.yaw));
+        actors.setPose(idx, pos, lockedActionYaw_);
         return;
     }
 
-    // 缓慢逼近（B2：带滑动 / 绕行；B4：不进入无地面区域）
     const float speedMul = std::max(0.0f, actors.speedMultiplier(idx));
     const float speed = d.moveSpeed * speedMul;
     if (dist > d.attackRange * 0.85f && speed > 0.0f) {
@@ -951,38 +1793,23 @@ void BossRuntime::tickGuardianWindow(float dt, CombatRuntime& combat, const glm:
     moving_ = false;
     clip_ = "Idle_loop";
     clipOnce_ = false;
+    (void)combat;
+    (void)playerPos;
+    (void)playerAlive;
     windowTime_ = std::max(0.0f, windowTime_ - dt);
-    // B7：窗口期保留低频反击（每 4s 一次小范围砸地，给免费输出期一点压力）。
-    if (windowTime_ > 0.0f) {
-        windowAttackTimer_ += dt;
-        if (windowAttackTimer_ >= 4.0f) {
-            windowAttackTimer_ = 0.0f;
-            const int idx = cfg_.actorIndex;
-            if (playerAlive && idx >= 0 && idx < combat.actors().count() && combat.actors().alive(idx)) {
-                const glm::vec3 bp = combat.actors().spawn(idx).pos;
-                if (horizDist(bp, playerPos) <= cfg_.def.slamRadius) {
-                    combat.tryEnemyHitPlayer(cfg_.def.slamDamageHalf, dirTo(bp, playerPos), 0.0f);
-                }
-                BossEvent ev;
-                ev.type = BossEvent::Type::RingBurst;
-                ev.pos = bp;
-                ev.value = cfg_.def.slamRadius;
-                events_.push_back(std::move(ev));
-            }
-        }
-        return;
-    }
+    // P0-06 / §8.1：输出窗口内不反击，纯粹是玩家的输出奖励窗口。
+    if (windowTime_ > 0.0f) return;
+
     if (phase_ == BossPhase::Window) {
         enterGuardianPhase2(combat);
     } else {
-        // 二轮窗口也结束仍未击败：狂怒，移除伤害门（可正常击杀）。
-        // 保留已破护盾点（rootsBroken_）：否则模型壳/根须与发光点会重新出现却已无法再破。
         enrage_ = true;
         combat.setDamageGate(-1.0f);
         phase_ = BossPhase::Phase2;
         rootIndex_ = 0;
         rootExposure_ = 0.0f;
         rootEventHold_ = 0.0f;
+        shieldStallTimer_ = 0.0f;
     }
 }
 

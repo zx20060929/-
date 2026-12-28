@@ -104,6 +104,8 @@
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
+      <!-- 体验优化：自检函数栈帧与大规模临时对象需要更大的默认栈（1MB -> 16MB），避免栈探测崩溃 -->
+      <StackReserveSize>16777216</StackReserveSize>
       <AdditionalLibraryDirectories>$(ProjectDir)third_party\glfw\lib-vc2022;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>glfw3dll.lib;opengl32.lib;imm32.lib;winmm.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
@@ -204,6 +206,15 @@
     <ClCompile Include="third_party\imgui\imgui_widgets.cpp" />
     <ClCompile Include="third_party\imgui\backends\imgui_impl_glfw.cpp" />
     <ClCompile Include="third_party\imgui\backends\imgui_impl_opengl3.cpp" />
+    <ClCompile Include="src\game\field_magic.cpp" />
+    <ClCompile Include="src\game\broom.cpp" />
+    <ClCompile Include="src\game\telekinesis.cpp" />
+    <ClCompile Include="src\game\settings.cpp" />
+    <ClCompile Include="src\game\handbook.cpp" />
+    <ClCompile Include="src\game\narrative_data.cpp" />
+    <ClCompile Include="src\game\enemy_projectile.cpp" />
+    <ClCompile Include="src\game\session_experience.cpp" />
+    <ClCompile Include="src\game\selftest_experience.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\game\environment.h" />

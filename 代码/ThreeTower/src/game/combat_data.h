@@ -36,6 +36,40 @@ struct EnemyAiDef {
     float leashRadius = 12.0f;      // 离出生点超过此水平距离则脱战回巡逻
     float attackArcDeg = 120.0f;    // B1：近战扇形角度（度）；命中帧按距离 + 扇形判定
     bool flying = false;            // B4：飞行单位（Shade）允许在无地面区域悬空移动
+    // §7.2 骑士举盾冲锋
+    float bashRangeMin = 4.5f, bashRangeMax = 9.5f, bashWindup = 1.0f, bashSpeed = 9.0f,
+          bashDuration = 0.65f, bashCooldown = 6.5f, bashWidth = 1.4f;
+    float wallStunSeconds = 1.2f, bashInterruptStun = 1.0f;
+    // §7.2 风蚀影扑袭
+    float pounceRangeMin = 3.2f, pounceRangeMax = 7.0f, pounceWindup = 0.6f,
+          pounceFlight = 0.38f, pounceDistance = 4.2f, pounceArcHeight = 1.2f,
+          pounceRadius = 1.3f, pounceCooldown = 3.2f, pounceRecover = 0.65f;
+    int pounceDamageHalf = 1;
+    // §7.2 水蚀影三连水泡
+    float spitIdealRange = 8.5f, spitRetreatRange = 4.5f, spitWindup = 0.65f,
+          spitInterval = 0.25f, spitCooldown = 3.4f, spitSpeed = 10.0f,
+          spitRadius = 0.28f, spitLife = 1.8f, spitSlowMul = 0.8f, spitSlowDuration = 2.0f;
+    int spitCount = 3, spitDamageHalf = 1;
+    // §7.2 火蚀影膨胀自爆
+    float bomberTriggerRange = 3.5f, bomberFuse = 0.95f, bomberRadius = 3.0f,
+          bomberEnemyDamage = 2.0f, bomberDouseStun = 1.5f, bomberRetryCooldown = 4.0f;
+    int bomberDamageHalf = 2;
+};
+
+struct LampRulesDef {
+    float progressNeededSeconds = 0.6f;
+    float basicFireProgressSeconds = 0.15f;
+    float progressDecayPerSecond = 0.05f;
+    float progressGraceSeconds = 1.5f;
+    int phase1LitGoal = 2;
+    float phase1ExtinguishCooldown = 8.0f;
+    int phase2RequiredLit = 3;
+    float phase2HoldSeconds = 10.0f;
+    float phase2HoldDecayPerSecond = 0.5f;
+    float phase2ExtinguishInterval = 4.5f;
+    float extinguishWindupSeconds = 1.4f;
+    float newLitGraceSeconds = 6.0f;
+    float windInterruptMinFieldSeconds = 0.2f;
 };
 
 struct EnemyShieldDef {
@@ -131,6 +165,27 @@ struct BossDef {
     float ashCounterDelay = 1.25f;        // 灰烬守卫二阶段点 1 灭 1 黑雾准备延迟秒（抢 4 盏同亮窗口）
     float mudSlingCooldown = 3.4f;        // 泥沼怪一阶段淤泥甩击落泥池间隔秒
     float rollSpeedPhase2 = 9.5f;         // 老磨盘二轮滚动冲撞速度 m/s
+    // §8 体验优化重构参数
+    float shieldStallTimeout = 40.0f;     // 破盾受阻狂怒秒数（连续无护盾进展触发 enrage）
+    float exposureGraceSeconds = 0.4f;    // 护盾点停止命中后的宽限秒数（宽限内不衰减）
+    bool hasLampRules = false;
+    LampRulesDef lampRules;               // 灰烬守卫点灯—守灯规则
+    // 信使长 / 老磨盘风场吹偏与撞墙
+    float chargeDeflectDeg = 35.0f;       // 风场覆盖冲刺前摇偏转角度（老磨盘内部用 45）
+    float wallStunSeconds = 1.2f;         // 队长冲刺撞墙眩晕（1.2s）
+    float phase2SpinRadius = 3.2f;        // 信使长二阶段冲刺收尾旋斩半径
+    float phase2SpinDelay = 0.5f;         // 收尾红圈预警时长
+    // 守夜长扇形喷火与落火点名
+    float fireBreathRange = 6.5f, fireBreathArcDeg = 45.0f, fireBreathWindup = 0.9f,
+          fireBreathDuration = 0.3f, fireBreathCooldown = 5.0f;
+    float meteorInterval = 7.0f, meteorArmDelay = 1.2f, meteorRadius = 2.2f, meteorGap = 0.35f,
+          meteorZoneDuration = 8.0f;
+    int meteorCount = 3;
+    // 治水官远距三连水弹
+    float tripleBoltCooldown = 7.0f, tripleBoltSpeed = 11.0f, tripleBoltInterval = 0.25f;
+    int tripleBoltCount = 3;
+    float mudSlingCooldownPhase2 = 2.8f;  // 泥沼怪二阶段泼泥间隔
+    float zoneArmDelay = 0.9f;            // 泼泥地面预警圈 armDelay
 };
 
 struct EnemyDef {
@@ -156,6 +211,12 @@ struct PlayerDef {
     float hurtInvulnerable = 1.0f;
     float knockbackSpeed = 6.0f;
     float knockbackDuration = 0.2f;
+    // §6.1 左 Ctrl 闪避
+    float dodgeDistance = 4.5f;
+    float dodgeDuration = 0.35f;
+    float dodgeInvuln = 0.30f;
+    float dodgeCooldown = 0.65f;
+    float dodgeSpeedMulMove = 0.75f;
 };
 
 // Transactional loader for enemies.json / player.json / targets.json.

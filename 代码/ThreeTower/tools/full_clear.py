@@ -315,7 +315,12 @@ class FullClearRunner:
                     continue
                 pt = points[idx]
                 pid = pt["target_id"]
-                o = self.heal_at_arena()
+                # P0-09：不再每点一盏灯都传送回检查点回血；仅血量告急（<=3 心）才回检查点。
+                if o["player"]["hp_half"] <= 6:
+                    o = self.heal_at_arena()
+                else:
+                    self.c.step(frames=1)
+                    o = self.c.observe()
                 if o["mode"] != "playing":
                     continue
                 if tag == "S3":

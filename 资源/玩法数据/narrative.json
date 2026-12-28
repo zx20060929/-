@@ -1,0 +1,200 @@
+{
+  "opening": {
+    "shots": [
+      {
+        "id": "opening_mist_towers",
+        "duration": 6.5,
+        "anchorKey": "plaza",
+        "offsetPos": [
+          0.0,
+          -55.0,
+          18.0
+        ],
+        "offsetLook": [
+          0.0,
+          0.0,
+          2.0
+        ],
+        "moveIn": 10.0,
+        "subtitles": [
+          "黄昏，旅行魔法师莱娅走进麦溪村，只想借宿一晚。",
+          "风车停了，水渠不响，山顶也没有火光。"
+        ]
+      },
+      {
+        "id": "opening_half_flatbread",
+        "duration": 7.0,
+        "anchorKey": "miya",
+        "offsetPos": [
+          -2.2,
+          -2.6,
+          1.5
+        ],
+        "offsetLook": [
+          0.4,
+          0.3,
+          0.9
+        ],
+        "moveIn": 0.0,
+        "subtitles": [
+          "有个叫米娅的孩子，把最后一点面粉和成薄饼。",
+          "她把饼掰成两半，把大的一半留给了我。"
+        ]
+      },
+      {
+        "id": "opening_orb_understanding",
+        "duration": 7.5,
+        "anchorKey": "chief",
+        "offsetPos": [
+          1.8,
+          -2.8,
+          1.6
+        ],
+        "offsetLook": [
+          0.0,
+          0.0,
+          1.2
+        ],
+        "moveIn": -1.5,
+        "subtitles": [
+          "村长奥顿说：先去三座堡垒取回宝珠。老话讲——宝珠不给力量，只给理解。",
+          "莱娅：我去看看。"
+        ]
+      }
+    ]
+  },
+  "ending": {
+    "shots": [
+      {
+        "id": "ending_valley_lights",
+        "duration": 9.0,
+        "anchorKey": "plaza",
+        "offsetPos": [
+          -28.0,
+          -32.0,
+          22.0
+        ],
+        "offsetLook": [
+          0.0,
+          0.0,
+          2.0
+        ],
+        "moveIn": 6.0,
+        "subtitles": [
+          "三道封印尽解，三塔的光重新照进麦溪村的山谷。",
+          "灰紫的残雾散开了，晚归的人看得见每一扇亮着的窗。"
+        ]
+      },
+      {
+        "id": "ending_windmill_turns",
+        "duration": 9.0,
+        "anchorKey": "windmill",
+        "offsetPos": [
+          6.0,
+          -14.0,
+          6.0
+        ],
+        "offsetLook": [
+          0.0,
+          0.0,
+          7.0
+        ],
+        "moveIn": 2.0,
+        "subtitles": [
+          "第一道真相：蚀影是黯蚀造的，守护者却是山谷的朋友。",
+          "风车的叶片重新转动，新磨的面粉香飘出了磨坊。"
+        ]
+      },
+      {
+        "id": "ending_clear_water_fields",
+        "duration": 9.0,
+        "anchorKey": "watermill",
+        "offsetPos": [
+          8.0,
+          -12.0,
+          5.0
+        ],
+        "offsetLook": [
+          0.0,
+          0.0,
+          3.0
+        ],
+        "moveIn": 2.0,
+        "subtitles": [
+          "三道试炼考的从来不是魔法，而是信使、治水与守夜人的日常。",
+          "清水顺着旧渠流进梯田，水车吱呀着唱起熟悉的调子。"
+        ]
+      },
+      {
+        "id": "ending_beacon_mountain",
+        "duration": 9.0,
+        "anchorKey": "beacon",
+        "offsetPos": [
+          0.0,
+          -16.0,
+          4.0
+        ],
+        "offsetLook": [
+          0.0,
+          0.0,
+          14.0
+        ],
+        "moveIn": 3.0,
+        "subtitles": [
+          "魔法最好的用处，是让平常的日子少一点难。",
+          "烽火映红了山坡，山下的灯火一盏一盏跟着亮了起来。"
+        ]
+      },
+      {
+        "id": "ending_fire_and_bread",
+        "duration": 10.0,
+        "anchorKey": "plaza",
+        "offsetPos": [
+          2.2,
+          -3.2,
+          1.4
+        ],
+        "offsetLook": [
+          0.0,
+          0.0,
+          1.1
+        ],
+        "moveIn": 0.0,
+        "subtitles": [
+          "她把围巾系好。这一次，没人再只吃硬饼。",
+          "面包的香气混着炉火声，麦溪村今晚不用早点熄灯。"
+        ]
+      },
+      {
+        "id": "ending_far_dark_smoke",
+        "duration": 10.0,
+        "anchorKey": "plaza_far",
+        "offsetPos": [
+          0.0,
+          -60.0,
+          45.0
+        ],
+        "offsetLook": [
+          0.0,
+          120.0,
+          30.0
+        ],
+        "moveIn": -8.0,
+        "subtitles": [
+          "远山的黑烟还在。蚀王没有消失，只是睡得比从前浅了。",
+          "可山谷里的灯还亮着。她把围巾系紧，知道路还在前方。"
+        ]
+      }
+    ]
+  },
+  "spellbookTitles": [
+    "信使的铃",
+    "恰好的刻度",
+    "怕黑的灯"
+  ],
+  "endingPostDialogue": [
+    "米娅：这是用磨坊旧帆布缝的围巾……别在山里冻着。",
+    "莱娅：我还会回来吃面包。",
+    "奥顿：麦溪村的炉火给你留着，常回来坐坐。"
+  ]
+}

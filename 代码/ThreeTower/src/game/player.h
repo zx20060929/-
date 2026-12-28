@@ -18,7 +18,8 @@ struct PlayerInput {
     glm::vec2 move{0.0f, 0.0f};   // desired world-XY direction; normalized by the controller
     glm::vec2 externalDisplacement{0.0f, 0.0f}; // extra movement resolved with this step's collision
     bool jump = false;            // pressed-edge this step (buffered internally)
-    float speedOverride = 0.0f;   // >0: overrides moveSpeed this step (roll / special movement)
+    float speedOverride = 0.0f;   // >0: overrides moveSpeed this step (special movement)
+    float gravityMultiplier = 1.0f; // §6.1 空中闪避前 0.25s 重力倍率降为 0.25
 };
 
 struct PlayerConfig {

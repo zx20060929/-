@@ -23,26 +23,26 @@
 ## 当前状态
 
 - **模型与渲染侧（队友 A）：已完成并冻结**。`export/` 共 30 个 glb（外部 9 个：地形 / 草地 / 河流 / 三座建筑 / 三座堡垒；室内场景 6 个；敌人静态 8 个；敌人蒙皮 7 个共 44 clip）+ 主角 Nexo。引擎已加载全部外部资产、Nexo、7 个敌人动画，`--selftest` 23 张截图全部 PASS。
-- **玩法侧（队友 B）：G0–G10 上全部落地（键位/数值还原、通用元素反应与环境、网格火蔓延、三条建筑谜题去 E 自动化、堡垒试炼与双水位、三队长/三守护者全量机制、独立卡通道具包与村庄三终态、宝箱心碎片收集、Q 锁定与手柄、三层提示与 HUD、昼夜/晴雨雾天气、污染色阶与热扭曲后处理、F1–F6/F12 调试工具、`--shot`、`--puzzle-check`），待人工完整走图与实机长时试玩**。当前 `--game-selftest` 为 **292 项**实际执行断言（`--selftest` 23 图 / 109 项）。里程碑与验收见 [`docs/全量玩法实施计划.md`](docs/全量玩法实施计划.md)，状态以 [`docs/项目现状.md`](docs/项目现状.md) 与 [`docs/CHANGELOG.md`](docs/CHANGELOG.md) 为准。
+- **玩法侧（队友 B）：G0–G10 与 72h 游玩体验优化已落地**（P0 止血、右键蓄力脱手元素场与双融合、左 Ctrl 闪避、四原型怪与弹体对消/进攻令牌、三队长/三守护者重构与守灯规则、外景骑帚飞行、牵星线、开场 3 镜头/终章 6 镜头与尾声、J/M 旅行手记与地图、设置持久化、四总线音频与 7 首配乐、`--no-debug`、掉落资产 `akari_game.glb / miya.glb / Experience/` 等；正式 `--game` 默认关闭调试热键）。**当前 `--game-selftest` 444 项 PASS / 0 failure(s)，`--selftest` 23 张 / 109 项 PASS**。待人工全程走图、严格零作弊 `strict_clear.py` 与真实窗口 SendInput 三轮验收。状态以 [`docs/项目现状.md`](docs/项目现状.md) 与 [`docs/CHANGELOG.md`](docs/CHANGELOG.md) 为准。
 - **渲染自检**：`--selftest` 输出 23 张截图、109 项 PASS；包含后处理目标失败回退 / 重试与多实例动画数据共享回归。
 - **Agent 自动化全流程测试**：`python 代码/ThreeTower/tools/full_clear.py --out <dir>` 自动完成 标题 → 新游戏 → 风/水/火三线 → 终章 → 摘要 → 返回标题（真实输入/相机/渲染；仅用显式 `debug.teleport` 赶路与站位），输出 `report.json` 与阶段截图；协议与用法见 [`docs/Agent自动化测试说明.md`](docs/Agent自动化测试说明.md)。
 
 ## 快速开始
 
-- **构建并运行查看器**：VS 打开 `代码/ThreeTower/ThreeTower.slnx`（平台 x64，工具集 v145），F5。注意 `x64/` 被 `.gitignore` 忽略，clone 后仓库内没有 exe，必须先构建。
-- **自检**：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`（109 项 PASS、结尾 `0 failure(s)`，输出 23 张截图）。
-- **游戏模式**：`ThreeTower.exe --game`（可选 `--new` / `--save <path>` / `--spawn x y`）；`ThreeTower.exe --game-selftest` 为无窗口玩法自检（292 项实际执行断言）；`--playtrace` 同入口并输出 `[metrics]` 可玩性指标行；`--agent --port <port>` 启动隐藏窗口 Agent 测试协议，配合 `代码/ThreeTower/tools/full_clear.py` 自动全流程通关。
+- **构建并运行游戏**：VS 打开 `代码/ThreeTower/ThreeTower.slnx`（平台 x64，工具集 v145）构建 Release|x64；直接运行 `ThreeTower.exe`（默认进入游戏标题页）或 `ThreeTower.exe --viewer` 进入旧查看器。`x64/` 被 `.gitignore` 忽略，clone 后仓库内没有 exe，必须先构建。
+- **自检**：`cd 代码\ThreeTower\x64\Release` 后运行 `ThreeTower.exe --selftest selftest_shots`（23 张截图 / 109 项 PASS / `0 failure(s)`）；`ThreeTower.exe --game-selftest`（444 项 PASS / 0 failure(s)，含 `EXP/*` 体验优化断言）；`--puzzle-check all` 5/5 PASS。
+- **游戏模式**：`ThreeTower.exe` 或 `--game`（可选 `--new` / `--save <path>` / `--spawn x y` / `--debug` / `--no-debug` / `--gamepad` / `--fpslog`）；正式模式默认禁用全部作弊热键，`--agent --no-debug` 下任何 debug 请求返回 `DEBUG_DISABLED`。
 - **自动截图 / 谜题检查**：`ThreeTower.exe --shot out.png [--scene <id>] [--pos x,y,z] [--cam x,y,z --cam-target x,y,z] [--frames N]` 渲染完整游戏帧后存图退出；`ThreeTower.exe --puzzle-check <id|all>` 无窗口检查谜题可完成性（支持 `S4_bell_gate / S1_vane / S2_trough / S5_tide_valve / S6_brazier_gate`，退出码 0/1）。
 - **看模型**：`资源/模型/ThreeTowers/previews/` 看总览与各资产预览；单资产用 `deliver/` 下独立 `.blend` 副本。
 - **重建模型**：`资源/模型/ThreeTowers/scripts/`（Blender 5.3，`build_*.py` / `finalize_*.py`）。
 
 
-## 操作与调试热键
+## 操作与调试热键（72h 体验优化最终版）
 
-- **移动 / 动作**：`W A S D` 移动、`空格` 跳跃、`Shift` 翻滚（带无敌帧）、`E` 交互 / 开宝箱、`Esc` 暂停菜单。
-- **魔法**：鼠标左键 基础元素魔法（按住连发受冷却限制）；鼠标右键按住 蓄力 1.2s 后持续喷射强化魔法（松手结束并进 3s 冷却，未满早松取消）；`1 / 2 / 3` 或 滚轮 切换元素；`Tab` 元素轮盘；`Ctrl + 滚轮` 调镜头距离；`Q` 锁定目标（相机跟随 + 施法自动朝向）；`H` 一句话谜题提示。
-- **调试（`--game`，物理键盘）**：`F1` 无敌（HUD「无敌 ON」）、`F2` 全部宝珠、`F3` 传送菜单（点击或数字 1–9，Esc 关闭）、`F4` 碰撞/触发/感知可视化、`F5` 重载数据与着色器、`F6` 截图到 `screenshots/`、`F12` ImGui 调试面板（时刻/天气/无敌/移速/生命实时调整）。
-- **手柄**：左摇杆移动、右摇杆视角、RT 基础 / LT 强化、A 跳、B 翻滚、X 交互、LB 轮盘、R3 锁定、Start 暂停、Y 提示（标准 GLFW gamepad 映射，暂停菜单显示连接状态）。
+- **移动 / 动作**：`W A S D` 相对相机移动、`空格` 跳跃、`左 Shift` 按住冲刺（9.0 m/s，无无敌帧）、`左 Ctrl` 短无敌闪避（4.5m / 0.35s / 无敌 0.30s / CD 0.65s；空中每次离地限 1 次）、`E` 交互 / 开宝箱 / 净化光门 / 骑帚落地、`H` 主动谜题提示、`Esc` 分层关闭弹窗或暂停、`F11` 窗口/全屏、`F6` 截图。
+- **魔法**：`左键` 基础元素魔法（按住按冷却连发，三系共享一个短 CD，切元素不清零）；`右键` 按住蓄力 **1.0s**，松开在准星落点召唤持续 **5s** 的脱手元素场（风龙卷 / 雨云暴雨 / 火风暴），每元素独立 **4s** 冷却；未满早松无 CD；满蓄再握 1.5s 自动释放；蓄力 >0.4s 显示落点范围预览环。炎旋（风+火）与蒸汽爆（水+火）两个融合。`1 / 2 / 3` 直切元素；`Tab` 开关元素轮盘（轮盘内 1/2/3 选，4/Tab/Esc 取消）；**普通滚轮只缩放镜头 3–12m**（不再切元素）。
+- **锁定 / 手记 / 坐骑 / 牵星线**：`Q` 或 `鼠标中键` 循环锁定（相机前方评分；越过末项解锁；鼠标移动不解除）；`J` 旅行手记（旅路/地图/法术与手记/日记 四页签）、`M` 直达地图（只做导航标记，不传送）；外景 `F` 唤出/落地收起骑帚（`Space` 升、`C` 降、`Shift` 加速，骑帚左键可发弹、右键禁用，进门/进 Boss 圈自动收帚）；`G` 牵星线模式（白名单木箱/木桶左键抓放、滚轮推拉 2.5–10m、右键取消、G/Esc 收线；3 处压板奖励生命与补充日记）。
+- **调试（仅 `--debug` 生效；正式 `--game` / 双击 exe 默认全部关闭且不采样手柄）**：`F1` 无敌、`F2` 全部宝珠、`F3` 传送菜单（打开时冻结世界并释放鼠标；Esc 关闭）、`F4` 可视化、`F5` 事务重载、`F12` 调试面板（含调试信息开关）；默认双击 exe 进入游戏标题页，`--viewer` 进入旧查看器，`--gamepad` 才轮询手柄。
 
 ## 文档导航
 

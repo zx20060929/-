@@ -22,11 +22,12 @@
 #include <filesystem>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace game {
 
 struct SaveData {
-    int version = 3;
+    int version = 4;
     std::string currentScene = "outdoor";
     std::string checkpointId;
     int hpHalf = 10;   // 半心单位（10 = 5 心；0.5 心伤害可精确表示）
@@ -42,6 +43,7 @@ struct SaveData {
     std::set<std::string> defeatedCaptains;
     std::set<std::string> flags;
     std::set<std::string> chests; // 已开启宝箱 id（如 chest_1）；集合中存在即视为已开
+    std::vector<std::string> diaryOrder; // v4：日记首次收集顺序（手记排序用；旧档缺失为空自动回退定义顺序）
     // C7：用户设置（随存档持久化；缺省字段兼容旧档）。
     float sensitivity = 1.0f;
     float masterVolume = 0.8f;

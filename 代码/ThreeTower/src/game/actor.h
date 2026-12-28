@@ -110,6 +110,17 @@ public:
     // 变体节点名：hitsMode（Shade）按 spawn.element 返回 def->variantWind/Water/Fire 之一，非 Shade 返回空串。
     const std::string& variantNode(int index) const;
 
+    // ---- 四原型 AI 辅助接口 ----
+    // 直接写入最大硬直时长（不受 staggerImmunity 拒绝），可同时设置硬直免疫；秒数 <=0 时只保证不缩短现有硬直。
+    void applyStunSeconds(int index, float seconds, float immunity = 0.0f);
+    // 自定义水湿减速：刷新湿时长与最小倍率并灭火。
+    void applyWetCustom(int index, float seconds, float slowMul);
+    // 无视 hitsMode 立即死亡并清理状态计时。
+    void forceKill(int index);
+    // 临时禁用接触伤害（如风蚀影扑袭滞空阶段），死亡/重生/休眠会重置为 false。
+    void setContactDamageDisabled(int index, bool disabled);
+    bool contactDamageDisabled(int index) const;
+
 private:
     struct Actor {
         ActorSpawn spawn;
@@ -128,6 +139,7 @@ private:
         float hitAlertTime = 0.0f;   // B3：受击警觉剩余时间（s）
         glm::vec3 knockbackVel{0.0f};
         float knockbackTime = 0.0f;
+        bool contactDamageDisabled = false;
         std::string variantNode;
     };
     std::vector<Actor> actors_;

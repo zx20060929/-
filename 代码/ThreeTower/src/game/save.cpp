@@ -60,7 +60,7 @@ void writeStringArray(std::ostringstream& os, const std::set<std::string>& items
 }
 
 // 当前存档格式版本：写入端输出该版本，读取端把 v1/v2/v3 一律归一为该版本。
-constexpr int kSaveVersion = 3;
+constexpr int kSaveVersion = 4;
 
 // JSON 里的数字统一按 double 解析，旧档可能写成 "version": 2.0，故用容差比较而非 ==。
 bool isNearInt(double value, int expected)
@@ -132,7 +132,7 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
     // 先做有限性与范围判断，再转换整数，避免 1e300 等有限大数转 int 的未定义行为。
     // 接受 1 / 2 / 3 三档：v1 走 hp -> hpHalf 迁移，v2 走新增字段缺省迁移，统一升级为 v3。
     if (!std::isfinite(ver->number) || (!isNearInt(ver->number, 1) && !isNearInt(ver->number, 2) &&
-                                        !isNearInt(ver->number, kSaveVersion))) {
+                                        !isNearInt(ver->number, 3) && !isNearInt(ver->number, kSaveVersion))) {
         error = "unsupported save version: " + std::to_string(ver->number);
         return SaveLoadResult::Invalid;
     }
@@ -256,6 +256,20 @@ SaveLoadResult loadSave(const std::filesystem::path& path, SaveData& out, std::s
             !readStringArray(*progress, "chests", data.chests, error)) {
             return SaveLoadResult::Invalid;
         }
+        // v4：可选 diaryOrder 数组（v1–v3 缺失保持空；非字符串元素报坏档）。
+        if (const json::Value* dob = progress->find("diaryOrder")) {
+            if (!dob->isArray()) {
+                error = "save progress.diaryOrder must be an array";
+                return SaveLoadResult::Invalid;
+            }
+            for (const json::Value& e : dob->array) {
+                if (!e.isString()) {
+                    error = "save progress.diaryOrder entries must be strings";
+                    return SaveLoadResult::Invalid;
+                }
+                data.diaryOrder.push_back(e.string);
+            }
+        }
     }
     out = std::move(data);
     return SaveLoadResult::Ok;
@@ -294,6 +308,7 @@ bool writeSaveAtomic(const std::filesystem::path& path, const SaveData& data, st
     os << "    \"diaries\": "; writeStringArray(os, data.diaries); os << ",\n";
     os << "    \"defeatedCaptains\": "; writeStringArray(os, data.defeatedCaptains); os << ",\n";
     os << "    \"flags\": "; writeStringArray(os, data.flags); os << ",\n";
+    os << "    \"diaryOrder\": "; os << "["; bool firstDo = true; for (const auto& dk : data.diaryOrder) { if (!firstDo) os << ", "; firstDo = false; os << "\"" << escapeJson(dk) << "\""; } os << "],\n";
     os << "    \"chests\": "; writeStringArray(os, data.chests); os << "\n";
     os << "  }\n";
     os << "}\n";

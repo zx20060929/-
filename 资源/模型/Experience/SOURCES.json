@@ -1,0 +1,127 @@
+{
+  "origin": "majo-no-tabitabi assets/manifest.json（全部经 verify_majo_manifest.verify_key 校验为 CC0）",
+  "note": "glTF 标准 Y-up；经引擎 gltfToWorldMatrix C(x,y,z)=(x,-z,y) 转为引擎 Z-up。scale 已烘焙，加载 scale 应为 1。",
+  "recommendedPushCrate": "prop_crate_large.glb",
+  "assets": {
+    "prop_broom": {
+      "file": "prop_broom.glb",
+      "majoKey": "prop_broom",
+      "majoPath": "models/props/prop_broom.glb",
+      "license": "CC0",
+      "author": "Kay Lousberg (KayKit)",
+      "source": "KayKit Mystery Monthly Series 5 — https://kaylousberg.itch.io/",
+      "bakedScale": 0.60388,
+      "modifications": "manifest scale=0.60388 乘入 POSITION 与节点 translation（NORMAL 方向不变）；未改几何拓扑与材质",
+      "sha256": "7099b65801d5d222feefd444278465094acba3426340533be1e62bdc3a45e99d",
+      "boundsGltfYUp": {
+        "min": [
+          -0.1566,
+          -0.0,
+          -0.1472
+        ],
+        "max": [
+          0.1566,
+          1.5,
+          0.1472
+        ],
+        "dims": [
+          0.3133,
+          1.5,
+          0.2944
+        ],
+        "tris": 640
+      },
+      "role": "骑帚载具模型（扫帚，原长轴沿 glTF +Y）"
+    },
+    "prop_crate_medium": {
+      "file": "prop_crate_medium.glb",
+      "majoKey": "prop_crate_medium",
+      "majoPath": "models/props/prop_crate_medium.glb",
+      "license": "CC0",
+      "author": "Kay Lousberg (KayKit)",
+      "source": "KayKit Resource Bits — https://kaylousberg.itch.io/resource-bits",
+      "bakedScale": 0.40965,
+      "modifications": "manifest scale=0.40965 乘入 POSITION 与节点 translation（NORMAL 方向不变）；未改几何拓扑与材质",
+      "sha256": "53dfb00c79be8f3069a203f93493b45ce7a9a4c2785da4d3de66ead56b13c3d2",
+      "boundsGltfYUp": {
+        "min": [
+          -0.35,
+          0.0,
+          -0.1865
+        ],
+        "max": [
+          0.35,
+          0.1843,
+          0.1865
+        ],
+        "dims": [
+          0.7,
+          0.1843,
+          0.3731
+        ],
+        "tris": 1048
+      },
+      "role": "浅木箱（KayKit 原模型高仅约 0.18m，亦同步备查）"
+    },
+    "prop_crate_large": {
+      "file": "prop_crate_large.glb",
+      "majoKey": "prop_crate_large",
+      "majoPath": "models/refined/prop_crate_large.glb",
+      "license": "CC0",
+      "author": "Kay Lousberg (KayKit)",
+      "source": "KayKit Resource Bits — https://kaylousberg.itch.io/resource-bits",
+      "bakedScale": 0.637,
+      "modifications": "manifest scale=0.637 乘入 POSITION 与节点 translation（NORMAL 方向不变）；未改几何拓扑与材质",
+      "sha256": "3576d64912f62e9aba54ea738118d2485899ea55e6ee655b0a370fc51ff12dee",
+      "boundsGltfYUp": {
+        "min": [
+          -0.5,
+          0.0,
+          -0.4812
+        ],
+        "max": [
+          0.5,
+          0.666,
+          0.4812
+        ],
+        "dims": [
+          1.0,
+          0.666,
+          0.9623
+        ],
+        "tris": 1670
+      },
+      "role": "推荐牵星线推箱：高 0.67m、约 1m 见方的独立 CC0 木箱"
+    },
+    "prop_barrel_large": {
+      "file": "prop_barrel_large.glb",
+      "majoKey": "prop_barrel_large",
+      "majoPath": "models/refined/prop_barrel_large.glb",
+      "license": "CC0",
+      "author": "Kay Lousberg (KayKit)",
+      "source": "KayKit Dungeon Remastered — https://kaylousberg.itch.io/kaykit-dungeon-remastered",
+      "bakedScale": 0.55,
+      "modifications": "manifest scale=0.55 乘入 POSITION 与节点 translation（NORMAL 方向不变）；未改几何拓扑与材质",
+      "sha256": "8336462bfddcbe5b5eb46a1058bd6fc7ad439e0f094a1665c89abe5221c883e8",
+      "boundsGltfYUp": {
+        "min": [
+          -0.495,
+          0.0,
+          -0.495
+        ],
+        "max": [
+          0.495,
+          1.1,
+          0.495
+        ],
+        "dims": [
+          0.99,
+          1.1,
+          0.99
+        ],
+        "tris": 2244
+      },
+      "role": "牵星线木桶：直径约 0.99m、高约 1.10m"
+    }
+  }
+}

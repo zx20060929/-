@@ -64,15 +64,15 @@ void ActorRuntime::loadScene(const std::vector<ActorSpawn>& spawns, const Combat
         a.knockbackVel = glm::vec3(0.0f);
         a.knockbackTime = 0.0f;
         a.invulnerable = false;
+        a.contactDamageDisabled = false;
         a.variantNode.clear();
         if (a.def->hitsMode) {
-            Element fort;
-            if (fortressElement(s, fort)) {
-                switch (fort) {
-                case Element::Wind: a.variantNode = a.def->variantWind; break;
-                case Element::Water: a.variantNode = a.def->variantWater; break;
-                case Element::Fire: a.variantNode = a.def->variantFire; break;
-                }
+            Element fort = Element::Wind;
+            if (!fortressElement(s, fort)) fort = Element::Wind;
+            switch (fort) {
+            case Element::Wind: a.variantNode = a.def->variantWind; break;
+            case Element::Water: a.variantNode = a.def->variantWater; break;
+            case Element::Fire: a.variantNode = a.def->variantFire; break;
             }
         }
         actors_.push_back(std::move(a));
@@ -95,6 +95,7 @@ void ActorRuntime::resetAfterRespawn()
         a.knockbackVel = glm::vec3(0.0f);
         a.knockbackTime = 0.0f;
         a.invulnerable = false;
+        a.contactDamageDisabled = false;
     }
 }
 
@@ -123,6 +124,7 @@ void ActorRuntime::setDormant(int index, bool dormant)
         a.spawn.pos = a.initialPos;
         a.spawn.yaw = a.initialYaw;
     }
+    a.contactDamageDisabled = false;
 }
 
 bool ActorRuntime::dormant(int index) const
@@ -170,12 +172,14 @@ ActorDamageResult ActorRuntime::applyHit(int index, Element element, float damag
             ++a.sameHitsTaken;
             if (a.sameHitsTaken >= d.sameElementHits) {
                 a.alive = false;
+                a.contactDamageDisabled = false;
                 result.died = true;
             }
         } else {
             ++a.otherHitsTaken;
             if (a.otherHitsTaken >= d.otherElementHits) {
                 a.alive = false;
+                a.contactDamageDisabled = false;
                 result.died = true;
             }
         }
@@ -189,6 +193,7 @@ ActorDamageResult ActorRuntime::applyHit(int index, Element element, float damag
         result.damageDealt = dealt;
         if (a.hp <= 0.0f) {
             a.alive = false;
+            a.contactDamageDisabled = false;
             result.died = true;
         }
     }
@@ -319,7 +324,7 @@ bool ActorRuntime::consumeContactHit(int index)
 {
     if (index < 0 || index >= static_cast<int>(actors_.size())) return false;
     Actor& a = actors_[index];
-    if (!a.alive || a.dormant) return false;
+    if (!a.alive || a.dormant || a.contactDamageDisabled) return false;
     const EnemyDef& d = a.def ? *a.def : fallbackEnemyDef();
     if (d.contactDamageHalf <= 0.0f) return false;
     if (a.contactCooldown > 0.0f) return false;
@@ -443,6 +448,51 @@ const std::string& ActorRuntime::variantNode(int index) const
     static const std::string kEmpty;
     if (index < 0 || index >= static_cast<int>(actors_.size())) return kEmpty;
     return actors_[index].variantNode;
+}
+
+void ActorRuntime::applyStunSeconds(int index, float seconds, float immunity)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    Actor& a = actors_[index];
+    if (!a.alive || a.dormant) return;
+    if (seconds > 0.0f) a.status.staggerTime = std::max(a.status.staggerTime, seconds);
+    if (immunity > 0.0f) a.status.staggerImmunity = std::max(a.status.staggerImmunity, immunity);
+}
+
+void ActorRuntime::applyWetCustom(int index, float seconds, float slowMul)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    Actor& a = actors_[index];
+    if (!a.alive || a.dormant) return;
+    if (seconds > 0.0f) a.status.wetTime = std::max(a.status.wetTime, seconds);
+    a.status.wetSlowMul = std::min(a.status.wetSlowMul, slowMul);
+    a.status.burnTime = 0.0f;
+    a.status.burnTickAccum = 0.0f;
+}
+
+void ActorRuntime::forceKill(int index)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    Actor& a = actors_[index];
+    a.alive = false;
+    a.status = ActorStatus{};
+    a.contactCooldown = 0.0f;
+    a.hitAlertTime = 0.0f;
+    a.knockbackVel = glm::vec3(0.0f);
+    a.knockbackTime = 0.0f;
+    a.contactDamageDisabled = false;
+}
+
+void ActorRuntime::setContactDamageDisabled(int index, bool disabled)
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return;
+    actors_[index].contactDamageDisabled = disabled;
+}
+
+bool ActorRuntime::contactDamageDisabled(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(actors_.size())) return false;
+    return actors_[index].contactDamageDisabled;
 }
 
 } // namespace game

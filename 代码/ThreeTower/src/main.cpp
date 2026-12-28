@@ -753,10 +753,22 @@ static int runPuzzleCheck(const fs::path& rt, const std::string& which)
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
+#if defined(_WIN32)
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 int main(int argc, char** argv)
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // 直出日志，崩溃时也保留已打印行
     bool selftest = false;
     bool gameMode = false;
+    bool viewerExplicit = false;
+    bool debugFlag = false;
+    bool noDebugFlag = false;
+    bool gamepadFlag = false;
     bool gameSelftest = false;
     bool playtrace = false;
     bool newGame = false;
@@ -785,6 +797,15 @@ int main(int argc, char** argv)
             if (i + 1 < argc && argv[i + 1][0] != '-') shotDir = argv[++i];
         } else if (std::strcmp(argv[i], "--game") == 0) {
             gameMode = true;
+        } else if (std::strcmp(argv[i], "--viewer") == 0) {
+            viewerExplicit = true;
+            gameMode = false;
+        } else if (std::strcmp(argv[i], "--debug") == 0) {
+            debugFlag = true;
+        } else if (std::strcmp(argv[i], "--no-debug") == 0) {
+            noDebugFlag = true;
+        } else if (std::strcmp(argv[i], "--gamepad") == 0) {
+            gamepadFlag = true;
         } else if (std::strcmp(argv[i], "--agent") == 0) {
             agentMode = true;
         } else if (std::strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
@@ -835,6 +856,17 @@ int main(int argc, char** argv)
         }
     }
 
+    // §21 DoD：双击 exe（无参数）默认进入游戏标题页；--viewer 显式进入旧查看器；自检类入口保持原模式。
+    if (!viewerExplicit && !selftest && !gameSelftest && !bgmExport && puzzleCheckId.empty())
+        gameMode = true;
+    if (viewerExplicit && (gameSelftest || bgmExport || !puzzleCheckId.empty())) {
+        std::fprintf(stderr, "--viewer cannot combine with headless test/export modes\n");
+        return 1;
+    }
+    if (noDebugFlag && debugFlag) {
+        std::fprintf(stderr, "--no-debug and --debug are mutually exclusive\n");
+        return 1;
+    }
     if (!shotOutPath.empty()) gameMode = true;   // G10：--shot 复用完整游戏会话与渲染管线
     if (shotHasCam && glm::length(shotCamPos - shotCamTarget) < 1.0e-3f) {
         std::fprintf(stderr, "--cam and --cam-target must differ\n");
@@ -916,6 +948,12 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "game init failed: %s\n", gerr.c_str());
             return 1;
         }
+        gameSession.setNoDebugStrict(noDebugFlag);
+        gameSession.setDebugEnabled(!noDebugFlag && (debugFlag || (agentMode && !selftest)));
+        gameSession.setGamepadEnabled(gamepadFlag && !noDebugFlag);
+        std::printf("[game] debugEnabled=%d noDebugStrict=%d gamepadEnabled=%d\n",
+                    gameSession.debugEnabled() ? 1 : 0, gameSession.noDebugStrict() ? 1 : 0,
+                    gameSession.gamepadEnabled() ? 1 : 0);
     }
 
     // ------------------------------------------------------------ window + GL
@@ -993,6 +1031,11 @@ int main(int argc, char** argv)
     }
     // skinned character (Akari, majo CC0 旅行魔女装)：由 资源/角色/Akari/scripts/merge_akari_anim.py 生成
     fs::path charPath = root / L"资源" / L"角色" / L"Akari" / L"akari.glb";
+    // 体验优化：正式游戏使用扩展动作 akari_game.glb（20 clip）；查看器/--selftest 仍用原版 akari.glb。
+    if (gameMode && !selftest) {
+        const fs::path gameChar = root / L"资源" / L"角色" / L"Akari" / L"akari_game.glb";
+        if (fs::exists(gameChar)) charPath = gameChar;
+    }
     std::printf("character file: %s\n", charPath.filename().string().c_str());
     if (fs::exists(charPath)) {
         if (!renderer.loadCharacter(scene, game::narrowPathAcp(charPath), loadErr)) {
@@ -1028,6 +1071,45 @@ int main(int argc, char** argv)
         cfg.SizePixels = 17.0f;
         io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/msyh.ttc", 17.0f, &cfg,
                                      io.Fonts->GetGlyphRangesChineseFull());
+    }
+    // §12.1：游戏专用 OFL 字体子集（不改变 io.FontDefault，只在游戏 HUD 手记里 PushFont）
+    ImFont* expBodyFont = nullptr;
+    ImFont* expTitleFont = nullptr;
+    {
+        static std::vector<unsigned char> bodyBytes, titleBytes;
+        auto loadBytes = [](const fs::path& p, std::vector<unsigned char>& out) -> bool {
+            std::ifstream in(p, std::ios::binary);
+            if (!in) return false;
+            in.seekg(0, std::ios::end);
+            const std::streamoff len = in.tellg();
+            if (len <= 0) return false;
+            in.seekg(0, std::ios::beg);
+            out.resize(static_cast<size_t>(len));
+            in.read(reinterpret_cast<char*>(out.data()), len);
+            return in.good() || in.eof();
+        };
+        const fs::path rootFonts = findAssetRoot();
+        if (!rootFonts.empty()) {
+            const fs::path bodyPath = rootFonts / L"资源" / L"字体" / L"LXGWWenKaiLite-ThreeTower.ttf";
+            const fs::path titlePath = rootFonts / L"资源" / L"字体" / L"MaShanZheng-ThreeTower.ttf";
+            // 用宽字符 ifstream 读入内存再交 ImGui（避免 ANSI 路径编码问题），内存由静态 vector 持有。
+            if (fs::exists(bodyPath) && loadBytes(bodyPath, bodyBytes)) {
+                ImFontConfig fc;
+                fc.SizePixels = 18.0f;
+                fc.FontDataOwnedByAtlas = false;
+                expBodyFont = io.Fonts->AddFontFromMemoryTTF(bodyBytes.data(), static_cast<int>(bodyBytes.size()),
+                                                             18.0f, &fc, io.Fonts->GetGlyphRangesChineseFull());
+            }
+            if (fs::exists(titlePath) && loadBytes(titlePath, titleBytes)) {
+                ImFontConfig fc;
+                fc.SizePixels = 28.0f;
+                fc.FontDataOwnedByAtlas = false;
+                expTitleFont = io.Fonts->AddFontFromMemoryTTF(titleBytes.data(), static_cast<int>(titleBytes.size()),
+                                                              28.0f, &fc, io.Fonts->GetGlyphRangesChineseFull());
+            }
+        }
+        if (!expBodyFont) std::fprintf(stderr, "[font] subset body font missing, fallback to default\n");
+        gameSession.setUiFonts(expBodyFont, expTitleFont);
     }
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 450 core");
@@ -1096,7 +1178,9 @@ int main(int argc, char** argv)
                         c.jointCount, c.vertCount, c.triCount, c.morphTargets, clips.size());
             check(c.jointCount > 0 && c.jointCount <= 1024, "character: joints in GPU-friendly range");
             check(c.vertCount == 51028 && c.triCount == 84332, "character: 51028 verts / 84332 tris");
-            check(clips.size() == 14, "character: 14 animation clips");
+            check(clips.size() == 14 || (gameMode && clips.size() == 20),
+                  gameMode ? "character: 14/20 animation clips (akari_game.glb in game mode)"
+                           : "character: 14 animation clips");
             const char* expectNames[3] = {"Idle", "Walk", "Run"};
             const float expectDur[3] = {2.500f, 0.933f, 0.667f};   // Akari: Idle_Loop 2.5s / Jog_Fwd_Loop 0.933s / Sprint_Loop 0.667s
             for (int i = 0; i < 3 && i < (int)clips.size(); ++i) {
@@ -1582,26 +1666,54 @@ int main(int argc, char** argv)
                 return hit;
             };
             static bool f1Prev = false, f3Prev = false, f4Prev = false, f5Prev = false,
-                        f6Prev = false, f12Prev = false;
-            if (edge(GLFW_KEY_F1, f1Prev)) {
-                gameSession.toggleInvincible();
-                gameSession.debugToast(gameSession.invincible() ? "无敌：开（F1）" : "无敌：关（F1）");
+                        f6Prev = false, f11Prev = false, f12Prev = false;
+            // P0-05：作弊/调试热键仅在 --debug（或调试 agent）下开启；正式 --game 与双击 exe 一律不响应。
+            if (gameSession.debugEnabled()) {
+                if (edge(GLFW_KEY_F1, f1Prev)) {
+                    gameSession.toggleInvincible();
+                    gameSession.debugToast(gameSession.invincible() ? "无敌：开（F1）" : "无敌：关（F1）");
+                }
+                if (edge(GLFW_KEY_F3, f3Prev)) gameSession.toggleTeleportMenu();
+                if (edge(GLFW_KEY_F4, f4Prev)) gameSession.toggleDebugViz();
+                if (edge(GLFW_KEY_F5, f5Prev)) {
+                    std::string derr, serr;
+                    const bool okData = gameSession.reloadDataTransaction(derr);
+                    const bool okShaders = renderer.reloadShaders(serr);
+                    if (okData && okShaders) gameSession.debugToast("已重载数据与着色器（F5）");
+                    else gameSession.debugToast(std::string("重载失败：") + (okData ? serr : derr));
+                }
+                if (edge(GLFW_KEY_F12, f12Prev)) {
+                    debugPanelVisible = !debugPanelVisible;
+                    gameSession.debugSetDebugHud(debugPanelVisible);
+                }
+            } else {
+                (void)edge(GLFW_KEY_F1, f1Prev); (void)edge(GLFW_KEY_F3, f3Prev);
+                (void)edge(GLFW_KEY_F4, f4Prev); (void)edge(GLFW_KEY_F5, f5Prev);
+                (void)edge(GLFW_KEY_F12, f12Prev);
             }
-            if (edge(GLFW_KEY_F3, f3Prev)) gameSession.toggleTeleportMenu();
-            if (edge(GLFW_KEY_F4, f4Prev)) gameSession.toggleDebugViz();
-            if (edge(GLFW_KEY_F5, f5Prev)) {
-                std::string derr, serr;
-                const bool okData = gameSession.reloadDataTransaction(derr);
-                const bool okShaders = renderer.reloadShaders(serr);
-                if (okData && okShaders) gameSession.debugToast("已重载数据与着色器（F5）");
-                else gameSession.debugToast(std::string("重载失败：") + (okData ? serr : derr));
-            }
+            // F6 截图与 F11 全屏/窗口切换始终可用（F9 仅外部验收脚本监听，游戏不绑 F9）。
             if (edge(GLFW_KEY_F6, f6Prev)) {
                 char shotName[64];
                 std::snprintf(shotName, sizeof(shotName), "screenshots/shot_%04d.png", hotkeyShotCounter++);
                 autoShot = shotName;
             }
-            if (edge(GLFW_KEY_F12, f12Prev)) debugPanelVisible = !debugPanelVisible;
+            if (edge(GLFW_KEY_F11, f11Prev)) {
+                static bool full = false;
+                static int wx = 80, wy = 60, ww = 1280, wh = 720;
+                if (!full) {
+                    glfwGetWindowPos(window, &wx, &wy);
+                    glfwGetWindowSize(window, &ww, &wh);
+                    GLFWmonitor* mon = glfwGetPrimaryMonitor();
+                    const GLFWvidmode* mode = mon ? glfwGetVideoMode(mon) : nullptr;
+                    if (mon && mode) {
+                        glfwSetWindowMonitor(window, mon, 0, 0, mode->width, mode->height, mode->refreshRate);
+                        full = true;
+                    }
+                } else {
+                    glfwSetWindowMonitor(window, nullptr, wx, wy, ww, wh, 0);
+                    full = false;
+                }
+            }
         }
         const float animDt = advance ? gameDt : 0.0f;
         if (!gameSession.worldFrozenForRender()) view.animTime += animDt;
@@ -1612,7 +1724,7 @@ int main(int argc, char** argv)
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
-        if (advance && !agentMode) {
+        if (advance && !agentMode && gameSession.debugEnabled()) {
             if (gameSession.teleportMenuOpen()) drawTeleportMenu(gameSession, fbW, fbH);
             if (debugPanelVisible) drawDebugPanel(gameSession, fbW, fbH);
         }
@@ -1654,6 +1766,7 @@ int main(int argc, char** argv)
 
     if (agentMode) {
         game::PlaytestAgent agent(gameSession, stepGameFrame, agentPort);
+        agent.setNoDebug(noDebugFlag || !gameSession.debugEnabled());
         std::string aerr;
         if (!agent.listen(aerr)) {
             std::fprintf(stderr, "agent listen failed: %s\n", aerr.c_str());

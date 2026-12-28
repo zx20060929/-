@@ -425,6 +425,7 @@ void SurfaceZoneSystem::addZone(const SurfaceZone& zone)
     if (zone.radius <= 0.0f || zone.duration <= 0.0f) return;
     SurfaceZone copy = zone;
     copy.remaining = copy.duration; // 生命周期以 duration 为准
+    if (copy.armDelay > 0.0f && copy.armDelayTotal <= 0.0f) copy.armDelayTotal = copy.armDelay;
     for (SurfaceZone& z : zones_) {
         if (!zone.id.empty() && z.id == zone.id) {
             z = copy;
@@ -446,7 +447,13 @@ bool SurfaceZoneSystem::removeZone(const std::string& id)
 void SurfaceZoneSystem::tick(float dt, bool rainWet, float rainDouseSeconds)
 {
     if (!(dt > 0.0f)) return;
-    for (SurfaceZone& z : zones_) z.remaining -= dt;
+    for (SurfaceZone& z : zones_) {
+        if (z.armDelay > 0.0f) {
+            z.armDelay = std::max(0.0f, z.armDelay - dt);
+            continue;   // 预警期内不消耗持续时间
+        }
+        z.remaining -= dt;
+    }
     zones_.erase(std::remove_if(zones_.begin(), zones_.end(),
                                 [](const SurfaceZone& z) { return z.remaining <= 0.0f; }),
                  zones_.end());
@@ -458,6 +465,7 @@ SurfaceSample SurfaceZoneSystem::sampleAt(const glm::vec3& feetPos, float bodyRa
 {
     SurfaceSample out;
     for (const SurfaceZone& z : zones_) {
+        if (z.armDelay > 0.0f) continue;   // 预警圈尚未生效
         const float dx = feetPos.x - z.center.x;
         const float dy = feetPos.y - z.center.y;
         const float d = std::sqrt(dx * dx + dy * dy);
@@ -477,6 +485,30 @@ void SurfaceZoneSystem::accumulatePlayerFireDamage(float dt, const glm::vec3& fe
     if (s.damagePerSecond <= 0.0f) return;
     // HP/s → 半心：1 HP = 2 半心。player.json 伤害 1 心/s 即 2 半心/s。
     halfHeartDamageAccum_ += s.damagePerSecond * dt * 2.0f;
+}
+
+int SurfaceZoneSystem::applyElementToZones(int element, bool isField, const glm::vec3& center,
+                                           float radius, float dt)
+{
+    if (!(radius > 0.0f) || !(dt >= 0.0f)) return 0;
+    const int before = static_cast<int>(zones_.size());
+    for (SurfaceZone& z : zones_) {
+        if (z.armDelay > 0.0f) continue;
+        const float dx = center.x - z.center.x, dy = center.y - z.center.y;
+        if (dx * dx + dy * dy > (radius + z.radius) * (radius + z.radius)) continue;
+        if (std::fabs(center.z - z.center.z) > 2.5f) continue;
+        if (element == 1 && z.damagePerSecond > 0.0f) {
+            // 水浇灭燃烧地面：水弹 -4s，水场 -4s/s
+            z.remaining -= isField ? (4.0f * dt) : 4.0f;
+        } else if (element == 2 && z.damagePerSecond <= 0.0f) {
+            // 火蒸发非燃烧水洼/泥池：火弹 -3s，火场 -3s/s
+            z.remaining -= isField ? (3.0f * dt) : 3.0f;
+        }
+    }
+    zones_.erase(std::remove_if(zones_.begin(), zones_.end(),
+                                [](const SurfaceZone& z) { return z.remaining <= 0.0f; }),
+                 zones_.end());
+    return std::max(0, before - static_cast<int>(zones_.size()));
 }
 
 int SurfaceZoneSystem::consumePendingHalfHeartDamage()

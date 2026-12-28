@@ -1,5 +1,5 @@
 // 程序化配乐（CPU 合成，无外部音频资源）。
-// 六首循环曲目由 C++ 代码合成 22050Hz 单声道 16-bit PCM；音频设备层由 AudioSystem 负责播放。
+// 七首循环曲目由 C++ 代码合成 22050Hz 单声道 16-bit PCM；音频设备层由 AudioSystem 负责播放。
 #pragma once
 
 #include <cstdint>
@@ -17,6 +17,7 @@ enum class BgmTrack : unsigned char {
     Combat,      // 杂兵遭遇战
     Boss,        // 队长 / 守护者战
     Ending,      // 终章 / 通关
+    Flight,      // 骑帚远行
     Count
 };
 constexpr int kBgmTrackCount = static_cast<int>(BgmTrack::Count) - 1;
@@ -50,12 +51,13 @@ struct BgmSelection {
     bool combatActive = false;
     bool outdoor = false;
     bool allBuildingsLiberated = false;
+    bool broomFlight = false;
 };
 
-// 纯逻辑选择（优先级：标题 > 终章 > 开场 > Boss > 战斗 > 全解放外景 > 外景 > 室内遗迹）。
+// 纯逻辑选择（优先级：标题/开场/终章 > Boss > 战斗 > 骑帚飞行 > 全解放外景 > 外景 > 室内遗迹）。
 BgmTrack selectBgmTrack(const BgmSelection& s);
 
-// 用代码合成全部 6 首曲目；返回按 BgmTrack 枚举下标索引的数组（[0] 为空，[1..6] 为曲目）。
+// 用代码合成全部 7 首曲目；返回按 BgmTrack 枚举下标索引的数组（[0] 为空，[1..7] 为曲目）。
 // 确定性：同一版本每次合成的 PCM 完全一致；不依赖音频设备 / 文件。
 std::vector<BgmClip> synthesizeBgmLibrary();
 

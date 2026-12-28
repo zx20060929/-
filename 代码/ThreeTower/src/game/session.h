@@ -44,11 +44,20 @@
 #include "game/village_data.h"
 #include "game/vfx.h"
 #include "game/world.h"
+
+#include "game/field_magic.h"
+#include "game/broom.h"
+#include "game/telekinesis.h"
+#include "game/settings.h"
+#include "game/handbook.h"
+#include "game/narrative_data.h"
 #include "game/wheel.h"
 #include "scene.h"
 #include "game/camera_collision.h"
 
 struct GLFWwindow;
+
+struct ImFont;
 
 namespace game {
 
@@ -265,8 +274,25 @@ public:
     bool invincible() const { return invincible_; }
     std::vector<TeleportEntry> teleportEntries() const;
     bool debugTeleportTo(const std::string& sceneId, const std::string& anchorName);
-    void toggleTeleportMenu() { teleportMenuOpen_ = !teleportMenuOpen_; }
+    void toggleTeleportMenu();
     bool teleportMenuOpen() const { return teleportMenuOpen_; }
+    // P0-05 / P0-10：正式 --game 与 --no-debug 默认关闭全部作弊与调试热键；--debug 显式开启。
+    void setDebugEnabled(bool on) { debugEnabled_ = on; if (!on && teleportMenuOpen_) { teleportMenuOpen_ = false; } }
+    bool debugEnabled() const { return debugEnabled_; }
+    void debugSetDebugHud(bool v) { debugHudVisible_ = v; }
+    void setNoDebugStrict(bool on) { noDebugStrict_ = on; if (on) setDebugEnabled(false); }
+    bool noDebugStrict() const { return noDebugStrict_; }
+    void setGamepadEnabled(bool on) { gamepadEnabled_ = on; }
+    bool gamepadEnabled() const { return gamepadEnabled_; }
+    // P0-07 H 提示结果分类（自检 / Agent 断言用）：puzzle | orb | interaction | boss | global
+    const std::string& debugLastHintCategory() const { return lastHintCategory_; }
+    glm::vec3 debugLastHintPos() const { return lastHintTargetPos_; }
+    // P0-08 新游戏覆盖存档二次确认弹窗（未确认不改旧档字节）。
+    bool newGameConfirmOpen() const { return newGameConfirmOpen_; }
+    void confirmNewGameOverwrite(bool accept);
+    void requestNewGameFromMenu();
+    void toggleLockOnCycle() { cycleLockOn(); }
+    void cycleLockOn();
     void toggleDebugViz() { debugViz_ = !debugViz_; }
     bool debugViz() const { return debugViz_; }
     // F5：事务式重载（environment.json + texts.json；先读临时对象校验，失败不改现状）。
@@ -360,7 +386,7 @@ public:
     int storyLineIndex() const { return storyLine_; }
     int storyLineCount() const { return static_cast<int>(storyLineKeys_.size()); }
     void debugAdvanceStory(float dt) { advanceStory(dt); }
-    void debugSkipStory() { skipStory(); }
+    void debugSkipStory();
     bool dialogueOpen() const { return dialogueOpen_; }
     const std::string& dialogueId() const { return dialogueId_; }
     int dialogueReplyOption() const { return dialogueReplyOption_; }
@@ -431,6 +457,50 @@ public:
     int debugWheelInput(int slot, bool tabHeld);
     bool debugWheelOpenState() const { return wheel_.open(); }
     int debugElementIndex() const { return static_cast<int>(combat_.snapshot().player.element); }
+
+
+    // ================= 72h 体验优化公开接口（session_experience.cpp 实现） =================
+    void setUiFonts(ImFont* body, ImFont* title) { bodyFont_ = body; titleFont_ = title; }
+    unsigned int mapTextureId() const { return mapTexture_; }
+    HandbookModel& handbookModel() { return handbook_; }
+    bool handbookOpen() const { return handbook_.open; }
+    void openHandbook(HandbookTab tab);
+    void closeHandbook();
+    void drawHandbookWindow();
+    void toggleHandbookOrMap(HandbookTab tab);   // J/M 入口：再按同一键关闭对应模式
+
+    int activeFieldCount() const { return static_cast<int>(fieldSys_.fields().size()); }
+    const std::vector<ElementField>& activeFields() const { return fieldSys_.fields(); }
+    const std::vector<SteamCloud>& steamClouds() const { return fieldSys_.steamClouds(); }
+    float chargedCooldown(Element e) const { return combat_.chargedCooldownRemaining(e); }
+    float fieldChargeRatio() const { return fieldCharge_.ratio(); }
+    bool fieldChargeActive() const { return fieldCharge_.phase() != FieldChargePhase::Idle; }
+    glm::vec3 debugFieldPreviewPos() const { return fieldPreviewCenter_; }
+    bool debugFieldPreviewValid() const { return fieldPreviewValid_; }
+    bool debugFieldPreviewHitsTarget() const { return fieldPreviewHasTarget_; }
+    void debugSpawnField(Element el, const glm::vec3& center);
+
+    BroomState broomState() const { return broom_.state(); }
+    bool broomActive() const { return broom_.ridingOrTransitioning(); }
+    bool broomRiding() const { return broom_.state() == BroomState::Riding; }
+    glm::vec3 broomPos() const { return broom_.pos(); }
+    float broomSpeed() const { return broom_.horizontalSpeed(); }
+
+    bool telekinesisMode() const { return tk_.enabled(); }
+    std::string tkHeldPropId() const { return tk_.heldPropId(); }
+    const TelekinesisSystem& telekinesis() const { return tk_; }
+
+    const GameSettings& settings() const { return settings_; }
+    int fusionCount() const {
+        return (save_.flags.count("codex:fusion_firenado") ? 1 : 0) +
+               (save_.flags.count("codex:fusion_steam") ? 1 : 0);
+    }
+    std::vector<std::string> allDiaryKeys() const;
+    int diaryTotalCount() const { return static_cast<int>(allDiaryKeys().size()); }
+    glm::vec3 purifyPortalPosition() const { return libPortalPos_; }
+    bool isPurifyPortalActive() const;
+    bool openingDone() const { return openingDone_; }
+    bool keepsakeScarf() const { return keepsakeScarf_; }
 
 private:
     bool ensureSceneLoaded(const std::string& sceneId, std::string& error);
@@ -799,6 +869,8 @@ private:
     float hintGlowTimer_ = 0.0f;
     float hintCooldown_ = 0.0f;
     void showPuzzleHint();
+    std::string lastHintCategory_{"none"};
+    glm::vec3 lastHintTargetPos_{0.0f};
     void tickPuzzleHint(float dt);
     // G8：机关解开后的温和镜头注视（0.6s、5s 冷却、鼠标一动即让回），以及解放净化的 Bloom 增强
     glm::vec3 focusPoint_{0.0f};
@@ -836,8 +908,15 @@ private:
     float computePollutionGrade() const;
 
     // ---- G10：调试开关 ----
-    bool invincible_ = false;       // F1
-    bool teleportMenuOpen_ = false; // F3
+    bool invincible_ = false;       // F1（仅 debugEnabled_）
+    bool debugEnabled_ = false;      // P0-05：默认正式游戏关闭作弊调试；--debug 或 --agent(未 --no-debug) 开启
+    bool noDebugStrict_ = false;     // P0-10：--no-debug 硬开关（Agent debug 请求也拒绝）
+    bool gamepadEnabled_ = false;    // P0-10：手柄默认不采样，--gamepad 显式开启
+    GLFWwindow* gameWindow_ = nullptr;
+    float suppressBasicTimer_ = 0.0f; // P0-08：重捕光标后 0.15s 屏蔽左键误发弹
+    bool newGameConfirmOpen_ = false; // P0-08：标题新游戏覆盖二次确认
+    int pendingNewGameConfirmChoice_ = 0; // drawHud 写入：1 取消 / 2 确认覆盖
+    bool teleportMenuOpen_ = false; // F3（仅 debugEnabled_）
     bool debugViz_ = false;         // F4
 
     FadeController fade_;
@@ -917,6 +996,110 @@ private:
     float camEffDist_ = 6.5f;
     float camShoulder_ = 0.65f;   // 当前越肩偏移（狭窄室内贴墙时自动收窄）
     glm::vec3 camTarget_{0.0f, 0.0f, 11.35f};
+
+    // ================= 体验优化私有成员与实现（session_experience.cpp） =================
+    FieldMagicConfig fieldCfg_;
+    FieldMagicSystem fieldSys_;
+    FieldChargeController fieldCharge_;
+    float fieldWorldInteractTimer_ = 0.0f;
+    int lastSteamComboSeen_ = 0;
+    size_t lastCloudCountSeen_ = 0;
+    glm::vec3 fieldPreviewCenter_{0.0f};
+    bool fieldPreviewValid_ = false;
+    bool fieldPreviewHasTarget_ = false;
+    float tkWheelDelta_ = 0.0f;
+    float broomRmbHintCd_ = 0.0f;
+    float broomBoundaryHintCd_ = 0.0f;
+    float broomHighHintCd_ = 0.0f;
+
+    BroomRuntime broom_;
+
+    TelekinesisSystem tk_;
+    std::vector<TkSocketDef> tkSocketDefs_;
+
+    GameSettings settings_;
+    SettingsDebounce settingsDebounce_;
+    std::filesystem::path settingsPath_;
+    ImFont* bodyFont_ = nullptr;
+    ImFont* titleFont_ = nullptr;
+    unsigned int mapTexture_ = 0;
+
+    HandbookModel handbook_;
+    NarrativeData narrativeData_;
+
+    bool expPropsLoaded_ = false;
+    bool hasBroomAsset_ = false, hasCrateAsset_ = false, hasBarrelAsset_ = false, hasExpPropAsset_ = false;
+    int miyaSkin_ = -1;
+    bool miyaVisible_ = false;
+    glm::vec3 miyaFoot_{0.0f};
+    float miyaYaw_ = 0.0f;
+    std::string miyaClip_ = "idle_loop";
+
+    bool openingStagePending_ = false;
+    bool openingDone_ = false;
+    glm::vec3 openingPlayerSpawn_{0.0f};
+    float openingPlayerYaw_ = 0.0f;
+    bool keepsakeScarf_ = false;
+    bool endingStagePrepared_ = false;
+    bool applyFinaleDoneThisRun_ = false;
+    glm::vec3 stageMiyaFoot_{0.0f};
+    float stageMiyaYaw_ = 0.0f;
+    std::string stageMiyaClip_ = "idle_loop";
+    bool stageShowFlatbread_ = false;
+    glm::vec3 stageFlatbreadPos_{0.0f};
+    bool stageShowFeast_ = false;
+    float stageTime_ = 0.0f;
+
+    glm::vec3 libPortalPos_{0.0f};
+    std::string libPortalScene_;
+    std::string pendingDisarmDoorId_;
+    float npcVisitingTimer_[3] = {0.0f, 0.0f, 0.0f};
+    std::string activeVisitingNpcId_;
+    float npcVisitingTotal_[3] = {0.0f, 0.0f, 0.0f};
+    float stepAccumDist_ = 0.0f;
+    int stepVariantCursor_ = 0;
+    float jumpSoundCooldown_ = 0.0f;
+    float meteorWarnSeenClock_ = 0.0f;
+    struct MeteorWarningVisual { glm::vec3 pos; float radius; float remaining; float total; };
+    std::vector<MeteorWarningVisual> meteorWarnings_;
+
+    void initExperienceSystems(const std::filesystem::path& dataDir);
+    void loadExperienceSceneAssets();
+    void applySettingsToRuntime();
+    void tickSettingsPersistence(float dt);
+    void tickFieldChargeAndFields(float dt, const glm::vec3& handOrigin, const glm::vec3& aimDir, const glm::vec3& camEye);
+    glm::vec3 computeFieldLandingPoint(Element el, const glm::vec3& handOrigin, const glm::vec3& aimDir,
+                                       const glm::vec3& camEye, bool& outInvalid, float& outRange);
+    void releaseFieldAtAim(Element el, const glm::vec3& handOrigin, const glm::vec3& aimDir, const glm::vec3& camEye);
+    void applyFieldTickOutput(const FieldTickResult& res);
+    void applyFusionBursts(const std::vector<FieldTickResult::Burst>& bursts);
+    void applyFusionCodex(bool firenado);
+    void processFieldWorldInteractions(float dt);
+    void tickEnemyProjectiles(float dt);
+    void tickBroomRuntime(float dt, const glm::vec2& worldMove);
+    void tickTelekinesisRuntime(float dt);
+    glm::vec3 resolvePlayerAgainstTkCrates(glm::vec3 pos) const;
+    void updateFieldPreview(const glm::vec3& handOrigin, const glm::vec3& aimDir, const glm::vec3& camEye);
+    bool isPurifyPortalActiveAt(glm::vec3& outPos) const;
+    bool tryUsePurifyPortal();
+    void tickPurifyVisits(float dt);
+    glm::vec3 activeInteractionPos(const InteractionDef& def, const glm::vec3& fallbackPos) const;
+    std::string chooseNpcDialogueId(const std::string& baseDialogueKey) const;
+    void handleDialogueClosedHooks();
+
+    void startOpeningStaging();
+    void finishOpeningStaging();
+    void startEndingStaging();
+    void finishEndingStage();
+    void applyFinaleState();
+    void stayInWorldAfterEnding();
+    glm::vec3 narrativeAnchorWorld(const std::string& key) const;
+    void updateNarrativeStageVisuals(float dt);
+
+    void buildExperienceFrameVisuals(FrameState& st) const;
+    void updateAudioExperience(float dt);
+    void applyBroomAndDodgeAnim(SkinnedInstance& player);
+
 };
 
 } // namespace game

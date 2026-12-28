@@ -8,8 +8,8 @@
   },
   "controls": {
     "basic": "LMB_press",
-    "charged": "RMB_hold_stream",
-    "chargedDescription": "按住鼠标右键蓄力 1.2s，满蓄后保持按住即持续喷射强化元素流（风/水柱/火焰），松开右键结束喷射并进入 3s 冷却；未满 1.2s 提前松开不释放、无冷却。activeDuration 为单次持续喷射安全上限（秒）。"
+    "charged": "RMB_charge_release_field",
+    "chargedDescription": "右键按住 1 秒蓄力，松开在落点召唤持续 5 秒的脱手元素场（风龙卷/雨云暴雨/火风暴），保持左键可自由补弹；未满 1 秒提前松开取消无冷却；满蓄最多再握 1.5 秒自动释放；每个元素独立 4 秒冷却。"
   },
   "statusSource": "reactions.json",
   "spells": [
@@ -31,26 +31,39 @@
         "form": "sphere_projectile",
         "trajectory": "straight",
         "areaEffect": true,
-        "effects": ["knockback_light"],
+        "effects": [
+          "knockback_light"
+        ],
         "appliesStatus": "wind_stagger",
         "notes": "短气流：左键射出，伤害 0.5、冷却 0.5s、射程 12m，以击退为主；吹响风铃、吹转叶片等目标反应见 reactions.json。"
       },
       "charged": {
-        "trigger": "RMB_hold_stream",
+        "trigger": "RMB_charge_release_field",
         "requiresOrb": "wind",
-        "chargeTime": 1.2,
-        "activeDuration": 8.0,
+        "chargeTime": 1.0,
+        "activeDuration": 5.0,
         "tickInterval": 0.1,
-        "cooldown": 3.0,
+        "cooldown": 4.0,
         "damage": null,
         "range": 12.0,
         "coneAngleDeg": 35.0,
-        "damagePerTick": 0.2,
-        "form": "cone_channel",
+        "damagePerTick": 0.12,
+        "form": "persistent_field",
         "continuous": true,
-        "effects": ["push", "turn", "break_roots", "dispel_fog", "ignite_spread"],
+        "effects": [
+          "break_roots",
+          "dispel_fog",
+          "turn",
+          "push"
+        ],
         "appliesStatus": "wind_stagger",
-        "notes": "风之宝珠解锁。按住右键蓄力 1.2s 后保持按住持续喷射锥形气流（35°），松开结束并冷却 3s；每 0.1s tick 造成 damagePerTick 伤害并施加反应。"
+        "notes": "右键蓄力 1 秒松开在落点召唤持续 5 秒脱手元素场，CD 4 秒（从释放时刻起算）；持续作用连续目标与敌人，离散开关只在释放瞬间精准直瞄一次。",
+        "maxOverhold": 1.5,
+        "fieldDuration": 5.0,
+        "fieldRadius": 3.0,
+        "fieldHeight": 5.0,
+        "damagePerSecond": 1.2,
+        "discreteDirectAimConeDeg": 3.0
       }
     },
     {
@@ -71,26 +84,38 @@
         "form": "sphere_projectile",
         "trajectory": "straight",
         "areaEffect": true,
-        "effects": ["splash"],
+        "effects": [
+          "splash"
+        ],
         "appliesStatus": "wet",
         "notes": "水球：左键射出，冷却 0.6s、伤害 1、射程 14m；命中溅开注入容器、浇灭小火并施加湿状态。"
       },
       "charged": {
-        "trigger": "RMB_hold_stream",
+        "trigger": "RMB_charge_release_field",
         "requiresOrb": "water",
-        "chargeTime": 1.2,
-        "activeDuration": 8.0,
+        "chargeTime": 1.0,
+        "activeDuration": 5.0,
         "tickInterval": 0.1,
-        "cooldown": 3.0,
+        "cooldown": 4.0,
         "damage": null,
         "range": 14.0,
         "coneAngleDeg": 30.0,
-        "damagePerTick": 0.25,
-        "form": "cone_channel",
+        "damagePerTick": 0.14,
+        "form": "persistent_field",
         "continuous": true,
-        "effects": ["adjust_water_level", "flush_mud", "extinguish"],
+        "effects": [
+          "flush_mud",
+          "wet",
+          "adjust_water_level"
+        ],
         "appliesStatus": "wet",
-        "notes": "水之宝珠解锁。按住右键蓄力 1.2s 后保持按住持续喷射水柱（30°），松开结束并冷却 3s；可一次按住完成 3s 冲淤泥/冲发光点。"
+        "notes": "右键蓄力 1 秒松开在落点召唤持续 5 秒脱手元素场，CD 4 秒（从释放时刻起算）；持续作用连续目标与敌人，离散开关只在释放瞬间精准直瞄一次。",
+        "maxOverhold": 1.5,
+        "fieldDuration": 5.0,
+        "fieldRadius": 3.2,
+        "fieldHeight": 4.0,
+        "damagePerSecond": 1.4,
+        "discreteDirectAimConeDeg": 3.0
       }
     },
     {
@@ -111,26 +136,36 @@
         "form": "sphere_projectile",
         "trajectory": "straight",
         "areaEffect": true,
-        "effects": ["ignite"],
+        "effects": [
+          "ignite"
+        ],
         "appliesStatus": "burn",
         "notes": "火球：左键射出，冷却 0.8s、伤害 1、射程 14m；命中点燃可燃物并附加灼烧（0.5/s，持续 3s）。"
       },
       "charged": {
-        "trigger": "RMB_hold_stream",
+        "trigger": "RMB_charge_release_field",
         "requiresOrb": "fire",
-        "chargeTime": 1.2,
-        "activeDuration": 8.0,
+        "chargeTime": 1.0,
+        "activeDuration": 5.0,
         "tickInterval": 0.1,
-        "cooldown": 3.0,
+        "cooldown": 4.0,
         "damage": null,
         "range": 14.0,
         "coneAngleDeg": 30.0,
-        "damagePerTick": 0.2,
-        "form": "cone_channel",
+        "damagePerTick": 0.16,
+        "form": "persistent_field",
         "continuous": true,
-        "effects": ["burn", "ignite_spread"],
+        "effects": [
+          "burn"
+        ],
         "appliesStatus": "burn",
-        "notes": "火之宝珠解锁。按住右键蓄力 1.2s 后保持按住持续喷出火焰（30°），松开结束并冷却 3s；可烧穿厚藤蔓与木闸、点燃远处火盆。"
+        "notes": "右键蓄力 1 秒松开在落点召唤持续 5 秒脱手元素场，CD 4 秒（从释放时刻起算）；持续作用连续目标与敌人，离散开关只在释放瞬间精准直瞄一次。",
+        "maxOverhold": 1.5,
+        "fieldDuration": 5.0,
+        "fieldRadius": 3.0,
+        "fieldHeight": 4.0,
+        "damagePerSecond": 1.6,
+        "discreteDirectAimConeDeg": 3.0
       }
     }
   ],

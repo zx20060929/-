@@ -80,6 +80,8 @@ struct SceneActorDef {
     // D1：外景野外敌人可用世界坐标 position 代替锚点（outdoor z 取地形高度）。
     bool hasPosition = false;
     glm::vec3 position{0.0f};
+    // §7.1 可选变体元素 "wind|water|fire"：决定 Shade 视觉节点、原型行为与亲和元素（缺省取场景 element / 外景 wind）。
+    std::string variantElement;
 };
 
 // P3：环境可燃点（scenes.json "ignitables"）。状态不存档，仅当前场景运行时。

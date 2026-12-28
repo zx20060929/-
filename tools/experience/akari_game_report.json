@@ -1,0 +1,571 @@
+{
+  "asset": "资源/角色/Akari/akari_game.glb",
+  "generatedBy": "tools/experience/build_akari_game.py",
+  "base": {
+    "file": "资源/角色/Akari/akari.glb",
+    "clipCount": 14,
+    "clipNames": [
+      "Idle",
+      "Walk",
+      "Run",
+      "jump_start",
+      "jump_loop",
+      "land",
+      "hit",
+      "death",
+      "cast_fire",
+      "cast_water",
+      "cast_wind",
+      "charge_loop",
+      "charge_release",
+      "idle_fidget"
+    ],
+    "nodes": 239,
+    "skins": 1,
+    "joints": 201,
+    "meshes": 11,
+    "sizeBytes": 4820944
+  },
+  "hipsHeight": 0.887,
+  "hipsScale": 1.0,
+  "hipsRestTranslation": [
+    -0.000318,
+    0.887407,
+    0.005491
+  ],
+  "clipCount": 20,
+  "first14Unchanged": true,
+  "clipNames": [
+    "Idle",
+    "Walk",
+    "Run",
+    "jump_start",
+    "jump_loop",
+    "land",
+    "hit",
+    "death",
+    "cast_fire",
+    "cast_water",
+    "cast_wind",
+    "charge_loop",
+    "charge_release",
+    "idle_fidget",
+    "dodge_roll",
+    "broom_ride",
+    "broom_boost",
+    "broom_mount",
+    "broom_dismount",
+    "summon_broom"
+  ],
+  "clips": [
+    {
+      "index": 0,
+      "name": "Idle",
+      "sourceLib": "anim_ual",
+      "sourceClip": "Idle_Loop",
+      "duration": 2.5,
+      "channels": 53,
+      "loop": true
+    },
+    {
+      "index": 1,
+      "name": "Walk",
+      "sourceLib": "anim_ual",
+      "sourceClip": "Jog_Fwd_Loop",
+      "duration": 0.9333,
+      "channels": 53,
+      "loop": true
+    },
+    {
+      "index": 2,
+      "name": "Run",
+      "sourceLib": "anim_ual",
+      "sourceClip": "Sprint_Loop",
+      "duration": 0.6667,
+      "channels": 53,
+      "loop": true
+    },
+    {
+      "index": 3,
+      "name": "jump_start",
+      "sourceLib": "anim_ual",
+      "sourceClip": "Jump_Start",
+      "duration": 1.3333,
+      "channels": 53,
+      "loop": false
+    },
+    {
+      "index": 4,
+      "name": "jump_loop",
+      "sourceLib": "anim_ual",
+      "sourceClip": "Jump_Loop",
+      "duration": 2.5,
+      "channels": 53,
+      "loop": true
+    },
+    {
+      "index": 5,
+      "name": "land",
+      "sourceLib": "anim_ual",
+      "sourceClip": "NinjaJump_Land",
+      "duration": 1.2667,
+      "channels": 53,
+      "loop": false
+    },
+    {
+      "index": 6,
+      "name": "hit",
+      "sourceLib": "anim_ual",
+      "sourceClip": "Hit_Chest",
+      "duration": 0.3333,
+      "channels": 53,
+      "loop": false
+    },
+    {
+      "index": 7,
+      "name": "death",
+      "sourceLib": "anim_ual",
+      "sourceClip": "Death01",
+      "duration": 2.4,
+      "channels": 53,
+      "loop": false
+    },
+    {
+      "index": 8,
+      "name": "cast_fire",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Cast_Fire",
+      "duration": 0.85,
+      "channels": 119,
+      "loop": false
+    },
+    {
+      "index": 9,
+      "name": "cast_water",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Cast_Water",
+      "duration": 1.0,
+      "channels": 119,
+      "loop": false
+    },
+    {
+      "index": 10,
+      "name": "cast_wind",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Cast_Wind",
+      "duration": 0.95,
+      "channels": 119,
+      "loop": false
+    },
+    {
+      "index": 11,
+      "name": "charge_loop",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Charge_Loop",
+      "duration": 1.6,
+      "channels": 119,
+      "loop": true
+    },
+    {
+      "index": 12,
+      "name": "charge_release",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Charge_Release",
+      "duration": 0.95,
+      "channels": 119,
+      "loop": false
+    },
+    {
+      "index": 13,
+      "name": "idle_fidget",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Idle_Fidget_A",
+      "duration": 2.6,
+      "channels": 119,
+      "loop": false
+    },
+    {
+      "index": 14,
+      "name": "dodge_roll",
+      "sourceLib": "anim_ual",
+      "sourceClip": "Roll",
+      "duration": 1.4667,
+      "channels": 53,
+      "loop": false,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          -0.0003
+        ],
+        "y": [
+          0.0411,
+          1.1092
+        ],
+        "z": [
+          0.0055,
+          0.0055
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": {
+        "applied": false,
+        "keysClamped": 0
+      }
+    },
+    {
+      "index": 15,
+      "name": "broom_ride",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Broom_Ride_Loop",
+      "duration": 3.2,
+      "channels": 119,
+      "loop": true,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          -0.0003
+        ],
+        "y": [
+          0.5204,
+          0.5254
+        ],
+        "z": [
+          -0.0045,
+          -0.0045
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null
+    },
+    {
+      "index": 16,
+      "name": "broom_boost",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Broom_Boost_Loop",
+      "duration": 1.0,
+      "channels": 119,
+      "loop": true,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          -0.0003
+        ],
+        "y": [
+          0.5224,
+          0.5274
+        ],
+        "z": [
+          -0.0245,
+          -0.0245
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null
+    },
+    {
+      "index": 17,
+      "name": "broom_mount",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Broom_Mount",
+      "duration": 0.8,
+      "channels": 119,
+      "loop": false,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          0.0077
+        ],
+        "y": [
+          0.5204,
+          0.8754
+        ],
+        "z": [
+          -0.0045,
+          0.0055
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null
+    },
+    {
+      "index": 18,
+      "name": "broom_dismount",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Broom_Dismount",
+      "duration": 0.75,
+      "channels": 119,
+      "loop": false,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          0.0077
+        ],
+        "y": [
+          0.5204,
+          0.8754
+        ],
+        "z": [
+          -0.0045,
+          0.0255
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null
+    },
+    {
+      "index": 19,
+      "name": "summon_broom",
+      "sourceLib": "anim_miko",
+      "sourceClip": "Summon_Broom",
+      "duration": 1.2,
+      "channels": 119,
+      "loop": false,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          0.0077
+        ],
+        "y": [
+          0.8074,
+          0.8753
+        ],
+        "z": [
+          0.0055,
+          0.0255
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null
+    }
+  ],
+  "extraClips": {
+    "dodge_roll": {
+      "index": 14,
+      "sourceLib": "anim_ual",
+      "sourceClip": "Roll",
+      "duration": 1.4667,
+      "loop": false,
+      "channels": 53,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          -0.0003
+        ],
+        "y": [
+          0.0411,
+          1.1092
+        ],
+        "z": [
+          0.0055,
+          0.0055
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": {
+        "applied": false,
+        "keysClamped": 0
+      },
+      "note": "前滚翻闪避（源库 1.467s，原地：hips x/z 锁定 rest）"
+    },
+    "broom_ride": {
+      "index": 15,
+      "sourceLib": "anim_miko",
+      "sourceClip": "Broom_Ride_Loop",
+      "duration": 3.2,
+      "loop": true,
+      "channels": 119,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          -0.0003
+        ],
+        "y": [
+          0.5204,
+          0.5254
+        ],
+        "z": [
+          -0.0045,
+          -0.0045
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null,
+      "note": "骑帚侧坐巡航循环（髋高 ~0.52m，座位 0.45m）"
+    },
+    "broom_boost": {
+      "index": 16,
+      "sourceLib": "anim_miko",
+      "sourceClip": "Broom_Boost_Loop",
+      "duration": 1.0,
+      "loop": true,
+      "channels": 119,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          -0.0003
+        ],
+        "y": [
+          0.5224,
+          0.5274
+        ],
+        "z": [
+          -0.0245,
+          -0.0245
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null,
+      "note": "骑帚加速前倾循环"
+    },
+    "broom_mount": {
+      "index": 17,
+      "sourceLib": "anim_miko",
+      "sourceClip": "Broom_Mount",
+      "duration": 0.8,
+      "loop": false,
+      "channels": 119,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          0.0077
+        ],
+        "y": [
+          0.5204,
+          0.8754
+        ],
+        "z": [
+          -0.0045,
+          0.0055
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null,
+      "note": "翻身上帚（末帧坐姿髋 0.52m）"
+    },
+    "broom_dismount": {
+      "index": 18,
+      "sourceLib": "anim_miko",
+      "sourceClip": "Broom_Dismount",
+      "duration": 0.75,
+      "loop": false,
+      "channels": 119,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          0.0077
+        ],
+        "y": [
+          0.5204,
+          0.8754
+        ],
+        "z": [
+          -0.0045,
+          0.0255
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null,
+      "note": "从帚上滑下落地"
+    },
+    "summon_broom": {
+      "index": 19,
+      "sourceLib": "anim_miko",
+      "sourceClip": "Summon_Broom",
+      "duration": 1.2,
+      "loop": false,
+      "channels": 119,
+      "hipsTranslation": {
+        "x": [
+          -0.0003,
+          0.0077
+        ],
+        "y": [
+          0.8074,
+          0.8753
+        ],
+        "z": [
+          0.0055,
+          0.0255
+        ],
+        "restXZ": [
+          -0.0003,
+          0.0055
+        ],
+        "hipsScaleApplied": 1.0
+      },
+      "horizontalClamp": null,
+      "note": "召唤扫帚（挥杖、左手接帚）"
+    }
+  },
+  "license": {
+    "anim_ual": {
+      "license": "CC0",
+      "file": "models/chars/anim_ual.glb",
+      "author": "Quaternius (Universal Animation Library 1 + 2, Standard); retargeted to the VRoid humanoid by Moonveil Miko",
+      "source": "https://quaternius.com/packs/universalanimationlibrary.html + https://quaternius.com/packs/universalanimationlibrary2.html (License.txt in each pack: CC0)"
+    },
+    "anim_miko": {
+      "license": "CC0",
+      "file": "models/chars/anim_miko.glb",
+      "author": "Moonveil Miko (original keyframed animation, anim2 pose synthesiser)",
+      "source": "original work; skeleton = VRoid humanoid node names as in anim_ual (no third-party motion data)"
+    }
+  },
+  "checks": {
+    "ok": true,
+    "problems": [],
+    "nodes": 239,
+    "skins": 1,
+    "joints": 201,
+    "meshes": 11,
+    "morphTargets": 0,
+    "accessors": 4017,
+    "floatValuesScanned": 755806
+  },
+  "sizeBytes": 5230196,
+  "sizeKB": 5107.6
+}

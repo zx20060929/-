@@ -470,19 +470,37 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
     if (ImGui::Button("退出游戏", ImVec2(-1.0f, 36.0f))) snap.pauseQuit = true;
 
     ImGui::Spacing();
-    ImGui::SeparatorText("设置");
-    ImGui::SetNextItemWidth(210.0f);
+    ImGui::SeparatorText("设置（自动保存到 settings.json）");
+    ImGui::BeginChild("##pause_settings_scroll", ImVec2(-1.0f, 215.0f), ImGuiChildFlags_Borders);
+    ImGui::SetNextItemWidth(200.0f);
     ImGui::SliderFloat("鼠标灵敏度", &snap.mouseSensitivity, 0.3f, 2.5f, "%.2f");
-    ImGui::SetNextItemWidth(210.0f);
-    ImGui::SliderFloat("主音量（音效 + 配乐）", &snap.masterVolume, 0.0f, 1.0f, "%.2f");
-    ImGui::SetNextItemWidth(210.0f);
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::SliderFloat("主音量", &snap.masterVolume, 0.0f, 1.0f, "%.2f");
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::SliderFloat("配乐音量", &snap.musicVolume, 0.0f, 1.0f, "%.2f");
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::SliderFloat("音效音量", &snap.sfxVolume, 0.0f, 1.0f, "%.2f");
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::SliderFloat("环境音音量", &snap.ambienceVolume, 0.0f, 1.0f, "%.2f");
+    ImGui::SetNextItemWidth(200.0f);
     ImGui::SliderFloat("视野 FOV", &snap.fovDeg, 30.0f, 75.0f, "%.0f");
     ImGui::Checkbox("反转 Y 轴", &snap.invertY);
-    // G8：H 主动谜题提示与底部按键说明改到暂停菜单开关（H 键本身改为主动提示）
+    ImGui::Checkbox("全屏（F11）", &snap.fullscreen);
+    ImGui::TextUnformatted("画质档位：");
+    ImGui::SameLine();
+    ImGui::RadioButton("低", &snap.quality, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("中", &snap.quality, 1);
+    ImGui::SameLine();
+    ImGui::RadioButton("高", &snap.quality, 2);
+    ImGui::Checkbox("关闭屏幕震动", &snap.disableShake);
+    ImGui::Checkbox("关闭闪屏与镜头动态", &snap.disableFlashCam);
+    ImGui::Checkbox("显示 FPS 小字", &snap.showFps);
     ImGui::Checkbox("谜题提示（H 键）", &snap.puzzleHintEnabled);
     ImGui::Checkbox("底部操作提示", &snap.controlsHintEnabled);
     ImGui::Checkbox("指南针（右上角）", &snap.compassEnabled);
-    if (snap.gamepadConnected) ImGui::TextDisabled("手柄：已连接（左摇杆移动 / 右摇杆视角 / RT 基础 / LT 强化 / R3 锁定）");
+    ImGui::EndChild();
+
 
     ImGui::Spacing();
     if (ImGui::CollapsingHeader("按键说明")) {
@@ -492,11 +510,15 @@ void drawPauseMenu(HudSnapshot& snap, ImVec2 ds, ImFont* /*font*/)
         ImGui::BulletText("空格：跳跃");
         ImGui::BulletText("Shift：冲刺（按住加速奔跑，跳跃可躲冲击波）");
         ImGui::BulletText("鼠标左键：释放基础元素魔法（可按住连发，受冷却限制）");
-        ImGui::BulletText("鼠标右键按住：蓄力 1.2s 后持续喷射强化魔法，松开结束并冷却（需对应宝珠）");
-        ImGui::BulletText("1/2/3 或鼠标滚轮切换风/水/火；按 Tab 打开元素轮盘，再按 Tab / 4 / Esc 取消");
-        ImGui::BulletText("E：调查 / 拾取 / 对话 / 开启宝箱 / 关闭手记");
-        ImGui::BulletText("H：显示当前谜题提示并高亮机关");
-        ImGui::BulletText("普通滚轮：切换元素；Ctrl+滚轮：调整镜头距离；F3：调试信息");
+        ImGui::BulletText("鼠标左键：释放当前元素基础魔法（按住按冷却连发，切元素不清冷却）");
+        ImGui::BulletText("左 Ctrl：短无敌闪避（0.35s 位移 4.5m，空中每次离地限一次）");
+        ImGui::BulletText("1/2/3：直切风/水/火；Tab：开关元素轮盘（轮盘内 1/2/3 选，4 或 Esc 取消）");
+        ImGui::BulletText("鼠标滚轮：缩放镜头距离（3–12m，不再切换元素）");
+        ImGui::BulletText("Q 或鼠标中键：循环锁定敌人 / 越过最后一个解锁；鼠标移动不解除锁定");
+        ImGui::BulletText("F：外景唤出/收起骑帚（Space 升、C 降、Shift 加速，骑帚左键可发弹）");
+        ImGui::BulletText("G：牵星线模式（白名单箱/桶左键抓放、滚轮远近；M/J：旅行手记/地图）");
+        ImGui::BulletText("E：对话 / 宝珠 / 日记 / 宝箱 / 净化光门；H：当前目标谜题提示");
+        ImGui::BulletText("F6：截图；F11：窗口/全屏切换；Esc：逐层关闭弹窗或暂停（不含作弊调试键）");
         ImGui::EndChild();
     }
 
@@ -1135,11 +1157,16 @@ void drawEndingSummary(HudSnapshot& snap, ImVec2 ds)
         ImGui::TextUnformatted(snap.endingStats.c_str());
     }
     ImGui::Spacing();
-    const char* label = snap.endingReturnLabel.empty() ? "返回标题" : snap.endingReturnLabel.c_str();
-    const float bw = 220.0f;
+    const float bw = 260.0f;
+    const std::string stayLabel = snap.endingStayLabel.empty() ? std::string("留下来继续看看（默认）") : snap.endingStayLabel;
     ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - bw) * 0.5f));
-    if (ImGui::Button(label, ImVec2(bw, 42.0f))) snap.endingReturnTitle = true;
-    const char* hint = "E / 空格 / Esc 返回标题";
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.36f, 0.30f, 0.98f));
+    if (ImGui::Button(stayLabel.c_str(), ImVec2(bw, 42.0f))) snap.endingStayRoam = true;
+    ImGui::PopStyleColor();
+    const char* label = snap.endingReturnLabel.empty() ? "返回标题" : snap.endingReturnLabel.c_str();
+    ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - bw) * 0.5f));
+    if (ImGui::Button(label, ImVec2(bw, 38.0f))) snap.endingReturnTitle = true;
+    const char* hint = "E / 空格：留下来继续看看 · 鼠标可点返回标题";
     const float hw = ImGui::CalcTextSize(hint).x;
     ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - hw) * 0.5f));
     ImGui::TextDisabled("%s", hint);
@@ -1233,6 +1260,10 @@ void drawHud(HudSnapshot& snap)
         drawEndingSummary(snap, ds);
         return;
     }
+    if (snap.handbookModal) {
+        drawFadeOverlay(dl, snap, ds);
+        return;
+    }
 
     const int currentIdx = std::clamp(static_cast<int>(snap.element), 0, 2);
     const ImU32 currentElementColor = kElementColors[currentIdx];
@@ -1244,10 +1275,47 @@ void drawHud(HudSnapshot& snap)
     drawHurtOverlay(dl, snap, ds);                                  // 2
     if (!gameplayHidden) {
         drawBossBar(dl, snap, ds, font, top.bossY);                  // 14 Boss 血条
+        if (snap.lampBarVisible && !snap.lampText.empty()) {
+            const ImVec2 lp(ds.x * 0.5f, top.bossY + 72.0f);
+            const ImVec2 tsz = ImGui::CalcTextSize(snap.lampText.c_str());
+            drawTextAt(dl, font, 14.0f, ImVec2(lp.x - tsz.x * 0.5f, lp.y), IM_COL32(255, 226, 150, 240), snap.lampText.c_str());
+            if (snap.lampHoldFrac >= 0.0f) {
+                const float bw = 260.0f, bh = 5.0f;
+                dl->AddRectFilled(ImVec2(lp.x - bw * 0.5f, lp.y + 20.0f), ImVec2(lp.x + bw * 0.5f, lp.y + 20.0f + bh), IM_COL32(30, 24, 14, 200));
+                dl->AddRectFilled(ImVec2(lp.x - bw * 0.5f, lp.y + 20.0f), ImVec2(lp.x - bw * 0.5f + bw * std::clamp(snap.lampHoldFrac, 0.0f, 1.0f), lp.y + 20.0f + bh), IM_COL32(232, 186, 80, 245));
+            }
+        }
         drawEnemyBars(dl, snap, font);                              // 13 敌人头顶血条
         drawHearts(dl, snap, ds);                                   // 3
         drawElementCluster(dl, snap, ds, font, currentIdx);         // 4 + 5
         drawCrosshair(dl, snap, ds);                                // A3 屏幕中心准星
+        // §12.4 准星右下：三元素独立右键场 CD 细柱 + 左 Ctrl 闪避状态徽记
+        {
+            const float cx = ds.x * 0.5f + 34.0f, cy = ds.y * 0.5f - 22.0f;
+            const ImU32 ec[3] = {IM_COL32(46,156,139,230), IM_COL32(59,127,196,230), IM_COL32(217,116,43,230)};
+            for (int k = 0; k < 3; ++k) {
+                const float frac = std::clamp(snap.chargedCooldownFrac[k], 0.0f, 1.0f);
+                const ImVec2 p0(cx + k * 8.0f, cy), p1(cx + k * 8.0f + 4.0f, cy + 18.0f);
+                dl->AddRectFilled(p0, p1, IM_COL32(20, 24, 30, 150));
+                if (frac < 0.995f) {
+                    const float h = (1.0f - frac) * 18.0f;
+                    dl->AddRectFilled(ImVec2(p0.x, p1.y - h), ImVec2(p1.x, p1.y), ec[k]);
+                }
+            }
+            const bool dReady = snap.dodgeCooldownFrac <= 0.001f;
+            const ImU32 dc = dReady ? IM_COL32(244, 235, 216, 235) : IM_COL32(140, 145, 160, 160);
+            const ImVec2 dp(cx + 2.0f, cy + 30.0f);
+            dl->AddQuadFilled(ImVec2(dp.x, dp.y - 5), ImVec2(dp.x + 5, dp.y), ImVec2(dp.x, dp.y + 5), ImVec2(dp.x - 5, dp.y), dc);
+            if (!dReady) {
+                const float f = std::clamp(snap.dodgeCooldownFrac, 0.0f, 1.0f);
+                dl->AddRect(ImVec2(dp.x - 7, dp.y - 7), ImVec2(dp.x + 7, dp.y - 7 + 14 * (1.0f - f)), dc, 2.0f);
+            }
+            if (snap.showFps) {
+                const float fps = ImGui::GetIO().DeltaTime > 1.0e-5f ? (1.0f / ImGui::GetIO().DeltaTime) : 0.0f;
+                char fb[32]; std::snprintf(fb, sizeof(fb), "FPS %.0f", fps);
+                drawTextAt(dl, font, 14.0f, ImVec2(ds.x - 95.0f, 14.0f), IM_COL32(200, 230, 180, 220), fb);
+            }
+        }
         drawCastBar(dl, snap, ds, font, currentElementColor);       // 6
     }
     drawInfoPanel(snap);                                            // 7（F3 调试信息，默认隐藏）

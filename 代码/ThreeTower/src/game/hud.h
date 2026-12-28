@@ -83,6 +83,12 @@ struct HudSnapshot {
     int heartShardSlots = 4;              // 兑换所需碎片数
     std::string mechanicProgress;         // 底部机制进度文字（空 = 不显示）
     float mechanicProgressFrac = -1.0f;   // 0..1 画进度条；<0 只显示文字
+    float chargedCooldownFrac[3] = {0.0f, 0.0f, 0.0f}; // 三元素各自右键场 CD 剩余比例 0..1
+    float dodgeCooldownFrac = 0.0f;                     // 左 Ctrl 闪避 CD 剩余比例 0..1（0 就绪）
+    bool lampBarVisible = false;                        // 灰烬守卫守灯窄金条与文字
+    std::string lampText;
+    float lampHoldFrac = -1.0f;
+    bool handbookModal = false;                         // 旅行手记打开：隐藏常规浮动 HUD
     bool lockVisible = false;             // Q 锁定标记在屏内
     glm::vec2 lockScreen{0.0f};
     float lockDistance = 0.0f;
@@ -159,6 +165,14 @@ struct HudSnapshot {
     bool pauseTitle = false;         // C7：返回标题
     float fovDeg = 45.0f;            // C7：FOV 设置（30..75）
     bool invertY = false;            // C7：反转 Y 轴
+    float musicVolume = 0.8f;
+    float sfxVolume = 0.9f;
+    float ambienceVolume = 0.7f;
+    int quality = 2;
+    bool fullscreen = false;
+    bool disableShake = false;
+    bool disableFlashCam = false;
+    bool showFps = false;
     // G8：暂停菜单开关（H 主动谜题提示 / 底部操作提示）与手柄连接状态显示
     bool puzzleHintEnabled = true;
     bool controlsHintEnabled = true;
@@ -175,6 +189,8 @@ struct HudSnapshot {
     std::string endingStats;
     std::string endingReturnLabel;
     bool endingReturnTitle = false;
+    bool endingStayRoam = false;         // §11.4「留下来继续看看」（默认高亮）
+    std::string endingStayLabel;
 };
 
 // A3：由 HudSnapshot 计算准星状态（颜色随元素、冷却比例、蓄力进度；纯函数，自检可断言）。

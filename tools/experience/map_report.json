@@ -1,0 +1,115 @@
+{
+  "ok": true,
+  "file": "资源/界面/map_outdoor.png",
+  "size": [
+    1024,
+    1024
+  ],
+  "mode": "RGB",
+  "bytes": 643031,
+  "roadCellsFromPreviewGlb": 1056,
+  "riverCenterlinePoints": 706,
+  "coordConvention": {
+    "u": "(x+150)/300",
+    "v": "(150-y)/300",
+    "northUp": true
+  },
+  "markers": [
+    {
+      "doorId": "door_windmill",
+      "anchor": "ANCHOR_Windmill_door_enter",
+      "to": "scene_windmill",
+      "landmarkId": "windmill",
+      "name": "风车磨坊",
+      "kind": "building",
+      "glyph": "风",
+      "color": [
+        46,
+        136,
+        124
+      ],
+      "x": -45.0,
+      "y": 25.0
+    },
+    {
+      "doorId": "door_watermill",
+      "anchor": "ANCHOR_Watermill_door_enter",
+      "to": "scene_watermill",
+      "landmarkId": "watermill",
+      "name": "水车磨坊",
+      "kind": "building",
+      "glyph": "水",
+      "color": [
+        58,
+        112,
+        178
+      ],
+      "x": 32.0,
+      "y": -14.0
+    },
+    {
+      "doorId": "door_beacon",
+      "anchor": "ANCHOR_door_enter",
+      "to": "scene_beacon",
+      "landmarkId": "beacon",
+      "name": "烽火塔（山顶）",
+      "kind": "building",
+      "glyph": "火",
+      "color": [
+        205,
+        98,
+        42
+      ],
+      "x": 20.0,
+      "y": 115.0
+    },
+    {
+      "doorId": "gate_windwatch",
+      "anchor": "ANCHOR_Windwatch_gate_enter",
+      "to": "scene_wind_outpost",
+      "landmarkId": "windwatch",
+      "name": "风语哨垒（西北高地顶）",
+      "kind": "fort",
+      "glyph": "哨",
+      "color": [
+        124,
+        92,
+        156
+      ],
+      "x": -110.0,
+      "y": 80.0
+    },
+    {
+      "doorId": "gate_tidegate",
+      "anchor": "ANCHOR_Tidegate_gate_enter",
+      "to": "scene_tide_fort",
+      "landmarkId": "tidegate",
+      "name": "潮闸堡（河湾）",
+      "kind": "fort",
+      "glyph": "潮",
+      "color": [
+        42,
+        118,
+        148
+      ],
+      "x": 78.0,
+      "y": -98.0
+    },
+    {
+      "doorId": "gate_emberhold",
+      "anchor": "ANCHOR_Emberhold_gate_enter",
+      "to": "scene_cinder_ridge",
+      "landmarkId": "emberhold",
+      "name": "余烬岗（山腰岩壁）",
+      "kind": "fort",
+      "glyph": "烬",
+      "color": [
+        176,
+        66,
+        48
+      ],
+      "x": 55.0,
+      "y": 95.0
+    }
+  ]
+}
