@@ -5,7 +5,7 @@
 
 ## 2026-12-28 · docs: 清理过期文档并校准保留文档
 
-- **删除已过期的一次性过程文档**（均可从 git 历史取回）：`docs/下一步开发计划.md`、`docs/交接说明_队友B.md`、`docs/开工前评审纪要.md`、`docs/全量玩法实施计划.md`、`docs/可玩性审查与修复方案.md`、`docs/游戏测试问题汇总.md`、`docs/游戏测试问题汇总_2026-12-23.md`；仓库内已跟踪的过期 `.trae/documents/` 实施计划与 `.trae/specs/fix-indoor-camera-and-sprint/` 任务卡一并删除。工作区原有未跟踪文件（`nul`、`代码/ThreeTower/selftest_out.log`、`.trae/documents/` 下 2 篇未跟踪旧方案）保持原样未动。
+- **删除已过期的一次性过程文档**（均可从 git 历史取回）：`docs/下一步开发计划.md`、`docs/交接说明_队友B.md`、`docs/开工前评审纪要.md`、`docs/全量玩法实施计划.md`、`docs/可玩性审查与修复方案.md`、`docs/游戏测试问题汇总.md`、`docs/游戏测试问题汇总_2026-12-23.md`；仓库内已跟踪的过期 `.trae/documents/` 实施计划与 `.trae/specs/fix-indoor-camera-and-sprint/` 任务卡一并删除；经用户确认后，工作区原有的未跟踪残留（`nul`、`代码/ThreeTower/selftest_out.log`、`.trae/documents/` 下 2 篇未跟踪旧方案）亦已删除，清理后工作区干净。
 - **保留并更新**：`docs/README.md`（索引与维护规则，登记当前保留文档与清理规则）、`docs/项目现状.md`（重写为当前状态权威摘要：进度总览、仓库/分支、系统现状、资产、仅剩的 7 项验收缺口、文档地图、禁区；清除全部 G0–G10 / M1–M7 历史流水）、`docs/玩法开发说明.md`（更新状态为 2026-12-28，补充 §1.2 体验优化资产，重写 §9 为当前实现与待办，移除已删文档引用）、`docs/Agent自动化测试说明.md`（更新为 444 项基线、补充 `--no-debug` 与 2026-12-28 体验优化后 Agent `cast(mode=charged)` / `full_clear.py` 尚未适配与回归的说明，新增 §10 协议状态）、`docs/游玩体验优化方案.md`（状态由“尚未实施”改为“主体已实施，保留供溯源”）、`AGENTS.md`（权威顺序与当前阶段改为收尾验收，去掉已删文档的引用）、`README.md`（目录树 / 状态 / 文档导航 / 团队状态同步 444 项与 Akari/Miya）、`代码/ThreeTower/README.md`（重写为当前最终键位、系统清单 444 项自检与待验收项，移除 Nexo / 22 音效 / 6 配乐 / 315 项等过期描述）、`玩法设计/三塔之村_玩法设计.md` 与 `故事/三塔之村_故事稿.md`（文首加入实现定稿差异注记）。
 - **验证**：纯文档提交；提交前重跑现有 MSVC `Release|x64` 构建：`--game-selftest` **444 PASS / 0 failure(s)**；`--selftest selftest_shots` **23 张截图 / 109 项 / 0 failure(s)**；`--puzzle-check all` **5/5 PASS**。
 
