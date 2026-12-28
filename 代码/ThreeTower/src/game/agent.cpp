@@ -1,5 +1,5 @@
 // PlaytestAgent：内置 JSONL 协议 + 虚拟输入 + 观察快照 + 高层动作。
-// 设计见 docs/Agent自动化测试说明.md 与 .trae/documents/Agent自动化全流程测试方案.md。
+// 设计见 docs/Agent自动化测试说明.md（历史方案可从 git 历史追溯）。
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

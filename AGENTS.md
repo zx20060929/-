@@ -1,23 +1,25 @@
 # AGENTS.md — 《三塔之村》AI 协作者规则
 
-> 本文件写给在本仓库工作的 AI Agent（含队友 B 的 AI 协作者与后续接手的 AI）。
-> 开始任何工作前先读本文件，再读 `docs/项目现状.md` 与 `docs/下一步开发计划.md`。
+> 本文件写给在本仓库工作的 AI Agent（含课程协作方与后续接手的 AI）。
+> 开始任何工作前先读本文件，再读 `docs/项目现状.md` 与 `docs/玩法开发说明.md`。
 
 ## 1. 项目速览
 
-- 课程设计《三塔之村》：C++20 + OpenGL 4.5 Core + GLSL 450 + Windows；引擎在 `代码/ThreeTower/`，资产在 `资源/模型/ThreeTowers/`。
-- 模型与渲染侧已完成并**冻结**；当前工作重点是**玩法实现**（见 `docs/下一步开发计划.md`）。
-- 工作分支 `yun-feature`（跟踪 `origin/yun-feature`）；基础提交 `d4e3ebc 交接`。
+- 课程设计《三塔之村》：C++20 + OpenGL 4.5 Core + GLSL 450 + Windows；引擎在 `代码/ThreeTower/`，资产在 `资源/模型/ThreeTowers/`（冻结）与 `资源/模型/Gameplay/`、`资源/角色/`、`资源/模型/Experience/`（玩法侧资产）。
+- 模型与渲染侧已完成并**冻结**；玩法主线（G0–G10）与 72h 游玩体验优化主体已**完成**，当前工作重点是**验收、回归与交付打包**（见 `docs/项目现状.md` §5）。
+- 工作分支 `yun-feature`（跟踪 `origin/yun-feature`）；当前状态以 `docs/项目现状.md` 为准。
 
 ## 2. 必读文档与权威顺序
 
 1. `AGENTS.md`（本文）
 2. `docs/项目现状.md` —— 状态 / 分支 / 缺口 / 禁区
-3. `docs/下一步开发计划.md` —— 里程碑与验收
-4. `docs/玩法开发说明.md` —— 资产 / 锚点 / 接口 / §9 待办
+3. `docs/玩法开发说明.md` —— 资产 / 锚点 / 接口 / §9 当前实现与待办
+4. `docs/Agent自动化测试说明.md` —— 自动化协议、脚本与限制
 5. `资源/模型/ThreeTowers/OPENGL_AI接入规范.md` —— 按需精读 §4.1 / §8 / §11–§16 / §26.4
 
 状态或接口冲突时的权威顺序：`OPENGL_AI接入规范.md` > `export/*_export_report.txt` > `*_meta.json` > `scripts/PROGRESS.md` > 设计文档 > `docs/玩法开发说明.md`。
+
+> 历史一次性计划、评审、试玩与审查报告已于 2026-12-28 清理，需要溯源时用 `git log -- <path>` 从 git 历史取回；不再作为当前规范。
 
 ## 3. 硬性禁区
 
@@ -25,16 +27,16 @@
 - 不修改、不保存 `资源/模型/ThreeTowers/ThreeTowers.blend` 与 `scripts/*.py` 建模脚本。
 - 不改节点前缀约定（`OVERLAY_ / PART_ / SEAL_ / PROP_ / COL_ / ANCHOR_`）与关键节点名；不改材质名与 `place` 坐标。
 - 不改 `OPENGL_AI接入规范.md` 的 § 编号结构；如需补注，在对应 § 内追加说明，不动既有编号。
-- 不破坏现有 `--selftest` 的 23 张截图与断言（玩法侧新自检另加开关或另写，不删旧断言）。
+- 不破坏现有 `--selftest` 的 23 张截图 / 109 项断言与 `--game-selftest` 现有断言（2026-12-28 基线 444 项；新增自检另加开关或分组，不删旧断言）。
 - 不把 `x64/`、`.vs/`、`*.blend1`、临时截图、日志、大体积导出物提交进 git。
 
 ## 4. 开发约定
 
 - 代码：C++20；新增玩法逻辑建议放 `代码/ThreeTower/src/game/`，`main.cpp` 只保留窗口 / 输入 / 循环编排 / 调试开关。注释可用中文。
 - 数据外置：元素反应表、敌人参数、谜题配置、对话文本放数据文件（如 `资源/玩法数据/*.json` 或 `代码/ThreeTower/data/`），避免魔数散落。
-- 改了渲染 / 加载 / 资产引用后必须构建并运行 `--selftest`（`cd 代码\ThreeTower\x64\Release`，`ThreeTower.exe --selftest selftest_shots`，结尾 `0 failure(s)`）。
+- 改了渲染 / 加载 / 资产引用后必须构建并运行 `--selftest`（`cd 代码\ThreeTower\x64\Release`，`ThreeTower.exe --selftest selftest_shots`，结尾 `0 failure(s)`）；改了玩法逻辑后还要运行 `--game-selftest`（结尾 `0 failure(s)`）。
 - 手册与文档：中文、相对仓库根写路径、代码块标注语言；新增文档放 `docs/` 并在 `docs/README.md` 登记。
-- 每完成一个可验证步骤：更新 `docs/CHANGELOG.md`（新条目置顶）、更新 `docs/项目现状.md` 状态表、必要时勾选 `docs/玩法开发说明.md` §9，并在同一提交中带上。
+- 每完成一个可验证步骤：更新 `docs/CHANGELOG.md`（新条目置顶）、更新 `docs/项目现状.md` 状态表、必要时同步 `docs/玩法开发说明.md` §9，并在同一提交中带上。
 
 ## 5. Git 使用规则
 
@@ -113,8 +115,8 @@
 - 给 subagent 的任务里带上本文与对应权威文档路径，避免重复调研。
 - 主 Agent 对最终提交与结果负责：subagent 的输出仍需经主 Agent 验证、整合后，再由主 Agent 执行 git 提交。
 
-## 7. 本次接手（队友 B）的起点
+## 7. 当前阶段与收尾入口
 
-- 先按 `docs/下一步开发计划.md` 从 M0 开始；建议优先打通 M3 风线样板。
+- 项目已处于**收尾验收阶段**：玩法主线与体验优化均已落地，不要再按历史里程碑重做已完成功能。剩余待办只看 `docs/项目现状.md` §5。
 - 遇到状态不明：先看 `docs/项目现状.md` 与 `docs/CHANGELOG.md`，再读源码 / 文档确认。
-- 完成一个里程碑：更新 `docs/CHANGELOG.md`、`docs/项目现状.md`，并在提交信息中写明验证结果。
+- 修改后按 §4 验证；完成一个可验证步骤：更新 `docs/CHANGELOG.md` 与 `docs/项目现状.md`，并在提交信息中写明验证结果。

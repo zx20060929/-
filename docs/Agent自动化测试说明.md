@@ -1,8 +1,9 @@
 # Agent 自动化测试说明（PlaytestAgent 协议 + 全流程脚本）
 
-> 更新：2026-12-24 · 适用：Windows / C++20 / OpenGL 4.5 构建后的 `ThreeTower.exe`
+> 更新：2026-12-28 · 适用：Windows / C++20 / OpenGL 4.5 构建后的 `ThreeTower.exe`
 >
 > 本文说明游戏内置的 Agent 测试协议、高层动作语义与 `full_clear.py` 全流程脚本。实现与验证记录见 `docs/CHANGELOG.md`。
+> 当前状态：协议已接入 `--game-selftest` 同构的 `GameSession`；**2026-12-28 体验优化后 `full_clear.py` 尚未重跑回归，`cast(mode=charged)` 仍按旧的强化通道口径实现**（见 §7、§10）。
 
 ## 1. 快速开始
 
@@ -26,10 +27,11 @@ python 代码\ThreeTower\tools\full_clear.py --out C:\temp\tt_run --verbose
 
 ```powershell
 ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
+# 强制零作弊模式（拒绝所有 debug 命令）：追加 --no-debug
 # stdout 出现 [agent] listening on 127.0.0.1:8765 后连接；一次只接受一个客户端
 ```
 
-`--agent` 会以隐藏 GLFW 窗口启动完整游戏会话（等价 `--game`），关闭垂直同步，不按真实时钟运行：**只有收到 `step` / 动作命令时才推进虚拟时间**。未指定 `--save` 时使用 `saves/agent_save.json`。
+`--agent` 会以隐藏 GLFW 窗口启动完整游戏会话（等价 `--game`），关闭垂直同步，不按真实时钟运行：**只有收到 `step` / 动作命令时才推进虚拟时间**。未指定 `--save` 时使用 `saves/agent_save.json`。`--no-debug` 时 `hello` 返回 `debug_disabled: true`，任何 `debug` 请求返回 `DEBUG_DISABLED`。正式游戏默认关闭调试热键与手柄轮询，需显式 `--debug` / `--gamepad`。
 
 ## 2. 协议
 
@@ -48,7 +50,7 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 | `step` | `frames`、`dt`、`actions[]`、`move:[x,y]`、`look_at` 或 `look:{yaw,pitch}`、`screenshot` | 逐帧推进；`actions` 每帧按住（首帧产生按下边沿）；`move` 为世界 XY 方向，自动换算成相机相对轴；`look_at` 每帧重新瞄准；`screenshot` 在最后一帧 swap 前保存 PNG |
 | `move_to` | `target`、`tolerance`(默认 0.35)、`timeout`(15)、`waypoints[]`、`jump`(false)、`screenshot` | 闭环移动：每帧朝当前路点/目标注入真实移动输入并转动越肩相机；到达/超时/卡住返回 `result` |
 | `look_at` | `target` | 旋转越肩相机使准星对准目标（2 帧），返回快照 |
-| `cast` | `target`、`element`(wind/water/fire)、`mode`("basic"/"charged")、`hold_s`(1.2，强化持续喷射秒数)、`wait`(4)、`screenshot` | 真实切元素（数字键边沿）→ 等冷却/Idle → 每帧瞄准 → basic 左键发射并等弹体消散；charged 按住右键满蓄后持续喷射 `hold_s` 秒再松开并进入冷却 |
+| `cast` | `target`、`element`(wind/water/fire)、`mode`("basic"/"charged")、`hold_s`(1.2，旧强化通道持续秒数)、`wait`(4)、`screenshot` | 真实切元素（数字键边沿）→ 等冷却/Idle → 每帧瞄准 → basic 左键发射并等弹体消散；charged 仍按旧的强化通道流程（按住右键到满蓄并持续 `hold_s` 秒），**尚未适配 2026-12-28 的脱手元素场** |
 | `interact` | `id`(可选)、`approach`(true)、`close_diary`(true) | 选可用交互点（或指定 id）；距离不足先 `move_to` 接近；发 E 边沿；日记可自动关闭；对话保持打开 |
 | `ui` | `action` | `new_game / continue / skip_story / skip_cinematic / close_diary / close_dialogue / dialogue_choice_1 / dialogue_choice_2 / ending_return / pause / resume` |
 | `wait` | `seconds`、`screenshot` | 无输入推进到指定虚拟秒数（≤60s） |
@@ -56,7 +58,7 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 | `debug` | `op` 与参数 | 显式调试捷径（§4），响应 `result` 带 `debug: true` |
 | `quit` | 无 | 返回 `{"bye":true}` 后进程以 0 退出 |
 
-`step.actions` 可用动作名（小写）：`jump, sprint, interact, basic_magic, charged_magic, magic`（`magic` 为 `charged_magic` 别名）、`wheel, wheel_slot_1..4, pause, debug_hud, help, lock_on`。冲刺 `sprint` 为按住语义（配合 `move` 轴加速奔跑，无无敌帧）；玩家近战已按玩法设计移除，`melee` 不再是合法动作；原 `roll` 已随翻滚移除。`debug_orbs` 不开放给普通 `step`，仅通过 `debug` 命令组使用。
+`step.actions` 可用动作名（小写）：`jump, sprint, interact, basic_magic, charged_magic, magic`（`magic` 为 `charged_magic` 别名）、`wheel, wheel_slot_1..4, pause, debug_hud, help, lock_on`。冲刺 `sprint` 为按住语义（配合 `move` 轴加速奔跑，无无敌帧）；`basic_magic` = 左键基础魔法，`charged_magic` = 右键蓄力键（动作名沿用，2026-12-28 起游戏内语义为蓄力 1.0s 松开释放脱手元素场）；玩家近战已移除，`melee` / `roll` 不再是合法动作；`dodge`（左 Ctrl）、`broom`（F / Space / C）、`telekinesis`（G）、`journal` / `map`（J / M）**尚未映射为 Agent 动作名**。`debug_orbs` 不开放给普通 `step`，仅通过 `debug` 命令组使用。
 
 ### 2.2 目标引用（`target` / `waypoints`）
 
@@ -113,13 +115,15 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 ## 5. 高层动作细节与边界
 
 - **瞄准**：不直接写施法方向，而是把越肩相机转到「相机方向向量 = normalize(camTarget - aimPoint)」；相机位于目标反侧，准星射线穿过 `camTarget_` 后指向目标，与真实鼠标瞄准路径一致。引导/通道期间每帧更新瞄准。
-- **`cast` 时序**：遵循玩法设计文档的真实操作——`basic` 按左键当帧发射基础弹；`charged` 按住右键蓄力满（各系 1.2s，需对应宝珠）后保持按住持续喷射强化元素流，持续 `hold_s`（默认 1.2s）后松开右键结束并进入 3s 冷却。提前松开（<1.2s）不会发射；无宝珠返回 `ORB_REQUIRED`。
+- **`cast` 时序**：`basic` 按左键当帧发射基础弹并等弹体消散；`charged` 需对应宝珠，否则返回 `ORB_REQUIRED`。注意：`cast(mode="charged")` 的代码仍按 2026-12-24 前的强化通道状态机编写（等待 `CastPhase::Channeling` 并按住 `hold_s` 秒），与 2026-12-28 的右键脱手元素场（蓄力 1.0s 松开释放，场持续 5s，每元素独立 4s CD）不一致，回归前不要依赖该模式；`basic` 模式不受影响。
 - **`move_to`**：直接转向 + 可选路点 + 卡住检测（约 0.8s 无进展开始侧移/可选跳跃，2.6s 仍无进展返回 `STUCK`）；不包含完整室内 navmesh，复杂跨房间/平台路径由脚本使用锚点、路点或 `debug.teleport`。进入门触发渐黑且已到终点范围时视为到达。
 - **`interact`**：指定/最近可用交互点；`approach=true` 时会真实走向交互点；不满足 `requiresPuzzle/requiresFlag` 返回 `NOT_AVAILABLE`；日记自动再按 E 关闭，NPC 对话保持打开由脚本选择/关闭。
 - **`ui new_game/continue`**：标题菜单按钮只支持鼠标，这里使用与 HUD 按钮回调相同的 `pendingTitleAction_` 入口；其余 `ui` 动作尽量注入真实按键边沿（E / 1 / 2 / Pause 等）。
 - **截图**：`step.screenshot` 在最后一帧 `glfwSwapBuffers` 前读取后缓冲；独立 `screenshot` 命令额外渲染一帧（不推进模拟）。
 
 ## 6. 全流程脚本 `full_clear.py`
+
+> 2026-12-28 状态：下表描述的是 2026-12-24 版本的脚本流程与断言；体验优化（脱手场 / 闪避 / 骑帚 / 牵星线 / 新手记与尾声等）落地后尚未重跑全流程，部分解谜与 Boss 战流程需回归校准。保留下表作为脚本结构说明。
 
 阶段与断言：
 
@@ -147,7 +151,8 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
 - `move_to` 不含全局寻路；不模拟跳跃平台的长距离连续操作（`jump` 仅辅助卡住时起跳）。
 - 不验证音频听感、手柄/全屏/分辨率/按键重绑定、IME 与系统级窗口行为；截图可用于人工视觉抽检但不做像素断言。
 - 渲染、ImGui 动画与真实帧率不参与确定性断言；全部玩法断言基于虚拟时间快照。
-- `full_clear.py` 的站位/战斗策略针对当前版本数据与地图；若关卡/数值大改，应更新脚本策略而非修改测试协议。
+- `full_clear.py` 的站位/战斗策略针对 2026-12-24 的数据与地图；2026-12-28 体验优化后尚未回归，`cast(mode="charged")` 尚未适配脱手元素场，`dodge / broom / telekinesis / journal / map` 没有对应动作名。
+- 严格零作弊脚本 `strict_clear.py` 与真实窗口 `realwindow_clear.py` 尚未编写 / 运行（待办见 `docs/项目现状.md` §5）。
 
 ## 8. 排查
 
@@ -171,4 +176,13 @@ ThreeTower.exe --agent --port 8765 --save C:\temp\agent_save.json
   - `--puzzle-check <id|all>`：无窗口用真实反应事件序列检查 `S4_bell_gate / S1_vane / S2_trough / S5_tide_valve / S6_brazier_gate`，逐条 PASS/FAIL，未知 id 退出码 1。
 - **调试热键（`--game`，物理键盘）**：F1 无敌、F2 全宝珠、F3 传送菜单（ImGui，32 条场景入口/保存点，点击或数字 1–9，Esc 关闭）、F4 碰撞/触发/感知可视化、F5 事务式重载数据与着色器、F6 截图到 `screenshots/`、F12 ImGui 调试面板（状态摘要 + 时刻/天气/无敌/移速/生命实时调整）。
 - **`full_clear.py` 现状**：仍使用 `debug.teleport` 赶路/站位（真实施法/战斗/交互/门触发/终章），报告 `debug_count` 可审计。**尚未提供**完全禁用 `debug.teleport / grant_orbs / solve_puzzle / set_flag` 的严格通关脚本；如需严格模式，应基于 `full_clear.py` 的站位表改写为 `move_to` 航点路线，并在新增地图元素后同步维护航点。
+- **2026-12-28 体验优化后待适配**：`full_clear.py` 未重跑；Agent `cast(mode=charged)` 仍按旧强化通道状态机；`dodge / broom / telekinesis / journal / map` 尚未暴露为 Agent 动作名。
 - **场景数据**：`scenes.json` 外景补 6 个保存点（三堡垒门口 + 三建筑门）；`puzzles.json` 新增 `G7_npc_shepherd / G7_npc_merchant1` 等；`texts.json` 新增 `puzzleHint.*` / `hint.npc.*` / `toast.chest` 等提示文本。
+
+## 10. 2026-12-28 体验优化后的协议状态
+
+- **协议结构不变**：命令表仍为 §2.1 的 `hello / observe / step / move_to / look_at / cast / interact / ui / wait / screenshot / debug / quit`；`hello` 与 `debug` 响应新增/确认 `debug_disabled` 字段（`--no-debug` 启动时为 `true`）。
+- **正式默认关闭调试**：普通 `--game` 默认不响应 F1–F5 / F12 作弊热键、不轮询手柄；只有 `--debug` / `--gamepad` 显式开启。Agent 侧仍可显式发 `debug`（除非 `--no-debug`）。
+- **动作覆盖范围**：`step.actions` 仍为 §9 所列；游戏新增的左 Ctrl 闪避、F 骑帚、G 牵星线、J/M 手记与地图**尚未映射为动作名**；需要自动化时优先用 `--game-selftest` 对应断言与真实窗口键鼠验收。
+- **待适配**：`cast(mode="charged")` 与 `full_clear.py` 的强化通道策略需改为右键蓄力 1.0s 松开释放脱手元素场（5s 持续 / 每元素 4s CD / 双融合），并在体验优化后重跑全流程（见 `docs/项目现状.md` §5）。
+- **权威状态**：协议能力与当前缺口以本节及 `docs/项目现状.md` 为准。
